@@ -222,7 +222,28 @@ def test_partial_marker_with_sufficient_coverage_releases_gate(gate_db):
 # ---------------------------------------------------------------------------
 
 
+def _pin_retry_clock_to_morning(monkeypatch):
+    """把重试链时钟钉在上午 10 点（Asia/Shanghai）。
+
+    ``_schedule_indicator_gate_retry`` 在当日 20:00 后按设计放弃重试——
+    测试若在深夜跑，「必须安排重试」的断言会时间性失败（2026-12-05
+    23:40 实测三连挂）。经 wrapper 注入 now 使其确定性。
+    """
+    from datetime import timezone
+
+    orig = sched._schedule_indicator_gate_retry
+
+    def _pinned(**kwargs):
+        kwargs["now"] = datetime.now(timezone(timedelta(hours=8))).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        return orig(**kwargs)
+
+    monkeypatch.setattr(sched, "_schedule_indicator_gate_retry", _pinned)
+
+
 def test_score_skipped_when_lock_released_but_marker_missing(gate_db, monkeypatch, caplog):
+    _pin_retry_clock_to_morning(monkeypatch)
     """红测复现 P0-1：daily_pipeline 锁早已释放（无竞争），但完成标记
     缺失（指标任务仍在 Celery 里跑）→ 评分必须跳过并安排重试。"""
     _seed_a_share_universe(gate_db, n_codes=10, n_indicators=10)
@@ -290,6 +311,7 @@ def test_score_skips_when_no_a_share_bars(gate_db, monkeypatch):
 
 
 def test_score_retry_chain_runs_after_marker_appears(gate_db, monkeypatch):
+    _pin_retry_clock_to_morning(monkeypatch)
     _seed_a_share_universe(gate_db, n_codes=10, n_indicators=10)
     calls: list = []
     monkeypatch.setattr(sched, "ScoringService", _make_scoring_stub(calls))
@@ -309,6 +331,7 @@ def test_score_retry_chain_runs_after_marker_appears(gate_db, monkeypatch):
 
 
 def test_signal_skipped_when_marker_missing(gate_db, monkeypatch, caplog):
+    _pin_retry_clock_to_morning(monkeypatch)
     _seed_a_share_universe(gate_db, n_codes=2, n_indicators=2)
     constructed: list = []
 
