@@ -68,14 +68,14 @@
 
 /* ---- Group container ---- */
 .app-layout__nav-group {
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
 }
 
 /* Thin separator between consecutive groups for clearer scanning. */
 .app-layout__nav-group + .app-layout__nav-group {
   border-top: 1px solid var(--border-default);
-  padding-top: var(--space-2);
-  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  margin-top: 2px;
 }
 
 /* ---- Group header (1-level) ---- */
@@ -180,7 +180,7 @@
 
 /* ---- 2-level items container ---- */
 .app-layout__nav-group-items {
-  margin-top: 2px;
+  margin-top: 1px;
   /* Use a soft left gutter to visually separate the nested items. */
   padding-left: var(--space-3);
   border-left: 1px solid var(--border-default);
@@ -211,9 +211,11 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 36px;
-  padding: 7px var(--space-3);
-  margin: 1px 0;
+  /* 2026-12-06 紧凑密度（用户反馈：二级入口间距过大浪费空间）：
+   * 36px→30px 行高对标 VSCode/Linear 桌面导航；键盘焦点与 hover 反馈不变。 */
+  min-height: 30px;
+  padding: 4px var(--space-3);
+  margin: 0;
   border-radius: var(--radius-md);
   cursor: pointer;
   color: var(--text-secondary);
