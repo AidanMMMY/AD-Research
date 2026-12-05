@@ -1800,6 +1800,31 @@ def run_cninfo_reports_daily():
         print(f"[Scheduler] Cninfo reports daily queued: task_id={result.id}")
 
 
+def _stagger_interval_jobs(window_seconds: int = 600) -> None:
+    """把 interval 类 job 的首跑时间打散到启动后的一个窗口内。
+
+    2026-12-06：4G 内存主机上，重启后 ~40 个高频 interval job（新闻采集/
+    翻译/摘要/情绪等）首跑齐鸣 + 积压追赶，实测 load 飙到 4.39（2C），
+    sshd 都无力完成握手。等距 + 抖动打散后，重启只在窗口内匀速起跑。
+    cron 类 job 不受影响（按自身时刻表触发，misfire 已有 300s+coalesce）。
+    """
+    import random
+
+    raw = scheduler.get_jobs() or []  # 未 start 的 scheduler 返回 None
+    jobs = [j for j in raw if isinstance(j.trigger, IntervalTrigger)]
+    if not jobs:
+        return
+    n = len(jobs)
+    gap = max(5, window_seconds // n)
+    now = datetime.now()
+    for i, job in enumerate(jobs):
+        jitter = random.uniform(0, min(30, gap))
+        job.modify(next_run_time=now + timedelta(seconds=i * gap + jitter))
+    logging.getLogger(__name__).info(
+        "[stagger] %d 个 interval job 首跑已打散至启动后 %ds 窗口", n, window_seconds
+    )
+
+
 def init_scheduler():
     """Initialize and start the background scheduler.
 
@@ -1821,7 +1846,7 @@ def init_scheduler():
         even when one of the two daily-bar ETLs was delayed)
       - Score calculation at 08:30 daily
       - Weekly pool reports on Sunday at 22:00
-      - ETF market scan on Sunday at 03:00
+      - ETF market scan on Sunday at 01:40 (2026-12-06 错峰：避开 01:00 备份与 03:30 adj_factor)
       - Signal generation at 09:00 daily
       - Paper trade auto at 09:30 daily (waits for signal generation)
       - Crypto ETL at 08:05 daily (00:05 UTC, post-UTC-midnight)
@@ -1961,7 +1986,7 @@ def init_scheduler():
     )
     scheduler.add_job(
         run_etf_scan,
-        trigger=CronTrigger(day_of_week="sun", hour=3, minute=0, timezone="Asia/Shanghai"),
+        trigger=CronTrigger(day_of_week="sun", hour=1, minute=40, timezone="Asia/Shanghai"),
         id="etf_market_scan",
         name="全市场ETF扫描",
         replace_existing=True,
@@ -2913,6 +2938,14 @@ def init_scheduler():
     )
     _scheduler_heartbeat()
     scheduler.start()
+
+    # 启动错峰（2026-12-06）：见 _stagger_interval_jobs docstring——重启后
+    # 高频 job 不再齐鸣，是 4G 主机防资源崩的第一道闸。best-effort：
+    # 错峰失败绝不阻塞调度器启动。
+    try:
+        _stagger_interval_jobs()
+    except Exception:
+        logging.getLogger(__name__).exception("[stagger] 启动错峰失败（忽略，按原时刻表运行）")
     print("[Scheduler] Started")
 
 
