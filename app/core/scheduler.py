@@ -118,6 +118,10 @@ _ETL_JOB_MAX_RUNTIME_MINUTES: dict[str, int] = {
     # 足够宽裕，让幽灵行快速出局不挡后续调度。
     "fund_flow_daily": 30,
     "market_fund_flow_daily": 15,
+    # 2026-12-05：digest 六章节在 GLM 免费档速率下需要 2h+，默认 120min
+    # 阈值把它当卡死清掉 → content_md 永远为 NULL（生产日志实证 136min 被杀）。
+    # 240min 给慢速 LLM 留足全程；回主 MiniMax 后可再收紧。
+    "daily_digest": 240,
 }
 
 
