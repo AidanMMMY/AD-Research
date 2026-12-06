@@ -130,18 +130,23 @@
  * 旧版 .cc-card 是无框贴边设计（水平 padding 0、hairline 通栏）；玻璃层
  * 引入可见边框/圆角后必须同步补水平内边距，否则内容顶死边框（2026-10-25
  * 用户实测截图反馈）。 */
-.dashboard-command-center .cc-card,
-.dashboard-command-center .cc-pulse-grid {
-  position: relative;
-  border: 1px solid var(--glass-border);
-  border-radius: 14px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  padding: var(--space-4, 16px);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 8px 28px var(--horizon-shadow);
+/* 2026-12-06 用户裁决：玻璃卡面仅桌面生效——移动端恢复 7-29 的轻量
+ * hairline 行式设计（command-center.css 尾段的 <=767px 规则重新接管）。
+ * 此前玻璃层无媒体查询（特异性 0,2,0）压掉行式设计 40 余天。 */
+@media (min-width: 768px) {
+  .dashboard-command-center .cc-card,
+  .dashboard-command-center .cc-pulse-grid {
+    position: relative;
+    border: 1px solid var(--glass-border);
+    border-radius: 14px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    padding: var(--space-4, 16px);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 8px 28px var(--horizon-shadow);
+  }
 }
 
 /* ── 脉搏格：等宽数字 + 强波动光晕 ── */
@@ -187,8 +192,9 @@
 }
 
 @media (max-width: 767px) {
+  /* 行式设计（见上）：区块自带上下 padding + hairline 分隔，容器 gap 归 0 */
   .dashboard-command-center .cc-main {
-    gap: var(--space-block, 16px);
+    gap: 0;
   }
 }
 
