@@ -171,9 +171,25 @@
  * 旧版无框区块靠自身上下 padding 造间距；玻璃盒化后 padding 被边框包进
  * 盒内，相邻卡片 0px 贴死（每日研报↔下方网格），而 .cc-grid 又留着
  * margin-bottom——节奏不一致。改为容器 gap 统一负责，清零各区块自带
- * 纵向 margin 防止叠加。 */
+ * 纵向 margin 防止叠加。
+ * 2026-12-06 修复：gap 只对 flex/grid 容器生效，而 .cc-main 在
+ * command-center.css 中没有任何 display 声明（默认 block），上面的 gap
+ * 一直是死代码——margin 清零后所有卡片 0px 贴死（用户实测反馈）。
+ * 补 display:flex + column 让 gap 真正接管垂直节奏。
+ * <=767px 保持同一 flex gap 机制但用移动端节奏 token：注意 aurora 玻璃
+ * 卡面（.dashboard-command-center .cc-card，特异性 0,2,0）会压过
+ * command-center.css 767px 去卡片块的 .cc-card（0,1,0），手机端实际
+ * 渲染的是玻璃卡片而非 hairline 行式，容器 gap 必须生效否则贴死。 */
 .dashboard-command-center .cc-main {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-5, 20px);
+}
+
+@media (max-width: 767px) {
+  .dashboard-command-center .cc-main {
+    gap: var(--space-block, 16px);
+  }
 }
 
 .dashboard-command-center .cc-horizon,

@@ -811,7 +811,10 @@
   }
 
   .cc-grid {
-    gap: 0;
+    /* 2026-12-06：此块写于 7-29 去 hairline 行式时代（卡片相接 gap 0）；
+      aurora 玻璃卡面（aurora.css，特异性 0,2,0）在 <=767px 也生效，
+      卡片实际带边框/圆角，gap 0 会贴死——恢复移动端节奏 token。 */
+    gap: var(--space-block, 16px);
     margin-bottom: 0;
   }
 
