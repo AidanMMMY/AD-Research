@@ -10,7 +10,8 @@
 
 .favorites__header-extra {
   flex-wrap: wrap;
-  row-gap: 8px;
+  /* 8px == --space-2；token 化（间距扫荡 2026-12-06，原为硬编码 8px） */
+  row-gap: var(--space-2);
 }
 
 /* Empty state star icon */

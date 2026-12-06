@@ -13,7 +13,7 @@
 .fund-flow__kpi-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5); /* 6px token（数值行与 sparkline 行距） */
 }
 
 .fund-flow__kpi-meta {
@@ -147,7 +147,7 @@
 .fund-flow__tab-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5); /* 6px token（图标与计数徽标间距） */
 }
 
 .fund-flow__tab-badge {
@@ -261,7 +261,7 @@
 .fund-flow__source-title {
   font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1); /* 4px token */
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -293,7 +293,7 @@
 
 @media (max-width: 575px) {
   .fund-flow__kpi-stack {
-    gap: 4px;
+    gap: var(--space-1); /* 4px token */
   }
   .fund-flow__breakdown {
     padding: var(--space-2) var(--space-3);

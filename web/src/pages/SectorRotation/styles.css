@@ -100,8 +100,8 @@
 
 /* ---- Scope banner ---- */
 .sector-rotation__scope-tag {
-  margin-left: 6px;
-  margin-right: 6px;
+  margin-left: var(--space-1-5); /* 6px token（行内 tag 左右呼吸） */
+  margin-right: var(--space-1-5);
 }
 
 .sector-rotation__scope-source {
@@ -194,7 +194,7 @@
 }
 
 .sector-rotation__filter-group {
-  gap: 6px;
+  gap: var(--space-1-5); /* 6px token（label 与控件间距） */
   align-items: center;
 }
 

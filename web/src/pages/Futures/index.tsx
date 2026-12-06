@@ -157,7 +157,8 @@ function ProductTab({ product, section }: TabContentProps) {
     <div>
       {/* 「板块概况」已并入页首「市场概况」StatCard 网格（当前板块主力合约数），
           不再单独占位一个稀疏 Panel。 */}
-      <Row gutter={16} className="ad-mb-5">
+      {/* 垂直 gutter：xs=24 两 Col 堆叠时榜单卡片不再紧挨（水平 16 不变） */}
+      <Row gutter={[16, 16]} className="ad-mb-5">
         <Col xs={24} md={12}>
           <Panel
             padding="sm"

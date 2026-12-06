@@ -643,6 +643,10 @@
 .ad-flex-col { display: flex; flex-direction: column; }
 .ad-flex-wrap { flex-wrap: wrap; }
 .ad-items-center { align-items: center; }
+/* chip 行前缀标签（「事件类型:」「主题：」「难度：」）在 flex 容器内
+   垂直居中——News/index.tsx 与 Learning/KnowledgeFeed.tsx 引用此类
+   但此前无定义（死类），标签相对 chip 顶部对齐。纯增量补定义。 */
+.ad-self-center { align-self: center; }
 .ad-justify-between { justify-content: space-between; }
 .ad-justify-end { justify-content: flex-end; }
 .ad-gap-1 { gap: var(--space-1); }
@@ -656,6 +660,16 @@
 .ad-text-center { text-align: center; }
 .ad-text-small { font-size: var(--text-small-size); }
 .ad-text-label { font-size: var(--text-label-size); }
+/* Numeric size aliases — News 详情散户情绪面板 (pages/News/detail.tsx)
+   与 News/Learning 筛选 chip 行引用了这些类，但此前无定义（死类，
+   字号静默回退为继承值，类型层级塌平）。按 theme.css 字号阶梯映射：
+   12px→--text-label-size / 13px→--text-small-size /
+   14px→--text-body-size / 18px→--text-h3-size。新增类此前无任何
+   CSS 定义，属纯增量，不影响其他页面。 */
+.ad-text-12 { font-size: var(--text-label-size); }
+.ad-text-13 { font-size: var(--text-small-size); }
+.ad-text-14 { font-size: var(--text-body-size); }
+.ad-text-18 { font-size: var(--text-h3-size); }
 .ad-font-medium { font-weight: 500; }
 .ad-font-semibold { font-weight: 600; }
 .ad-text-primary { color: var(--text-primary); }
@@ -671,6 +685,10 @@
 .ad-mr-2 { margin-right: var(--space-2); }
 .ad-mt-2 { margin-top: var(--space-2); }
 .ad-mt-3 { margin-top: var(--space-3); }
+/* 清零变体：Learning 术语速查面板首行 <p> 引用 ad-mt-0 以压掉 UA
+   默认 margin-top（全局无 p 重置规则，此前类缺失 → 面板 body 内
+   多出一行空隙）。对齐 pages-tools-cleanup.css .ad-mb-0 的写法。 */
+.ad-mt-0 { margin-top: 0 !important; }
 .ad-mb-2 { margin-bottom: var(--space-2); }
 .ad-mb-3 { margin-bottom: var(--space-3); }
 .ad-p-5 { padding: var(--space-5); }

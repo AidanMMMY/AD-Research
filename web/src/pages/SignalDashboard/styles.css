@@ -57,9 +57,12 @@
   background: var(--accent-dim);
 }
 
-/* ── Event signals panel ── */
+/* ── Event signals panel ──
+   Panel 包在 wrapper div 里，全局 `.ad-panel + .ad-panel` 相邻规则够不到；
+   margin-top 显式对齐全站 Panel 间节奏 --space-panel-gap（theme.css:206），
+   与 BacktestDetail/详情页 tab 内 Panel 堆叠一致。 */
 .signal-dashboard__event-panel {
-  margin-top: var(--space-4);
+  margin-top: var(--space-panel-gap);
 }
 
 .signal-dashboard__event-title {
@@ -129,7 +132,7 @@
 }
 
 .signal-dashboard__symbols {
-  row-gap: 8px;
+  row-gap: var(--space-2); /* 8px token（换行标签行距） */
 }
 
 .signal-dashboard__symbol-wrapper {
@@ -165,7 +168,7 @@
 .signal-dashboard__generate-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1); /* 4px token（图标与文字间距） */
   color: var(--accent);
   cursor: pointer;
   font-size: var(--text-label-size);
@@ -196,8 +199,8 @@
 .signal-dashboard__importance-filter {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 0 8px;
+  gap: var(--space-1); /* 4px token */
+  padding: 0 var(--space-2); /* 8px token */
 }
 
 .signal-dashboard__importance-label {
