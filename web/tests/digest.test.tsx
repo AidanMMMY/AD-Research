@@ -5,7 +5,7 @@
  * 契约以 api/digest.ts 顶部注释为准（/digest /latest /latest/summary /by-date）。
  *
  * 覆盖：
- *  - DigestSummaryCard：有报告（标题+日期+摘要+阅读全文）/ 404 降级（生成中）；
+ *  - DigestSummaryCard：有报告（标题+日期+摘要+查看研报）/ 404 空态；
  *  - Digest 页：partial 徽章「部分章节数据缺失」+ markdown 章节冒烟 + 目录锚点；
  *  - Digest 页：?date= 404 空态「今日研报生成中」+「查看最近一篇」回落到 latest。
  */
@@ -109,19 +109,19 @@ describe('DigestSummaryCard', () => {
     expect(getByText(/2026-08-02/)).toBeTruthy();
     // 摘要拍平为纯文本（markdown 记号已去除）
     expect(getByText(/标普 500 收涨 1.2%/)).toBeTruthy();
-    expect(getByText('阅读全文 →')).toBeTruthy();
+    expect(getByText('查看研报')).toBeTruthy();
     expect(
-      getByRole('button', { name: /阅读每日研报全文：隔夜美股创新高/ }),
-    ).toBeTruthy();
+      getByRole('link', { name: /阅读每日研报全文：隔夜美股创新高/ }),
+    ).toHaveAttribute('href', '/digest?date=2026-08-02');
   });
 
-  it('404（无报告）：降级为「今日研报生成中」', async () => {
+  it('404（无报告）：展示发布计划，不推断任务正在运行', async () => {
     mocked.getLatestSummary.mockRejectedValue(notFoundError());
     const { getByText, queryByText } = renderWithProviders(<DigestSummaryCard />);
     await waitFor(() => {
-      expect(getByText(/今日研报生成中，每日 6:30 发布/)).toBeTruthy();
+      expect(getByText(/暂无研报，计划每日 6:30 生成/)).toBeTruthy();
     });
-    expect(queryByText('阅读全文 →')).toBeNull();
+    expect(queryByText('查看研报')).toBeNull();
   });
 });
 

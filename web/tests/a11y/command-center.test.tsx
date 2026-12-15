@@ -1,128 +1,104 @@
-/**
- * A11y smoke — Dashboard v8 (command-center) primitives (2026-07-23).
- *
- * Adds coverage for the components the new home screen leans on heavily:
- *   - Topbar (brand + search + pulse + status row)
- *   - Sidebar nav
- *   - A 3-up card grid (Fund Flow / Sector Momentum / Signal Stream)
- *   - Watchlist / AI Briefing / Decision Queue rows
- *
- * Like smoke.test.tsx we don't render the live Dashboard page (it pulls
- * in 30+ hooks and the live API); instead we mount the same landmark +
- * keyhandler contract via a small fixture. If the real dashboard markup
- * drifts from this shape the axe rules ("click-events-have-key-events",
- * "button-name") fire on it through the Page-level lint PR feedback.
- */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import axe from 'axe-core';
+import Dashboard from '@/pages/Dashboard';
+import { latestQuotes } from '@/pages/Dashboard/MarketPanel';
+import { historyPoints } from '@/pages/Dashboard/TrendChart';
+import type { MacroIndicatorDetail } from '@/types/macro';
 
-import { describe, it, expect, vi } from 'vitest';
-import React from 'react';
-import { render } from '@testing-library/react';
-import axeCore, { type Result as AxeResult } from 'axe-core';
+vi.mock('@/hooks/useMarketStream', () => ({
+  useMarketStream: () => ({
+    latest: { '510300.SH': { price: 4.321, change_pct: -1.5, ts: Date.parse('2026-12-14') } },
+    isConnected: false,
+    error: 'Disconnected',
+    reconnect: vi.fn(),
+  }),
+}));
 
-async function runAxe(container: Element): Promise<AxeResult> {
-  const axeNs = (axeCore as unknown as { run?: typeof axeCore.run }).run
-    ? (axeCore as unknown as { run: typeof axeCore.run })
-    : (axeCore as unknown as { default: { run: typeof axeCore.run } }).default;
-  return axeNs.run(container, {
-    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
-    rules: { 'color-contrast': { enabled: false } },
+afterEach(cleanup);
+
+function renderDashboard() {
+  // Exercise real components, query hooks and navigation without external IO.
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  const points = [
+    { period: '2026-12-14', value: 3100 },
+    { period: '2026-12-15', value: 3162 },
+  ];
+  for (const code of ['global_shcomp', 'global_sp500']) {
+    client.setQueryData(['macro', 'detail', code, '3M'], { points, source: 'test' });
+  }
+  client.setQueryData(['macro', 'latest', 'global'], {
+    items: [{ code: 'global_shcomp', ...points[1], change_pct: 2 }],
   });
-}
-
-/** Mimics the clickable `role="button"` card factory used throughout
- *  Dashboard v8: cc-pulse-item, cc-watch-row, cc-signal, cc-brief,
- *  cc-sector-row. We assert the same keyboard + aria contract here. */
-function ClickableRow({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-label={label}
-      onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-    >
-      {children}
-    </div>
+  client.setQueryData(['macro', 'latest', 'us'], { items: [] });
+  client.setQueryData(['macro', 'indices', 'global', 'realtime'], { items: [] });
+  client.setQueryData(['favorites', 6], { count: 1, items: [{ etf_code: '510300', etf_name: '沪深300ETF' }] });
+  client.setQueryData(['digest', 'latest-summary'], {
+    report_date: '2026-12-15', status: 'partial', title: '每日研报摘要',
+  });
+  client.setQueryData(['fund-flow', 'market', 'today'], { sh_main_net_inflow: 120000000 });
+  client.setQueryData(['scores', { limit: 5 }], {
+    trade_date: '2026-12-14', items: [{ etf_code: 'AAPL.US', return_1m: 0.035, composite_score: 0 }],
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter><main><Dashboard /></main></MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
-function CommandCenterFixture() {
-  return (
-    <div className="dashboard-command-center">
-      <header className="cc-topbar" aria-label="顶部状态栏">
-        <div className="cc-topbar__brand">AD</div>
-        <div className="cc-topbar__search">搜索标的、新闻…</div>
-        <div className="cc-topbar__status">
-          <span className="cc-status-dot" aria-hidden />
-          <span>实时连接</span>
-        </div>
-      </header>
-      <div className="cc-layout">
-        <aside className="cc-sidebar" aria-label="主导航">
-          <div role="button" tabIndex={0} aria-label="指挥中心" className="cc-nav-item cc-nav-item--active">
-            <span className="cc-nav-icon" aria-hidden />
-            指挥中心
-          </div>
-          <div role="button" tabIndex={0} aria-label="全球市场">
-            <span className="cc-nav-icon" aria-hidden />
-            全球市场
-          </div>
-          <div role="button" tabIndex={0} aria-label="资金流">
-            <span className="cc-nav-icon" aria-hidden />
-            资金流
-          </div>
-        </aside>
-        <main className="cc-main">
-          <h1 className="cc-header__title">市场指挥中心</h1>
-          <div className="cc-grid">
-            <ClickableRow label="资金流：大盘净流入 +1.2 亿" onClick={() => undefined}>
-              <span>资金流大盘净流入</span>
-              <span>+1.2 亿</span>
-            </ClickableRow>
-            <ClickableRow label="自选股 510300 价格 4.321" onClick={() => undefined}>
-              <span>510300 沪深300ETF</span>
-              <span>4.321</span>
-            </ClickableRow>
-            <ClickableRow label="信号流 Top1" onClick={() => undefined}>
-              <span>综合信号 Top1 · 510300</span>
-              <span>85.3</span>
-            </ClickableRow>
-          </div>
-        </main>
-      </div>
-    </div>
-  );
-}
-
-describe('Dashboard v8 command-center a11y smoke', () => {
-  it('renders the topbar + sidebar + 3-up grid without violations', async () => {
-    const { container } = render(<CommandCenterFixture />);
-    expect(container.querySelector('header[aria-label="顶部状态栏"]')).not.toBeNull();
-    expect(container.querySelector('aside[aria-label="主导航"]')).not.toBeNull();
-    expect(container.querySelector('main')).not.toBeNull();
-    const results = await runAxe(container);
-    expect(results).toHaveNoViolations();
+describe('投研工作台', () => {
+  it('真实页面的搜索、走势图和导航入口可访问', async () => {
+    const view = renderDashboard();
+    expect(view.getByRole('searchbox', { name: '搜索标的' })).toBeInTheDocument();
+    expect(view.getByRole('link', { name: /沪深300ETF/ })).toHaveAttribute('href', '/instruments/510300');
+    expect(await axe.run(view.container, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
+      rules: { 'color-contrast': { enabled: false } },
+    })).toHaveNoViolations();
   });
 
-  it('every nav item carries aria-label and is keyboard-reachable', async () => {
-    const { container } = render(<CommandCenterFixture />);
-    const items = container.querySelectorAll('[role="button"][aria-label]');
-    expect(items.length).toBeGreaterThanOrEqual(3);
-    items.forEach((el) => {
-      expect(el.getAttribute('tabindex')).toBe('0');
-    });
+  it('切换指数与时间范围，不能沿用上个区间的走势', () => {
+    const view = renderDashboard();
+    const chart = view.getByRole('slider', { name: /上证指数/ });
+    expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('3,162.00'));
+    fireEvent.change(chart, { target: { value: '0' } });
+    expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('3,100.00'));
+    fireEvent.click(view.getByRole('button', { name: /标普 500/ }));
+    expect(view.getByRole('slider', { name: /标普 500/ })).toBeInTheDocument();
+    fireEvent.click(view.getByRole('button', { name: '近1年' }));
+    expect(view.queryByRole('slider')).toBeNull();
+    expect(view.getByText('正在加载走势…')).toBeInTheDocument();
+  });
+
+  it('区分百分比口径、断流、缺失章节和单边资金数据', () => {
+    const view = renderDashboard();
+    expect(view.getByText('+2.00%')).toBeInTheDocument();
+    expect(view.getByText('-1.50%')).toBeInTheDocument();
+    expect(view.getByText('+3.50%')).toBeInTheDocument();
+    expect(view.getByText('0.0')).toBeInTheDocument();
+    expect(view.getByText('部分章节缺失')).toBeInTheDocument();
+    expect(view.getByText('暂无沪深资金数据')).toBeInTheDocument();
+    const watch = within(view.getByRole('region', { name: '关注行情' }));
+    expect(watch.getByText('12/14')).toBeInTheDocument();
+    expect(watch.queryByText('行情已连接')).toBeNull();
+    expect(watch.getByRole('button', { name: '行情重连' })).toBeInTheDocument();
+  });
+
+  it('旧快照与空值不会覆盖新报价', () => {
+    const quote = { code: 'global_shcomp', value: 3162, change_pct: 2 };
+    const map = latestQuotes([{ ...quote, period: '2026-12-15' }], [
+      { ...quote, as_of: '2026-12-14', value: 3100 },
+      { ...quote, as_of: '2026-12-16', value: null },
+    ]);
+    expect(map.get(quote.code)?.value).toBe(3162);
+  });
+
+  it('按交易日排列收盘价，不修改缓存中的原始数据', () => {
+    const ohlc = [{ date: '2026-12-15', close: 3162 }, { date: '2026-12-14', close: 3100 }];
+    expect(historyPoints({ ohlc } as MacroIndicatorDetail).map(p => p.value)).toEqual([3100, 3162]);
+    expect(ohlc[0].close).toBe(3162);
   });
 });

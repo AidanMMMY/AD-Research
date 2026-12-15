@@ -1,22 +1,10 @@
 import './DigestSummaryCard.css';
 
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ReadOutlined } from '@ant-design/icons';
+import { FileTextOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import { digestApi, isDigestNotFound, digestRetry, DIGEST_STALE_TIME } from '@/api/digest';
 import LoadingBlock from '@/components/LoadingBlock';
-
-/**
- * Dashboard「每日研报」摘要卡（B6，2026-08-02）。
- *
- * - 数据源：GET /digest/latest/summary（轻量，staleTime 5min，见 api/digest.ts）。
- * - 有报告：标题 + 日期 + 摘要前 3 行 + 「阅读全文 →」。
- * - 404（今日尚未生成）：降级态「今日研报生成中，每日 6:30 发布」。
- *
- * 卡片骨架复用 Dashboard command-center 的 cc-card 体系（视觉与
- * 周边卡片一致），内部布局样式在本组件 css 中自带（token 化），
- * 插入位置是 pulse-grid 与 cc-grid 之间的整宽条，不破坏现有网格。
- */
 
 /** 把 summary_md 拍平成纯文本（去 markdown 记号），供 3 行摘要展示。 */
 export function summaryToPlainText(md: string | null | undefined): string {
@@ -38,75 +26,67 @@ export function summaryToPlainText(md: string | null | undefined): string {
 }
 
 export default function DigestSummaryCard() {
-  const navigate = useNavigate();
   // 轻量摘要（staleTime 5min）；useQuery 放在组件内以便测试 mock api 层
-  const { data, isPending, error } = useQuery({
+  const { data, isPending, error, refetch } = useQuery({
     queryKey: ['digest', 'latest-summary'],
     queryFn: () => digestApi.getLatestSummary().then((r) => r.data),
     staleTime: DIGEST_STALE_TIME,
     retry: digestRetry,
   });
 
-  const goDigest = () => navigate('/digest');
   const notFound = error != null && isDigestNotFound(error);
+  const status = data && {
+    partial: '部分章节缺失', failed: '生成失败', running: '生成中', pending: '待生成', success: '',
+  }[data.status];
 
   return (
-    <section className="cc-card digest-summary-card" aria-label="每日研报">
-      <div className="cc-card__header">
-        <div>
-          <div className="cc-card__title">
-            <ReadOutlined className="digest-summary-card__icon" aria-hidden="true" /> 每日研报
-          </div>
-          <div className="cc-card__subtitle">
-            {data ? `${data.report_date} · AI 夜间综合研报` : 'AI 夜间综合研报'}
-          </div>
-        </div>
-        {data && (
-          <span
-            className="cc-card__extra"
-            onClick={goDigest}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                goDigest();
-              }
-            }}
-            role="button"
-            tabIndex={0}
-          >
-            阅读全文 →
-          </span>
-        )}
+    <section className="desk-panel digest-summary-card" aria-label="每日研报">
+      <MorningLandscape />
+      <div className="desk-head">
+        <h2><FileTextOutlined />每日研报</h2>
+        {data && <time dateTime={data.report_date}>{data.report_date}</time>}
+        {status && <span className="desk-status">{status}</span>}
       </div>
-
-      {isPending ? (
-        <LoadingBlock size="sm" />
-      ) : notFound ? (
-        <div className="digest-summary-card__pending">
-          今日研报生成中，每日 6:30 发布
-        </div>
+      {isPending ? <LoadingBlock size="sm" /> : notFound ? (
+        <p>暂无研报，计划每日 6:30 生成</p>
       ) : error ? (
-        <div className="digest-summary-card__pending">研报摘要加载失败，请稍后重试</div>
+        <p>研报摘要加载失败 <button onClick={() => void refetch()}>重试</button></p>
       ) : data ? (
-        <div
-          className="digest-summary-card__body"
-          onClick={goDigest}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              goDigest();
-            }
-          }}
-          role="button"
-          tabIndex={0}
-          aria-label={`阅读每日研报全文：${data.title}`}
-        >
-          <div className="digest-summary-card__headline">{data.title}</div>
-          <p className="digest-summary-card__excerpt">
-            {summaryToPlainText(data.summary_md) || '点击查看今日研报全文'}
-          </p>
-        </div>
+        <Link to={`/digest?date=${data.report_date}`} aria-label={`阅读每日研报全文：${data.title}`}>
+          <strong>{data.title}</strong>
+          <p>{summaryToPlainText(data.summary_md) || '暂无摘要'}</p>
+          <span>查看研报 <ArrowRightOutlined /></span>
+        </Link>
       ) : null}
     </section>
+  );
+}
+
+// Decorative contour lines, independent of the market chart.
+function MorningLandscape() {
+  return (
+    <svg className="digest-scenery" viewBox="0 0 360 200" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+      <circle cx="258" cy="68" r="30" fill="var(--color-warning-bright)" opacity=".72" />
+      <g fill="none" stroke="currentColor" strokeWidth=".8">
+        {[41, 53, 65].map(r => <circle key={r} cx="258" cy="68" r={r} opacity=".14" />)}
+        <path d="M193 52q4 -3 9 1q2 -6 8 -6 M206 61q3 -2 6 1q3 -4 6 -4" strokeWidth="1.5" />
+      </g>
+      {[
+        'M0 147Q54 137 100 116T163 91Q174 86 185 90T225 81T251 80Q274 90 285 81T323 66T366 54',
+        'M0 158C75 139 102 151 160 111S230 140 304 95Q331 74 366 79',
+        'M0 174Q60 166 85 151C130 124 171 150 206 128S245 132 281 117S318 94 366 101',
+        'M0 182C95 192 119 142 182 151S260 122 301 131T366 116',
+        'M0 204C100 164 165 198 221 168S282 178 366 134',
+      ].map((path, i) => (
+        <g key={path}>
+          <path d={path + ' V220H0Z'} fill="var(--desk-paper)" />
+          <path d={path + ' V220H0Z'} fill="currentColor" opacity={0.07 + i * 0.12} />
+          {Array.from({ length: 11 }, (_, n) => (
+            <path key={n} d={path} transform={`translate(0 ${n * 3.5})`} fill="none"
+              stroke="currentColor" opacity={0.26 - n * 0.018} strokeWidth=".85" />
+          ))}
+        </g>
+      ))}
+    </svg>
   );
 }

@@ -24,6 +24,8 @@ export function useFavorites(limit?: number) {
     favorites: favoritesQuery.data?.items || [],
     count: favoritesQuery.data?.count || 0,
     isLoading: favoritesQuery.isLoading,
+    isError: favoritesQuery.isError,
+    refetch: favoritesQuery.refetch,
     toggle: toggleMutation.mutateAsync,
   };
 }

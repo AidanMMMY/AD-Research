@@ -3,7 +3,7 @@ import { marketApi } from '@/api/market';
 
 export interface MarketTick {
   price: number;
-  change_pct: number;
+  change_pct: number | null;
   /** Trade timestamp in ms (server-provided). 0 when unknown. */
   ts: number;
   /** Optional display name (when backend provides it). */
@@ -47,18 +47,23 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
   const esRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const backoffRef = useRef(DEFAULT_BACKOFF_MS);
-  // We keep the latest code list in a ref so the connect closure always sees
-  // the freshest set without re-running the entire effect.
-  const codesRef = useRef<string[]>(codes);
-  codesRef.current = codes;
-  // Mirror connection state into a ref so the fallback poll can read the
-  // freshest value without being re-created on every connect/disconnect.
+  const codeList = codes.filter(Boolean).join(',');
+  // Reset quotes and connection state together on a subscription switch.
+  const [previousList, setPreviousList] = useState(codeList);
+  if (previousList !== codeList) {
+    setPreviousList(codeList);
+    setLatest({});
+    setIsConnected(false);
+    setError(null);
+  }
+
+  // Keep the fallback poll stable when ticks arrive.
   const isConnectedRef = useRef(false);
-  isConnectedRef.current = isConnected;
-  // Track the latest ticks in a ref so the fallback poll can decide whether
-  // the UI already has data without re-subscribing to state.
   const latestRef = useRef<MarketLatest>(latest);
-  latestRef.current = latest;
+  useEffect(() => {
+    isConnectedRef.current = isConnected;
+    latestRef.current = latest;
+  }, [isConnected, latest]);
 
   const close = useCallback(() => {
     if (reconnectTimeoutRef.current !== null) {
@@ -72,14 +77,7 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
   }, []);
 
   useEffect(() => {
-    const validCodes = (codesRef.current || []).filter(Boolean);
-    if (validCodes.length === 0) {
-      close();
-      setLatest({});
-      setIsConnected(false);
-      setError(null);
-      return;
-    }
+    if (!codeList) return;
 
     let cancelled = false;
 
@@ -91,7 +89,7 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
       // Backend accepts either `?codes=510300,159915` (single param, CSV)
       // or repeated `?codes=...&codes=...`. We use CSV to match what
       // usePriceStream already does.
-      params.set('codes', validCodes.join(','));
+      params.set('codes', codeList);
       const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
       const url = `${baseUrl}${STREAM_PATH}?${params.toString()}`;
 
@@ -145,11 +143,12 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
               if (!r || typeof r.code !== 'string') continue;
               const code = r.code;
               const previous = prev[code];
+              if (typeof r.price !== 'number') continue;
               next[code] = {
-                price: typeof r.price === 'number' ? r.price : previous?.price ?? 0,
+                price: r.price,
                 change_pct:
-                  typeof r.change_pct === 'number' ? r.change_pct : previous?.change_pct ?? 0,
-                ts: typeof r.timestamp === 'number' ? r.timestamp : previous?.ts ?? 0,
+                  typeof r.change_pct === 'number' ? r.change_pct : null,
+                ts: typeof r.timestamp === 'number' ? r.timestamp : 0,
                 name: r.name ?? previous?.name,
                 market: r.market ?? previous?.market,
               };
@@ -177,8 +176,9 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
             // SSE keep-alive comments or empty error events
           }
         }
+        // During native retries the connection moves to CONNECTING, not CLOSED.
+        if (es.readyState !== EventSource.OPEN) setIsConnected(false);
         if (es.readyState === EventSource.CLOSED) {
-          setIsConnected(false);
           es.close();
           if (esRef.current === es) esRef.current = null;
           scheduleReconnect();
@@ -201,10 +201,10 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
       cancelled = true;
       close();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codes.join(','), reconnectNonce]);
+  }, [codeList, close, reconnectNonce]);
 
   const reconnect = useCallback(() => {
+    setIsConnected(false);
     backoffRef.current = DEFAULT_BACKOFF_MS;
     setReconnectNonce((n) => n + 1);
   }, []);
@@ -217,8 +217,8 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
   // snapshot endpoint every 30s and merge any rows into `latest`, so the UI
   // still shows the last daily close even when the live stream is silent.
   useEffect(() => {
-    const validCodes = (codes || []).filter(Boolean);
-    if (validCodes.length === 0) return;
+    if (!codeList) return;
+    const validCodes = codeList.split(',');
 
     let cancelled = false;
 
@@ -226,16 +226,7 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
       if (cancelled) return;
       try {
         const res = await marketApi.snapshot(validCodes);
-        // Backend shape: { items: [{ etf_code, close, change_pct, ... }], count }.
-        const payload = res.data as unknown as {
-          items?: Array<{
-            etf_code?: string;
-            etf_name?: string;
-            close?: number;
-            change_pct?: number;
-          }>;
-        };
-        const rows = payload?.items ?? [];
+        const rows = res.data?.items ?? [];
         if (cancelled || rows.length === 0) return;
         setLatest((prev) => {
           const next: MarketLatest = { ...prev };
@@ -243,11 +234,14 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
             if (!r || typeof r.etf_code !== 'string') continue;
             const code = r.etf_code;
             const previous = prev[code];
+            if (typeof r.close !== 'number') continue;
+            // An undated snapshot must not inherit an unrelated trade date.
+            if (previous?.ts && previous.price === r.close && previous.change_pct === r.change_pct) continue;
             next[code] = {
-              price: typeof r.close === 'number' ? r.close : previous?.price ?? 0,
+              price: r.close,
               change_pct:
-                typeof r.change_pct === 'number' ? r.change_pct : previous?.change_pct ?? 0,
-              ts: previous?.ts ?? 0,
+                typeof r.change_pct === 'number' ? r.change_pct : null,
+              ts: 0,
               name: r.etf_name ?? previous?.name,
               market: previous?.market,
             };
@@ -273,8 +267,7 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
       window.clearTimeout(initial);
       window.clearInterval(interval);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codes.join(',')]);
+  }, [codeList]);
 
   return useMemo(
     () => ({ latest, isConnected, error, reconnect }),
