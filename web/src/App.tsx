@@ -146,7 +146,12 @@ export default function App() {
               .map((route) => (
                 <Route key={route.path} path={route.path} element={route.element} />
               ))}
-            <Route element={<AppLayout />}>
+            <Route element={
+              <RequireAuth>
+                <AppLayout />
+                <AuthenticatedAIHelpDrawer />
+              </RequireAuth>
+            }>
               {routes
                 .filter((r) => r.auth !== false)
                 .map((route) => (
@@ -154,27 +159,14 @@ export default function App() {
                     key={route.path}
                     path={route.path}
                     element={
-                      route.auth ? (
-                        route.admin ? (
-                          <RequireAuth>
-                            <AdminRouteGuard>{route.element}</AdminRouteGuard>
-                          </RequireAuth>
-                        ) : (
-                          <RequireAuth>{route.element}</RequireAuth>
-                        )
-                      ) : (
-                        route.element
-                      )
+                      route.admin
+                        ? <AdminRouteGuard>{route.element}</AdminRouteGuard>
+                        : route.element
                     }
                   />
                 ))}
             </Route>
           </Routes>
-          {/* AIHelpDrawer 仅登录后需要；全局渲染会让 /login 在未登录时也
-              调用 /research/ai/status 触发 403（2026-08-08 回归修复）。 */}
-          <RequireAuth>
-            <AuthenticatedAIHelpDrawer />
-          </RequireAuth>
         </AIHelpProvider>
       </BrowserRouter>
     </GlobalErrorBoundary>

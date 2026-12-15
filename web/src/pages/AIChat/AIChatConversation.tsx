@@ -6,13 +6,13 @@ import { Input, Button, Tag } from 'antd';
 // where the /chat chunk — and its CSS — is never loaded.
 import './styles.css';
 import {
-  RobotOutlined,
   SendOutlined,
   HeartOutlined,
 } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ChatMessage } from '@/api/chat';
+import AlloyOrbit from '@/components/AlloyOrbit';
 import StepProgress from '@/components/StepProgress';
 import LoadingBlock from '@/components/LoadingBlock';
 import type { AIChatController } from './useAIChatController';
@@ -66,14 +66,19 @@ export default function AIChatConversation({
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
+    const pane = messagesEndRef.current?.parentElement;
+    if (!pane || !messages?.length) return;
     const reducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    messagesEndRef.current?.scrollIntoView({
-      behavior: reducedMotion ? 'auto' : 'smooth',
-    });
-  }, [messages, messagesEndRef]);
+    const behavior = reducedMotion ? 'auto' : 'smooth';
+    if (variant === 'sheet') {
+      messagesEndRef.current?.scrollIntoView({ behavior, block: 'nearest' });
+    } else {
+      pane.scrollTo({ top: pane.scrollHeight, behavior });
+    }
+  }, [messages, messagesEndRef, variant]);
 
   const isSheet = variant === 'sheet';
 
@@ -83,10 +88,10 @@ export default function AIChatConversation({
     >
       {!activeSession ? (
         <div className="phase5c-chat-empty">
-          <RobotOutlined className="phase5c-empty-icon" />
-          <div className="phase5c-chat-empty__title">开始你的 AI 投研对话</div>
+          <AlloyOrbit />
+          <div className="phase5c-chat-empty__title">今天想研究什么？</div>
           <div className="phase5c-chat-empty__desc">
-            点下面的建议问题填入输入框，或直接在底部输入提问
+            选择一个问题开始，或在下方输入你的研究主题。
           </div>
           <div className="phase5c-chat-empty__prompts">
             {QUICK_PROMPTS.map((s) => (

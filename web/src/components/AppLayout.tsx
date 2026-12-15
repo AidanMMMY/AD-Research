@@ -1,20 +1,4 @@
-/* Phase 3 (2026-07-05) rewrite of the app shell.
- *
- * Goals for this rewrite:
- *   • Sidebar 240 / 72 (kept from Phase 2)
- *   • Header 60px sticky, var(--bg-base), hairline bottom border,
- *     opaque at rest; once the page scrolls it switches to the
- *     frosted --material-regular surface (2026-07-21)
- *   • Collapse toggle moves from the bottom of the sidebar to the
- *     top-right of the header (Phase 3 spec)
- *   • Theme (light/dark) and color-convention (China/US) toggles
- *     live in the header right cluster
- *   • Mobile <768px: sidebar is hidden, drawer takes over with a
- *     hamburger trigger at the header left
- *   • All existing routing, breadcrumb, onboarding, density
- *     toggle, learning-mode hint, etc. preserved
- */
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { Dropdown, Drawer, Segmented, Switch, Tooltip, message } from 'antd';
 import {
@@ -81,7 +65,24 @@ import PerformanceIndicator from '@/components/PerformanceIndicator';
 import CommandPalette from '@/components/CommandPalette';
 import AIChatSheet from '@/pages/AIChat/AIChatSheet';
 import { useAIChatSheetStore } from '@/pages/AIChat/aiChatSheetStore';
+import AlloyMark from './AlloyMark';
 import './AppLayout.css';
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+const railLabels: Record<SidebarGroupKey, string> = {
+  home: '首页', market: '行情', screen: '选股', research: '研究', macro: '宏观',
+  quant: '量化', trade: '交易', learn: '助手', ops: '运维', admin: '管理',
+};
+
+const DYNAMIC_SEGMENTS: Record<string, string> = {
+  instruments: '标的详情',
+  stocks: '个股详情',
+  crypto: '数字币详情',
+  pools: '组合详情',
+  etfs: 'ETF持仓',
+  backtests: '回测详情',
+};
 
 const iconMap: Record<string, React.ComponentType> = {
   DashboardOutlined,
@@ -168,8 +169,7 @@ interface SidebarContentProps {
 
 /* ------------------------------------------------------------
  * SidebarContent — the 1-level group + 2-level collapsible nav.
- * Logic preserved verbatim from the M28 refresh; only the
- * surrounding shell changed in Phase 3.
+ * Both desktop modes and the mobile drawer use the same filtered routes.
  * ------------------------------------------------------------ */
 function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
   const navigate = useNavigate();
@@ -195,65 +195,38 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
       .map((g) => ({ group: g, items: map.get(g.key)! }));
   }, [isAdmin]);
 
-  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
-    const stored = loadExpandedGroups();
-    const initial: Record<string, boolean> = {};
-    for (const { group, items } of groupedItems) {
-      const hasActive = items.some(
-        (r) => location.pathname === r.path || location.pathname.startsWith(r.path + '/')
-      );
-      if (hasActive) {
-        initial[group.key] = true;
-      } else if (stored[group.key] !== undefined) {
-        initial[group.key] = stored[group.key];
-      } else {
-        initial[group.key] = false;
-      }
-    }
-    return initial;
-  });
+  const activePath = useMemo(() => groupedItems
+    .flatMap(({ items }) => items)
+    .filter(r => location.pathname === r.path || location.pathname.startsWith(r.path + '/'))
+    .sort((a, b) => b.path.length - a.path.length)[0]?.path, [location.pathname, groupedItems]);
 
+  const [expanded, setExpanded] = useState(loadExpandedGroups);
+  // Auto-open the active group on navigation, but respect a manual close
+  // for this visit. Other groups follow the saved user preferences.
+  const [closedAt, setClosedAt] = useState<string>();
   useEffect(() => {
     persistExpandedGroups(expanded);
   }, [expanded]);
 
-  useEffect(() => {
-    setExpanded((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const { group, items } of groupedItems) {
-        const hasActive = items.some(
-          (r) => location.pathname === r.path || location.pathname.startsWith(r.path + '/')
-        );
-        if (hasActive && !next[group.key]) {
-          next[group.key] = true;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [location.pathname, groupedItems]);
-
-  const toggleGroup = useCallback((key: string) => {
-    setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
-  }, []);
-
   return (
     <>
       {/* Logo */}
-      <div className="app-layout__logo">
-        <div className="app-layout__logo-mark" aria-hidden="true">E</div>
+      <button type="button" className="app-layout__logo" aria-label="AlloyResearch 首页"
+        onClick={() => { navigate('/dashboard'); onItemClick?.(); }}>
+        <AlloyMark />
         {!collapsed && <span className="app-layout__logo-text">AlloyResearch</span>}
-      </div>
+      </button>
 
       {/* Menu Items — grouped 1-level + 2-level collapsible */}
       <nav className="app-layout__nav" aria-label="主导航">
         {groupedItems.map(({ group, items }) => {
           const GroupIcon = iconMap[group.icon];
-          const isOpen = !!expanded[group.key];
-          const groupHasActive = items.some(
-            (r) => location.pathname === r.path || location.pathname.startsWith(r.path + '/')
-          );
+          const groupHasActive = items.some(r => r.path === activePath);
+          const isOpen = groupHasActive ? closedAt !== location.key : !!expanded[group.key];
+          const toggleGroup = () => {
+            if (groupHasActive) setClosedAt(isOpen ? location.key : undefined);
+            setExpanded(prev => ({ ...prev, [group.key]: !isOpen }));
+          };
           const groupHeaderId = `sidebar-group-${group.key}`;
 
           return (
@@ -270,11 +243,11 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
                   aria-expanded={isOpen}
                   aria-controls={groupHeaderId}
                   className="app-layout__nav-group-header"
-                  onClick={() => toggleGroup(group.key)}
+                  onClick={toggleGroup}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      toggleGroup(group.key);
+                      toggleGroup();
                     }
                   }}
                 >
@@ -293,35 +266,19 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
                 </div>
               )}
               {collapsed ? (
-                <div
-                  className="app-layout__nav-item"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${group.label}（展开侧边栏查看子菜单）`}
-                  onClick={() => {
-                    const first = items[0];
-                    if (first) {
-                      navigate(first.path);
-                      onItemClick?.();
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      const first = items[0];
-                      if (first) {
-                        navigate(first.path);
-                        onItemClick?.();
-                      }
-                    }
-                  }}
-                >
-                  {GroupIcon && (
-                    <span className="app-layout__nav-icon">
-                      <GroupIcon />
-                    </span>
-                  )}
-                </div>
+                <Dropdown placement="bottomLeft" trigger={['click']} menu={{
+                  items: items.map(route => {
+                    const Icon = route.menu?.icon ? iconMap[route.menu.icon] : null;
+                    return { key: route.path, label: route.menu?.label || route.menu?.name, icon: Icon && <Icon /> };
+                  }),
+                  selectedKeys: activePath ? [activePath] : [],
+                  onClick: ({ key }) => { navigate(key); onItemClick?.(); },
+                }}>
+                  <button type="button" className="workspace-rail" aria-label={group.label} aria-haspopup="menu">
+                    {GroupIcon && <GroupIcon aria-hidden="true" />}
+                    <span>{railLabels[group.key]}</span>
+                  </button>
+                </Dropdown>
               ) : (
                 <div
                   id={groupHeaderId}
@@ -331,9 +288,7 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
                   hidden={!isOpen}
                 >
                   {items.map((route) => {
-                    const isActive =
-                      location.pathname === route.path ||
-                      location.pathname.startsWith(route.path + '/');
+                    const isActive = route.path === activePath;
                     const Icon = route.menu?.icon ? iconMap[route.menu.icon] : null;
                     const label = route.menu?.label || route.menu?.name || '';
                     return (
@@ -341,6 +296,7 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
                         key={route.path}
                         role="button"
                         tabIndex={0}
+                        aria-label={label}
                         aria-current={isActive ? 'page' : undefined}
                         className={`app-layout__nav-item ${isActive ? 'app-layout__nav-item--active' : ''}`}
                         onClick={() => {
@@ -356,7 +312,7 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
                         }}
                       >
                         {Icon && (
-                          <span className="app-layout__nav-icon">
+                          <span className="app-layout__nav-icon" aria-hidden="true">
                             <Icon />
                           </span>
                         )}
@@ -528,15 +484,17 @@ export default function AppLayout() {
     setCrtEffect,
   } = useSettingsStore();
   const { theme, setTheme, effectiveTheme, systemPreference } = useTheme();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('alloy:nav') !== 'expanded'; }
+    catch { return true; }
+  });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const location = useLocation();
-  // 方向 D: global AI assistant sheet (mobile only) — the floating
-  // button below summons it from any page without leaving context.
+  // Open the shared sheet without covering the current page’s controls.
   const openAISheet = useAIChatSheetStore((s) => s.openSheet);
 
   // WCAG 2.4.3: when the mobile nav drawer closes (either via the scrim
@@ -545,7 +503,7 @@ export default function AppLayout() {
   useFocusRestore(isMobile && drawerOpen);
 
   // Command palette: ⌘K (mac) / Ctrl+K (win/linux) toggles it open, and
-  // PageHeader's search button dispatches a custom event to open it too.
+  // preserve the window event for programmatic search requests.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
@@ -630,15 +588,6 @@ export default function AppLayout() {
 
   // ── Breadcrumb: match menu routes, then fall back to a static map
   //     for dynamic path segments (e.g. /instruments/510300 → 标的详情).
-  const DYNAMIC_SEGMENTS: Record<string, string> = {
-    instruments: '标的详情',
-    stocks: '个股详情',
-    crypto: '数字币详情',
-    pools: '组合详情',
-    etfs: 'ETF持仓',
-    backtests: '回测详情',
-  };
-
   const breadcrumb = useMemo(() => {
     const path = location.pathname;
     if (path === '/' || path === '/dashboard') return null;
@@ -692,6 +641,7 @@ export default function AppLayout() {
       {isMobile && (
         <Drawer
           placement="left"
+          aria-label="主导航"
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           width={288}
@@ -744,6 +694,12 @@ export default function AppLayout() {
                 <MenuOutlined className="app-layout__menu-icon" aria-hidden="true" />
               </div>
             )}
+            {!isMobile && <CollapseToggle collapsed={collapsed} onChange={value => {
+              setCollapsed(value);
+              try { localStorage.setItem('alloy:nav', value ? 'rail' : 'expanded'); }
+              catch { /* Preferences can be unavailable in private browsing. */ }
+            }} />}
+            {!breadcrumb && <span className="workspace-brand">AlloyResearch</span>}
             {breadcrumb && breadcrumb.length > 0 && (
               <nav aria-label="页面路径" className="app-layout__breadcrumb">
                 {breadcrumb.map((item, idx) => {
@@ -789,26 +745,30 @@ export default function AppLayout() {
             )}
           </div>
 
-          {/* Header right cluster — collapse + ⌘K search + theme + avatar.
-              Density / color-convention moved into the avatar menu under
-              "显示偏好" (2026-07-21) to declutter the header. */}
           <div className="app-layout__header-controls">
+            {isMobile && location.pathname !== '/chat' && (
+              <button type="button" className="app-layout__icon-btn" aria-label="打开 AI 助手对话"
+                aria-haspopup="dialog" onClick={openAISheet}>
+                <RobotOutlined aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="app-layout__header-search"
+              aria-label="全局搜索（⌘K / Ctrl+K）"
+              aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+              onClick={() => setPaletteOpen(true)}
+            >
+              <SearchOutlined aria-hidden="true" />
+              {!isMobile && <>
+                {location.pathname !== '/dashboard' && <span>搜索页面、标的、资讯</span>}
+                <kbd className="app-layout__header-search-kbd" aria-hidden="true">
+                  {isMac ? '⌘K' : 'Ctrl+K'}
+                </kbd>
+              </>}
+            </button>
             {!isMobile && (
               <>
-                <CollapseToggle collapsed={collapsed} onChange={setCollapsed} />
-                <Tooltip title="全局搜索（⌘K / Ctrl+K）">
-                  <button
-                    type="button"
-                    className="app-layout__header-search"
-                    aria-label="全局搜索（⌘K / Ctrl+K）"
-                    onClick={() => setPaletteOpen(true)}
-                  >
-                    <SearchOutlined aria-hidden="true" />
-                    <kbd className="app-layout__header-search-kbd" aria-hidden="true">
-                      ⌘K
-                    </kbd>
-                  </button>
-                </Tooltip>
                 <ThemeToggle
                   theme={theme}
                   effectiveTheme={effectiveTheme}
@@ -827,7 +787,7 @@ export default function AppLayout() {
                     {
                       key: 'density',
                       label: (
-                        <div onClick={(e) => e.stopPropagation()}>
+                        <div role="presentation" onClick={(e) => e.stopPropagation()}>
                           <DensityToggle />
                         </div>
                       ),
@@ -835,7 +795,7 @@ export default function AppLayout() {
                     {
                       key: 'color-convention',
                       label: (
-                        <div onClick={(e) => e.stopPropagation()}>
+                        <div role="presentation" onClick={(e) => e.stopPropagation()}>
                           <ColorConventionToggle />
                         </div>
                       ),
@@ -843,7 +803,7 @@ export default function AppLayout() {
                     {
                       key: 'theme',
                       label: (
-                        <div onClick={(e) => e.stopPropagation()}>
+                        <div role="presentation" onClick={(e) => e.stopPropagation()}>
                           <ThemeToggle
                             theme={theme}
                             effectiveTheme={effectiveTheme}
@@ -856,20 +816,9 @@ export default function AppLayout() {
                   ],
                 }}
               >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-label="显示设置"
-                  className="app-layout__icon-btn"
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                    }
-                  }}
-                >
+                <button type="button" aria-label="显示设置" className="app-layout__icon-btn">
                   <SettingOutlined />
-                </div>
+                </button>
               </Dropdown>
             )}
 
@@ -880,6 +829,7 @@ export default function AppLayout() {
                     key: 'mode',
                     label: (
                       <div
+                        role="presentation"
                         onClick={(e) => e.stopPropagation()}
                         className="app-layout__user-menu-mode"
                       >
@@ -900,6 +850,7 @@ export default function AppLayout() {
                     key: 'learning-mode',
                     label: (
                       <div
+                        role="presentation"
                         onClick={(e) => e.stopPropagation()}
                         className="app-layout__user-menu-mode"
                       >
@@ -923,6 +874,7 @@ export default function AppLayout() {
                     key: 'crt-effect',
                     label: (
                       <div
+                        role="presentation"
                         onClick={(e) => e.stopPropagation()}
                         className="app-layout__user-menu-mode"
                       >
@@ -1007,14 +959,14 @@ export default function AppLayout() {
                 ],
               }}
             >
-              <div className="app-layout__user">
-                <div className="app-layout__avatar" aria-hidden="true">
+              <button type="button" className="app-layout__user" aria-label={`${user?.username || '用户'}菜单`}>
+                <span className="app-layout__avatar" aria-hidden="true">
                   {(user?.username || 'U')[0].toUpperCase()}
-                </div>
+                </span>
                 {!isMobile && (
                   <span className="app-layout__username">{user?.username || '用户'}</span>
                 )}
-              </div>
+              </button>
             </Dropdown>
           </div>
         </header>
@@ -1025,7 +977,7 @@ export default function AppLayout() {
             <Outlet />
             {!hideFooter && (
               <footer className="app-layout__footer">
-                数据来源：Tushare / FRED / 新浪财经 · 数据每日凌晨更新 · 本平台所有内容仅供参考，不构成投资建议 · © 2026 AlloyResearch
+                数据来源：Tushare / FRED / 新浪财经 · 更新时点以各数据源为准 · 本平台所有内容仅供参考，不构成投资建议 · © 2026 AlloyResearch
               </footer>
             )}
           </div>
@@ -1035,22 +987,6 @@ export default function AppLayout() {
       {/* K14: global onboarding tour, mounts only when not completed. */}
       <OnboardingTour />
 
-      {/* 方向 D (2026-07-29): mobile global AI assistant. The FAB sits
-          above the safe-area and below the BottomSheet scrim (z-index
-          1000 < 1001); hidden on /chat where the page itself is the
-          assistant and its own "浮层打开" entry takes over. The sheet is
-          mounted here so the conversation survives route changes. */}
-      {isMobile && location.pathname !== '/chat' && (
-        <button
-          type="button"
-          className="app-layout__ai-fab"
-          aria-label="打开 AI 助手对话"
-          aria-haspopup="dialog"
-          onClick={openAISheet}
-        >
-          <RobotOutlined aria-hidden="true" />
-        </button>
-      )}
       {isMobile && <AIChatSheet />}
 
       {/* ⌘K command palette + global search (2026-07-16). */}

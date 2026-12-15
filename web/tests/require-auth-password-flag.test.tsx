@@ -10,6 +10,8 @@ vi.mock('@/hooks/useAuth', () => ({ useMe: useMeMock }));
 vi.mock('@/routes', () => ({
   routes: [
     { path: '/login', element: <div>login page</div>, auth: false },
+    { path: '/register', element: <div>registration</div>, auth: false },
+    { path: '/admin', element: <div>admin only</div>, auth: true, admin: true },
     { path: '/change-password', element: <div>change password page</div>, auth: true },
     { path: '/dashboard', element: <div>protected page</div>, auth: true },
   ],
@@ -56,6 +58,30 @@ describe('RequireAuth 首登强制改密门控', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it('访客可以打开公开注册页，不挂载受保护的助手', () => {
+    useAuthStore.setState({ token: null, user: null, isAuthenticated: false });
+    window.history.replaceState({}, '', '/register');
+    render(<App />);
+    expect(screen.getByText('registration')).toBeInTheDocument();
+    expect(useMeMock).not.toHaveBeenCalled();
+  });
+
+  it('访客访问工作台时仍需登录', async () => {
+    useAuthStore.setState({ token: null, user: null, isAuthenticated: false });
+    mockMe();
+    render(<App />);
+    expect(await screen.findByText('login page')).toBeInTheDocument();
+  });
+
+  it('普通用户不能进入管理页', async () => {
+    setPersistedUser(false);
+    mockMe({ must_change_password: false });
+    window.history.replaceState({}, '', '/admin');
+    render(<App />);
+    expect(await screen.findByText('protected page')).toBeInTheDocument();
+    expect(screen.queryByText('admin only')).not.toBeInTheDocument();
   });
 
   it('本次 /me 返回 true 时立即跳转，不先挂载持久化 false 对应的 children', async () => {

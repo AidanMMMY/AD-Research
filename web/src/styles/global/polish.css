@@ -104,56 +104,6 @@
 }
 
 
-/* ---- Login brand logomark (2026-07-21) ----
-   Unify the login-page brand mark with the sidebar E-block
-   (.app-layout__logo-mark): solid accent square, on-accent letter.
-   The modifier only restyles the box; the 48px sizing stays. */
-.login-brand-icon-box--logomark {
-  background: var(--accent);
-  border: none;
-  box-shadow: none;
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--text-on-accent);
-}
-
-/* ============================================================
-   Login Backdrop — static deep-blue gradient (2026-07-21)
-   Replaces the animated aurora/starfield/meteor/scanline layers with a
-   single accent radial glow, aligned with the in-app blue-indigo theme.
-   (The legacy .aurora-* rules were removed from login.css on 2026-07-21
-   once LoginBackdrop became the only background renderer.)
-   ============================================================ */
-.login-backdrop {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  z-index: 0;
-  background: var(--login-bg);
-}
-
-.login-backdrop__glow {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    ellipse 90% 60% at 50% 0%,
-    var(--login-glow) 0%,
-    transparent 70%
-  );
-  pointer-events: none;
-}
-
-.login-backdrop__vignette {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at center,
-    transparent 30%,
-    var(--vignette-dark) 100%
-  );
-  pointer-events: none;
-}
-
 /* ---- EmptyState variant: in-card ----
    For EmptyStates nested inside a Panel card: drop the elevated grey
    background ("grey pit") so the card surface stays flat, and tighten

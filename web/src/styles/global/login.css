@@ -1,688 +1,166 @@
-/* stylelint-disable ad-research/no-bare-color-values -- Login page is a fixed dark theme regardless of the global theme toggle; hard-coded glass/backdrop colors are intentional. */
-/* ---- Login ---- */
-.login-page {
-  height: 100vh;
-  height: -webkit-fill-available; /* iOS Safari accounts for URL bar */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-base);
-  position: relative;
-  overflow: hidden;
-}
+.login-page, .login-page * { box-sizing: border-box; }
 
-.login-form {
+.login-page {
+  --login-input-bg: var(--bg-base);
+  --login-input-focus-bg: var(--card-bg);
+  --login-input-border: var(--border-strong);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  color: var(--text-primary);
+  font: 14px/1.6 var(--font-sans);
+  background: var(--bg-base);
 }
 
+.login-spread {
+  width: min(100%, 1010px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--card-bg);
+  border: 1px solid var(--border-default);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+
+.login-brand-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 600px;
+  padding: 40px;
+  gap: 32px;
+  color: var(--alloy-paper);
+  background: radial-gradient(ellipse at 98% 44%, var(--alloy-blue), transparent 66%), var(--alloy-night);
+}
+
+.login-brand-logo { display: flex; align-items: center; gap: 10px; font: 700 22px/1 Inter, var(--font-sans); letter-spacing: -.045em; }
+.login-brand-logo .alloy-mark { color: var(--alloy-lime); }
+.login-cover { flex: 1; }
+.login-cover p {
+  font-size: clamp(36px, 4.2vw, 54px);
+  font-weight: 750;
+  letter-spacing: -.045em;
+  line-height: 1.16;
+  margin: 0;
+}
+
+.login-cover .alloy-orbit {
+  color: var(--alloy-lime);
+  position: absolute;
+  bottom: 10%;
+  width: 81%;
+  right: -12%;
+  z-index: -1;
+}
+
+.login-markets {
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid color-mix(in srgb, var(--alloy-paper) 28%, transparent);
+  padding: 16px 0 0;
+  margin: 0;
+  font-size: 13px;
+}
+
+.login-markets time { display: block; font: 21px/1.4 var(--font-mono); }
+.login-form-panel {
+  align-self: center;
+  min-width: 0;
+  width: 100%;
+  max-width: 458px;
+  margin-inline: auto;
+  padding: 44px clamp(26px, 4vw, 54px);
+  overflow-wrap: anywhere;
+}
+
+.login-form-title { font-size: 32px; font-weight: 700; margin: 0; letter-spacing: -.035em; }
+.login-form-subtitle { color: var(--text-secondary); margin: 4px 0 28px; }
+.login-form { display: flex; flex-direction: column; gap: 16px; }
 .login-input-wrapper {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  transition: border-color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--login-input-border);
+  border-radius: 10px;
+  background: var(--login-input-bg);
 }
 
-.login-input-icon {
-  color: var(--text-secondary);
-  font-size: 16px;
-}
-
+.login-input-icon { font-size: 17px; color: var(--text-secondary); }
 .login-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: var(--text-primary);
-  font-size: 14px;
-  font-family: inherit;
-}
-
-.login-submit {
   width: 100%;
-  padding: var(--space-4);
-  margin-top: 8px;
-  border-radius: var(--radius-lg);
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  font: inherit;
+  font-size: 16px;
   border: none;
-  background: var(--accent);
-  color: #fff;
-  font-size: 15px;
-  font-weight: 600;
+  color: inherit;
+  background: transparent;
+  outline: 0;
+}
+
+.login-input::placeholder { color: var(--text-secondary); font-size: 14px; }
+.login-submit {
+  font: 600 16px/1.5 var(--font-sans);
   cursor: pointer;
-  opacity: 1;
-  transition: opacity 200ms ease, transform 200ms ease;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--alloy-paper);
+  background: var(--alloy-blue);
 }
 
-.login-submit:disabled {
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-
-.login-submit:not(:disabled):hover {
-  opacity: 0.9;
-  transform: translateY(-1px);
-}
-
-.login-disclaimer {
-  text-align: center;
-  padding: 16px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-/* ============================================================
-   Sci-Fi Login Page — immersive redesign
-   (animated aurora/starfield/meteor layers removed 2026-07-21;
-    the page background is now the static LoginBackdrop component)
-   ============================================================ */
-
-.login-page--sci-fi {
-  background: #05060a;
-  /* Override the light theme's translucent white glass so the login cards stay
-     dark and readable against the starry background. */
-  --glass-bg: rgba(13, 17, 23, 0.92);
-  --glass-border: rgba(255, 255, 255, 0.08);
-}
-
-/* ---- Brand-Focused Login: Glass Panel Layout ---- */
-
-/* Two-column flex layout (extends base .login-page flex centering) */
-.login-page--sci-fi {
+.login-submit:hover:not(:disabled) { background: color-mix(in srgb, var(--alloy-blue) 85%, var(--alloy-night)); }
+.login-submit:disabled { opacity: .6; cursor: not-allowed; }
+.login-form-hint {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-6);
-  padding: var(--space-7);
-}
-
-/* ---- Liquid Glass panels ---- */
-.login-glass {
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.04);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border-radius: var(--radius-xl);
-  padding: var(--space-7);
-  position: relative;
-  z-index: 1;
-}
-
-.login-brand-panel {
-  flex: 0 0 min(40%, 440px);
-  display: flex;
-  flex-direction: column;
   justify-content: space-between;
-  min-height: 440px;
-  animation: login-glass-enter 0.6s ease-out;
-}
-
-.login-form-panel {
-  flex: 0 0 min(60%, 480px);
-  min-height: 440px;
-  display: flex;
-  flex-direction: column;
-  animation: login-glass-enter 0.6s ease-out 0.1s both;
-}
-
-@keyframes login-glass-enter {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* ---- Brand panel: header ---- */
-.login-brand-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.login-brand-logo {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.login-brand-icon-box {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(96, 165, 250, 0.18), rgba(167, 139, 250, 0.12));
-  border: 1px solid rgba(96, 165, 250, 0.25);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 24px rgba(96, 165, 250, 0.1);
-  flex-shrink: 0;
-}
-
-.login-brand-icon-box .anticon {
-  font-size: 24px;
-  color: var(--accent);
-}
-
-.login-brand-name {
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.3px;
-}
-
-.login-brand-tagline {
-  font-size: 15px;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  margin: 0;
-}
-
-/* ---- Data source status (cycling) ---- */
-.login-source-status {
-  display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: var(--space-3);
-  font-size: 12px;
-  padding: var(--space-3) 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-}
-
-.login-source-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-success-bright);
-  box-shadow: 0 0 4px var(--color-success-bright);
-  flex-shrink: 0;
-  animation: source-dot-pulse 2s ease-in-out infinite;
-}
-
-@keyframes source-dot-pulse {
-  0%, 100% { box-shadow: 0 0 3px rgba(34, 197, 94, 0.25); }
-  50%      { box-shadow: 0 0 10px rgba(34, 197, 94, 0.65); }
-}
-
-.login-source-label {
-  color: var(--text-muted);
-}
-
-.login-source-name {
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
-.login-source-check {
-  color: var(--color-success-bright);
-  font-size: 12px;
-}
-
-/* ---- Brand panel: footer ---- */
-.login-brand-footer {
-  font-size: 12px;
-  color: var(--text-muted);
-  padding-top: var(--space-5);
-  margin-top: auto;
-}
-
-/* ---- Form panel: header ---- */
-.login-form-header {
-  margin-bottom: var(--space-6);
-}
-
-.login-form-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0 0 4px 0;
-  letter-spacing: -0.2px;
-}
-
-.login-form-subtitle {
-  font-size: 14px;
-  color: var(--text-muted);
-  margin: 0;
-}
-
-.login-form-panel .login-form {
-  flex: 1;
-}
-
-/* ---- Form: inputs ---- */
-.login-page--sci-fi .login-input-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-  height: 44px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.login-page--sci-fi .login-input-wrapper:focus-within {
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.login-page--sci-fi .login-input-icon {
-  color: var(--text-tertiary);
-  font-size: 16px;
-  flex-shrink: 0;
-  transition: color 0.2s ease;
-}
-
-.login-page--sci-fi .login-input-wrapper:focus-within .login-input-icon {
-  color: var(--accent);
-}
-
-.login-page--sci-fi .login-input {
-  flex: 1;
-  height: 100%;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: var(--text-primary);
-  font-size: 14px;
-  font-family: inherit;
-}
-
-.login-page--sci-fi .login-input::placeholder {
-  color: var(--text-muted);
-}
-
-/* ---- Form: submit button ---- */
-.login-page--sci-fi .login-submit {
-  width: 100%;
-  height: 44px;
-  padding: 0;
-  margin-top: 8px;
-  border-radius: 10px;
-  border: none;
-  background: var(--primary-gradient);
-  color: #fff;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
-  position: relative;
-  overflow: hidden;
-}
-
-.login-page--sci-fi .login-submit:not(:disabled):hover {
-  opacity: 0.92;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 20px var(--accent-glow);
-}
-
-.login-page--sci-fi .login-submit:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-/* Loading shimmer for the submit button */
-.login-submit--loading {
-  background: linear-gradient(
-    90deg,
-    var(--accent) 0%,
-    var(--accent-hover) 40%,
-    var(--accent) 80%
-  ) !important;
-  background-size: 200% 100% !important;
-  animation: login-loading-shimmer 2s ease-in-out infinite;
-}
-
-@keyframes login-loading-shimmer {
-  0%   { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-/* ---- Form: keyboard hint ---- */
-.login-form-hint {
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-top: var(--space-4);
-  padding-top: var(--space-4);
-}
-
-/* ---- Disclaimer (absolute bottom of page) ---- */
-.login-page--sci-fi .login-disclaimer {
-  position: absolute;
-  bottom: 16px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  padding: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-  z-index: 1;
-  pointer-events: none;
-}
-
-/* ---- Reduced motion ---- */
-@media (prefers-reduced-motion: reduce) {
-  .login-brand-panel,
-  .login-form-panel {
-    animation: none;
-  }
-
-  .login-source-dot,
-  .login-submit--loading {
-    animation: none;
-  }
-}
-
-/* ---- Tablet/Mobile: stack vertically (<992px) ---- */
-@media (max-width: 991px) {
-  .login-page--sci-fi {
-    flex-direction: column;
-    gap: var(--space-5);
-    padding: var(--space-5);
-  }
-
-  .login-brand-panel,
-  .login-form-panel {
-    flex: none;
-    width: 100%;
-    max-width: min(480px, calc(100vw - 32px));
-    min-height: unset;
-    box-sizing: border-box;
-  }
-
-  .login-brand-panel {
-    padding: var(--space-6);
-  }
-
-  .login-form-panel {
-    padding: var(--space-6);
-  }
-
-  /* Prevent iOS zoom on focus and keep inputs inside the viewport at 375px */
-  .login-form-panel input,
-  .login-form-panel .login-input {
-    font-size: 16px;
-  }
-
-  .login-brand-name {
-    font-size: 24px;
-  }
-
-  .login-brand-tagline {
-    font-size: 14px;
-  }
-
-  .login-brand-icon-box {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-  }
-
-  .login-brand-icon-box .anticon {
-    font-size: 21px;
-  }
-
-  .login-page--sci-fi .login-disclaimer {
-    bottom: 8px;
-    font-size: 12px;
-  }
-}
-
-/* ============================================================
-   Password manager / Chrome autofill background override
-   --------------------------------------------------------
-   Browsers (Chrome, Edge, Safari) and password managers (1Password,
-   KeePass, Bitwarden, Dashlane, LastPass) apply a yellow
-   `:-webkit-autofill` background that ignores author stylesheets by
-   default. The standard fix is to paint a giant inset box-shadow of
-   the desired background color over the autofill highlight. This
-   block:
-     1. Suppresses the yellow on every <input>/<textarea>/<select>.
-     2. Honours design tokens (--bg-input / --text-primary) so dark
-        and light themes stay consistent.
-     3. Adds specific overrides for the sci-fi login card where the
-        input itself is transparent and the wrapper paints the
-        background.
-     4. Hides the browser's "small key/lock" icon overlay on password
-        fields so Chrome's strong-password UI doesn't occlude our
-        custom styling.
-   Refs:
-     - https://css-tricks.com/snippets/css/change-autocomplete-styles-webkit-browsers/
-     - https://developer.mozilla.org/en-US/docs/Web/CSS/:-webkit-autofill
-   ============================================================ */
-
-input:-webkit-autofill,
-input:-webkit-autofill:hover,
-input:-webkit-autofill:focus,
-input:-webkit-autofill:active,
-.ant-input:-webkit-autofill,
-.ant-input-affix-wrapper:-webkit-autofill,
-textarea:-webkit-autofill,
-select:-webkit-autofill {
-  -webkit-box-shadow: 0 0 0 1000px var(--bg-input) inset !important;
-  -webkit-text-fill-color: var(--text-primary) !important;
-  caret-color: var(--text-primary) !important;
-  transition: background-color 5000s ease-in-out 0s !important;
-}
-
-/* Dark theme — keep the autofill background consistent with the dark surface.
-   We override --bg-input value directly instead of swapping the whole
-   shadow because some browsers cache the autofill highlight and re-applying
-   the same --bg-input value in both themes keeps behaviour predictable. */
-:root[data-theme="dark"] input:-webkit-autofill,
-:root[data-theme="dark"] .ant-input:-webkit-autofill,
-:root[data-theme="dark"] textarea:-webkit-autofill,
-:root[data-theme="dark"] select:-webkit-autofill {
-  -webkit-box-shadow: 0 0 0 1000px var(--bg-base) inset !important;
-  -webkit-text-fill-color: var(--text-primary) !important;
-}
-
-/* Hide Chrome / Edge's built-in credential autofill icons (small key/lock)
-   on password fields so they don't sit on top of our custom UI. */
-input[type="password"]::-webkit-credentials-auto-fill-button,
-input[type="password"]::-webkit-strong-password-auto-fill-button {
-  display: none !important;
-  -webkit-appearance: none;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-/* Brand login autofill overrides.
-   The login page is a fixed dark theme regardless of the global theme
-   toggle — the input-wrapper paints the background and the input itself is
-   transparent. Autofill shadow matches the wrapper's rgba(...) background. */
-.login-page--sci-fi .login-input:-webkit-autofill,
-.login-page--sci-fi .login-input:-webkit-autofill:hover,
-.login-page--sci-fi .login-input:-webkit-autofill:focus,
-.login-page--sci-fi .login-input:-webkit-autofill:active {
-  -webkit-box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.03) inset !important;
-  -webkit-text-fill-color: var(--text-primary) !important;
-  caret-color: var(--accent) !important;
-  transition: background-color 5000s ease-in-out 0s !important;
-}
-
-.login-page--sci-fi .login-input-wrapper:focus-within .login-input:-webkit-autofill {
-  -webkit-box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.05) inset !important;
-}
-/* stylelint-enable ad-research/no-bare-color-values */
-
-/* Inline-style cleanup extras */
-.phase5c-tag-xs {
-  font-size: 12px !important;
-}
-
-.ad-justify-center { justify-content: center; }
-.ad-slider--sm { width: 120px; }
-
-.phase5c-select--xxs { width: 90px; }
-.phase5c-input--md { width: 220px; }
-
-/* ── 晨昏线观测台（2026-10-25）──────────────────────────────────
- * 与 Dashboard 指挥中心同一设计语言：色相 = 当前全球交易时段
- * （东京暖金 38 / 欧洲青 175 / 纽约蓝 200 / 休市紫 260）。
- * 复用全局 aurora.css 的 keyframes（aurora-drift / horizon-breathe）
- * 与玻璃 token（--glass-* / --horizon-h）。 */
-
-.login-horizon {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: var(--space-5, 20px);
-  padding: 14px 16px 12px;
-  border: 1px solid var(--glass-border);
-  border-radius: 12px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.login-horizon::before {
-  content: '';
-  position: absolute;
-  inset: -60% -20%;
-  z-index: 0;
-  background:
-    radial-gradient(52% 90% at 12% 108%,
-      hsl(var(--horizon-h, 38) 78% 58% / 0.5) 0%,
-      hsl(var(--horizon-h, 38) 70% 50% / 0.18) 46%,
-      transparent 74%),
-    radial-gradient(46% 82% at 62% 118%,
-      hsl(calc(var(--horizon-h, 38) + 24) 62% 52% / 0.3) 0%,
-      transparent 70%),
-    radial-gradient(70% 120% at 100% 100%,
-      hsl(calc(var(--horizon-h, 38) - 40) 48% 46% / 0.22) 0%,
-      transparent 66%);
-  animation: aurora-drift 46s ease-in-out infinite alternate;
-}
-
-.login-horizon::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    hsl(var(--horizon-h, 38) 82% 64% / 0.65) 22%,
-    hsl(calc(var(--horizon-h, 38) + 28) 76% 62% / 0.45) 58%,
-    transparent 100%
-  );
-  pointer-events: none;
-}
-
-.login-horizon__phase,
-.login-horizon__sub {
-  position: relative;
-  z-index: 1;
-}
-
-.login-horizon__phase {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  align-self: flex-start;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 500;
-  color: hsl(var(--horizon-h, 38) 82% 72%);
-  background: hsl(var(--horizon-h, 38) 70% 50% / 0.12);
-  border: 1px solid hsl(var(--horizon-h, 38) 70% 60% / 0.28);
-}
-
-.login-horizon__phase-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: hsl(var(--horizon-h, 38) 85% 62%);
-  box-shadow: 0 0 8px hsl(var(--horizon-h, 38) 85% 60% / 0.8);
-  animation: horizon-breathe 3.2s ease-in-out infinite;
-}
-
-.login-horizon__sub {
-  font-size: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
   color: var(--text-secondary);
 }
 
-/* 四城市场时钟：等宽数字，开市点与晨昏线同色呼吸 */
-.login-markets {
-  margin: var(--space-4, 16px) 0 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 2px;
-}
+.login-form-hint .register-link { margin: 0; font-size: 14px; }
+.login-source-status { display: flex; gap: 22px; margin-top: 40px; color: var(--text-secondary); font-size: 12px; }
+.login-disclaimer { text-align: center; font-size: 12px; color: var(--text-secondary); margin-top: 22px; }
 
-.login-market {
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  gap: 10px;
-  align-items: baseline;
-  padding: 7px 10px;
-  border-radius: 8px;
-}
-
-.login-market:hover,
-.login-market:focus-visible {
-  background: var(--bg-hover);
-}
-
-.login-market__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-tertiary, var(--text-secondary));
-  opacity: 0.6;
-}
-
-.login-market--open .login-market__dot {
-  opacity: 1;
-  background: hsl(var(--horizon-h, 38) 85% 62%);
-  box-shadow: 0 0 8px hsl(var(--horizon-h, 38) 85% 60% / 0.8);
-  animation: horizon-breathe 3.2s ease-in-out infinite;
-}
-
-.login-market__name {
-  font-size: 13px;
-}
-
-.login-market__time {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-}
-
-.login-market__state {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.login-market--open .login-market__state {
-  color: hsl(var(--horizon-h, 38) 70% 68%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .login-horizon::before,
-  .login-horizon__phase-dot,
-  .login-market--open .login-market__dot {
-    animation: none;
+@media (max-width: 840px) {
+  .login-page { padding: 16px; }
+  .login-spread { display: flex; flex-direction: column; max-width: 460px; border-radius: 16px; }
+  .login-brand-panel { min-height: 0; padding: 26px 22px; }
+  .login-cover, .login-cover p, .login-markets, .login-brand-panel > span { display: none; }
+  .login-brand-panel::after {
+    content: "";
+    position: absolute;
+    width: 110px;
+    height: 120px;
+    right: -28px;
+    top: -18px;
+    transform: skewX(-28deg);
+    background: repeating-linear-gradient(90deg, var(--alloy-lime) 0 4px, transparent 4px 9px);
+    z-index: -1;
   }
+
+  .login-form-panel { padding: 26px 20px; }
+  .login-form-title { font-size: 26px; }
+  .login-form-subtitle { margin-bottom: 20px; }
+  .login-source-status { margin-top: 28px; }
+  .login-disclaimer { max-width: 390px; }
+}
+
+@media (max-width: 350px) {
+  .login-brand-panel::after { right: -68px; }
 }

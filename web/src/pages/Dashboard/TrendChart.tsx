@@ -52,11 +52,15 @@ export default function TrendChart({ points, name, unit }: {
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id={fill} x1="0" x2="0" y1="0" y2="1">
-              <stop stopColor="currentColor" stopOpacity=".27" />
+              <stop stopColor="currentColor" stopOpacity=".32" />
               <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
             </linearGradient>
+            <pattern id={`${fill}-lines`} width="1" height="100" patternUnits="userSpaceOnUse">
+              <path d="M0 0V100" stroke="currentColor" strokeWidth=".22" />
+            </pattern>
           </defs>
           <path d={`${line} L100,100 H0 Z`} fill={`url(#${fill})`} />
+          <path d={`${line} L100,100 H0 Z`} fill={`url(#${fill}-lines)`} opacity=".42" />
           <path d={line} stroke="currentColor" strokeWidth="2.3" fill="none"
             vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
         </svg>

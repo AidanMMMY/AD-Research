@@ -1,24 +1,4 @@
-/* ============================================================
-   AppLayout — Phase 3 (2026-07-05) overrides
-   ------------------------------------------------------------
-   This file refines the global `.app-layout__*` rules from
-   `src/styles/global.css` to match the Phase 3 spec for the
-   app shell:
-
-     • Sidebar 240 / 72 (already correct in global.css)
-     • Header 60px sticky, var(--bg-base) at rest, bottom hairline;
-       switches to the frosted --material-regular surface once the
-       page scrolls (2026-07-21)
-     • Page padding: 16px mobile, 32px desktop
-     • Collapse toggle lives in the header (right side) on desktop
-     • Theme + color-convention toggles live in the header
-
-   The class names intentionally mirror global.css so we can
-   override the few mismatching properties without renaming
-   anything.  Vite loads this file after global.css thanks to
-   the import order in AppLayout.tsx.
-   ============================================================ */
-
+/* Layout controls and instrument filters. */
 /* ---- Header: opaque at rest, frosted material once scrolled ---- */
 .app-layout__header {
   /* Override the global "header uses backdrop-filter: blur(12px)"
@@ -395,72 +375,5 @@
 
   .instrument-filter-group + .instrument-filter-group {
     padding-top: var(--space-3);
-  }
-}
-
-/* ============================================================
-   Mobile AI assistant FAB (方向 D, 2026-07-29)
-   ------------------------------------------------------------
-   Floating trigger for the global AI chat BottomSheet. Mobile
-   only (render-gated by useIsMobile; the ≥768px display:none is
-   the belt-and-suspenders guard, same pattern as BottomSheet).
-   z-index 1000 keeps it under the BottomSheet scrim (1001) so an
-   open sheet — chat or help — always covers it.
-   ============================================================ */
-
-.app-layout__ai-fab {
-  position: fixed;
-  right: var(--space-4);
-  bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
-  z-index: 1000;
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: none;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--text-on-accent);
-  font-size: 22px;
-  cursor: pointer;
-  box-shadow: var(--shadow-lg);
-  touch-action: manipulation;
-  transition:
-    transform var(--transition-spring-fast),
-    box-shadow var(--transition-fast);
-}
-
-/* Pointer-down instant feedback — press, not release. */
-.app-layout__ai-fab:active {
-  transform: scale(0.94);
-}
-
-.app-layout__ai-fab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-@media (hover: hover) {
-  .app-layout__ai-fab:hover {
-    transform: translateY(-2px);
-  }
-}
-
-@media (min-width: 768px) {
-  .app-layout__ai-fab {
-    display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .app-layout__ai-fab {
-    transition: none;
-  }
-
-  .app-layout__ai-fab:active,
-  .app-layout__ai-fab:hover {
-    transform: none;
   }
 }

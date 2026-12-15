@@ -180,7 +180,7 @@ export default function SignalDashboard() {
     staleTime: 60_000,
   });
 
-  const eventSignals: EventSignal[] = eventSignalsData?.items || [];
+  const eventSignals = useMemo<EventSignal[]>(() => eventSignalsData?.items ?? [], [eventSignalsData]);
 
   const filteredEventSignals = useMemo(() => {
     return eventSignals.filter((item) => {
@@ -197,7 +197,7 @@ export default function SignalDashboard() {
     });
   }, [eventSignals, eventCategoryFilter, eventMarketFilter, eventImportanceMin]);
 
-  const items: Signal[] = signals?.items || [];
+  const items = useMemo<Signal[]>(() => signals?.items ?? [], [signals]);
 
   const filteredItems = useMemo(() => {
     if (typeFilter === 'all' && familyFilter === 'all') {
@@ -544,7 +544,6 @@ export default function SignalDashboard() {
                     onChange={setTypeFilter}
                     options={typeOptions}
                     className="ad-w-full"
-                    style={{ minWidth: 160 }}
                   />
                 </Col>
                 <Col xs={12} sm={8} md={6}>
@@ -554,7 +553,6 @@ export default function SignalDashboard() {
                     options={familyOptions}
                     placeholder="按策略家族筛选"
                     className="ad-w-full"
-                    style={{ minWidth: 180 }}
                   />
                 </Col>
               </Row>

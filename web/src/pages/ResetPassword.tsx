@@ -275,7 +275,7 @@ export default function ResetPassword() {
           setSubmitErrors((prev) => ({ ...prev, password: null, confirm: null }));
         }}
         error={submitErrors.password ?? undefined}
-        placeholder="新密码（至少 12 位，含字母和数字）"
+        placeholder="新密码"
         type="password"
         autoComplete="new-password"
         maxLength={64}

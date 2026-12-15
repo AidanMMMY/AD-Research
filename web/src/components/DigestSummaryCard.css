@@ -1,47 +1,68 @@
 .research-desk .digest-summary-card {
-  position: relative;
+  background: var(--alloy-lime);
+  color: var(--alloy-night);
   isolation: isolate;
+  position: relative;
   overflow: hidden;
-  background: linear-gradient(110deg, var(--desk-paper), var(--accent-dim)), var(--desk-paper);
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  container: cover / inline-size;
 }
 
-.digest-scenery {
+.digest-summary-card .alloy-orbit {
   position: absolute;
-  inset: 0 0 0 auto;
-  height: 100%;
-  width: 43%;
+  width: min(83%, 350px);
+  bottom: -11%;
+  right: -10%;
+  pointer-events: none;
   z-index: -1;
-  color: var(--accent);
-  mask-image: linear-gradient(to right, transparent, black 58%);
 }
 
-.digest-summary-card .desk-head { flex-wrap: wrap; }
-.digest-summary-card time { font-size: 12px; color: var(--text-secondary); }
-.digest-summary-card > a { display: block; max-width: 70%; }
-.digest-summary-card strong { display: block; font-size: 17px; line-height: 1.55; }
-.digest-summary-card a:hover strong { color: var(--accent); }
+.digest-summary-card .desk-head { flex-wrap: wrap; gap: 7px; }
+.digest-summary-card .desk-status { color: inherit; text-decoration: underline; }
+.digest-summary-card time { font: 12px var(--font-mono); margin-left: auto; }
+.digest-summary-card > a { display: flex; flex: 1; flex-direction: column; align-items: start; }
+.digest-summary-card strong { overflow-wrap: anywhere; font-size: clamp(22px, 7.4cqi, 34px); line-height: 1.36; letter-spacing: -.03em; }
+.digest-summary-card a:hover strong { text-decoration: underline; text-underline-offset: 5px; }
 .digest-summary-card p {
-  margin: 6px 0 14px;
+  margin: 14px 0;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.7;
 }
 
 .digest-summary-card a > span, .digest-summary-card button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   font-weight: 600;
-  color: var(--accent);
+  background: var(--alloy-night);
+  color: var(--alloy-paper);
+  border-radius: 24px;
+  padding: 10px 16px;
+  margin-bottom: min(38cqi, 165px);
+}
+
+.digest-summary-card .desk-head { border-bottom: 1px solid currentColor; padding-bottom: 14px; }
+.digest-summary-card a:focus-visible { outline-color: var(--alloy-night); }
+
+@container desk (max-width: 930px) {
+  .digest-summary-card .alloy-orbit { width: 39%; bottom: -18%; right: -6%; max-height: 95%; }
+  .digest-summary-card .desk-head { width: 66%; }
+  .digest-summary-card > a { max-width: 67%; }
+  .digest-summary-card button { margin: 0; }
+  .digest-summary-card a > span { margin-bottom: 0; }
+  .digest-summary-card strong { overflow-wrap: anywhere; font-size: 22px; }
 }
 
 @container desk (max-width: 540px) {
-  .research-desk .digest-summary-card { background: transparent; }
+  .digest-summary-card .desk-head { width: 100%; }
+  .digest-summary-card .alloy-orbit { width: 46%; bottom: -12%; right: -5%; max-height: 55%; }
   .digest-summary-card > a { max-width: 100%; }
-  .digest-scenery { width: 47%; height: 92px; top: auto; opacity: .85; }
-  .digest-summary-card p { max-width: 76%; }
+  .digest-summary-card p { -webkit-line-clamp: 2; width: 62%; }
+  .digest-summary-card strong { overflow-wrap: anywhere; font-size: 20px; }
 }

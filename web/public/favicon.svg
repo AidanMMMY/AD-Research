@@ -1,7 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Aurora Horizon 品牌图标：深空底 + 熔金日弧 + 极光青地平线（与 Dashboard 晨昏线同母题） -->
-  <rect width="64" height="64" rx="13" fill="#0D1326"/>
-  <path d="M14 44 A18 18 0 0 1 50 44 Z" fill="#E3A857"/>
-  <line x1="10" y1="44" x2="54" y2="44" stroke="#59D5C8" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="32" cy="26" r="2.5" fill="#FFEBC8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -5 46 46">
+  <rect x="-5" y="-5" width="46" height="46" rx="10" fill="#111324"/>
+  <path fill="#d6ff54" d="M1 31 15 5h7L8 31zm11 0 12-22 11 22h-8l-3-7h-1l-4 7z"/>
 </svg>

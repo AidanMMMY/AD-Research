@@ -9,6 +9,7 @@ import { digestApi, isDigestNotFound, digestRetry, DIGEST_STALE_TIME } from '@/a
 import type { DigestReport, DigestSectionStatus, DigestStatus } from '@/api/digest';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
+import AlloyOrbit from '@/components/AlloyOrbit';
 import Panel from '@/components/Panel';
 import ThemeTag from '@/components/ThemeTag';
 import type { ThemeTagVariant } from '@/components/ThemeTag';
@@ -228,6 +229,7 @@ export default function Digest() {
 
           {/* 首屏：标题 + 状态徽章 + 摘要卡 */}
           <Panel variant="default" className="digest-hero">
+            <AlloyOrbit />
             <div className="digest-hero__meta">
               {statusMeta && (
                 <ThemeTag variant={statusMeta.variant}>{statusMeta.label}</ThemeTag>

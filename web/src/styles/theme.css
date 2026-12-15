@@ -961,3 +961,29 @@ html, body, #root {
   --glass-highlight: rgba(255, 255, 255, 0.9);
   --horizon-shadow: rgba(15, 23, 42, 0.1);
 }
+
+/* Fixed print colors shared by the navigation, market display and report cover. */
+:root {
+  --alloy-night: #111324;
+  --alloy-paper: #fafbff;
+  --alloy-subtle: #b8bdd6;
+  --alloy-lime: #d6ff54;
+  --alloy-blue: #423bf0;
+  --alloy-iris: #9d9cff;
+  --alloy-positive: #ff9488;
+  --alloy-negative: #62e8b1;
+  --bg-base: #f4f5f8;
+  --text-primary: #141629;
+}
+
+:root[data-color-convention="us"] {
+  --alloy-positive: #62e8b1;
+  --alloy-negative: #ff9488;
+}
+
+:root[data-theme="dark"] {
+  --bg-base: #0d0f17;
+  --card-bg: #191c29;
+  --text-primary: #f2f4fd;
+  --text-secondary: #b4bbcf;
+}

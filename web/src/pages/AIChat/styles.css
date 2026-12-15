@@ -116,14 +116,12 @@
   flex-shrink: 0;
 }
 
-/* ---- Chat Area ----
-   扁平 hairline 容器（2026-08-25 平台风格统一）：去卡片底色/阴影，
-   只保留 1px 描边与圆角，与全站「排版层级代替容器层级」一致。 */
+/* ---- Chat Area ---- */
 .phase5c-chat-area {
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: transparent;
+  background: var(--card-bg);
   border-radius: var(--card-radius);
   border: 1px solid var(--hairline);
   box-shadow: none;
@@ -265,9 +263,11 @@
 }
 
 /* ---- Icons ---- */
-.phase5c-empty-icon {
-  font-size: 48px;
-  color: var(--text-tertiary);
+.phase5c-chat-empty .alloy-orbit {
+  flex: none;
+  width: 104px;
+  color: var(--accent);
+  stroke-width: 2.5px;
 }
 
 .phase5c-icon-rise {
@@ -286,7 +286,8 @@
 /* Welcome block shown when no conversation is selected. Sits inside the
    scrollable message pane; the input bar below it is always visible. */
 .phase5c-chat-empty {
-  height: 100%;
+  box-sizing: border-box;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -297,7 +298,8 @@
 }
 
 .phase5c-chat-empty__title {
-  font-size: var(--text-h3-size);
+  font-size: clamp(21px, 2vw, 30px);
+  letter-spacing: -.035em;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -317,6 +319,7 @@
 }
 
 .phase5c-chat-empty__prompt-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);

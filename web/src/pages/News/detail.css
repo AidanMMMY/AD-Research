@@ -59,3 +59,7 @@
 .news-detail .news-detail__reading p {
   margin: 0 0 0.75em;
 }
+
+.news-detail .ad-detail-title { max-width: 29em; font-weight: 720; letter-spacing: -.02em; }
+.news-detail .news-detail__reading { padding: 12px 0; overflow-wrap: anywhere; }
+.app-layout__content .news-detail { max-width: 1280px; margin-inline: auto; }

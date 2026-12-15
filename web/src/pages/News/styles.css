@@ -252,3 +252,15 @@
     flex: 0 1 auto;
   }
 }
+
+.ad-news-feed .ad-news-card { border-bottom-color: var(--hairline); }
+.ad-news-feed .ad-news-card:hover { background: var(--accent-dim); }
+.ad-news-feed .ad-news-card__title { font-weight: 600; line-height: 1.55; }
+.ad-news-feed .ad-news-card__meta { font-variant-numeric: tabular-nums; }
+
+@media (min-width: 768px) {
+  .ad-news-feed .ad-news-card { padding: 18px 22px; }
+  .ad-news-feed .ad-news-card__title { font-size: 17px; }
+  .ad-news-feed .ad-news-card__meta { font-size: 13px; }
+  .ad-news-feed .ad-news-card:first-child { border-top: 3px solid var(--accent); }
+}

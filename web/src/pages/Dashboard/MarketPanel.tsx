@@ -104,6 +104,29 @@ export default function MarketPanel() {
         {failed.length === 3 ? '行情快照加载失败' : '部分行情源不可用'}
         <button onClick={() => failed.forEach(q => void q.refetch())}>重试</button>
       </div>}
+      <div className="desk-chart-head">
+        <Link to={`/global/${active}`}>{labels[active]}<RightOutlined /></Link>
+        <div className="desk-tabs" role="group" aria-label="图表周期">
+          {Object.entries(ranges).map(([key, text]) => <button key={key} aria-pressed={range === key}
+            aria-label={`近${text}`} onClick={() => setRange(key)}>{key}</button>)}
+        </div>
+      </div>
+      <div className="desk-focus">
+        <strong>{quoteNumber(activeQuote?.value, unit === 'fx' ? 4 : 2)}{activeQuote && unit === '%' ? '%' : ''}</strong>
+        <QuoteChange quote={activeQuote} rate={unit === '%'} />
+        <time dateTime={activeQuote?.period}>{activeQuote?.period}</time>
+      </div>
+      {points.length > 1
+        ? <TrendChart key={active + range} points={points} name={labels[active]} unit={unit} />
+        : <div className="desk-message desk-chart" role="status">
+          {detail.isPending ? '正在加载走势…' : detail.isError ? '历史走势加载失败' : '该区间暂无足够的历史数据'}
+          {detail.isError && <button onClick={() => void detail.refetch()}>重试</button>}
+        </div>}
+      <div className="desk-source">
+        <span>{last ? `${source ? source + ' · ' : ''}走势截至 ${last.period}` : activeQuote?.source}</span>
+        <Link to={`/macro?region=${codeToRegion(active)}&code=${active}`}>宏观数据<RightOutlined /></Link>
+      </div>
+      {activeQuote?.freshness_hint && <div className="desk-status">{activeQuote.freshness_hint}</div>}
       <div className="desk-quotes" role="group" aria-label="选择走势" aria-busy={global.isPending || us.isPending || live.isPending}>
         {groups[group].map(code => {
           const quote = quoteMap.get(code);
@@ -121,24 +144,6 @@ export default function MarketPanel() {
           );
         })}
       </div>
-      <div className="desk-chart-head">
-        <Link to={`/global/${active}`}>{labels[active]}<RightOutlined /></Link>
-        <div className="desk-tabs" role="group" aria-label="图表周期">
-          {Object.entries(ranges).map(([key, text]) => <button key={key} aria-pressed={range === key}
-            aria-label={`近${text}`} onClick={() => setRange(key)}>{key}</button>)}
-        </div>
-      </div>
-      {points.length > 1
-        ? <TrendChart key={active + range} points={points} name={labels[active]} unit={unit} />
-        : <div className="desk-message desk-chart" role="status">
-          {detail.isPending ? '正在加载走势…' : detail.isError ? '历史走势加载失败' : '该区间暂无足够的历史数据'}
-          {detail.isError && <button onClick={() => void detail.refetch()}>重试</button>}
-        </div>}
-      <div className="desk-source">
-        <span>{last ? `${source ? source + ' · ' : ''}走势截至 ${last.period}` : activeQuote?.source}</span>
-        <Link to={`/macro?region=${codeToRegion(active)}&code=${active}`}>宏观数据<RightOutlined /></Link>
-      </div>
-      {activeQuote?.freshness_hint && <div className="desk-status">{activeQuote.freshness_hint}</div>}
     </section>
   );
 }

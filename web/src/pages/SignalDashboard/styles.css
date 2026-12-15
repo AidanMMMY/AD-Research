@@ -268,33 +268,6 @@
    under the mobile breakpoint. The signal detail drawer interaction
    is preserved (row click opens the same drawer as desktop). */
 @media (max-width: 767px) {
-  /* Filter controls become a single-row horizontal scroller. */
-  .signal-dashboard__toolbar .filter-toolbar__filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    width: 100%;
-  }
-  .signal-dashboard__toolbar .filter-toolbar__filters::-webkit-scrollbar {
-    display: none;
-  }
-  .signal-dashboard__toolbar .filter-toolbar__filters > .ant-row {
-    flex-wrap: nowrap;
-    width: max-content;
-  }
-  .signal-dashboard__toolbar .filter-toolbar__filters .ant-col {
-    flex: 0 0 auto;
-    width: auto;
-    max-width: none;
-  }
-  .signal-dashboard__toolbar .ant-select {
-    min-width: 150px;
-  }
-  .signal-dashboard__toolbar .signal-dashboard__importance-filter {
-    width: 200px;
-  }
-
   .signal-dashboard-mrow:active {
     background: var(--bg-active);
   }
@@ -345,3 +318,6 @@
     margin-top: var(--space-3);
   }
 }
+
+.signal-dashboard__toolbar .filter-toolbar__filters > .ant-row { flex: 1; min-width: 0; }
+.signal-dashboard__toolbar .signal-dashboard__importance-filter { min-width: 0; }

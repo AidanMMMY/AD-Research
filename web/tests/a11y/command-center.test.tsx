@@ -75,7 +75,9 @@ describe('投研工作台', () => {
 
   it('区分百分比口径、断流、缺失章节和单边资金数据', () => {
     const view = renderDashboard();
-    expect(view.getByText('+2.00%')).toBeInTheDocument();
+    const market = within(view.getByRole('region', { name: '全球市场' }));
+    expect(market.getByRole('button', { name: /上证指数/ })).toHaveTextContent('+2.00%');
+    expect(market.getAllByText('+2.00%')).toHaveLength(2);
     expect(view.getByText('-1.50%')).toBeInTheDocument();
     expect(view.getByText('+3.50%')).toBeInTheDocument();
     expect(view.getByText('0.0')).toBeInTheDocument();

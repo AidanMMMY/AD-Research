@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Button } from 'antd';
-import { QuestionCircleOutlined } from '@ant-design/icons';
+import AlloyOrbit from '@/components/AlloyOrbit';
 import EmptyState from '@/components/EmptyState';
 
 /**
@@ -10,8 +10,9 @@ export default function NotFound() {
   const navigate = useNavigate();
   return (
     <EmptyState
-      icon={<QuestionCircleOutlined />}
-      title="页面不存在"
+      className="missing-page"
+      icon={<AlloyOrbit />}
+      title="404 · 页面不存在"
       description="你访问的地址不存在或已被移除，请检查链接是否正确。"
       action={
         <Button type="primary" onClick={() => navigate('/dashboard')}>

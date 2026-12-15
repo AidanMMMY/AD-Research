@@ -180,7 +180,7 @@ export default function Register() {
         onChange={handleUsernameChange}
         validate={checkUsernameAvailability}
         error={submitErrors.username ?? undefined}
-        placeholder={`用户名（${USERNAME_RULE_HINT}）`}
+        placeholder="用户名"
         autoComplete="username"
         showValidMark
         onEnter={() => passwordRef.current?.focus()}
@@ -200,7 +200,7 @@ export default function Register() {
                 </button>
               ))}
             </div>
-          ) : undefined
+          ) : !username ? <span className="register-suggestions-label">{USERNAME_RULE_HINT}</span> : undefined
         }
       />
 
@@ -214,7 +214,7 @@ export default function Register() {
           if (submitErrors.password) setSubmitErrors((prev) => ({ ...prev, password: null }));
         }}
         error={submitErrors.password ?? undefined}
-        placeholder="密码（至少 12 位，含字母和数字）"
+        placeholder="密码"
         type="password"
         autoComplete="new-password"
         maxLength={64}

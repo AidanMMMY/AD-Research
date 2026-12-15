@@ -65,25 +65,8 @@
     flex: 0 0 auto;
   }
 
-  .sec-filings__toolbar .filter-toolbar__filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    width: 100%;
-  }
-  .sec-filings__toolbar .filter-toolbar__filters::-webkit-scrollbar {
-    display: none;
-  }
-  .sec-filings__toolbar .sec-filings__filter-row {
-    flex-wrap: nowrap;
-    width: max-content;
-  }
-  .sec-filings__toolbar .sec-filings__filter-row .ant-col {
-    flex: 0 0 auto;
-    width: 200px;
-    max-width: none;
-  }
+  .sec-filings__toolbar .sec-filings__filter-row { width: 100%; }
+  .sec-filings__toolbar .sec-filings__filter-row .ant-col { flex: 1 1 45%; max-width: none; }
 
   .sec-filings-mrow:active {
     background: var(--bg-active);

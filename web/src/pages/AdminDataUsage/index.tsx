@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Segmented, Table, Typography } from 'antd';
-import { ApiOutlined } from '@ant-design/icons';
+import PageShell from '@/components/PageShell';
+import PageHeader from '@/components/PageHeader';
+import ResponsiveGrid from '@/components/ResponsiveGrid';
 import { adminDataUsageApi } from '@/api/adminDataUsage';
 import Panel from '@/components/Panel';
 import LoadingBlock from '@/components/LoadingBlock';
@@ -39,26 +41,14 @@ export default function AdminDataUsage() {
   }
 
   return (
-    <div className="ad-p-5">
-      <header
-        className="ad-mb-4"
-        style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
-      >
-        <ApiOutlined aria-hidden="true" />
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          数据通道使用情况
-        </Typography.Title>
-        <Segmented options={DAY_OPTIONS} value={days} onChange={(v) => setDays(v as number)} />
-      </header>
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
+    <PageShell maxWidth="wide">
+      <PageHeader
+        eyebrow="管理"
+        title="数据通道使用情况"
+        description="按时间范围查看接口调用量、错误与耗时。"
+        extra={<Segmented options={DAY_OPTIONS} value={days} onChange={(v) => setDays(v as number)} />}
+      />
+      <ResponsiveGrid cols={4} className="usage-overview ad-mb-4">
         <Panel padding="sm">
           <Typography.Text type="secondary">请求总量</Typography.Text>
           <Typography.Title level={3} style={{ margin: 0 }} className="tnum">
@@ -85,62 +75,30 @@ export default function AdminDataUsage() {
               : '—'}
           </Typography.Title>
         </Panel>
-      </div>
+      </ResponsiveGrid>
 
       <Panel padding="sm" title="按日调用量" style={{ marginBottom: 16 }}>
         {data && data.by_day.length > 0 ? (
-          <div
-            role="img"
-            aria-label="按日调用量柱状图"
-            style={{
-              display: 'flex',
-              alignItems: 'flex-end',
-              gap: 6,
-              height: 120,
-              padding: '0 4px',
-            }}
-          >
-            {data.by_day.map((d) => (
-              <div
-                key={d.date}
-                title={`${d.date}：${d.requests} 次${d.errors ? `（错误 ${d.errors}）` : ''}`}
-                style={{
-                  flex: 1,
-                  minWidth: 8,
-                  height: `${Math.max(3, (d.requests / maxDay) * 100)}%`,
-                  borderRadius: 3,
-                  background:
-                    d.errors > 0 ? 'var(--accent)' : 'var(--accent-dim, var(--accent))',
-                  opacity: d.errors > 0 ? 1 : 0.7,
-                }}
-              />
+          <div className="usage-chart" role="img" aria-label="按日调用量柱状图，橙色表示当天出现错误">
+            {data.by_day.map(d => (
+              <div key={d.date} title={`${d.date}：${d.requests} 次（错误 ${d.errors}）`}>
+                <div className="usage-column" style={{
+                  height: `${d.requests ? Math.max(2, (d.requests / maxDay) * 100) : 0}%`,
+                  background: d.errors ? 'var(--color-warning)' : 'var(--accent)',
+                }} />
+                <time dateTime={d.date}>{d.date.slice(5)}</time>
+              </div>
             ))}
           </div>
         ) : (
           <Typography.Text type="secondary">窗口内暂无调用</Typography.Text>
         )}
-        {data && data.by_day.length > 0 ? (
-          <div
-            style={{ display: 'flex', gap: 6, marginTop: 4 }}
-            aria-hidden="true"
-          >
-            {data.by_day.map((d) => (
-              <Typography.Text
-                key={d.date}
-                type="secondary"
-                style={{ flex: 1, minWidth: 8, textAlign: 'center', fontSize: 11 }}
-                className="tnum"
-              >
-                {d.date.slice(5)}
-              </Typography.Text>
-            ))}
-          </div>
-        ) : null}
       </Panel>
 
       <Panel padding="sm" title="热门端点" style={{ marginBottom: 16 }}>
         <Table
           size="small"
+          scroll={{ x: 480 }}
           rowKey="path"
           pagination={false}
           dataSource={data?.top_paths ?? []}
@@ -167,6 +125,7 @@ export default function AdminDataUsage() {
       <Panel padding="sm" title="最近 100 次调用">
         <Table
           size="small"
+          scroll={{ x: 920 }}
           rowKey={(r) => `${r.created_at}-${r.path}-${r.status_code}`}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           dataSource={data?.recent ?? []}
@@ -185,7 +144,7 @@ export default function AdminDataUsage() {
               width: 70,
               align: 'right' as const,
               render: (v: number) => (
-                <span style={{ color: v >= 400 ? 'var(--danger, #e5484d)' : undefined }}>{v}</span>
+                <span style={{ color: v >= 400 ? 'var(--color-error)' : undefined }}>{v}</span>
               ),
             },
             {
@@ -200,6 +159,6 @@ export default function AdminDataUsage() {
           ]}
         />
       </Panel>
-    </div>
+    </PageShell>
   );
 }

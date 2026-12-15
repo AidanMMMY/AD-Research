@@ -78,21 +78,20 @@ function Watchlist() {
     <section className="desk-panel desk-watch" aria-label="关注行情">
       <div className="desk-head">
         <h2><StarOutlined />我的自选</h2>
-        <Link to="/favorites" aria-label="管理自选">管理<RightOutlined /></Link>
-      </div>
-      <div className="desk-watch-tabs">
-        <div className="desk-tabs" role="group" aria-label="关注列表">
-          <button aria-pressed={!showBenchmarks} onClick={() => setShowBenchmarks(false)}>最近添加</button>
-          <button aria-pressed={showBenchmarks} onClick={() => setShowBenchmarks(true)}>常用标的</button>
+        <div className="desk-watch-tabs">
+          <div className="desk-tabs" role="group" aria-label="关注列表">
+            <button aria-pressed={!showBenchmarks} onClick={() => setShowBenchmarks(false)}>最近添加</button>
+            <button aria-pressed={showBenchmarks} onClick={() => setShowBenchmarks(true)}>常用标的</button>
+          </div>
+          {rows.length > 0 && (feed.error
+            ? <button className="desk-retry" onClick={feed.reconnect}>行情重连</button>
+            : <span className={feed.isConnected ? 'desk-online' : ''}>{feed.isConnected ? '行情已连接' : '连接中'}</span>)}
         </div>
-        {rows.length > 0 && (feed.error
-          ? <button className="desk-retry" onClick={feed.reconnect}>行情重连</button>
-          : <span className={feed.isConnected ? 'desk-online' : ''}>{feed.isConnected ? '行情已连接' : '连接中'}</span>)}
+        <Link to="/favorites" aria-label="管理自选">管理<RightOutlined /></Link>
       </div>
       {rows.length === 0 ? <PanelMessage query={fav}>
         暂无自选标的 <Link to="/instruments">去添加</Link>
-      </PanelMessage> : <>
-        <div className="desk-watch-row desk-caption"><span>标的</span><span>收盘价</span><span>涨跌幅</span></div>
+      </PanelMessage> : <div className="desk-tape">
         {rows.map(({ etf_code: code, etf_name: name }) => {
           const tick = ticks.get(code) ?? ticks.get(code.replace(/\.(SH|SZ|SS|BJ)$/i, ''));
           // A missing close is encoded as zero by the price stream.
@@ -101,16 +100,16 @@ function Watchlist() {
           return (
             <Link key={code} to={`/instruments/${code}`} className="desk-watch-row desk-row">
               <span><b>{name || tick?.name || code}</b><small>{code}</small></span>
-              <span>{price != null ? formatNumber(price, price >= 100 ? 2 : 3) : '—'}
+              <span><span className="ad-sr-only">收盘价</span>{price != null ? formatNumber(price, price >= 100 ? 2 : 3) : '—'}
                 <small title={tick?.ts ? formatDateTime(tick.ts, 'YYYY-MM-DD') : undefined}>
                   {tick?.ts ? formatDateTime(tick.ts, 'MM/DD') : tick ? '日期未知' : '暂无报价'}
                 </small>
               </span>
-              <span className={`desk-change ${tone(change)}`}>{formatPercentRaw(change)}</span>
+              <span className={`desk-change ${tone(change)}`}><span className="ad-sr-only">涨跌幅</span>{formatPercentRaw(change)}</span>
             </Link>
           );
         })}
-      </>}
+      </div>}
     </section>
   );
 }
@@ -226,8 +225,8 @@ export default function Dashboard() {
       <DashboardHeader />
       <div className="desk-grid">
         <MarketPanel />
-        <Watchlist />
         <DigestSummaryCard />
+        <Watchlist />
         <Briefing />
         <Rankings />
         <Flow />

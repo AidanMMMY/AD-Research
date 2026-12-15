@@ -1,16 +1,3 @@
-/* ============================================================
-   Self-service registration flow (/register, /register/verify)
-   — docs/dev-notes/20261025-self-registration-design.md §4
-
-   Reuses the login page chrome (.login-page--sci-fi / .login-glass /
-   .login-input-wrapper) and adds the register-specific pieces: inline
-   field feedback, password policy hints, OTP cells, the resend ring and
-   the success panels. Every color goes through a theme token; the
-   register pages render on the same fixed-dark canvas as login, whose
-   dark-canvas token overrides live in AuthPageChrome (values identical
-   to Login.tsx) so deep links work without Login mounting first.
-   ============================================================ */
-
 /* Visually-hidden utility. Referenced by Login.tsx since the a11y review
    (review-a11y-mobile P0-1) but never actually defined — defining it here
    makes those labels truly screen-reader-only and is shared by the
@@ -28,17 +15,6 @@
   border: 0;
 }
 
-/* The registration form is taller than login's two fields; Login.tsx pins
-   both panels to 480px on desktop via an inline <style> — let ours grow.
-   Extra class weight so this wins regardless of inline-style source order. */
-@media (min-width: 992px) {
-  .register-page.login-page--sci-fi .login-brand-panel,
-  .register-page.login-page--sci-fi .login-form-panel {
-    height: auto;
-    min-height: 480px;
-  }
-}
-
 /* ---- Inline field feedback ---- */
 .register-field-msg {
   margin-top: 6px;
@@ -52,11 +28,11 @@
 }
 
 .register-field-error {
-  color: var(--color-error-bright);
+  color: var(--color-error);
 }
 
 .register-field-ok {
-  color: var(--color-success-bright);
+  color: var(--color-success);
 }
 
 .register-field--error .login-input-wrapper {
@@ -139,7 +115,7 @@
 }
 
 .register-policy-seg--ok {
-  background: var(--color-success-bright);
+  background: var(--color-success);
 }
 
 .register-policy-strength-label {
@@ -159,7 +135,7 @@
 }
 
 .register-policy-count--over {
-  color: var(--color-error-bright);
+  color: var(--color-error);
 }
 
 .register-policy-rules {
@@ -186,7 +162,7 @@
 }
 
 .register-policy-rule--ok {
-  color: var(--color-success-bright);
+  color: var(--color-success);
 }
 
 .register-policy-rule--ok::before {
@@ -203,7 +179,7 @@
 .otp-cell {
   width: 44px;
   height: 44px;
-  min-width: 44px; /* keep the 44px touch target even when the row gets tight */
+  min-width: 0;
   border-radius: var(--radius-md);
   border: 1px solid var(--login-input-border);
   background: var(--login-input-bg);
@@ -237,8 +213,8 @@
 
 /* Success: green cells + a soft ripple before the auto-navigate. */
 .otp-group--success .otp-cell {
-  border-color: var(--color-success-bright);
-  color: var(--color-success-bright);
+  border-color: var(--color-success);
+  color: var(--color-success);
   animation: otp-pop 0.35s ease;
 }
 
@@ -302,7 +278,7 @@
   border-radius: var(--radius-md);
   background: var(--color-error-dim);
   border: 1px solid var(--color-error-border);
-  color: var(--color-error-bright);
+  color: var(--color-error);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -441,9 +417,9 @@
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  border: 2px solid var(--color-success-bright);
+  border: 2px solid var(--color-success);
   background: var(--color-success-dim);
-  color: var(--color-success-bright);
+  color: var(--color-success);
   font-size: 32px;
   font-weight: 600;
   display: flex;
