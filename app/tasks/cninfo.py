@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.core.celery_app import celery_app
 from app.core.database import SessionLocal
+from app.core.redis_client import get_redis_client, redis_lock
 from app.data.pipelines.cninfo_reports import CninfoReportsPipeline
 from app.services.cninfo_report_service import CninfoReportService
 
@@ -141,22 +142,18 @@ def refresh_cninfo_reports_daily(self, window_days: int = 7) -> dict:
     Returns:
         Dict with ``success``, ``records``, and optional ``error``.
     """
-    db = SessionLocal()
-    try:
-        pipeline = CninfoReportsPipeline(db, window_days=window_days)
-        result = pipeline.run_with_retry(max_attempts=2)
-        log.info(
-            "Cninfo daily refresh: success=%s records=%s",
-            result.success,
-            result.records,
-        )
-        return {
-            "success": result.success,
-            "records": result.records,
-            "error": result.error,
-        }
-    except Exception as exc:
-        log.exception("Cninfo daily refresh failed: %s", exc)
-        raise self.retry(exc=exc)
-    finally:
-        db.close()
+    # Old queued refreshes use a rolling window, so only one execution is
+    # needed per window. Keep PDF/backfill tasks on this queue untouched.
+    key = f"cninfo:refresh:{window_days}"
+    with redis_lock(key, expire_seconds=3600) as acquired:
+        if not acquired:
+            return {"skipped": "running"}
+        client = get_redis_client()
+        if client.get(key):
+            return {"skipped": "recent attempt"}
+        with SessionLocal() as db:
+            result = CninfoReportsPipeline(db, window_days=window_days).run()
+        client.set(key, "ok" if result.success else "failed", ex=3600)
+        if not result.success:
+            raise RuntimeError(result.error or "cninfo refresh failed")
+        return {"success": True, "records": result.records, "error": None}

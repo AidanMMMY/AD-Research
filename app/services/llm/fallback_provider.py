@@ -57,6 +57,8 @@ _NO_PROVIDER_MSG = "AI 功能未配置。链路中没有可用的 LLM provider�
 _QUOTA_MARKERS = (
     "2056",  # MiniMax token plan 用量上限
     "用量上限",
+    "余额不足",
+    "无可用资源包",
     "insufficient",  # insufficient balance / insufficient_quota
     "quota",
     "token plan",
@@ -81,6 +83,13 @@ def is_quota_error(exc: BaseException) -> bool:
     if status in (401, 402, 403):
         return True
     if status == 429:
+        body = getattr(exc, "body", None)
+        if isinstance(body, dict):
+            error = body.get("error", body)
+            if isinstance(error, dict) and str(error.get("code")) == "1113":
+                return True
+        if str(getattr(exc, "code", "")) == "1113":
+            return True
         text = str(exc).lower()
         return any(marker in text for marker in _QUOTA_MARKERS)
     return False
@@ -143,7 +152,7 @@ class FallbackProvider(LLMProvider):
 
     @property
     def is_available(self) -> bool:
-        return any(p.is_available for _, p in self._providers)
+        return any(p.is_available and not self._is_down(name) for name, p in self._providers)
 
     @property
     def provider_names(self) -> list[str]:

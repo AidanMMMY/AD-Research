@@ -303,16 +303,24 @@ class FundFlowPipeline(ETLPipeline):
 
     def _run_sector(self) -> int:
         """行业 + 概念 + 地域 板块资金流。"""
-        rows: list[dict[str, Any]] = []
-        for st in ("行业资金流", "概念资金流", "地域资金流"):
-            sub = self._ff_provider.fetch_sector_rank(
-                sector_type=st, indicator="今日"
-            )
-            for r in sub:
-                r["trade_date"] = self.target_date
+        try:
+            rows = self._ff_provider.fetch_sector_history(self.target_date)
+        except Exception as exc:
+            logger.warning("Dated sector feed failed: %s", type(exc).__name__)
+            rows = []
+        present = {row["sector_type"] for row in rows}
+        for kind in ("行业", "概念", "地域"):
+            if kind in present:
+                continue
+            # A live snapshot must never be relabelled as historical data.
+            sub = []
+            if self.target_date == date.today():
+                sub = self._ff_provider.fetch_sector_rank(
+                    sector_type=f"{kind}资金流", indicator="今日"
+                )
+            if not sub:
+                self.sub_task_warnings.append(f"sector: missing {kind} for {self.target_date}")
             rows.extend(sub)
-        if not rows:
-            return 0
         return self._upsert_sector(rows)
 
     def _run_etf(self) -> int:

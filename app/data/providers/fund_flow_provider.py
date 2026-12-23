@@ -352,6 +352,43 @@ class FundFlowProvider:
 
     # ---- 板块 --------------------------------------------------------------
 
+    def fetch_sector_history(self, target: date, *, pro=None) -> list[dict[str, Any]]:
+        """Dated Eastmoney sector flows via Tushare, in yuan and percent."""
+        if pro is None:
+            import tushare as ts
+
+            from app.config import get_settings
+
+            token = get_settings().tushare_token
+            if not token:
+                return []
+            pro = ts.pro_api(token, timeout=15)
+        day = target.strftime("%Y%m%d")
+        self._limiter.acquire()
+        df = pro.moneyflow_ind_dc(trade_date=day)
+        rows = {}
+        for item in df.to_dict("records"):
+            kind = item.get("content_type")
+            name = item.get("name")
+            if str(item.get("trade_date")) != day or kind not in ("行业", "概念", "地域"):
+                continue
+            if not isinstance(name, str) or not name.strip():
+                continue
+            amount = _coerce_float(item.get("net_amount"))
+            if amount is None:
+                continue
+            rows[kind, name.strip()] = {
+                "sector_type": kind,
+                "sector_name": name.strip(),
+                "trade_date": target,
+                "main_net_inflow": amount,
+                "main_net_pct": _coerce_float(item.get("net_amount_rate")),
+                "super_large_net": _coerce_float(item.get("buy_elg_amount")),
+                "large_net": _coerce_float(item.get("buy_lg_amount")),
+                "leading_stock": None,
+            }
+        return list(rows.values())
+
     def fetch_sector_rank(
         self, sector_type: str = "行业资金流", indicator: str = "今日"
     ) -> list[dict[str, Any]]:

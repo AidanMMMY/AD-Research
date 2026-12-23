@@ -119,29 +119,11 @@ class CninfoReportsPipeline(ETLPipeline):
     # ------------------------------------------------------------------
 
     def extract(self) -> list[dict[str, Any]]:
-        """Pull periodic reports for the B-tier universe.
-
-        Returns the raw normalised list from the service.  Per-stock
-        failures are already swallowed inside the service so the list is
-        the union of all successful fetches.
-        """
+        """One paginated market scan per report category, not per stock."""
         today = date.today()
         start = today - timedelta(days=self.window_days)
-        # Fetch synchronously via the service — the full A-share universe
-        # (~3,200 stocks).  cninfo paginates internally at ~2s/stock so the
-        # nightly window (7 days × ~1 new report/stock) completes in ~2h.
-        from app.services.cninfo_report_service import get_all_org_id_universe
-
-        full_universe = get_all_org_id_universe()
-        written = self.service.fetch_hs300_cs500_reports(
-            start_date=start,
-            end_date=today,
-            universe=full_universe,
-        )
-        # ``written`` is the upsert count; for ETL bookkeeping we still
-        # return a list of the *raw records* that were processed.  We
-        # re-derive that by counting rows touched this run.
-        return [{"_synthetic_count": written, "_window_start": str(start), "_window_end": str(today)}]
+        written = self.service.refresh_market_reports(start, today)
+        return [{"_synthetic_count": written}]
 
     def transform(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """No-op — extraction already returned ORM-ready dicts."""

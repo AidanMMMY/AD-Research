@@ -73,7 +73,7 @@ def get_llm_provider(model: str | None = None) -> LLMProvider:
         if provider.is_available:
             providers.append((name, provider))
 
-    if not providers:
+    if not providers and not os.getenv("LLM_PROVIDER_CHAIN", "").strip():
         # Legacy autodetect: the pre-chain factory fell back to DeepSeek
         # whenever MiniMax had no key. Keep that working for setups that
         # never set LLM_PROVIDER_CHAIN (e.g. a dev box with only a

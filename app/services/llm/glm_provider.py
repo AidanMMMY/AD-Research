@@ -5,27 +5,37 @@ Member of the LLM fallback chain (2026-09-28, see
 
 Env:
   - ``GLM_API_KEY``   — key from https://open.bigmodel.cn/
-  - ``GLM_BASE_URL``  — default is the **Coding Plan** endpoint
-    (``https://open.bigmodel.cn/api/coding/paas/v4``); regular pay-as-you-go
-    keys should override to ``https://open.bigmodel.cn/api/paas/v4``.
-  - ``GLM_MODEL``     — default ``glm-4.6`` (Coding Plan flagship).
+  - GLM_BASE_URL — standard API for self-hosted applications.
+  - GLM_MODEL — default glm-5.3-flash.
 """
 
 import os
+from functools import lru_cache
 
 import httpx
 from openai import OpenAI
 
 from app.services.llm.base import LLMProvider, strip_think_tags
 
-_DEFAULT_MODEL = "glm-4.6"
-_CODING_BASE_URL = "https://open.bigmodel.cn/api/coding/paas/v4"
+_DEFAULT_MODEL = "glm-5.3-flash"
+_STANDARD_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 
 _NO_KEY_MSG = (
     "AI 功能未配置。请在 .env 中设置 GLM_API_KEY。\n"
     "获取 Key: https://open.bigmodel.cn/\n"
-    "模型: glm-4.6"
+    "模型: glm-5.3-flash"
 )
+
+
+@lru_cache(maxsize=2)
+def _client_for(api_key: str, base_url: str) -> OpenAI:
+    # Reuse connection pools across the per-article provider factories.
+    return OpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        max_retries=0,
+        timeout=httpx.Timeout(120.0, connect=10.0),
+    )
 
 
 class GLMProvider(LLMProvider):
@@ -37,10 +47,8 @@ class GLMProvider(LLMProvider):
 
         self._client: OpenAI | None = None
         if self._available:
-            self._client = OpenAI(
-                api_key=api_key,
-                base_url=os.getenv("GLM_BASE_URL", "") or _CODING_BASE_URL,
-                timeout=httpx.Timeout(60.0, connect=10.0),
+            self._client = _client_for(
+                api_key, os.getenv("GLM_BASE_URL", "") or _STANDARD_BASE_URL
             )
         self.model = model or os.getenv("GLM_MODEL", "") or _DEFAULT_MODEL
 

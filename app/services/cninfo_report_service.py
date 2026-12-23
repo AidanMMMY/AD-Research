@@ -13,7 +13,7 @@ errors should not be allowed to wipe out the rest of the run.
 import logging
 import os
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +316,22 @@ class CninfoReportService:
                     record.get("announcement_id"),
                     exc,
                 )
+        return written
+
+    def refresh_market_reports(self, start: date, end: date) -> int:
+        """Join a category scan to the configured A-share universe by security code."""
+        codes = {code.split(".")[0]: code for code in get_all_org_id_universe()}
+        if not codes:
+            raise RuntimeError("cninfo: missing stock universe")
+        written = 0
+        for row in self.provider.fetch_market_reports(start, end):
+            stock = str(row["sec_code"])
+            code = codes.get(stock)
+            if code:
+                org = row["org_id"] or self.provider.get_org_id(code)
+                if not org:
+                    raise RuntimeError(f"cninfo: missing org id for {code}")
+                written += self._upsert(row, code, stock, org)
         return written
 
     def fetch_hs300_cs500_reports(
@@ -844,7 +860,7 @@ class CninfoReportService:
                     # treat as seconds.
                     if ts > 1e12:
                         ts = ts / 1000.0
-                    announcement_time = datetime.fromtimestamp(ts)
+                    announcement_time = datetime.fromtimestamp(ts, tz=UTC)
                 else:
                     announcement_time = datetime.utcnow()
             except (OverflowError, OSError, ValueError):
@@ -862,7 +878,7 @@ class CninfoReportService:
                 # Periodic reports are published in the year AFTER the
                 # fiscal year ends — an annual report published in
                 # March 2026 is for fiscal year 2025.
-                fiscal_year = announcement_time.year - 1
+                fiscal_year = announcement_time.year - int(record.get("adjunct_type") == "annual")
         except Exception:
             fiscal_year = None
 
@@ -892,8 +908,8 @@ class CninfoReportService:
         stmt = stmt.on_conflict_do_update(
             index_elements=["announcement_id"],
             set_={
-                "extraction_status": excluded.extraction_status,
-                "file_size": excluded.file_size,
+                "announcement_title": excluded.announcement_title,
+                "adjunct_url": excluded.adjunct_url,
                 "updated_at": func.now(),
             },
         )

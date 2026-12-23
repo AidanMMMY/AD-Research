@@ -2,7 +2,7 @@
 
 Public, key-free endpoint used by A-share periodic report ingestion:
 
-    POST http://www.cninfo.com.cn/new/hisAnnouncement/query
+    POST https://www.cninfo.com.cn/new/hisAnnouncement/query
 
 It is the same endpoint that cninfo.com.cn's own announcement-list page
 calls.  We hit it with form-encoded body parameters; the response is
@@ -39,7 +39,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-_BASE_URL = "http://www.cninfo.com.cn/new/hisAnnouncement/query"
+_BASE_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 
 _HEADERS = {
     "User-Agent": (
@@ -49,8 +49,8 @@ _HEADERS = {
     "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
     "Accept": "*/*",
     "X-Requested-With": "XMLHttpRequest",
-    "Origin": "http://www.cninfo.com.cn",
-    "Referer": "http://www.cninfo.com.cn/new/disclosure/stock?stockCode=&orgId=",
+    "Origin": "https://www.cninfo.com.cn",
+    "Referer": "https://www.cninfo.com.cn/new/disclosure/stock?stockCode=&orgId=",
 }
 
 _REQUEST_TIMEOUT = 15
@@ -216,6 +216,39 @@ class CninfoProvider:
 
         return out
 
+    def fetch_market_reports(self, start: date, end: date) -> list[dict[str, Any]]:
+        """Fetch market-wide pages by category. Fail closed on upstream denial."""
+        reports = {}
+        for period, category in _PERIOD_TO_CATEGORY.items():
+            for page in range(1, 401):
+                body = self._post_form({
+                    "stock": "", "tabName": "fulltext", "column": "szse",
+                    "pageSize": "30", "pageNum": str(page), "category": category,
+                    "plate": "", "seDate": f"{start.isoformat()}~{end.isoformat()}",
+                    "searchkey": "", "secid": "", "sortName": "", "sortType": "",
+                    "isHLtitle": "false",
+                }, strict=True)
+                if not isinstance(body, dict) or "announcements" not in body:
+                    raise RuntimeError("cninfo: missing announcements")
+                items = body["announcements"]
+                if items is None and body.get("totalAnnouncement") == 0:
+                    break
+                if not isinstance(items, list) or (not items and body.get("hasMore")):
+                    raise RuntimeError("cninfo: incomplete page")
+                before = len(reports)
+                for item in items:
+                    org = str(item.get("orgId") or "")
+                    row = _normalise_announcement(item, org, period)
+                    if row and row["sec_code"]:
+                        reports[row["announcement_id"]] = row
+                if items and len(reports) == before:
+                    raise RuntimeError("cninfo: invalid or repeated page")
+                if not body.get("hasMore", len(items) >= 30):
+                    break
+            else:
+                raise RuntimeError("cninfo: page limit reached")
+        return list(reports.values())
+
     def fetch_periodic_reports(
         self,
         org_id: str,
@@ -250,7 +283,7 @@ class CninfoProvider:
     # HTTP helpers
     # ------------------------------------------------------------------
 
-    def _post_form(self, payload: dict[str, str]) -> dict[str, Any] | None:
+    def _post_form(self, payload: dict[str, str], *, strict: bool = False) -> dict[str, Any] | None:
         """POST form-encoded ``payload`` and return parsed JSON or None.
 
         Best-effort: a transient failure returns ``None`` rather than
@@ -287,6 +320,8 @@ class CninfoProvider:
                 return None
 
         if resp.status_code != 200:
+            if strict:
+                raise RuntimeError(f"cninfo HTTP {resp.status_code}")
             logger.warning(
                 "cninfo HTTP %s body=%s",
                 resp.status_code,

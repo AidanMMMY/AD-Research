@@ -9,6 +9,9 @@ x-backend-env: &backend-env
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   TUSHARE_TOKEN: ${TUSHARE_TOKEN:-}
   LLM_PROVIDER: ${LLM_PROVIDER:-minimax}
+  LLM_PROVIDER_CHAIN: ${LLM_PROVIDER_CHAIN:-}
+  LLM_PROVIDER_COOLDOWN_SEC: ${LLM_PROVIDER_COOLDOWN_SEC:-21600}
+  GLM_MODEL: ${GLM_MODEL:-glm-5.3-flash}
   MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
   MINIMAX_CN_API_KEY: ${MINIMAX_CN_API_KEY:-}
   MINIMAX_MODEL: ${MINIMAX_MODEL:-minimax-m3}
@@ -143,6 +146,9 @@ services:
     environment:
       <<: *backend-env
       ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
+      # Limit glibc heap fragmentation across scheduler/HTTP threads.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "262144"
     # /health always returns HTTP 200; we must parse the body status so nginx and
     # celery-worker don't start before DB/Redis are actually ready.
     healthcheck:
@@ -177,11 +183,8 @@ services:
       resources:
         limits:
           cpus: "2.0"
-          # 2026-08-17: 2G → 3G。uvicorn RSS 缓涨（疑似泄漏/缓存驻留）每天
-          # 1~2 次顶到 2GiB 被 memcg OOM kill（dmesg 实锤，backend 14 次
-          # restart 全因此）。宿主机 available ~9.4GiB，提限额只是止痛药，
-          # 内存增长根因排查另立项。
-          memory: 3G
+          # Leave headroom for concurrent workers and PostgreSQL on the 8 GB ECS.
+          memory: ${BACKEND_MEMORY_LIMIT:-3584M}
         reservations:
           cpus: "0.5"
           memory: 512M

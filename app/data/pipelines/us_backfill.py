@@ -34,6 +34,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
+from app.core.exceptions import DataProviderError
 from app.core.redis_client import get_redis_client
 from app.data.pipelines.base import ETLPipeline
 from app.data.providers.tiingo_provider import TiingoProvider
@@ -232,7 +233,11 @@ class USHistoricalBackfillPipeline(ETLPipeline):
         start_date = end_date - timedelta(days=_HISTORY_DAYS)
 
         # Primary: Tiingo
-        df = self.provider.fetch_daily_bars(batch, start_date, end_date)
+        try:
+            df = self.provider.fetch_daily_bars(batch, start_date, end_date)
+        except DataProviderError:
+            logger.warning("Tiingo unavailable, retrying the selected batch via yfinance")
+            df = pd.DataFrame()
 
         # Fallback: yfinance for any codes Tiingo missed
         fetched_codes = set(df["etf_code"].unique()) if not df.empty else set()

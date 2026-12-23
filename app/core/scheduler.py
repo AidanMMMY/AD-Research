@@ -451,15 +451,51 @@ def check_disk_usage() -> dict[str, dict[str, float]]:
     return out
 
 
+def _latest_a_share_close(now: datetime | None = None) -> date:
+    """Use the latest closed Shanghai session, including today's post-close run."""
+    from app.core.calendar import last_n_trading_days
+
+    now = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    anchor = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
+    return last_n_trading_days(1, anchor)[0]
+
+
+def run_close_reconciliation():
+    """Retry a missing/partial close before the evening indicator pass."""
+    from sqlalchemy import func
+
+    from app.models.etf import InstrumentDailyBar
+
+    day = _latest_a_share_close()
+    with SessionLocal() as db:
+        by_kind = dict(
+            db.query(ETFInfo.instrument_type, func.count())
+            .join(InstrumentDailyBar, ETFInfo.code == InstrumentDailyBar.etf_code)
+            .filter(ETFInfo.market == "A股", ETFInfo.status == "active", InstrumentDailyBar.trade_date == day)
+            .group_by(ETFInfo.instrument_type)
+            .all()
+        )
+        active = dict(
+            db.query(ETFInfo.instrument_type, func.count())
+            .filter(ETFInfo.market == "A股", ETFInfo.status == "active")
+            .group_by(ETFInfo.instrument_type)
+            .all()
+        )
+    for kind, job in (("ETF", run_a_share_etl), ("STOCK", run_a_share_stock_etl)):
+        if by_kind.get(kind, 0) < active.get(kind, 0) * INDICATOR_MIN_COVERAGE:
+            job(target_date=day)
+
+
 def run_a_share_etl(target_date: date | None = None, prefer_sina: bool = False):
     """Run the A-share ETF daily ETL pipeline.
 
     Args:
-        target_date: If provided, fetch bars for this date instead of yesterday.
+        target_date: If provided, fetch bars for this date instead of the latest close.
             Useful for backfilling missed runs.
         prefer_sina: If True, prefer Sina data source over East Money (more
             stable for bulk backfills).
     """
+    target_date = target_date or _latest_a_share_close()
     with redis_lock(_LOCK_DAILY_PIPELINE, expire_seconds=3600) as acquired:
         if not acquired:
             print("⚠️ [SCHEDULER_WARN] A-share ETL skipped: daily pipeline lock in use")
@@ -482,8 +518,9 @@ def run_a_share_stock_etl(target_date: date | None = None):
     Scheduled at 16:00 Beijing time (1 hour after A-share market close).
 
     Args:
-        target_date: If provided, fetch bars for this date instead of yesterday.
+        target_date: If provided, fetch bars for this date instead of the latest close.
     """
+    target_date = target_date or _latest_a_share_close()
     with redis_lock("a_stock_daily_pipeline", expire_seconds=7200) as acquired:
         if not acquired:
             print("⚠️ [SCHEDULER_WARN] A-stock daily ETL skipped: lock in use")
@@ -956,7 +993,9 @@ def _schedule_indicator_gate_retry(
         return False
 
 
-def run_score_calculation(target_date: date | None = None, attempt: int = 0):
+def run_score_calculation(
+    target_date: date | None = None, attempt: int = 0, *, require_close: bool = False
+):
     """Run the daily ETF composite score calculation for all templates.
 
     ETLLog 由 :func:`_run_score_calculation_locked` 上的 ``@record_etl``
@@ -983,6 +1022,8 @@ def run_score_calculation(target_date: date | None = None, attempt: int = 0):
         if gated_date is None:
             print("⚠️ [SCHEDULER_WARN] Score calculation skipped: no A-share bars found")
             return
+        if require_close:
+            gated_date = _latest_a_share_close()
         ready, reason = check_indicator_completion("A股", gated_date)
         if not ready:
             logger.warning(
@@ -994,7 +1035,7 @@ def run_score_calculation(target_date: date | None = None, attempt: int = 0):
                 job_label="score_calculation",
                 target_date=gated_date,
                 attempt=attempt,
-                retry_fn=partial(run_score_calculation, None, attempt + 1),
+                retry_fn=partial(run_score_calculation, None, attempt + 1, require_close=require_close),
             )
             return
 
@@ -1008,7 +1049,7 @@ def run_score_calculation(target_date: date | None = None, attempt: int = 0):
                     job_label="score_calculation",
                     target_date=gated_date,
                     attempt=attempt,
-                    retry_fn=partial(run_score_calculation, None, attempt + 1),
+                    retry_fn=partial(run_score_calculation, None, attempt + 1, require_close=require_close),
                 )
             return
         return _run_score_calculation_locked(target_date)
@@ -1638,7 +1679,27 @@ def run_paper_trade_auto():
         )
 
 
-def run_signal_generation(target_date: date | None = None, attempt: int = 0):
+def _close_scores_ready(day: date) -> bool:
+    """Do not issue a new signal batch against the previous session's scores."""
+    from sqlalchemy import func
+
+    from app.models.scoring import ETFScore
+
+    with SessionLocal() as db:
+        active = db.query(ETFInfo).filter(ETFInfo.status == "active", ETFInfo.market == "A股")
+        total = active.count()
+        scored = (
+            db.query(func.count(func.distinct(ETFScore.etf_code)))
+            .join(ETFInfo, ETFScore.etf_code == ETFInfo.code)
+            .filter(ETFInfo.status == "active", ETFInfo.market == "A股", ETFScore.trade_date == day)
+            .scalar()
+        )
+        return bool(total and scored >= total * INDICATOR_MIN_COVERAGE)
+
+
+def run_signal_generation(
+    target_date: date | None = None, attempt: int = 0, *, require_close: bool = False
+):
     """Generate trading signals for all active strategies (daily 09:00).
 
     ETLLog 由 :func:`_run_signal_generation_locked` 上的 ``@record_etl``
@@ -1662,7 +1723,11 @@ def run_signal_generation(target_date: date | None = None, attempt: int = 0):
         if gated_date is None:
             print("⚠️ [SCHEDULER_WARN] Signal generation skipped: no A-share bars found")
             return
+        if require_close:
+            gated_date = _latest_a_share_close()
         ready, reason = check_indicator_completion("A股", gated_date)
+        if ready and require_close and not _close_scores_ready(gated_date):
+            ready, reason = False, f"insufficient A-share score coverage for {gated_date}"
         if not ready:
             logger.warning(
                 "[indicator-gate] Signal generation deferred (attempt %d): %s",
@@ -1673,7 +1738,7 @@ def run_signal_generation(target_date: date | None = None, attempt: int = 0):
                 job_label="signal_generation",
                 target_date=gated_date,
                 attempt=attempt,
-                retry_fn=partial(run_signal_generation, None, attempt + 1),
+                retry_fn=partial(run_signal_generation, None, attempt + 1, require_close=require_close),
             )
             return
 
@@ -1916,6 +1981,14 @@ def init_scheduler():
         replace_existing=True,
         max_instances=1,
     )
+    scheduler.add_job(
+        run_close_reconciliation,
+        trigger=CronTrigger(hour=16, minute=40, timezone="Asia/Shanghai"),
+        id="a_share_close_reconciliation",
+        name="收盘行情覆盖率检查及补采",
+        replace_existing=True,
+        max_instances=1,
+    )
     # ── A-Share Indicator Fallback (17:00 Asia/Shanghai) ──
     # Defensive second pass: by 17:00 the ETF ETL (15:30) and STOCK
     # ETL (16:00) have both finished (with their internal
@@ -1932,8 +2005,19 @@ def init_scheduler():
         replace_existing=True,
         max_instances=1,
     )
+    # Re-score the new close after the indicator worker's completion marker.
     scheduler.add_job(
         run_score_calculation,
+        kwargs={"require_close": True},
+        trigger=CronTrigger(hour=19, minute=0, timezone="Asia/Shanghai"),
+        id="close_score_calculation",
+        name="收盘指标完成后刷新评分",
+        replace_existing=True,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        run_score_calculation,
+        kwargs={"require_close": True},
         trigger=CronTrigger(hour=8, minute=30, timezone="Asia/Shanghai"),
         id="score_calculation",
         name="评分日终计算",
@@ -1994,6 +2078,7 @@ def init_scheduler():
     )
     scheduler.add_job(
         run_signal_generation,
+        kwargs={"require_close": True},
         trigger=CronTrigger(hour=9, minute=0, timezone="Asia/Shanghai"),
         id="signal_generation",
         name="交易信号生成",
