@@ -105,7 +105,7 @@ export default function FilingChanges() {
   const years = new Set(data?.versions.map(v => v.fiscal_year));
   return (
     <PageShell className="filing-changes">
-      <PageHeader eyebrow="巨潮定期报告" title="报告变化对比"
+      <PageHeader eyebrow="A 股定期报告" title="报告变化对比"
         description="核对同一家公司两份同类报告中的数字与措辞。默认选择最近两个有记录财年的最新版本。"
         extra={<Space wrap>
           <Link to="/cninfo-reports">报告库</Link>

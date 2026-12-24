@@ -111,7 +111,7 @@ describe('注册表单校验与提交流程', () => {
   it('密码策略提示实时联动，达标后提示符合要求', async () => {
     renderRegister();
     const passwordField = screen.getByLabelText('密码');
-    expect(screen.getByText('长度 12–64 位')).toBeInTheDocument();
+    expect(screen.getByText('长度 8–64 位')).toBeInTheDocument();
 
     fireEvent.change(passwordField, { target: { value: 'short1' } });
     expect(screen.getByText('6/64')).toBeInTheDocument();

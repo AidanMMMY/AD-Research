@@ -6,13 +6,13 @@ import {
 
 describe('共享密码策略', () => {
   it('按 Unicode code point 计算最小长度，而不是 UTF-16 code unit', () => {
-    // 11 个 code points，但 String.length 为 20；Python len 会拒绝。
-    const password = `a1${'😀'.repeat(9)}`;
+    // 7 个 code points，但 String.length 为 12；Python len 会拒绝。
+    const password = `a1${'😀'.repeat(5)}`;
     expect(validatePassword(password)).toBe(PASSWORD_RULE_MESSAGE);
   });
 
-  it('接受 12 至 64 位且包含 ASCII 字母和数字的密码', () => {
-    expect(validatePassword('a1'.repeat(6))).toBeNull();
+  it('接受 8 至 64 位且包含 ASCII 字母和数字的密码', () => {
+    expect(validatePassword('a1'.repeat(4))).toBeNull();
     expect(validatePassword('a1'.repeat(32))).toBeNull();
   });
 

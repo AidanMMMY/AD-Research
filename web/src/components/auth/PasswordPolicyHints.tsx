@@ -28,7 +28,7 @@ export function getPasswordPolicyState(password: string): PasswordPolicyState {
   const hasDigit = /\d/.test(password);
   const hasSymbol = /[^A-Za-z0-9]/.test(password);
   const rules: PasswordPolicyRule[] = [
-    { key: 'length', label: '长度 12–64 位', passed: length >= 12 && length <= 64 },
+    { key: 'length', label: '长度 8–64 位', passed: length >= 8 && length <= 64 },
     { key: 'letter', label: '至少 1 个英文字母', passed: hasLetter },
     { key: 'digit', label: '至少 1 个数字', passed: hasDigit },
   ];
@@ -44,7 +44,7 @@ const STRENGTH_LABELS = ['', '弱', '中', '强'];
 
 /**
  * Live password policy hints for the registration form — same semantics as
- * the /change-password rules (utils/passwordPolicy.ts): 12–64 code points,
+ * the /change-password rules (utils/passwordPolicy.ts): 8–64 code points,
  * at least one ASCII letter and one digit. Adds the two-tone strength bar
  * from the design doc: fills turn from accent to success green once the
  * policy is met (达标变绿不再恐吓).

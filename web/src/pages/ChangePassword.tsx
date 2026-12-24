@@ -88,7 +88,7 @@ export default function ChangePassword() {
             showIcon
             style={{ marginBottom: 16 }}
             message="首次登录需修改密码"
-            description="您当前使用的是初始密码，请设置一个不少于 12 位、同时包含英文字母和数字的新密码。修改成功后其他设备需要重新登录，当前会话会保持登录。"
+            description="您当前使用的是初始密码，请设置一个不少于 8 位、同时包含英文字母和数字的新密码。修改成功后其他设备需要重新登录，当前会话会保持登录。"
           />
         )}
         <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
@@ -113,7 +113,7 @@ export default function ChangePassword() {
             ]}
           >
             <Input.Password
-              placeholder="至少 12 位，含英文字母和数字"
+              placeholder="至少 8 位，含英文字母和数字"
               autoComplete="new-password"
             />
           </Form.Item>

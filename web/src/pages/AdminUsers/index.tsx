@@ -56,6 +56,7 @@ export default function AdminUsers() {
     password: string;
   } | null>(null);
   const [createForm] = Form.useForm();
+  const byEmail = Form.useWatch('byEmail', createForm);
   const [editForm] = Form.useForm();
   const [resetForm] = Form.useForm();
 
@@ -79,7 +80,8 @@ export default function AdminUsers() {
     try {
       const { data } = await create({
         username: values.username,
-        password: values.password || undefined,
+        password: values.byEmail ? undefined : values.password || undefined,
+        notification_email: values.byEmail ? values.notification_email.trim() : undefined,
         role: values.role,
         is_active: values.is_active,
       });
@@ -92,11 +94,19 @@ export default function AdminUsers() {
       // The one-time plaintext now has its own local display state; do not
       // retain the Axios response in TanStack's mutation cache.
       resetCreateMutation();
-      message.success('用户创建成功');
+      if (data.delivery === 'failed') {
+        Modal.warning({
+          title: '账号已创建，邮件投递未确认',
+          content: '请勿重复建号。请核对邮箱，使用「重置密码」使原临时密码失效，再安全转交新密码。',
+        });
+      } else {
+        message.success(data.delivery === 'sent' ? '账号已创建，邮件已提交至邮件服务器' : '用户创建成功');
+      }
       setIsCreateOpen(false);
       createForm.resetFields();
     } catch (err: any) {
-      message.error(err?.response?.data?.detail || '创建失败');
+      const detail = err?.response?.data?.detail;
+      message.error(typeof detail === 'string' ? detail : '创建未确认，请刷新用户列表后再试');
     }
   };
 
@@ -279,6 +289,7 @@ export default function AdminUsers() {
       <Modal
         title="新增用户"
         open={isCreateOpen}
+        okText={byEmail ? '创建并发送开通邮件' : '创建账号'}
         confirmLoading={isCreating}
         closable={!isCreating}
         maskClosable={!isCreating}
@@ -306,14 +317,26 @@ export default function AdminUsers() {
           >
             <Input placeholder="用户名" />
           </Form.Item>
-          <Form.Item
-            name="password"
-            label="初始密码（可选）"
-            rules={[optionalPasswordRule]}
-            extra="至少 12 位，含英文字母和数字；无论是否填写，用户首次登录都需修改"
-          >
-            <Input.Password placeholder="留空则自动生成" autoComplete="new-password" />
+          <Form.Item name="byEmail" label="邮件开通" valuePropName="checked">
+            <Switch disabled={isCreating} onChange={(checked) => {
+              if (checked) createForm.setFieldsValue({ is_active: true, password: undefined });
+            }} />
           </Form.Item>
+          {byEmail ? (
+            <Form.Item
+              name="notification_email" label="通知邮箱" preserve={false}
+              extra="请核对收件人。邮件包含用户名及随机临时密码，首次登录必须改密。此地址仅用于本次投递。"
+              rules={[{ required: true, type: 'email', max: 254, message: '请输入有效的通知邮箱' }]}
+            >
+              <Input type="email" autoComplete="off" placeholder="friend@example.com" />
+            </Form.Item>
+          ) : (
+            <Form.Item name="password" label="初始密码（可选）" preserve={false}
+              rules={[optionalPasswordRule]}
+              extra="至少 8 位，含英文字母和数字。首次登录必须改密。">
+              <Input.Password placeholder="留空则自动生成" autoComplete="new-password" />
+            </Form.Item>
+          )}
           <Form.Item
             name="role"
             label="角色"
@@ -326,7 +349,7 @@ export default function AdminUsers() {
             label="启用状态"
             valuePropName="checked"
           >
-            <Switch />
+            <Switch disabled={byEmail} />
           </Form.Item>
         </Form>
       </Modal>
@@ -386,7 +409,7 @@ export default function AdminUsers() {
             name="new_password"
             label="新密码（可选）"
             rules={[optionalPasswordRule]}
-            extra="至少 12 位，含英文字母和数字；重置后用户下次登录需修改"
+            extra="至少 8 位，含英文字母和数字；重置后用户下次登录需修改"
           >
             <Input.Password placeholder="留空则自动生成" autoComplete="new-password" />
           </Form.Item>

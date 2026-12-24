@@ -170,3 +170,10 @@ def refresh_cninfo_reports_daily(self, window_days: int = 7) -> dict:
             "quality": result.quality,
             "error": None,
         }
+
+
+@celery_app.task(queue="cninfo", ignore_result=True, soft_time_limit=1440, time_limit=1500)
+def refresh_disclosures(*, history: bool = False):
+    from app.services.disclosure_refresh import refresh
+
+    return refresh(history=history)

@@ -6,8 +6,9 @@ import type { LiveConfigCreate, LiveConfigUpdate, LiveOrderCreate } from '@/type
 // Configs
 // ---------------------------------------------------------------------------
 
-export function useLiveConfigs() {
+export function useLiveConfigs(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['live-configs'],
     queryFn: async () => {
       const res = await liveTradingApi.listConfigs();

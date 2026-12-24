@@ -228,7 +228,7 @@ class NewsNormalizer:
         # For cninfo the disclosure carries an explicit ``stock_code`` —
         # prefer that over the text extractor.
         explicit_codes: list[tuple[str, str, float]] = []
-        if raw.source == "cninfo":
+        if raw.source in ("cninfo", "eastmoney_filings", "sina_filings"):
             stock_code = (raw.extra or {}).get("stock_code")
             if stock_code:
                 explicit_codes.append((_format_a_code(stock_code), "cn_a", 1.0))
@@ -374,7 +374,9 @@ def _match_type_for(raw: RawArticle, confidence: float) -> str:
 
     The downstream LLM pass (Agent E) can use this to weight extractions.
     """
-    if raw.source == "cninfo" and (raw.extra or {}).get("stock_code"):
+    if raw.source in ("cninfo", "eastmoney_filings", "sina_filings") and (raw.extra or {}).get(
+        "stock_code"
+    ):
         return "filing_metadata"
     if confidence >= 0.95:
         return "code"

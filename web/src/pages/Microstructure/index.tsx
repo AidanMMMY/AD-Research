@@ -363,7 +363,7 @@ export default function MicrostructurePage() {
         />
         <StatCard
           loading={overview.isPending}
-          title="融资余额合计"
+          title={marginData?.total === 0 && !summary?.margin?.trade_date && !debouncedTicker && !marginExchange ? '融资余额 · 待接入' : '融资余额合计'}
           value={formatMoney(summary?.margin?.total_financing_balance)}
           suffix={summary?.margin?.trade_date ?? undefined}
         />
@@ -501,7 +501,7 @@ export default function MicrostructurePage() {
               ) : !marginData?.items ? (
                 margin.isError ? null : <span>明细数据未知</span>
               ) : marginData.items.length === 0 ? (
-                <EmptyState title="暂无融资融券数据" />
+                <EmptyState title={debouncedTicker || marginExchange ? '当前筛选无融资融券记录' : '暂无融资融券数据'} description="缺失记录不代表融资余额为零。可切换至龙虎榜或限售解禁。" />
               ) : isMobile ? (
                 /* 移动端：行式列表，整行可点进详情 */
                 <List

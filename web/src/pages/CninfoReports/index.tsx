@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useAuthStore } from '@/stores/auth';
+import { useMemo, useState } from 'react';
 import {
-  Table, Input, Select, DatePicker, Button, Space, Tag, message, Pagination,
+  Table, Drawer, Input, Select, DatePicker, Button, Space, Tag, message, Pagination,
 } from 'antd';
 import { SearchOutlined, ReloadOutlined, CalendarOutlined, FileTextOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
@@ -46,59 +47,7 @@ const ADJUNCT_OPTIONS = (['annual', 'semi', 'q1', 'q3', 'other'] as CninfoAdjunc
   (v) => ({ label: ADJUNCT_LABEL[v] ?? v, value: v }),
 );
 
-/**
- * Apple Design fixes scoped to this page (page styles.css is owned by
- * another workstream, so the rules ride along inside this component):
- *
- * 1. Springs — the detail drawer slides in along the x axis using the
- *    global critically-damped spring curve (--ease-spring, damping 1.0,
- *    no bounce) instead of appearing instantly.
- * 2. Materials & depth — the overlay gets a translucent material layer
- *    (backdrop-filter blur + saturate) so the list stays visible
- *    underneath; material weight encodes the drawer as a higher layer.
- * 3. Spatial consistency — transform-origin is anchored to the right
- *    edge (the side the drawer enters from), so exit mirrors entrance.
- * 4. Pointer-down feedback — clickable report rows highlight on
- *    pointer-down (:active), not on release.
- * 5. Reduced motion / transparency — slide degrades to a cross-fade,
- *    material blur degrades to a solid scrim.
- */
 const CNINFO_PAGE_STYLE = `
-.ad-detail-drawer-overlay {
-  backdrop-filter: saturate(180%) blur(8px);
-  -webkit-backdrop-filter: saturate(180%) blur(8px);
-  transition: opacity var(--transition-spring-fast, 200ms var(--ease-spring));
-  opacity: 1;
-}
-.ad-detail-drawer-overlay--leaving {
-  opacity: 0;
-}
-.ad-detail-drawer {
-  transform-origin: right center;
-  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.24);
-  /* Interruptible spring: animate from the live value rather than
-     playing a keyframe that restarts mid-flight. The drawer slides
-     in/out along x using the global critically-damped spring curve.
-     Entrance starts off-screen (translateX 100%); leaving state sets
-     the same translate so the transition reverses to identity.
-     'will-change' is only set during the active animation window
-     (entering/leaving modifier). */
-  transform: translateX(0);
-  transition: transform var(--transition-spring, 350ms var(--ease-spring)),
-    opacity var(--transition-spring-fast, 200ms var(--ease-spring));
-  opacity: 1;
-}
-.ad-detail-drawer--entering,
-.ad-detail-drawer--leaving {
-  will-change: transform, opacity;
-}
-.ad-detail-drawer--entering {
-  transform: translateX(100%);
-}
-.ad-detail-drawer--leaving {
-  transform: translateX(100%);
-  opacity: 0;
-}
 .cninfo-report-row {
   cursor: pointer;
   transition: background var(--transition-fast, 150ms ease);
@@ -115,23 +64,8 @@ const CNINFO_PAGE_STYLE = `
   border-right: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ad-detail-drawer {
-    transition: opacity 120ms ease;
-    transform: none !important;
-  }
-  .ad-detail-drawer-overlay {
-    transition: opacity 120ms ease;
-  }
-  .ad-detail-drawer--leaving { opacity: 0; }
   .cninfo-report-row { transition: none; }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .ad-detail-drawer-overlay {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
-
 /* ---- Mobile (≤767px): table → hairline row-list (direction A) ---- */
 @media (max-width: 767px) {
   .cninfo-reports__filters .filter-toolbar__filters {
@@ -209,7 +143,12 @@ const formatBytes = (v: number | null | undefined): string => {
   return `${(v / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+const sourceName = (key: string) => ({
+  eastmoney: '东方财富', sina: '新浪财经', cninfo: '巨潮资讯', sse: '上交所', szse: '深交所', bse: '北交所',
+} as Record<string, string>)[key] ?? key;
+
 export default function CninfoReportsPage() {
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin');
   const isMobile = useIsMobile();
   const [search, setSearch] = useState('');
   const [adjunctType, setAdjunctType] = useState<CninfoAdjunctType | undefined>();
@@ -263,6 +202,10 @@ export default function CninfoReportsPage() {
   const handleRefresh = async () => {
     try {
       const res = await refreshMutation.mutateAsync();
+      if (res.status === 'queued') {
+        message.success('已提交补全任务，稍后重新打开报告库查看进度');
+        return;
+      }
       message.success(`刷新成功：写入 ${res.records} 条记录`);
       refetch();
     } catch (err: any) {
@@ -291,6 +234,9 @@ export default function CninfoReportsPage() {
       title: '公告标题',
       dataIndex: 'announcement_title',
       ellipsis: true,
+    },
+    {
+      title: '目录来源', dataIndex: 'source', width: 96, render: sourceName,
     },
     {
       title: '报告类型',
@@ -346,22 +292,22 @@ export default function CninfoReportsPage() {
       <style>{CNINFO_PAGE_STYLE}</style>
       <PageHeader
         eyebrow="研究"
-        title="巨潮定期报告"
-        description="沪深 300 + 中证 500 成分股 (B 档) 定期报告库"
+        title="A 股定期报告"
+        description="按披露日期收录公告，优先补全持仓、研究跟踪、自选与标的池的正文。可筛选已有文本的报告进行对比。"
         extra={
           <Space size="middle" wrap>
             <Link to={/^[0-9]{6}\.(SH|SZ|BJ)$/.test(search.trim().toUpperCase())
               ? '/filing-changes?symbol=' + search.trim().toUpperCase() + '&type=' + (adjunctType && adjunctType !== 'other' ? adjunctType : 'annual')
               : '/filing-changes'}>对比报告</Link>
             <LastUpdated at={dataUpdatedAt} loading={isFetching && !data} />
-            <HelpTrigger tooltip="AI 解读巨潮报告数据" />
-            <Button
+            <HelpTrigger tooltip="AI 解读定期报告数据" />
+            {isAdmin && <Button
               icon={<ReloadOutlined />}
               loading={refreshMutation.isPending}
               onClick={handleRefresh}
             >
-              刷新
-            </Button>
+              补全报告
+            </Button>}
           </Space>
         }
       />
@@ -448,8 +394,8 @@ export default function CninfoReportsPage() {
         ) : items.length === 0 ? (
           <EmptyState
             icon={<FileTextOutlined />}
-            title="暂无符合条件的巨潮报告"
-            description="尝试调整筛选条件或刷新数据"
+            title="暂无符合条件的定期报告"
+            description="尝试调整筛选条件或扩大披露日期范围"
           />
         ) : isMobile ? (
           /* Mobile: hairline row-list; row click opens the same detail
@@ -470,7 +416,7 @@ export default function CninfoReportsPage() {
                         {ADJUNCT_LABEL[r.adjunct_type] ?? r.adjunct_type}
                       </Tag>
                       {r.fiscal_year != null && <span className="tabular-nums">{r.fiscal_year}</span>}
-                      <span>{formatDate(r.announcement_time)}</span>
+                      <span>{sourceName(r.source)} · {formatDate(r.announcement_time)}</span>
                     </div>
                   </div>
                   <div className="cninfo-mrow__side">
@@ -534,75 +480,12 @@ function CninfoReportDetailDrawer({
   report: CninfoReportDetail | null;
   onClose: () => void;
 }) {
-  // Keep mounted during the exit animation so the drawer can reverse
-  // its entrance (Apple "Spatial consistency" — enter and exit must
-  // share the same axis). ``mounted`` is true from the moment ``open``
-  // flips on and stays true for one animation frame after it flips
-  // back off, so the reverse slide-out completes before unmount.
-  const [mounted, setMounted] = useState(open);
-  const [leaving, setLeaving] = useState(false);
-  // ``entering`` is only true for the first painted frame(s): the drawer
-  // mounts with translateX(100%) (the --entering modifier), then the class
-  // is dropped on the next frame so the spring transition carries it to
-  // translateX(0). Without this removal the modifier (same specificity as
-  // the base rule, defined later) kept the drawer off-screen forever.
-  const [entering, setEntering] = useState(open);
-  useEffect(() => {
-    if (open) {
-      setMounted(true);
-      setLeaving(false);
-      setEntering(true);
-      return;
-    }
-    if (!mounted) return;
-    setLeaving(true);
-    const t = setTimeout(() => {
-      setMounted(false);
-      setLeaving(false);
-      setEntering(false);
-    }, 360);
-    return () => clearTimeout(t);
-  }, [open, mounted]);
-
-  // Wait until the entering styles have been painted (double rAF), then
-  // remove the --entering class so the drawer slides into place.
-  useEffect(() => {
-    if (!mounted || !entering || leaving) return;
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => setEntering(false));
-    });
-    return () => {
-      cancelAnimationFrame(outer);
-      cancelAnimationFrame(inner);
-    };
-  }, [mounted, entering, leaving]);
-  if (!mounted) return null;
-
-  const drawerClasses = [
-    'ad-detail-drawer',
-    leaving
-      ? 'ad-detail-drawer--leaving'
-      : entering
-        ? 'ad-detail-drawer--entering'
-        : '',
-  ].join(' ');
-  const overlayClasses = [
-    'ad-detail-drawer-overlay',
-    leaving ? 'ad-detail-drawer-overlay--leaving' : '',
-  ].join(' ');
-
   return (
-    <div
-      className={overlayClasses}
-      onClick={onClose}
-    >
-      <div
-        className={drawerClasses}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {loading || !report ? (
+    <Drawer open={open} onClose={onClose} title="定期报告详情" width="min(560px, 100vw)">
+        {loading ? (
           <LoadingBlock size="lg" />
+        ) : !report ? (
+          <EmptyState title="未能读取报告详情" description="请关闭后重试" />
         ) : (
           <>
             <h3>{report.announcement_title}</h3>
@@ -611,7 +494,7 @@ function CninfoReportDetailDrawer({
                 {ADJUNCT_LABEL[report.adjunct_type] ?? report.adjunct_type}
               </Tag>
               <InstrumentCodeTag code={report.ts_code} name={report.stock_name} />
-              <span>{formatDate(report.announcement_time)}</span>
+              <span>{sourceName(report.source)} · {formatDate(report.announcement_time)}</span>
               {['annual', 'semi', 'q1', 'q3'].includes(report.adjunct_type) && (
                 <Link to={'/filing-changes?symbol=' + encodeURIComponent(report.ts_code) + '&type=' + report.adjunct_type}>
                   对比同类报告
@@ -619,36 +502,24 @@ function CninfoReportDetailDrawer({
               )}
             </Space>
 
-            <Panel variant="minimal" title="元数据" className="ad-mt-4">
-              <pre className="font-mono ad-pre-wrap">
-{JSON.stringify(
-                  {
-                    announcement_id: report.announcement_id,
-                    adjunct_url: report.adjunct_url,
-                    file_path: report.file_path,
-                    file_size: report.file_size,
-                    fiscal_year: report.fiscal_year,
-                    fiscal_quarter: report.fiscal_quarter,
-                    extraction_status: report.extraction_status,
-                    extracted_at: report.extracted_at,
-                    source: report.source,
-                  },
-                  null,
-                  2,
-                )}
-              </pre>
+            <Panel variant="minimal" title="正文预览" className="ad-mt-4">
+              {report.extracted_text_preview ? (
+                <div className="ad-pre-wrap">{report.extracted_text_preview}</div>
+              ) : (
+                <p>当前仅有公告目录，尚无可供对比的正文。</p>
+              )}
             </Panel>
-
-            {report.extracted_text_preview ? (
-              <Panel variant="minimal" title="文本预览 (前 500 字)" className="ad-mt-4">
-                <div className="ad-pre-wrap">
-                  {report.extracted_text_preview}
-                </div>
-              </Panel>
-            ) : null}
+            <details className="ad-mt-4">
+              <summary>公告编号与提取状态</summary>
+              <p>{report.announcement_id}</p>
+              <p>{EXTRACTION_LABEL[report.extraction_status] ?? report.extraction_status}
+                {report.file_size ? ' · ' + formatBytes(report.file_size) : ''}
+                {report.extracted_at ? ' · ' + formatDate(report.extracted_at) : ''}
+              </p>
+              {report.adjunct_url && <p className="ad-pre-wrap">{report.adjunct_url}</p>}
+            </details>
           </>
         )}
-      </div>
-    </div>
+    </Drawer>
   );
 }

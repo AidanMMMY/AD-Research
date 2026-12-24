@@ -1,7 +1,7 @@
 """Tests for the password policy, admin create/reset and self change-password.
 
 Covers the 2026-10-24 user-management enhancement:
-  * shared policy: >=12 chars, at least one letter and one digit, <=64 chars
+  * shared policy: >=8 chars, at least one letter and one digit, <=64 chars
   * admin create/reset generate a random password when none is given and
     flag ``must_change_password=True``; the plaintext is returned once in
     the response and never persisted
@@ -121,7 +121,7 @@ class _AdminClient:
 
 
 def test_policy_rejects_too_short():
-    assert validate_password("a1" * 5) is not None  # 10 chars
+    assert validate_password("abc1234") is not None  # 7 chars
 
 
 def test_policy_rejects_letters_only():
@@ -154,7 +154,7 @@ def test_policy_surrogate_returns_validation_error():
 
 def test_policy_accepts_valid():
     assert validate_password("abcd1234efgh") is None
-    assert validate_password("a1" * 6) is None  # exactly 12
+    assert validate_password("a1" * 4) is None  # exactly 8
     assert validate_password("A9" * (MAX_LENGTH // 2)) is None  # exactly 64
 
 
@@ -341,7 +341,7 @@ def test_password_change_pending_auth_boundaries_and_new_access(db_session, seed
             changed = client.post(
                 "/api/v1/auth/change-password",
                 headers=old_headers,
-                json={"old_password": USER_PASSWORD, "new_password": "Fr3sh-pass1234"},
+                json={"old_password": USER_PASSWORD, "new_password": "Fr3sh123"},
             )
             assert changed.status_code == 200, changed.text
             new_access = changed.json()["access_token"]
@@ -578,3 +578,57 @@ def test_change_password_rotates_current_session_and_revokes_old_refresh(db_sess
             assert new_session.json()["refresh_token"] != new_refresh
         finally:
             app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("outcome", [True, False])
+def test_account_email_delivery(db_session, seeded_users, monkeypatch, outcome):
+    from types import SimpleNamespace
+
+    from app.services import account_opening as notice
+    from app.services.transactional_email import _build_message
+
+    monkeypatch.setattr(
+        notice,
+        "get_settings",
+        lambda: SimpleNamespace(
+            smtp_host="test",
+            smtp_port=465,
+            smtp_password="test",
+            smtp_user="test",
+            smtp_from="test",
+            frontend_base_url="https://example.org",
+        ),
+    )
+    monkeypatch.setattr(
+        "app.api.v1.admin_users.generate_random_password", lambda: "Example1&notreal"
+    )
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch.object(notice, "send_email", return_value=outcome) as send,
+    ):
+        data = {"username": "example", "notification_email": "reader@example.org"}
+        for extra in (
+            {"password": "DontUse1"},
+            {"notification_email": "a\n@example.org"},
+            {"is_active": False},
+        ):
+            assert client.post("/api/v1/admin/users", json={**data, **extra}).status_code == 422
+        response = client.post("/api/v1/admin/users", json=data)
+        assert response.status_code == 201
+        assert response.json()["delivery"] == ("sent" if outcome else "failed")
+        assert response.json()["must_change_password"] and not response.json()["initial_password"]
+        assert "Example1" not in response.text
+        assert client.post("/api/v1/admin/users", json=data).status_code == 409
+        send.assert_called_once()
+        args = send.call_args.args
+        assert "Example1&amp;notreal" in args[2] and "Example1&notreal" in args[3]
+        assert "https://example.org/login" in args[2]
+        assert (
+            "<b>"
+            not in notice.render_notice("<b>", "A1", "https://example.org")[0]
+            .split("用户名</td>")[1]
+            .split("</tr>")[0]
+        )
+        assert "image/png" in [
+            part.get_content_type() for part in _build_message(notice.get_settings(), *args).walk()
+        ]

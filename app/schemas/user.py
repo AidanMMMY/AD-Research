@@ -1,6 +1,7 @@
 """User management Pydantic schemas."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +28,7 @@ class UserCreateResponse(UserAdminResponse):
     """
 
     initial_password: str | None = None
+    delivery: Literal["manual", "sent", "failed"] = "manual"
 
 
 class UserCreateRequest(BaseModel):
@@ -39,6 +41,7 @@ class UserCreateRequest(BaseModel):
 
     username: str = Field(..., min_length=1, max_length=50)
     password: str | None = Field(default=None)
+    notification_email: str | None = Field(default=None, max_length=254)
     role: str = Field(default="user", pattern="^(admin|user)$")
     is_active: bool = True
 

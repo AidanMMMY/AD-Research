@@ -11,6 +11,7 @@ Six endpoints (matching the listing-events style):
 """
 
 import logging
+import os
 from datetime import date
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.core.database import SessionLocal
-from app.core.redis_client import redis_lock
+from app.core.redis_client import get_redis_client, redis_lock
 from app.data.pipelines.cninfo_reports import CninfoReportsPipeline
 from app.schemas.auth import UserResponse
 from app.schemas.cninfo_report import (
@@ -127,6 +128,11 @@ def download_cninfo_report(
 
     file_path = report.get("file_path")
     if not file_path:
+        if report.get("source", "cninfo") != "cninfo" or os.getenv("CNINFO_PAUSED") in (
+            "1",
+            "true",
+        ):
+            raise HTTPException(409, "该报告仅有目录，正文尚未完成核验")
         # Lazy download on first request.
         path = service.download_pdf(report_id)
         if path is None:
@@ -154,6 +160,19 @@ def refresh_cninfo_reports(
     ),
 ) -> dict[str, str]:
     """Manually trigger a cninfo refresh (admin only)."""
+    if os.getenv("DISCLOSURE_GUARDS") == "1":
+        from app.tasks.cninfo import refresh_disclosures
+
+        client = get_redis_client()
+        key = "filings:v1:manual"
+        if not client.set(key, "queued", ex=600, nx=True):
+            raise HTTPException(409, "近期已提交补全任务，请稍后查看")
+        try:
+            refresh_disclosures.apply_async(kwargs={"history": True}, expires=600)
+        except Exception as exc:
+            client.delete(key)
+            raise HTTPException(503, "报告补全任务未能入队") from exc
+        return {"status": "queued"}
     with redis_lock("cninfo_reports_refresh", expire_seconds=3600) as acquired:
         if not acquired:
             raise HTTPException(

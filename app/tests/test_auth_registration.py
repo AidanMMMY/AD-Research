@@ -551,8 +551,8 @@ def test_send_email_retries_once_then_succeeds(monkeypatch):
     calls = {"n": 0}
 
     class FlakySMTP:
-        def __init__(self, host, port, timeout=None):
-            pass
+        def __init__(self, host, port, timeout=None, context=None):
+            assert context and context.check_hostname
 
         def login(self, user, password):
             pass

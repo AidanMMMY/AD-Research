@@ -36,7 +36,7 @@ export const cninfoReportApi = {
   getCoverage: () =>
     client.get<CninfoReportCoverage>('/cninfo-reports/coverage'),
   refresh: () =>
-    client.post<{ status: string; records: string }>(
+    client.post<{ status: string; records?: string }>(
       '/cninfo-reports/refresh',
     ),
 };

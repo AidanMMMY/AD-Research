@@ -69,6 +69,12 @@ class FilingChanges(BaseModel):
 
 
 def _source_url(path: str) -> str | None:
+    if re.fullmatch(
+        r"https://(?:pdf\.dfcfw\.com/pdf/H2_AN[0-9]{12,21}_1\.pdf|file\.finance\.sina\.com\.cn/[0-9.:]+/MRGG/CNSE(?:SH|SZ)_STOCK/[0-9/-]+\.PDF)",
+        path,
+        re.I,
+    ):
+        return path
     match = re.fullmatch(
         r"(?:https?://static\.cninfo\.com\.cn/|/)?(finalpage/[0-9-]+/[\w-]+\.pdf)",
         path,

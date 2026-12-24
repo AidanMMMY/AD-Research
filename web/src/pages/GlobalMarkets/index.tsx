@@ -16,9 +16,11 @@
  * See docs/dev-notes/20260704-global-markets-roadmap.md.
  */
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import './styles.css';
-import { useNavigate } from 'react-router-dom';
+import '../market-lens.css';
+import QuoteMove from '@/components/QuoteMove';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useChartMotion } from '@/hooks/useChartMotion';
@@ -89,7 +91,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   index: '主要指数',
   vol: '情绪 / 波动',
 };
-const CATEGORY_ORDER = ['rate', 'fx', 'commodity', 'index', 'vol'];
+const CATEGORY_ORDER = ['index', 'rate', 'fx', 'commodity', 'vol'];
 
 /** Codes we want to surface on the Global Markets page (in display order).
  *
@@ -243,9 +245,25 @@ function inferCategoryKey(code: string): string {
  * LastUpdated 与指数整表的日期列覆盖。移动端两种变体渲染完全一致
  * （日期/区域两列按 isMobile 直接从 columns 剔除）。
  */
-function CategoryTable({ rows, isMobile, compact = false }: { rows: RowVm[]; isMobile: boolean; compact?: boolean }): JSX.Element {
+function CategoryTable({ rows, isMobile, compact = false, span }: { span: number; rows: RowVm[]; isMobile: boolean; compact?: boolean }): JSX.Element {
   // 行点击 → /global/:code 指数详情页（2026-08-01 Batch C/D）
   const navigate = useNavigate();
+  if (isMobile) {
+    return <div className="quote-list">
+      <div className="quote-line quote-legend">
+        <span>指标 · 观测日</span><span className="quote-chart">近30期</span><span>最新值</span><span>{span === 1 ? '较上期' : '近 5 期'}</span>
+      </div>
+      {rows.map(row => {
+        const rate = inferCategoryKey(row.code) === 'rate';
+        return <Link key={row.code} className="quote-line" to={'/global/' + row.code}>
+          <span className="quote-name">{row.name}<small>{row.asOf || '缺少观测'}</small></span>
+          <span className="quote-chart">{row.sparkline.length >= 2 && <Sparkline data={row.sparkline} width="100%" height={22} />}</span>
+          <span>{formatValue(row.latest, row.unit)}{row.unit && row.unit !== '%' && <small>{row.unit}</small>}</span>
+          <QuoteMove value={rate ? row.changeBp : row.changePct} rate={rate} />
+        </Link>;
+      })}
+    </div>;
+  }
   const columns: ColumnsType<RowVm> = [
     {
       title: '指标',
@@ -257,7 +275,7 @@ function CategoryTable({ rows, isMobile, compact = false }: { rows: RowVm[]; isM
           <Text strong>{n}</Text>
           <div>
             <Text type="secondary" className="ad-text-xs">
-              {row.code} · {row.unit || '—'}
+              {row.code} · {row.unit || '—'}{(compact || isMobile) && ' · ' + (row.asOf || '日期缺失')}
             </Text>
           </div>
         </div>
@@ -276,7 +294,7 @@ function CategoryTable({ rows, isMobile, compact = false }: { rows: RowVm[]; isM
       ),
     },
     {
-      title: '日涨跌',
+      title: span === 1 ? '较上期' : '近 5 期',
       dataIndex: 'changePct',
       key: 'changePct',
       width: isMobile ? 70 : compact ? 100 : 110,
@@ -299,7 +317,7 @@ function CategoryTable({ rows, isMobile, compact = false }: { rows: RowVm[]; isM
       },
     },
     {
-      title: '近30日',
+      title: '近30期',
       dataIndex: 'sparkline',
       key: 'sparkline',
       width: isMobile ? 80 : compact ? 110 : 160,
@@ -410,7 +428,7 @@ function useRecentPoliticalEvents() {
     () => new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
   );
   return useQuery({
-    queryKey: ['global-markets-recent-political', since],
+    queryKey: ['global-markets-recent-political', since.slice(0, 13)],
     queryFn: () =>
       newsApi
         .list({
@@ -543,6 +561,7 @@ export default function GlobalMarkets() {
   const handleRetry = () => {
     if (gError) gRefetch();
     if (uError) uRefetch();
+    void history.refetch();
   };
   // Show the fresher of the two query timestamps in the header.
   const dataUpdatedAt = Math.max(gUpdatedAt, uUpdatedAt) || undefined;
@@ -551,70 +570,61 @@ export default function GlobalMarkets() {
     [latestGlobal, latestUs],
   );
 
-  const [seriesByCode, setSeriesByCode] = useState<
-    Record<string, MacroIndicatorSeries | null>
-  >({});
-
-  // Build a fast lookup: code -> latest MacroLatestItem.
-  const latestByCode = useMemo(() => {
-    const map: Record<string, MacroLatestItem> = {};
-    for (const it of allLatest) map[it.code] = it;
-    return map;
-  }, [allLatest]);
-
-  // Pull the recent series for each primary code so we can compute
-  // day-over-day change and render a sparkline.  Runs once on mount.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
+  const [sector, setSector] = useState('all');
+  const [span, setSpan] = useState(1);
+  const [order, setOrder] = useState(false);
+  const latestByCode = useMemo(() => Object.fromEntries(allLatest.map(item => [item.code, item])), [allLatest]);
+  const history = useQuery({
+    queryKey: ['global-markets', 'history', 30],
+    staleTime: 300_000,
+    queryFn: async ({ signal }) => {
       const out: Record<string, MacroIndicatorSeries | null> = {};
-      await Promise.all(
-        PRIMARY_CODES.map(async (code) => {
+      const queue = [...PRIMARY_CODES];
+      await Promise.all(Array.from({length: 4}, async () => {
+        while (!signal.aborted && queue.length) {
+          const code = queue.shift()!;
           try {
-            const r = await macroApi.getSeries(code, { limit: 30 });
-            if (cancelled) return;
-            out[code] = (r.data as MacroIndicatorSeries) ?? null;
+            out[code] = (await macroApi.getSeries(code, { limit: 30 })).data;
           } catch {
-            if (!cancelled) out[code] = null;
+            out[code] = null;
           }
-        }),
-      );
-      if (!cancelled) setSeriesByCode(out);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+        }
+      }));
+      return out;
+    },
+  });
+  const seriesByCode = history.data;
   const rows: RowVm[] = useMemo(
     () =>
       PRIMARY_CODES.map((code) => {
-        const series = seriesByCode[code] ?? null;
-        const points = series?.points ?? [];
-        const prev = points.length >= 2 ? points[points.length - 2].value : null;
         const latest = latestByCode[code];
-        const lastN = points.slice(-30).map((p) => p.value);
-        const lastPeriod =
-          latest?.period ??
-          (points.length > 0 ? points[points.length - 1].period : null);
+        const points = [...(seriesByCode?.[code]?.points ?? [])]
+          .filter(p => Number.isFinite(p.value))
+          .sort((a, b) => a.period.localeCompare(b.period));
+        const last = points[points.length - 1];
+        const lastPeriod = latest?.period ?? last?.period ?? null;
+        const value = latest?.value ?? (last?.period === lastPeriod ? last?.value : null) ?? null;
+        const past = points.filter(p => lastPeriod && p.period < lastPeriod);
+        const prev = past[past.length - span]?.value ?? null;
+        const lastN = past.map(p => p.value).concat(value == null ? [] : [value]).slice(-30);
         return {
           code,
           name: latest?.name_zh || code,
           region: latest?.region || 'global',
           unit: latest?.unit ?? '',
-          latest: latest?.value ?? null,
+          latest: value,
           previous: prev,
           changePct:
-            latest?.value != null && prev != null && prev !== 0
-              ? ((latest.value - prev) / prev) * 100
+            value != null && prev != null && prev !== 0
+              ? ((value - prev) / prev) * 100
               : null,
           changeBp:
-            latest?.value != null && prev != null ? latest.value - prev : null,
+            value != null && prev != null ? value - prev : null,
           asOf: lastPeriod,
           sparkline: lastN,
         };
       }),
-    [seriesByCode, latestByCode],
+    [seriesByCode, latestByCode, span],
   );
 
   const grouped: Array<{ key: string; label: string; rows: RowVm[] }> =
@@ -639,8 +649,19 @@ export default function GlobalMarkets() {
   // 桌面去卡片化（2026-07-29）：16 行的「主要指数」独占一个整表 Panel；
   // 利率/外汇/商品/波动四个小类目（合计 12 行）合并进一个 Panel，桌面
   // 2×2 栅格、移动端纵向堆叠，类目层级改用排版（小字 label）表达。
-  const indexGroup = grouped.find((g) => g.key === 'index');
-  const compactGroups = grouped.filter((g) => g.key !== 'index');
+  const visible = grouped.filter(g => sector === 'all' || sector === g.key).map(g => ({
+    ...g, rows: order ? [...g.rows].sort((a,b) => {
+      const magnitude = (v: RowVm) => Math.abs((g.key === 'rate' ? v.changeBp : v.changePct) ?? 0);
+      return magnitude(b) - magnitude(a);
+    }) : g.rows,
+  }));
+  const indexGroup = visible.find(g => g.key === 'index');
+  const compactGroups = visible.filter(g => g.key !== 'index');
+  const indices = grouped.find(g => g.key === 'index')?.rows ?? [];
+  const measured = indices.filter(r => r.changePct != null);
+  const gain = measured.filter(r => r.changePct! > 0).length;
+  const fall = measured.filter(r => r.changePct! < 0).length;
+  const missing = PRIMARY_CODES.filter(c => seriesByCode && !seriesByCode[c]?.points?.length).length;
 
   const handleOpenHelp = () => {
     // Build the indicator rows summary for the LLM context. Flatten
@@ -675,13 +696,11 @@ export default function GlobalMarkets() {
   return (
     <div className="adx-motion gm-motion" style={GM_MOTION_STYLE}>
       <style>{GM_MOTION_OVERRIDES}</style>
-      <PageShell maxWidth="wide">
+      <PageShell maxWidth="wide" className="quote-page">
         <PageHeader
-          eyebrow="海外资本市场"
-        title="全球市场速览"
-        description={
-          '汇总美债收益率曲线、美元指数、商品、外汇、主要指数与波动率（VIX）。数据来自 FRED (Federal Reserve Economic Data)，每个工作日 03:00 北京时间自动刷新。'
-        }
+          eyebrow="MARKETS  /  跨市场观察"
+        title="全球速览"
+        description="指数、利率、外汇与商品按各自最新观测日展示。利率变化以基点计。"
         extra={
           <>
             <HelpTrigger tooltip="AI 解读全球市场 + 最近地缘事件" onClick={handleOpenHelp} />
@@ -690,9 +709,29 @@ export default function GlobalMarkets() {
         }
       />
 
-      <section className="ad-section">
-        <RecentWeekEvents />
-      </section>
+      {hasAnyData && <>
+        <section className="lens" aria-label="全球指数涨跌分布">
+          <div className="lens-intro"><div><small>INDEX BREADTH / 指数广度</small>
+            <h2>{measured.length ? <><strong>{gain}</strong> 涨 <strong>{fall}</strong> 跌</> : history.isFetching ? '正在对齐历史数据' : '暂无可比观测'}</h2>
+            <p>{measured.length}/{indices.length} 可比 · {measured.length - gain - fall} 平{!isMobile && ' · 各地交易日可能不同'}</p></div>
+            <div className="lens-switch">{[1,5].map(n => <button key={n} aria-pressed={span === n} onClick={() => setSpan(n)}>{n === 1 ? '较上期' : '近 5 期'}</button>)}</div>
+          </div>
+          {!isMobile && <div className="lens-heat">{indices.map(row => {
+            const delta = row.changePct;
+            return <Link key={row.code} className={delta == null ? '' : delta > 0 ? 'advance' : delta < 0 ? 'decline' : ''}
+              to={'/global/' + row.code} title={row.name + ' · ' + (row.asOf ?? '暂无日期')}>
+              <b>{row.name}</b><strong>{delta == null ? '—' : (delta > 0 ? '+' : '') + delta.toFixed(2) + '%'}</strong>
+              <small>{row.asOf || '缺少观测'}</small></Link>;
+          })}</div>}
+        </section>
+        <div className="lens-filter quote-nav">
+          <div className="lens-tabs">{[{ key: 'all', label: '全景' }, ...grouped].map(g =>
+            <button key={g.key} aria-pressed={sector === g.key} onClick={() => setSector(g.key)}>{isMobile ? ({ index: '指数', rate: '利率', fx: '外汇', commodity: '商品', vol: '波动' } as Record<string, string>)[g.key] ?? g.label : g.label}</button>)}</div>
+          <button aria-pressed={order} onClick={() => setOrder(!order)}>按变动幅度</button>
+          <button onClick={() => { void gRefetch(); void uRefetch(); void history.refetch(); }}>刷新数据</button>
+        </div>
+        {(isError || missing > 0) && <p role="status">部分数据暂缺，{missing} 项缺少历史序列。可刷新重试。</p>}
+      </>}
 
       {isError && !hasAnyData && (
         <section className="ad-section">
@@ -711,7 +750,7 @@ export default function GlobalMarkets() {
             <EmptyState
               title="暂无全球市场数据"
               description={
-                '暂未拉取到任何全球指标，将在下一次自动刷新（每个工作日 03:00 北京时间）后展示。'
+                '尚无可用观测，稍后再试。'
               }
             />
           </Panel>
@@ -726,13 +765,17 @@ export default function GlobalMarkets() {
         </section>
       )}
 
-      {hasAnyData && indexGroup && (
+      {hasAnyData && isMobile && visible.map(group => <section key={group.key} className="quote-group">
+        <h2>{group.label}</h2>
+        <CategoryTable span={span} rows={group.rows} isMobile />
+      </section>)}
+      {hasAnyData && !isMobile && indexGroup && (
         <Panel title={indexGroup.label}>
-          <CategoryTable rows={indexGroup.rows} isMobile={isMobile} />
+          <CategoryTable span={span} rows={indexGroup.rows} isMobile={isMobile} />
         </Panel>
       )}
 
-      {hasAnyData && compactGroups.length > 0 && (
+      {hasAnyData && !isMobile && compactGroups.length > 0 && (
         <Panel
           title={compactGroups.map((g) => g.label).join(' · ')}
           className="gm-merged"
@@ -741,12 +784,13 @@ export default function GlobalMarkets() {
             {compactGroups.map((g) => (
               <div key={g.key} className="gm-merged__cell">
                 <div className="gm-merged__label">{g.label}</div>
-                <CategoryTable rows={g.rows} isMobile={isMobile} compact />
+                <CategoryTable span={span} rows={g.rows} isMobile={isMobile} compact />
               </div>
             ))}
           </div>
         </Panel>
       )}
+      <section className="ad-section"><RecentWeekEvents /></section>
     </PageShell>
     </div>
   );

@@ -232,21 +232,60 @@ def run_xinhua_crawl() -> dict[str, int]:
         return {"fetched": 0, "written": 0}
 
 
-@_record_etl("news_cninfo_10m")
-def run_cninfo_crawl() -> dict[str, int]:
-    from app.services.news.sources.cninfo import CninfoCrawler
+@record_etl("news_cninfo_10m")
+def run_cninfo_crawl() -> dict[str, Any]:
+    """Reuse verified reports. Never launch another market-wide crawl or PDF fetch."""
+    from datetime import timedelta
 
-    async def _go():
-        async with CninfoCrawler() as c:
-            return await c.crawl()
+    from app.core.database import SessionLocal
+    from app.models.cninfo_report import CninfoReport as Report
+    from app.services.filing_changes import _source_url
+    from app.services.news.crawler.types import RawArticle
+    from app.services.news.normalizer import NewsNormalizer
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("cninfo crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    with SessionLocal() as db:
+        now = datetime.now(UTC)
+        rows = (
+            db.query(Report)
+            .filter(
+                Report.announcement_time.between(now - timedelta(days=2), now),
+                Report.extraction_status == "extracted",
+                Report.extracted_text.isnot(None),
+            )
+            .order_by(Report.announcement_time.desc())
+            .limit(100)
+            .all()
+        )
+        if not rows:
+            return {"skipped": True, "skip_reason": "no_recent_verified_filings", "written": 0}
+        db.expire_on_commit = False
+        normalizer = NewsNormalizer(db)
+        written = 0
+        for r in rows:
+            link = _source_url(r.adjunct_url)
+            if not link:
+                continue
+            article = normalizer.normalize(
+                RawArticle(
+                    source=f"{r.source}_filings" if r.source in ("eastmoney", "sina") else r.source,
+                    source_id=r.announcement_id,
+                    title=r.announcement_title,
+                    url=link,
+                    published_at=r.announcement_time,
+                    body=r.extracted_text[:8000],
+                    language="zh",
+                    market="cn_a",
+                    extra={"stock_code": r.stock_code, "filing_source": r.source},
+                )
+            )
+            if article is not None:
+                article.full_content = r.extracted_text
+                article.full_content_fetched_at = now
+                # Normalization can roll back its own session on a malformed row.
+                # Preserve previous writes and only count committed records.
+                db.commit()
+                written += 1
+        return {"written": written, "fetched": len(rows)}
 
 
 @_record_etl("news_sina_5m")
@@ -708,7 +747,6 @@ def _asia_en_batch_job(job_id: str, batch_key: str):
 
 for _job_id, _label, _batch in ASIA_EN_BATCH_JOBS:
     globals()[f"run_asia_en_{_batch}_crawl"] = _asia_en_batch_job(_job_id, _batch)
-
 
 
 # ── Independent non-WeChat batches (added 2026-07-28) ──

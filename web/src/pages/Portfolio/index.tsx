@@ -16,6 +16,7 @@ import SectionHeading from '@/components/SectionHeading';
 import ThemeTag from '@/components/ThemeTag';
 import ReturnTag from '@/components/ReturnTag';
 import { usePaperAccounts } from '@/hooks/usePaperTrading';
+import { useAuthStore } from '@/stores/auth';
 import { useLiveConfigs } from '@/hooks/useLiveTrading';
 import type { PaperAccount, LiveConfig } from '@/types/trading';
 
@@ -51,6 +52,7 @@ const PAPER_STATUS_MAP: Record<string, { label: string; variant: 'success' | 'ne
 };
 
 export default function Portfolio() {
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin');
   // 解构 isError / refetch：接口失败时显示错误态（带重试），不能落入
   // 「尚未创建账户」假空态（审计 P1，2026-08-03）。
   const {
@@ -64,7 +66,7 @@ export default function Portfolio() {
     isLoading: liveLoading,
     isError: liveError,
     refetch: refetchLive,
-  } = useLiveConfigs();
+  } = useLiveConfigs(isAdmin);
 
   const accounts: PaperAccountRow[] = useMemo(() => {
     const items: PaperAccount[] = accountsData?.items || [];
@@ -158,8 +160,8 @@ export default function Portfolio() {
       <PageHeader
         eyebrow="投资组合"
         title="投资组合中心"
-        description="跨模拟与真实账户聚合查看你的账户权益与持仓概况。"
-        tutorial="组合中心把模拟账户与真实账户放在同一视图，方便统一跟踪权益与盈亏。"
+        description={isAdmin ? "查看模拟账户权益和真实账户配置。" : "查看加密资产模拟账户，跟踪权益与盈亏。"}
+        tutorial="从账户列表进入模拟交易，核对持仓和盈亏。"
       />
 
       {/* 区块 1：模拟账户列表 */}
@@ -213,7 +215,7 @@ export default function Portfolio() {
       </Panel>
 
       {/* 区块 2：真实账户列表（与上方 Panel 的间距走 .ad-panel+.ad-panel 兄弟规则） */}
-      <Panel variant="default" padding="md">
+      {isAdmin && <Panel variant="default" padding="md">
         <SectionHeading
           title={
             <span>
@@ -260,7 +262,7 @@ export default function Portfolio() {
             />
           </div>
         )}
-      </Panel>
+      </Panel>}
 
       {/*
         TODO(审计 P0-2)：「目标 Pool vs 实际持仓」偏离度区块已下线。

@@ -361,3 +361,7 @@
   .desk-focus > a:not(:first-child) { display: none; }
   .desk-focus { gap: 8px; }
 }
+
+.desk-more { background: transparent; color: var(--accent); border: 1px solid var(--desk-line); padding: 8px; border-radius: 8px; width: 100%; margin-top: 10px; cursor: pointer; }
+.desk-more:hover { background: var(--accent-dim); }
+.desk-news .desk-article { flex: 0 0 auto; max-height: none; }

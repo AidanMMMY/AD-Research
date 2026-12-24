@@ -45,6 +45,7 @@ updated to declare it as a dependency in a follow-up.
 
 import io
 import logging
+import os
 import re
 import time
 from datetime import date, datetime
@@ -53,6 +54,8 @@ from typing import Any
 
 import pandas as pd
 import requests
+
+from app.data.providers.disclosure_http import cninfo_request
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +133,7 @@ class CninfoETFHoldingsProvider:
         # (they're filed via SSE's separate disclosure system which we
         # cannot reach from this host).  Return empty so the ETL moves
         # on to the next provider.
-        if pure.startswith("5") or pure.startswith("0"):
+        if os.getenv("CNINFO_PAUSED") == "1" or pure.startswith(("5", "0")):
             # We *try* anyway, but bail quickly when fulltextSearch
             # returns nothing.  Keep the bail-out cheap: don't waste
             # 1.5s on the pacing timer if we know it's a SH ETF.
@@ -281,7 +284,7 @@ class CninfoETFHoldingsProvider:
             url = f"{_PDF_BASE}/{url.lstrip('/')}"
         self._pace()
         try:
-            r = requests.get(url, timeout=30, stream=True)
+            r = cninfo_request(requests.get, url, timeout=30, stream=True)
         except requests.RequestException as exc:
             logger.warning("cninfo ETF pdf GET failed: %s", exc)
             return None
@@ -399,7 +402,8 @@ class CninfoETFHoldingsProvider:
     def _post(self, url: str, *, params: dict[str, str]) -> dict[str, Any] | None:
         self._pace()
         try:
-            r = requests.post(
+            r = cninfo_request(
+                requests.post,
                 url,
                 headers={
                     "User-Agent": (
@@ -407,9 +411,7 @@ class CninfoETFHoldingsProvider:
                         "AppleWebKit/537.36 (KHTML, like Gecko) "
                         "Chrome/126.0 Safari/537.36"
                     ),
-                    "Content-Type": (
-                        "application/x-www-form-urlencoded; charset=UTF-8"
-                    ),
+                    "Content-Type": ("application/x-www-form-urlencoded; charset=UTF-8"),
                 },
                 data=params,
                 timeout=15,
@@ -501,7 +503,8 @@ def _resolve_name_via_topsearch(pure_code: str) -> str | None:
     """
     payload = {"keyWord": pure_code, "maxSecNum": 10, "maxListNum": 10}
     try:
-        r = requests.post(
+        r = cninfo_request(
+            requests.post,
             _TOPSEARCH_URL,
             data=payload,
             headers={

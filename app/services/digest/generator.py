@@ -200,9 +200,11 @@ class DigestGenerator:
             logger.warning("digest length check failed: %d chars", total_chars)
             status = "partial"
 
-        llm_model = getattr(self.provider, "model", None) or type(
-            self.provider
-        ).__name__
+        used = getattr(self.provider, "used_models", None)
+        if isinstance(used, set):
+            llm_model = ",".join(sorted(used))[:50] or None
+        else:
+            llm_model = getattr(self.provider, "model", None) or type(self.provider).__name__
 
         return DigestResult(
             title=title,

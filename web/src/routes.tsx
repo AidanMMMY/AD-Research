@@ -176,7 +176,7 @@ export const routes: RouteConfig[] = [
   { path: '/pools', element: wrap(PoolList), auth: true, menu: { name: '标的池管理', icon: 'AppstoreOutlined', group: 'screen' } },
   { path: '/pools/:id', element: wrap(PoolDetail), auth: true },
   // === 资讯与研究 ===
-  { path: '/research-desk', element: wrap(ResearchDesk), auth: true, menu: { name: '研究跟踪', icon: 'ExperimentOutlined', group: 'research' } },
+  { path: '/research-desk', element: wrap(ResearchDesk), auth: true, menu: { name: '研究跟踪', icon: 'ExperimentOutlined', group: 'home' } },
   { path: '/filing-changes', element: wrap(FilingChanges), auth: true, menu: { name: '报告变化对比', icon: 'FileTextOutlined', group: 'research' } },
   { path: '/scenarios', element: wrap(Scenarios), auth: true, menu: { name: '情景分析', icon: 'FundOutlined', group: 'research' } },
   { path: '/news', element: wrap(NewsFeed), auth: true, menu: { name: '资讯', icon: 'ReadOutlined', group: 'research' } },
@@ -184,9 +184,9 @@ export const routes: RouteConfig[] = [
   // 每日夜间 AI 综合研报（B6, 2026-08-02）：晨读主入口，支持 ?date=YYYY-MM-DD 直达
   { path: '/digest', element: wrap(Digest), auth: true, menu: { name: '每日研报', icon: 'ReadOutlined', group: 'research' } },
   { path: '/research', element: wrap(ResearchNotes), auth: true, menu: { name: 'AI 研究笔记', label: 'AI 研究笔记', icon: 'BulbOutlined', group: 'research' } },
-  { path: '/reports', element: wrap(ReportBrowser), auth: true, menu: { name: '组合报告', icon: 'FileTextOutlined', group: 'research' } },
+  { path: '/reports', element: wrap(ReportBrowser), auth: true, menu: { name: '组合报告', icon: 'FileTextOutlined', group: 'trade' } },
   { path: '/research-reports', element: wrap(ResearchReports), auth: true, menu: { name: '券商研报', icon: 'FilePdfOutlined', group: 'research' } },
-  { path: '/cninfo-reports', element: wrap(CninfoReports), auth: true, menu: { name: '巨潮定期报告', icon: 'FileTextOutlined', group: 'research' } },
+  { path: '/cninfo-reports', element: wrap(CninfoReports), auth: true, menu: { name: 'A 股定期报告', icon: 'FileTextOutlined', group: 'research' } },
   { path: '/sec-filings', element: wrap(SECFilings), auth: true, menu: { name: 'SEC 公告', icon: 'BankOutlined', group: 'research' } },
   { path: '/listing-preview', element: wrap(ListingPreview), auth: true, menu: { name: '上市预告', icon: 'CalendarOutlined', group: 'research' } },
   // === 宏观与情绪 ===
@@ -204,7 +204,7 @@ export const routes: RouteConfig[] = [
   // === 交易 ===
   // 2026-08-02 IA 调整：模拟交易仅支持 USDT 加密合约，菜单 label 明示范围
   { path: '/paper-trading', element: wrap(PaperTrading), auth: true, menu: { name: '模拟交易', label: '模拟交易（加密）', icon: 'DollarOutlined', group: 'trade' } },
-  { path: '/live-trading', element: wrap(TradingPanel), auth: true },
+  { path: '/live-trading', element: wrap(TradingPanel), auth: true, admin: true },
   // Portfolio Center (P1) — aggregation page reachable from the Dashboard
   // "组合中心" chip row AND from the sidebar (trade group).
   { path: '/portfolio', element: wrap(Portfolio), auth: true, menu: { name: '我的组合', icon: 'WalletOutlined', group: 'trade' } },
@@ -220,7 +220,7 @@ export const routes: RouteConfig[] = [
   { path: '/news/health', element: wrap(NewsHealth), auth: true, menu: { name: '资讯健康度', icon: 'MonitorOutlined', group: 'ops' } },
   // 2026-08-02 IA 调整：原「全市场扫描」（选股组）改名「标的库同步」移入运维组——
   // 其实质是 akshare vs DB 标的库对账运维页，非选股工具
-  { path: '/scanner', element: wrap(MarketScanner), auth: true, menu: { name: '标的库同步', icon: 'ScanOutlined', group: 'ops' } },
+  { path: '/scanner', element: wrap(MarketScanner), auth: true, admin: true, menu: { name: '标的库同步', icon: 'ScanOutlined', group: 'ops' } },
   // === 管理 ===
   { path: '/admin/users', element: wrap(AdminUsers), auth: true, admin: true, menu: { name: '用户管理', icon: 'TeamOutlined', group: 'admin' } },
   { path: '/admin/data-usage', element: wrap(AdminDataUsage), auth: true, admin: true, menu: { name: '数据通道用量', icon: 'ApiOutlined', group: 'admin' } },
@@ -244,7 +244,7 @@ export interface SidebarGroup {
 }
 
 export const sidebarGroups: SidebarGroup[] = [
-  { key: 'home',     label: '首页',             icon: 'HomeOutlined' },
+  { key: 'home',     label: '工作台',             icon: 'HomeOutlined' },
   { key: 'market',   label: '行情与市场',       icon: 'LineChartOutlined' },
   { key: 'screen',   label: '选股与分析',       icon: 'FilterOutlined' },
   { key: 'research', label: '资讯与研究',       icon: 'ReadOutlined' },

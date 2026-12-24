@@ -1,0 +1,71 @@
+"""One-time delivery for administrator-created accounts. No recovery binding."""
+
+import logging
+import re
+from html import escape
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException
+
+from app.config import get_settings
+from app.services.registration_service import validate_email_format
+from app.services.transactional_email import send_email
+
+_TEMPLATE = Path(__file__).resolve().parents[1] / "templates/email/account_opening.html"
+log = logging.getLogger(__name__)
+
+
+def render_notice(username: str, password: str, link: str) -> tuple[str, str]:
+    fields = {"username": username, "password": password, "login_link": link}
+    html = re.sub(
+        r"{{(username|password|login_link)}}",
+        lambda m: escape(fields[m[1]]),
+        _TEMPLATE.read_text(encoding="utf-8"),
+    )
+    text = (
+        f"你的 AlloyResearch 账号已开通。\n用户名：{username}\n临时密码：{password}\n"
+        f"登录并设置新密码：{link}\n新密码至少 8 位，同时包含英文字母和数字。"
+        "请勿转发此邮件，改密后请删除。\n"
+        "从自选和研究跟踪开始，核对公告变化、检验估值假设，复盘组合风险与投资判断。"
+        "\n如未申请开通，请勿登录，并联系邀请人。"
+    )
+    return html, text
+
+
+def prepare_notice(email: str, username: str, password: str) -> tuple[str, str, str]:
+    address = email.strip()
+    if (
+        validate_email_format(address)
+        or any(ord(c) < 32 for c in email + username)
+        or username.strip() != username
+        or not username
+    ):
+        raise HTTPException(422, "请核对通知邮箱和用户名")
+    settings = get_settings()
+    base = settings.frontend_base_url.rstrip("/")
+    url = urlsplit(base)
+    if not (
+        settings.smtp_host
+        and settings.smtp_user
+        and settings.smtp_password
+        and (settings.smtp_port == 465 or settings.smtp_use_tls)
+        and url.scheme == "https"
+        and url.hostname
+        and not url.username
+        and not url.query
+        and not url.fragment
+    ):
+        raise HTTPException(503, "邮件或 HTTPS 登录地址未配置，请使用手动开通")
+    return address, *render_notice(username, password, base + "/login")
+
+
+def send_notice(notice: tuple[str, str, str]) -> Literal["sent", "failed"]:
+    address, html, text = notice
+    try:
+        if send_email(address, "AlloyResearch · 你的研究工作台已开通", html, text):
+            return "sent"
+    except Exception as exc:
+        log.warning("Account notice failed (%s)", type(exc).__name__)
+    return "failed"

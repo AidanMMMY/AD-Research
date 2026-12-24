@@ -21,7 +21,7 @@ for safety against future cninfo changes.
 
 CNINFO rate-limiting is undocumented; in practice the site tolerates a
 small burst but will start returning HTTP 503 once you cross ~30 req/min.
-We sleep ~2s between calls and retry once on 429/503.
+Production fetches use the shared disclosure limiter.
 
 Market scans require complete, valid pages. Legacy per-stock requests
 remain best-effort for interactive lookups.
@@ -36,6 +36,8 @@ from pathlib import Path
 from typing import Any
 
 import requests
+
+from app.data.providers.disclosure_http import SourceError, cninfo_request
 
 logger = logging.getLogger(__name__)
 
@@ -345,34 +347,20 @@ class CninfoProvider:
         self._pace()
 
         try:
-            resp = requests.post(
+            resp = cninfo_request(
+                requests.post,
                 _BASE_URL,
                 headers=_HEADERS,
                 data=payload,
                 timeout=_REQUEST_TIMEOUT,
             )
+        except SourceError as exc:
+            raise RuntimeError(str(exc)) from exc
         except requests.RequestException as exc:
             if strict:
                 raise RuntimeError(f"cninfo request failed: {type(exc).__name__}") from exc
             logger.warning("cninfo POST failed: %s", exc)
             return None
-
-        # Rate-limit / transient — sleep once and retry, then give up.
-        if resp.status_code in (429, 503):
-            logger.warning("cninfo HTTP %s — sleeping 5s and retrying once", resp.status_code)
-            time.sleep(5)
-            try:
-                resp = requests.post(
-                    _BASE_URL,
-                    headers=_HEADERS,
-                    data=payload,
-                    timeout=_REQUEST_TIMEOUT,
-                )
-            except requests.RequestException as exc:
-                if strict:
-                    raise RuntimeError(f"cninfo retry failed: {type(exc).__name__}") from exc
-                logger.warning("cninfo retry failed: %s", exc)
-                return None
 
         if resp.status_code != 200:
             if strict:

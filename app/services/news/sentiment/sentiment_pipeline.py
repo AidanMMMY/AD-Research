@@ -178,6 +178,34 @@ class SentimentPipeline:
     # ------------------------------------------------------------------
     # LLM wrappers (async, semaphore-bounded, cost-monitored)
     # ------------------------------------------------------------------
+    def _public_completion(self, **kwargs):
+        # Only public article analysis enters this namespace. Never store a prompt.
+        import hashlib
+
+        from app.core.cache import cache_get, cache_set
+        from app.services.llm.fallback_provider import FallbackProvider
+
+        provider = self.llm.provider
+        if not isinstance(provider, FallbackProvider):
+            return provider.complete(**kwargs)
+        active = provider.cache_namespace()
+        if not active:
+            return provider.complete(**kwargs)
+        payload = json.dumps([active, kwargs], sort_keys=True, ensure_ascii=False)
+        key = "news:triage:v1:" + hashlib.sha256(payload.encode()).hexdigest()
+        cached = cache_get(key)
+        if isinstance(cached, str) and cached:
+            return cached
+        result = provider.complete(**kwargs)
+        if result and provider.last_used_provider == active[0][0]:
+            try:
+                parsed = self._parse_json(result)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, (list, dict)) and parsed:
+                cache_set(key, result, ttl=86400)
+        return result
+
     async def _llm_complete(
         self,
         system: str,
@@ -188,7 +216,7 @@ class SentimentPipeline:
         async with self.semaphore:
             try:
                 return await asyncio.to_thread(
-                    self.llm.provider.complete,
+                    self._public_completion,
                     prompt=prompt,
                     system=system,
                     max_tokens=max_tokens,

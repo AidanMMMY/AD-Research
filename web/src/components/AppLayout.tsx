@@ -183,7 +183,7 @@ function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
     for (const route of menuRoutes) {
       const group = route.menu?.group;
       if (!group) continue;
-      if (group === 'admin' && !isAdmin) continue;
+      if ((group === 'admin' || group === 'ops') && !isAdmin) continue;
       // Admin-flagged routes outside the admin group (e.g. ETL 运维看板
       // under ops) are hidden from non-admin users as well.
       if (route.admin && !isAdmin) continue;

@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.data.providers.cninfo_provider import CninfoProvider
+from app.data.providers.disclosure_http import cninfo_request
 from app.data.providers.exchange_provider import ExchangeProvider
 from app.data.providers.tushare_provider import TushareProvider
 from app.models.cninfo_report import CninfoReport
@@ -482,7 +483,9 @@ class CninfoReportService:
         target = target_dir / f"{report.announcement_id}.pdf"
 
         try:
-            with requests.get(url, timeout=30, stream=True, allow_redirects=False) as resp:
+            with cninfo_request(
+                requests.get, url, timeout=30, stream=True, allow_redirects=False
+            ) as resp:
                 if resp.status_code != 200:
                     logger.warning(
                         "cninfo download HTTP %s for %s",

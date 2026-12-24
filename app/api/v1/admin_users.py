@@ -19,6 +19,7 @@ from app.schemas.user import (
     UserCreateResponse,
     UserUpdateRequest,
 )
+from app.services.account_opening import prepare_notice, send_notice
 from app.services.password_policy import generate_random_password, validate_password
 from app.services.registration_service import revoke_password_reset_proofs
 
@@ -78,13 +79,22 @@ def create_user(
     Password is optional: when omitted a random one is generated. Either
     way the user is flagged ``must_change_password=True`` so the first
     login forces a password change. The plaintext initial password is
-    returned once in ``initial_password`` and never stored or logged.
+    returned once only for manual delivery. Email delivery is explicit.
     """
     existing = db.query(User).filter(User.username == data.username).first()
     if existing:
         raise HTTPException(status_code=409, detail="Username already exists")
 
+    if data.notification_email is not None and (data.password or not data.is_active):
+        raise HTTPException(
+            status_code=422, detail="邮件开通仅适用于启用的账号，临时密码由系统生成"
+        )
     initial_password = _resolve_initial_password(data.password)
+    notice = (
+        prepare_notice(data.notification_email, data.username, initial_password)
+        if data.notification_email is not None
+        else None
+    )
 
     user = User(
         username=data.username,
@@ -118,8 +128,9 @@ def create_user(
         status_code=201,
         detail=f"Created user '{user.username}'",
     )
+    delivery = send_notice(notice) if notice else "manual"
     return UserCreateResponse.model_validate(user).model_copy(
-        update={"initial_password": initial_password}
+        update={"initial_password": None if notice else initial_password, "delivery": delivery}
     )
 
 

@@ -1,43 +1,22 @@
-"""巨潮资讯 (cninfo) public-disclosure crawler.
-
-Cninfo is the official disclosure portal for the Shenzhen Stock
-Exchange and also carries Shanghai Stock Exchange filings since the
-2020 consolidation. A-share listed companies file annual reports,
-quarterly reports, tender offers, related-party-transaction
-announcements, etc. here.
-
-Endpoint
---------
-POST  http://www.cninfo.com.cn/new/hisAnnouncement/query
-Form body:
-  pageNum, pageSize, column=szse / sse, tabName=fulltext,
-  stock, plate=sh / sz, category=category_ndbg_szsh; ...
-
-We keep the implementation small: one request per ``category`` we care
-about, two pages per category, no per-stock filtering (the server
-returns a cross-section of recent filings which is plenty for a
-daily news feed).
-
-Rate limit
-----------
-Self-imposed 20 req/min via :attr:`rate_limit_per_min`. Cninfo's
-public API is undocumented but responds to normal polling. Higher
-rates trip the WAF.
-"""
+"""Legacy CNINFO feed. Production reads the shared report catalogue instead."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import UTC, datetime
 
+import requests
+
+from app.data.providers.disclosure_http import cninfo_request
 from app.services.news.crawler.base import BaseCrawler, _Response
 from app.services.news.crawler.types import RawArticle
 
 logger = logging.getLogger(__name__)
 
-CNINFO_QUERY_URL = "http://www.cninfo.com.cn/new/hisAnnouncement/query"
-CNINFO_DETAIL_URL = "http://www.cninfo.com.cn/new/disclosure/detail"
+CNINFO_QUERY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
+CNINFO_DETAIL_URL = "https://www.cninfo.com.cn/new/disclosure/detail"
 
 # We cover the four most-common filing categories. Each is a separate
 # paginated query. Tune ``PAGE_SIZE`` if you need deeper history.
@@ -51,8 +30,8 @@ PAGE_SIZE = 30
 
 # Extra headers cninfo expects on POST (overrides the base UA/Referer).
 CNINFO_EXTRA_HEADERS: dict[str, str] = {
-    "Referer": "http://www.cninfo.com.cn/new/commonUrl/pageOfSearch?url=disclosure/list/search",
-    "Origin": "http://www.cninfo.com.cn",
+    "Referer": "https://www.cninfo.com.cn/new/commonUrl/pageOfSearch?url=disclosure/list/search",
+    "Origin": "https://www.cninfo.com.cn",
     "X-Requested-With": "XMLHttpRequest",
     "Accept-Language": "zh-CN,zh;q=0.9",
     "Accept": "application/json, text/plain, */*",
@@ -87,12 +66,7 @@ class CninfoCrawler(BaseCrawler):
         """POST one page of filings for every configured category."""
         out: list[RawArticle] = []
         for cat in self._categories:
-            try:
-                arts = await self._fetch_one(category=cat, page_num=page_num)
-                out.extend(arts)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Cninfo fetch failed for %s: %s", cat, exc)
-                continue
+            out.extend(await self._fetch_one(category=cat, page_num=page_num))
         return out
 
     async def _fetch_one(self, *, category: str, page_num: int) -> list[RawArticle]:
@@ -113,33 +87,19 @@ class CninfoCrawler(BaseCrawler):
             "sortType": "",
             "isHLtitle": "true",
         }
-        # ``self.client`` is the BaseCrawler's httpx client. We hand-roll
-        # the POST (rather than going through ``self.fetch`` which is
-        # GET-only) so we can pass form-encoded data + custom headers.
-        client = self._ensure_client()
-        await self._get_rate_limiter().acquire()
-        await self._jitter_sleep()
-        # Use the base helper for stats / retries is tempting but the
-        # existing helper is GET-only; keep this simple and re-use the
-        # retry/backoff primitives by hand.
-        from app.services.news.crawler.base import _Response  # noqa: F401
-
-        last_exc: Exception | None = None
-        for attempt in range(self.max_retries + 1):
-            try:
-                resp = await client.post(
-                    CNINFO_QUERY_URL,
-                    data=form,
-                    headers={**self._build_headers(), **CNINFO_EXTRA_HEADERS},
-                )
-                self._stats.record_success(bytes=len(resp.content))
-                return self._parse_payload(resp.json())
-            except Exception as exc:  # noqa: BLE001
-                self._stats.record_failed()
-                last_exc = exc
-                await self._backoff_sleep(attempt)
-        assert last_exc is not None
-        raise last_exc
+        resp = await asyncio.to_thread(
+            cninfo_request,
+            requests.post,
+            CNINFO_QUERY_URL,
+            data=form,
+            headers=CNINFO_EXTRA_HEADERS,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        if not isinstance(body, dict) or not isinstance(body.get("announcements"), list):
+            raise ValueError("Invalid CNINFO catalogue")
+        return self._parse_payload(body)
 
     def _parse_payload(self, payload) -> list[RawArticle]:
         if not isinstance(payload, dict):

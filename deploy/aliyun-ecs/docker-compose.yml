@@ -42,6 +42,8 @@ x-backend-env: &backend-env
   WECHAT_RSS_FEED_MAP: ${WECHAT_RSS_FEED_MAP:-}
   CORS_ORIGINS: ${CORS_ORIGINS:-}
   INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+  DISCLOSURE_GUARDS: "1"
+  CNINFO_PAUSED: ${CNINFO_PAUSED:-1}
   CNINFO_PDF_DIR: ${CNINFO_PDF_DIR:-/data/alloy-research/cninfo_pdfs}
   # cninfo PDF→Markdown 存档目录（B2，2026-08-03）：md 写盘存档用，
   # DB 的 extracted_text 仍是主存储。
@@ -173,6 +175,7 @@ services:
         condition: service_healthy
     volumes:
       - web_dist:/app/web/dist
+      - cninfo_pdfs:/data/alloy-research/cninfo_pdfs
       - reports_data:/app/reports
     # entrypoint (rsync + alembic) and default CMD (uvicorn) live in Dockerfile.
     networks:

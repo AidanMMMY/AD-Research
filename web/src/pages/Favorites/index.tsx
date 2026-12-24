@@ -1,20 +1,19 @@
 import QueryFailure from '@/components/QueryFailure';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Table,
   message,
   List,
+  Popover,
   Button,
   Popconfirm,
   Tooltip,
-  Collapse,
   Space,
-  Tag,
-  Alert,
 } from 'antd';
 import {
   StarFilled,
+  MoreOutlined,
   DeleteOutlined,
   ReloadOutlined,
   PlusOutlined,
@@ -25,6 +24,9 @@ import { useFavorites } from '@/hooks/useFavorites';
 import { useMarketStream, type MarketTick } from '@/hooks/useMarketStream';
 import { favoriteApi } from '@/api/favorite';
 import './styles.css';
+import '../market-lens.css';
+import QuoteMove from '@/components/QuoteMove';
+import type { FavoriteItem } from '@/types/favorite';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
@@ -45,7 +47,7 @@ import { getReturnColor } from '@/utils/color';
  *
  * 功能：
  *   1. 列表展示当前用户已收藏的标的（代码 / 名称 / 分类 / 市场 / 实时价 / 涨跌幅 / 添加时间 / 移除）
- *   2. 按分类自动分组（折叠展示）
+ *   2. 按市场、分类和涨跌筛选
  *   3. 实时价通过 useMarketStream 复用 SSE 连接
  *   4. 支持单条移除 + 批量移除
  *   5. 空状态引导：提示用户在标的详情页 / 列表页点星标即可加入自选
@@ -58,6 +60,11 @@ export default function Favorites() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [market, setMarket] = useState('');
+  const [direction, setDirection] = useState('全部');
+  const [sort, setSort] = useState('最近加入');
   const [removing, setRemoving] = useState<string | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [bulkRemoving, setBulkRemoving] = useState(false);
@@ -70,7 +77,7 @@ export default function Favorites() {
     () => favorites.map((f: any) => f.etf_code).filter(Boolean),
     [favorites]
   );
-  const { latest: liveLatest, isConnected } = useMarketStream(codes);
+  const { latest: liveLatest, isConnected, reconnect } = useMarketStream(codes);
 
   // SSE 返回的 code 会被后端归一化（如 510300.SH），而收藏记录里存的是
   // 用户原始 code（如 510300）。这里把两种 key 都映射到 base code，保证
@@ -129,22 +136,30 @@ export default function Favorites() {
     }
   };
 
-  /**
-   * 按分类分组，便于在长列表里快速定位。
-   * 未分类的归入「未分类」组。
-   */
-  const grouped = useMemo(() => {
-    const map = new Map<string, any[]>();
-    for (const f of favorites) {
-      const key = f.category || '未分类';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(f);
-    }
-    return Array.from(map.entries()).map(([cat, items]) => ({
-      category: cat,
-      items,
-    }));
-  }, [favorites]);
+  const move = (code: string) => getLiveTick(code)?.change_pct;
+  const group = (code: string) => {
+    const value = move(code);
+    return value == null ? '待更新' : value > 0 ? '上涨' : value < 0 ? '下跌' : '平盘';
+  };
+  const scope = favorites.filter(f => (!market || f.market === market)
+    && (!category || (f.category || '未分类') === category)
+    && [f.etf_code, f.etf_name].some(field => field?.toLowerCase().includes(search.trim().toLowerCase())));
+  const visible = scope.filter(f => direction === '全部' || group(f.etf_code) === direction);
+  if (sort !== '最近加入') visible.sort((a,b) => {
+    const x = move(a.etf_code), y = move(b.etf_code);
+    if (x == null || y == null) return Number(x == null) - Number(y == null);
+    return sort === '涨幅优先' ? y - x : sort === '跌幅优先' ? x - y : Math.abs(y) - Math.abs(x);
+  });
+  const counts = ['全部','上涨','平盘','下跌','待更新'].map(label => ({ label,
+    value: label === '全部' ? scope.length : scope.filter(f => group(f.etf_code) === label).length,
+  }));
+  const leaders = visible.filter(f => move(f.etf_code) != null)
+    .sort((a,b) => Math.abs(move(b.etf_code)!) - Math.abs(move(a.etf_code)!)).slice(0,4);
+  function narrow(action: () => void) {
+    setSelectedRowKeys([]);
+    setDirection('全部');
+    action();
+  }
 
   /** 表格列定义（每行一个自选股） */
   const columns = [
@@ -225,10 +240,11 @@ export default function Favorites() {
     {
       title: '操作',
       key: 'actions',
-      width: 110,
+      width: 150,
       fixed: 'right' as const,
       render: (_: unknown, record: any) => (
         <Space size="small">
+          <Link to={'/research-desk?symbol=' + encodeURIComponent(record.etf_code)}>跟踪</Link>
           <Tooltip title="查看详情">
             <Button
               size="small"
@@ -261,110 +277,33 @@ export default function Favorites() {
     },
   ];
 
-  /** 移动端 hairline 行（density token 几何，见 pages-dashboard.css
-   *  .mobile-list-item）：主信息 = 代码+名称，右侧 = 实时价/涨跌幅，
-   *  次行 = 分类/市场/添加时间 + 移除按钮。整行可点进详情。 */
-  const renderMobileRow = (record: any) => {
+  const renderMobileRow = (record: FavoriteItem) => {
     const tick = getLiveTick(record.etf_code);
+    const code = encodeURIComponent(record.etf_code);
+    const name = record.etf_name || record.etf_code;
     return (
-      <div
-        key={record.etf_code}
-        role="button"
-        tabIndex={0}
-        aria-label={`查看 ${record.etf_name || record.etf_code} 详情`}
-        className="mobile-list-item"
-        onClick={() => navigate(`/instruments/${record.etf_code}`)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            navigate(`/instruments/${record.etf_code}`);
-          }
-        }}
-      >
-        <div className="mobile-list-item__row">
-          <div className="mobile-list-item__main">
-            <InstrumentCodeTag code={record.etf_code} name={record.etf_name} />
-          </div>
-          <div className="mobile-list-item__metrics">
-            {tick ? (
-              <>
-                <span
-                  className="tabular-nums mobile-list-item__value"
-                  style={{ color: getReturnColor(tick.change_pct) }}
-                >
-                  {tick.price.toFixed(2)}
-                  <small className="ad-text-muted"> {tick.ts ? formatDateTime(tick.ts, 'MM/DD') : '日期未知'}</small>
-                </span>
-                <ReturnTagPct value={tick.change_pct} />
-              </>
-            ) : (
-              <span className="mobile-list-item__meta">{NULL_PLACEHOLDER}</span>
-            )}
-          </div>
-        </div>
-        <div className="mobile-list-item__tags">
-          {record.category && <ThemeTag>{record.category}</ThemeTag>}
-          {record.market && (
-            <span className="mobile-list-item__meta">{record.market}</span>
-          )}
-          {record.created_at && (
-            <span className="tabular-nums mobile-list-item__meta">
-              {formatDateTimeCompact(record.created_at)}
-            </span>
-          )}
-          <Popconfirm
-            title="确认移除自选？"
-            description={`将从自选股中移除 ${record.etf_name || record.etf_code}`}
-            okText="移除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleRemove(record.etf_code)}
-          >
-            <Button
-              size="small"
-              type="text"
-              danger
-              loading={removing === record.etf_code}
-              icon={<DeleteOutlined />}
-              aria-label="移除自选"
-              onClick={(e) => e.stopPropagation()}
-            />
+      <div className="quote-watch" key={record.etf_code}>
+        <Link className="quote-line" to={'/instruments/' + code}>
+          <span className="quote-name">{name}<small>{[record.etf_code, record.market].filter(Boolean).join(' · ')}</small></span>
+          <span>{tick ? tick.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : '—'}
+            <small>{tick?.ts ? formatDateTime(tick.ts, 'MM/DD') : tick ? '日期未知' : '待更新'}</small>
+          </span>
+          <QuoteMove value={tick?.change_pct} />
+        </Link>
+        <Popover trigger="click" placement="bottomRight" title={name} content={<Space direction="vertical">
+          <span>{record.category || '未分类'}{record.created_at && ' · 加入于 ' + formatDateTimeCompact(record.created_at)}</span>
+          <Link className="quote-track" to={'/research-desk?symbol=' + code}>建立跟踪 ↗</Link>
+          <Popconfirm title={'确认移除 ' + name + '？'} okText="移除" cancelText="取消"
+            okButtonProps={{ danger: true }} onConfirm={() => handleRemove(record.etf_code)}>
+            <Button danger loading={removing === record.etf_code}>移除自选</Button>
           </Popconfirm>
-        </div>
+        </Space>}>
+          <Button type="text" aria-label={name + ' 更多操作'} icon={<MoreOutlined />} />
+        </Popover>
       </div>
     );
   };
 
-  /** 单分类内容（用于折叠面板内）：移动端行式列表 / 桌面表格 */
-  const renderGroupContent = (items: any[]) =>
-    isMobile ? (
-      <div className="mobile-list">{items.map(renderMobileRow)}</div>
-    ) : (
-      <Table
-        dataSource={items}
-        columns={columns}
-        rowKey="etf_code"
-        size="middle"
-        pagination={false}
-        scroll={{ x: 720 }}
-        onRow={(record: any) => ({
-          ...clickableRow((e) => {
-            // 操作列按钮 / 链接（移除 Popconfirm、详情）不触发行跳转，
-            // 与主表 497-511 行的守卫保持一致
-            const target = e.target as HTMLElement;
-            if (target.closest('button') || target.closest('a')) {
-              return;
-            }
-            navigate(`/instruments/${record.etf_code}`);
-          }),
-          style: { cursor: 'pointer' },
-        })}
-      />
-    );
-
-  // ─────────────────────────────────────────────────────────────
-  // 加载中
-  // ─────────────────────────────────────────────────────────────
   if (isError) return <PageShell><QueryFailure subject="自选股" retry={refetch} /></PageShell>;
 
   if (isLoading) {
@@ -428,15 +367,11 @@ export default function Favorites() {
   // 正常列表
   // ─────────────────────────────────────────────────────────────
   return (
-    <PageShell maxWidth="wide">
+    <PageShell maxWidth="wide" className="quote-page">
       <PageHeader
-        eyebrow="研究工具"
-        title={
-          <span>
-            <StarFilled className="ad-icon-accent" /> 我的自选股
-          </span>
-        }
-        description={`共 ${count} 只标的，按加入时间倒序排列。${isConnected ? '日线行情已连接' : '日线行情连接中…'}`}
+        eyebrow="WATCHLIST  /  个人观察"
+        title="我的自选股"
+        description={`共 ${count} 只 · ${isConnected ? '行情已连接' : '日线快照'} · 价格以各标的最近交易日为准`}
         extra={
           <Space>
             {selectedRowKeys.length > 0 && (
@@ -458,7 +393,7 @@ export default function Favorites() {
             )}
             <Button
               icon={<ReloadOutlined />}
-              onClick={() => queryClient.invalidateQueries({ queryKey: ['favorites'] })}
+              onClick={() => { void refetch(); reconnect?.(); }}
             >
               刷新
             </Button>
@@ -467,38 +402,69 @@ export default function Favorites() {
               icon={<PlusOutlined />}
               onClick={() => navigate('/instruments')}
             >
-              添加更多
+              {isMobile ? '添加' : '添加更多'}
             </Button>
           </Space>
         }
       />
 
-      {/* 全部标的表（支持批量选择 / 单条移除） */}
-      <SectionHeading
-        title="全部自选股"
-        action={
-          <span className="ad-text-muted favorites__hint-text">
-            {isMobile ? '点击行进入详情' : '点击行进入详情；勾选后可批量移除'}
-          </span>
-        }
-      />
-      <Panel variant="default" padding="none">
-        {isMobile ? (
-          /* 移动端：hairline 行式列表，整行可点进详情 */
+      <section className="lens" aria-label="自选股行情分布">
+        <div className="lens-intro">{isMobile ? <span>{isConnected ? '行情已连接' : '日线快照'} · 共 {count} 只</span> : <div><small>WATCHLIST / 当前范围</small>
+          <h2>自选动态 <strong>{scope.length}</strong></h2>
+          <p>按最近日涨跌幅统计，待更新的标的不计入平盘。</p></div>}
+          <Link className="lens-jump" to="/research-desk">研究跟踪 ↗</Link>
+        </div>
+        <div className="lens-bar">{counts.slice(1).map(({ label,value }) => <i key={label} style={{flex: value}} />)}</div>
+        <div className="lens-switch lens-counts">{counts.map(({label,value}) =>
+          <button key={label} aria-pressed={direction === label} onClick={() => narrow(() => setDirection(label))}>{label} {value}</button>)}</div>
+        {!isMobile && !!leaders.length && <><p>当前筛选 · 按变动幅度</p><div className="lens-heat lens-leaders">{leaders.map(f => {
+          const tick = getLiveTick(f.etf_code)!;
+          const change = tick.change_pct!;
+          return <Link key={f.etf_code} to={'/instruments/' + encodeURIComponent(f.etf_code)}
+            className={change > 0 ? 'advance' : change < 0 ? 'decline' : ''}>
+            <b>{f.etf_name || f.etf_code}</b><strong>{change > 0 ? '+' : ''}{change.toFixed(2)}%</strong>
+            <small>{f.etf_code} · {tick.ts ? formatDateTime(tick.ts, 'MM/DD') : '日期未知'}</small></Link>;
+        })}</div></>}
+      </section>
+      <div className="lens-filter quote-search">
+        <input aria-label="搜索自选股" type="search" placeholder="名称或代码" value={search} onChange={e => narrow(() => setSearch(e.target.value))} />
+        <select aria-label="市场筛选" value={market} onChange={e => narrow(() => setMarket(e.target.value))}>
+          <option value="">全部市场</option>
+          {[...new Set(favorites.map(f => f.market).filter(Boolean))].map(m => <option key={m}>{m}</option>)}
+        </select>
+        <select aria-label="分类筛选" value={category} onChange={e => narrow(() => setCategory(e.target.value))}>
+          <option value="">全部分类</option>
+          {[...new Set(favorites.map(f => f.category || '未分类'))].map(c => <option key={c}>{c}</option>)}
+        </select>
+        <select aria-label="排序方式" value={sort} onChange={e => setSort(e.target.value)}>
+          {['最近加入','涨幅优先','跌幅优先','变动幅度'].map(s => <option key={s}>{s}</option>)}
+        </select>
+        <button onClick={() => narrow(() => { setSearch(''); setCategory(''); setMarket(''); setSort('最近加入'); })}>重置</button>
+      </div>
+      <SectionHeading title={'跟踪清单 · ' + visible.length} action={<Link to="/pools">管理标的池 ↗</Link>} />
+      {isMobile ? (
+        <div className="quote-list">
+          <div className="quote-watch">
+            <div className="quote-line quote-legend"><span>名称 / 代码</span><span>最新价</span><span>日涨跌</span></div>
+          </div>
+
           <List
-            className="ad-list-compact mobile-list"
-            dataSource={favorites}
+            rowKey="etf_code"
+            locale={{ emptyText: '当前筛选没有匹配的自选股' }}
+            dataSource={visible}
             renderItem={renderMobileRow}
             pagination={{
               pageSize: 20,
+              hideOnSinglePage: true,
               showSizeChanger: false,
               className: 'mobile-list-pagination',
             }}
           />
-        ) : (
-          /* 桌面端：完整表格（不变） */
+        </div>
+      ) : (
+        <Panel variant="default" padding="none">
           <Table
-            dataSource={favorites}
+            dataSource={visible}
             columns={columns}
             rowKey="etf_code"
             size="middle"
@@ -525,52 +491,9 @@ export default function Favorites() {
               style: { cursor: 'pointer' },
             })}
           />
-        )}
-      </Panel>
-
-      {/* 按分类分组（折叠面板） */}
-      {grouped.length > 1 && (
-        <>
-          <SectionHeading
-            title="按分类浏览"
-            action={
-              <span className="ad-text-muted favorites__hint-text">
-                展开分类查看分组内标的
-              </span>
-            }
-          />
-          <Panel variant="default" padding="md">
-            <Collapse
-              ghost
-              items={grouped.map((g) => ({
-                key: g.category,
-                label: (
-                  <Space>
-                    <Tag color="blue">{g.category}</Tag>
-                    <span className="ad-text-muted">{g.items.length} 只</span>
-                  </Space>
-                ),
-                children: renderGroupContent(g.items),
-              }))}
-            />
-          </Panel>
-        </>
+        </Panel>
       )}
 
-      {/* 自选股定位说明（轻量提示条，替代原先的卡片式空态横幅） */}
-      <Alert
-        type="info"
-        showIcon
-        className="ad-mt-5"
-        message="自选股跟踪说明"
-        description={
-          <span>
-            自选股是 <b>轻量级跟踪清单</b>，区别于「标的池」（中长期目标组合）和「我的组合」中的实际持仓。
-            如需给自选股配置权重 / 算法跟踪，请到{' '}
-            <a onClick={() => navigate('/pools')}>标的池管理</a>。
-          </span>
-        }
-      />
     </PageShell>
   );
 }

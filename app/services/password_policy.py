@@ -1,6 +1,6 @@
 """Password policy helpers shared by all password-setting code paths.
 
-Policy (2026-10-24): at least 12 characters, at least one ASCII letter
+Policy: at least 8 characters, at least one ASCII letter
 and at least one ASCII digit. Upper bound is 64 characters. bcrypt also
 truncates at 72 *bytes*, so multi-byte UTF-8 passwords get a second byte
 length check; over-long passwords are rejected instead of pre-hashed
@@ -14,12 +14,12 @@ Used by:
 import secrets
 import string
 
-MIN_LENGTH = 12
+MIN_LENGTH = 8
 MAX_LENGTH = 64
 # A 64-character limit alone is insufficient for multi-byte UTF-8 input.
 BCRYPT_MAX_BYTES = 72
 
-POLICY_HINT = "密码至少 12 位，且需包含英文字母和数字"
+POLICY_HINT = "密码至少 8 位，且需包含英文字母和数字"
 
 # Ambiguous/hostile characters are excluded from generated passwords:
 # quotes, backslash and whitespace (break copy-paste into shells/JSON)

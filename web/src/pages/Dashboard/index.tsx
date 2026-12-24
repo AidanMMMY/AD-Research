@@ -137,32 +137,61 @@ function Watchlist() {
 }
 
 function Briefing() {
+  const [expanded, setExpanded] = useState(false);
   const query = useQuery({
-    queryKey: ['dashboard-hot-news'],
-    queryFn: () => newsApi.list({ importance_min: 3, page: 1, page_size: 4 }).then(r => r.data.items),
+    queryKey: ['dashboard-hot-news', '24h'],
+    queryFn: async () => {
+      const now = Date.now();
+      const range = {
+        from_date: new Date(now - 86400000).toISOString(),
+        to_date: new Date(now).toISOString(),
+        page: 1,
+      };
+      const seen = new Set<string>();
+      const unique = (row: { title: string }) => {
+        const title = row.title.trim();
+        if (!title || seen.has(title)) return false;
+        seen.add(title);
+        return true;
+      };
+      const hot = (await newsApi.list({ ...range, importance_min: 3, page_size: 16 })).data.items.filter(unique);
+      if (hot.length >= 8) return { items: hot, hot: hot.length };
+      try {
+        const latest = (await newsApi.list({ ...range, page_size: 32 })).data.items;
+        return { items: [...hot, ...latest.filter(unique)].slice(0, 16), hot: hot.length };
+      } catch (error) {
+        if (!hot.length) throw error;
+        return { items: hot, hot: hot.length };
+      }
+    },
     staleTime: 60_000,
+    refetchInterval: 300_000,
   });
+  const items = query.data?.items ?? [];
+  const hot = query.data?.hot ?? 0;
   return (
     <section className="desk-panel desk-news" aria-label="要闻速递">
       <div className="desk-head">
-        <h2><ReadOutlined />要闻速递</h2>
+        <h2><ReadOutlined />{items.length && !hot ? '最新资讯' : '要闻速递'}</h2>
         <Link to="/news" aria-label="全部要闻">全部<RightOutlined /></Link>
       </div>
-      {!query.data?.length ? <PanelMessage query={query}>暂无重要资讯</PanelMessage> :
-        query.data.map(article => (
+      {!items.length ? <PanelMessage query={query}>近 24 小时暂无资讯</PanelMessage> :
+        items.slice(0, expanded ? 16 : 6).map((article, index) => (
           <Link className="desk-article" key={article.id} to={`/news/${article.id}`}>
             <small><time title={formatDateTime(article.published_at)}>{formatDateTime(article.published_at, 'MM/DD HH:mm')}</time>
-              {article.source}</small>
+              {index < hot ? '要闻' : '最新'} · {article.source}</small>
             <b>{article.title_zh || article.title}</b>
             <span>{article.symbols?.slice(0, 3).map(s => s.symbol).join('  ')}</span>
           </Link>
         ))}
+      {items.length > 6 && <button className="desk-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起资讯' : '展开更多资讯'}</button>}
     </section>
   );
 }
 
 function Rankings() {
-  const query = useScores({ limit: 5 });
+  const [expanded, setExpanded] = useState(false);
+  const query = useScores({ limit: 25 });
   const dates = [...new Set(query.data?.items.map(item =>
     [item.market, item.trade_date].filter(Boolean).join(' ')).filter(Boolean))];
   const template = query.data?.template_id;
@@ -177,13 +206,14 @@ function Rankings() {
       {!query.data?.items?.length ? <PanelMessage query={query}>暂无评分</PanelMessage> : <>
         <small className="desk-score-dates">评分交易日 {dates.join(' · ') || query.data.trade_date || '未知'}</small>
         <div className="desk-rank desk-caption"><span>当前范围排名 · 标的</span><span>近一月</span><span>评分</span></div>
-        {query.data.items.map((item, i) => (
+        {query.data.items.slice(0, expanded ? 25 : 10).map((item, i) => (
           <Link className="desk-rank desk-row" key={item.etf_code} to={`/instruments/${item.etf_code}${suffix}`}>
             <span><i>{item.rank_overall ?? i + 1}</i><b title={[item.etf_code, item.market, item.trade_date].filter(Boolean).join(" · ")}>{item.name_zh || item.etf_name || item.etf_code}</b></span>
             <span className={tone(item.return_1m)}>{formatPercent(item.return_1m)}</span>
             <strong>{formatNumber(item.composite_score, 1)}</strong>
           </Link>
         ))}
+        {query.data.items.length > 10 && <button className="desk-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起排名' : '展开前 25 名'}</button>}
       </>}
     </section>
   );

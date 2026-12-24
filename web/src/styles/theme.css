@@ -987,3 +987,38 @@ html, body, #root {
   --text-primary: #f2f4fd;
   --text-secondary: #b4bbcf;
 }
+
+/* Shared contrast surface for the market and watchlist views. */
+:root {
+  --lens-halo: #23524b;
+  --lens-canvas: #10252e;
+  --lens-ink: #fcfff6;
+  --lens-eyebrow: #afe7ce;
+  --lens-muted: #bbcdd0;
+  --lens-action: #d0f9de;
+  --lens-edge: #597371;
+  --lens-secondary: #ecf3ea;
+  --lens-selected-bg: #c1f1d8;
+  --lens-selected-ink: #0c332d;
+  --lens-tile: #ffffff0d;
+  --lens-white: #fff;
+  --lens-up-bg: #633838;
+  --lens-up-fg: #ffd5c9;
+  --lens-down-bg: #144a43;
+  --lens-down-fg: #96f4cd;
+  --lens-date: #e2e8e6;
+  --lens-focus: #ffd68d;
+  --lens-up: #fd937b;
+  --lens-flat: #d2dacf;
+  --lens-down: #5ce0aa;
+  --lens-missing: #688086;
+}
+
+:root[data-color-convention="us"] {
+  --lens-up-bg: #144a43;
+  --lens-up-fg: #96f4cd;
+  --lens-down-bg: #633838;
+  --lens-down-fg: #ffd5c9;
+  --lens-up: #5ce0aa;
+  --lens-down: #fd937b;
+}

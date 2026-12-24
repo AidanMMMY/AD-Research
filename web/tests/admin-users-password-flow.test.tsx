@@ -83,7 +83,7 @@ async function openCreateModal(username = 'newuser') {
 }
 
 function modalOkButton(dialog: HTMLElement) {
-  return within(dialog).getByRole('button', { name: /确\s*定|OK/ });
+  return within(dialog).getByRole('button', { name: /确\s*定|OK|创建账号/ });
 }
 
 function expectPlaintextAbsentFromMutationCache(
@@ -117,6 +117,23 @@ describe('AdminUsers 自动密码流程', () => {
   });
 
   afterEach(cleanup);
+
+  it('邮件开通只提交邮箱并由服务器生成临时密码', async () => {
+    api.create.mockResolvedValue({ data: { username: 'newuser', delivery: 'sent', initial_password: null } });
+    renderAdminUsers();
+    const dialog = await openCreateModal();
+    fireEvent.click(within(dialog).getAllByRole('switch')[0]);
+    fireEvent.change(await within(dialog).findByPlaceholderText('friend@example.com'), {
+      target: { value: 'reader@example.com' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建并发送开通邮件' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0][0]).toMatchObject({
+      username: 'newuser', notification_email: 'reader@example.com', is_active: true,
+    });
+    expect(api.create.mock.calls[0][0].password).toBeUndefined();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
 
   it('创建请求 pending 时重复点击确认只产生一个请求，且不能关闭弹窗', async () => {
     const pending = deferred<unknown>();

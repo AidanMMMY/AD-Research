@@ -114,6 +114,7 @@ class FallbackProvider(LLMProvider):
         self._local_down_until: dict[str, float] = {}
         # Observability: last provider that actually served a call.
         self.last_used_provider: str | None = None
+        self.used_models: set[str] = set()
 
     # -- cooldown state -------------------------------------------------
 
@@ -158,6 +159,13 @@ class FallbackProvider(LLMProvider):
     def provider_names(self) -> list[str]:
         return [name for name, _ in self._providers]
 
+    def cache_namespace(self) -> list[tuple[str, str]]:
+        return [
+            (name, str(getattr(provider, "model", "")))
+            for name, provider in self._providers
+            if provider.is_available and not self._is_down(name)
+        ]
+
     def down_providers(self) -> list[str]:
         return [name for name, _ in self._providers if self._is_down(name)]
 
@@ -193,6 +201,7 @@ class FallbackProvider(LLMProvider):
                 # retry semantics and don't drag fallbacks into an outage.
                 raise
             self.last_used_provider = name
+            self.used_models.add(str(getattr(provider, "model", None) or name))
             return result
 
         # Every provider either cooled down or quota-failed this call.

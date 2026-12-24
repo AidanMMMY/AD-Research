@@ -51,7 +51,6 @@ from app.services.report_service import ReportService
 from app.services.scoring_service import ScoringService
 from app.services.signal_service import SignalService
 from app.strategies.base import StrategyRegistry
-from app.tasks.cninfo import refresh_cninfo_reports_daily
 from app.tasks.indicator import INDICATOR_MIN_COVERAGE, calculate_indicators, indicator_done_key
 
 # Limit the default APScheduler thread pool. The default 20 workers can
@@ -1872,18 +1871,14 @@ def _run_signal_generation_locked(
 
 
 def run_cninfo_reports_daily():
-    """Refresh cninfo periodic reports (daily 17:00 Asia/Shanghai).
+    """Dispatch the shared disclosure catalogue and priority PDF refresh."""
+    from app.tasks.cninfo import refresh_disclosures
 
-    Offloads the actual work to a dedicated Celery worker so a backend
-    container restart does not interrupt the nightly B-tier (HS300 + CS500)
-    report fetch. The task is idempotent thanks to the unique constraint on
-    ``announcement_id``.
-    """
     with redis_lock("cninfo_reports_daily", expire_seconds=7200, wait_timeout=600) as acquired:
         if not acquired:
             print("⚠️ [SCHEDULER_WARN] Cninfo reports refresh skipped: lock in use")
             return
-        result = refresh_cninfo_reports_daily.delay()
+        result = refresh_disclosures.delay()
         print(f"[Scheduler] Cninfo reports daily queued: task_id={result.id}")
 
 
@@ -2155,9 +2150,9 @@ def init_scheduler():
     # ── Cninfo Periodic Reports ──
     scheduler.add_job(
         run_cninfo_reports_daily,
-        trigger=CronTrigger(hour=17, minute=0, timezone="Asia/Shanghai"),
+        trigger=CronTrigger(hour="7,17,22", minute=20, timezone="Asia/Shanghai"),
         id="cninfo_reports_daily",
-        name="巨潮定期报告日刷",
+        name="定期报告目录及重点标的正文",
         replace_existing=True,
         max_instances=1,
     )
