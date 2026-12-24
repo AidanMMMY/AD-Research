@@ -43,9 +43,9 @@ export const researchApi = {
   generateNote: (instrument_code: string) =>
     client.post<ResearchNote>('/research/notes/generate', { instrument_code }),
 
-  getMyNotes: (note_type?: string, limit = 50) =>
+  getMyNotes: (note_type?: string, limit = 50, symbol?: string, offset = 0) =>
     client.get<ResearchNote[]>('/research/notes', {
-      params: { note_type, limit },
+      params: { note_type, limit, symbol, offset },
     }),
 
   getNotes: (instrument_code: string, note_type?: string, limit = 20) =>

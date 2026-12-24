@@ -5,7 +5,7 @@ Coverage:
     06:30 起，半开区间。
   - 资讯包：窗口内 importance>=4 限量 40 + importance=3 补齐到 60；
     窗口外 / importance<3 不入选；event_category 分桶。
-  - watchlist 包：主用户 UserFavorite ∪ PaperTradePosition 标的，
+  - watchlist 包：公开评分榜标的，排除私有自选和仓位，
     逐标的行情/评分/窗口内关联新闻（≤5 条）。
   - 单包异常 → degraded 不中断，其余包正常采集。
 """
@@ -225,41 +225,30 @@ def _setup_watchlist(db):
     db.commit()
 
 
-def test_watchlist_favorite_union_position(digest_db):
+def test_watchlist_uses_public_scores_only(digest_db):
+    _setup_watchlist(digest_db)
+    collector = DigestDataCollector(digest_db)
+    ctx = _ctx()
+    ctx.scores = {"cn_a": [{"etf_code": "510300.SH"}]}
+    collector._collect_watchlist(ctx)
+    assert ctx.watchlist["codes"] == ["510300.SH"]
+    sh = ctx.watchlist["items"][0]
+    assert "is_favorite" not in sh and "position" not in sh
+    assert sh["bar"]["close"] == pytest.approx(4.123)
+    assert sh["score"]["composite_score"] == pytest.approx(82.5)
+    assert len(sh["news"]) == 2
+    for private in ("aidan", "AAPL.US", "持仓", "自选", "200.5", "浮盈亏"):
+        assert private not in str(ctx.facts)
+
+
+def test_watchlist_never_falls_back_to_private_data(digest_db):
     _setup_watchlist(digest_db)
     collector = DigestDataCollector(digest_db)
     ctx = _ctx()
     collector._collect_watchlist(ctx)
-
-    wl = ctx.watchlist
-    assert wl["primary_user"] == "aidan"
-    assert wl["codes"] == ["510300.SH", "AAPL.US"]
-    items = {it["code"]: it for it in wl["items"]}
-
-    sh = items["510300.SH"]
-    assert sh["is_favorite"] is True
-    assert sh["position"] is None
-    assert sh["bar"]["close"] == pytest.approx(4.123)
-    assert sh["score"]["composite_score"] == pytest.approx(82.5)
-    # 窗口内 2 条（窗口外那条被排除）
-    assert len(sh["news"]) == 2
-
-    us = items["AAPL.US"]
-    assert us["is_favorite"] is False
-    assert us["position"]["quantity"] == pytest.approx(10.0)
-    assert len(us["news"]) == 1
-
-    assert "苹果(AAPL.US" in ctx.facts["watchlist"]
-    assert "持仓" in ctx.facts["watchlist"]
-
-
-def test_watchlist_primary_user_missing(digest_db):
-    """主用户不存在 → 空包 + facts 声明，不抛错。"""
-    collector = DigestDataCollector(digest_db)
-    ctx = _ctx()
-    collector._collect_watchlist(ctx)
-    assert ctx.watchlist["codes"] == []
-    assert "不存在" in ctx.facts["watchlist"]
+    collector._collect_sentiment(ctx)
+    assert ctx.watchlist == {"codes": [], "items": []}
+    assert ctx.sentiment == []
 
 
 # ---------------------------------------------------------------------------

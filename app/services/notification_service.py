@@ -24,8 +24,8 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from html import escape
 from typing import Any
-from urllib.parse import urlparse
 
+import httpx
 import requests
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
@@ -58,40 +58,21 @@ def _normalize_channel_type(channel_type: str, exposed_config: dict) -> str:
     return channel_type
 
 
-# SSRF guard for webhook URLs (2026-08-06 security audit). Webhook URLs are
-# user-supplied (``NotificationConfigCreate.config_json``) and are POSTed by
-# the server, so an attacker could otherwise point them at internal services
-# or cloud metadata (169.254.169.254 / Aliyun 100.100.100.200) and read the
-# response. We reject non-http(s) schemes, localhost/.local hosts, and any
-# hostname that resolves to a private/reserved address.
-_PRIVATE_NETWORKS = (
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("100.64.0.0/10"),  # CGNAT; includes Aliyun metadata 100.100.100.200
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),  # link-local / cloud metadata
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("198.18.0.0/15"),  # benchmarking range
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),  # IPv6 unique-local
-    ipaddress.ip_network("fe80::/10"),  # IPv6 link-local
-)
-
-
-def _validate_webhook_url(url: str) -> None:
-    """Raise ``ValueError`` when ``url`` may target an internal/metadata host."""
-    if not url or len(url) > 2048:
+def _validate_webhook_url(url: str) -> tuple[httpx.URL, str]:
+    """Return one validated numeric destination. Reject mixed public/private DNS."""
+    if not url or len(url) > 2048 or "\\" in url or any(ord(c) < 33 for c in url):
         raise ValueError("Webhook URL 无效")
-    parsed = urlparse(url)
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL as exc:
+        raise ValueError("Webhook URL 无效") from exc
     if parsed.scheme not in ("http", "https"):
         raise ValueError("Webhook URL 仅支持 http/https")
-    host = parsed.hostname
-    if not host:
-        raise ValueError("Webhook URL 缺少主机名")
-    lowered = host.lower()
-    if lowered == "localhost" or lowered.endswith(".local"):
-        raise ValueError("Webhook URL 不能指向本机或内网地址")
+    if parsed.userinfo or (parsed.port is not None and not 1 <= parsed.port <= 65535):
+        raise ValueError("Webhook URL 无效")
+    host = parsed.raw_host.decode("ascii").rstrip(".")
+    if not host or "%" in host or host == "localhost" or host.endswith((".localhost", ".local")):
+        raise ValueError("Webhook URL 主机名无效")
 
     try:
         candidates = [ipaddress.ip_address(host)]
@@ -99,14 +80,48 @@ def _validate_webhook_url(url: str) -> None:
         try:
             candidates = [
                 ipaddress.ip_address(item[4][0])
-                for item in socket.getaddrinfo(host, None)
+                for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
             ]
-        except OSError as exc:
+        except (OSError, ValueError, UnicodeError) as exc:
             raise ValueError("Webhook URL 域名无法解析") from exc
 
+    public = []
     for ip in candidates:
-        if any(ip in net for net in _PRIVATE_NETWORKS):
+        if isinstance(ip, ipaddress.IPv6Address):
+            if ip.sixtofour or ip.teredo:
+                raise ValueError("Webhook URL 不支持 IPv6 隧道地址")
+            ip = ip.ipv4_mapped or ip
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
             raise ValueError("Webhook URL 不能指向内网或保留地址")
+        public.append(ip)
+    if not public:
+        raise ValueError("Webhook URL 域名无法解析")
+    # Prefer IPv4 on hosts without IPv6 egress. Do not retry a delivered POST.
+    return parsed, str(min(public, key=lambda address: address.version))
+
+
+def _post_webhook(url: str, payload: dict[str, Any], timeout: int) -> int:
+    """Pin the checked IP while preserving HTTP Host and HTTPS certificate checks."""
+    parsed, address = _validate_webhook_url(url)
+    request = httpx.Request(
+        "POST",
+        parsed.copy_with(host=address),
+        headers={"Host": parsed.netloc.decode("ascii")},
+        json=payload,
+        extensions={
+            "sni_hostname": parsed.raw_host.decode("ascii").rstrip("."),
+            "timeout": httpx.Timeout(timeout).as_dict(),
+        },
+    )
+    # A direct transport never follows redirects, consults proxy settings or
+    # logs full webhook URLs through the client. Never echo arbitrary bodies.
+    try:
+        with httpx.HTTPTransport(trust_env=False) as transport:
+            response = transport.handle_request(request)
+            response.close()
+            return response.status_code
+    except (httpx.HTTPError, OSError) as exc:
+        raise ValueError("Webhook 请求失败") from exc
 
 
 # ── B7 (2026-08-03): Daily Digest 推送用的最小 markdown 转换 ──
@@ -509,10 +524,6 @@ class NotificationService:
 
         if not webhook_url:
             return {"success": False, "error": "Webhook URL not configured"}
-        try:
-            _validate_webhook_url(str(webhook_url))
-        except ValueError as exc:
-            return {"success": False, "error": str(exc)}
 
         # Build message
         if test:
@@ -543,20 +554,13 @@ class NotificationService:
         else:
             payload = {"text": content}
 
-        response = requests.post(
-            webhook_url,
-            json=payload,
-            headers={"Content-Type": "application/json"},
-            timeout=30,
-            # Redirects could bounce a public URL to an internal host (SSRF
-            # bypass). Legitimate webhook endpoints do not redirect.
-            allow_redirects=False,
-        )
-
-        if response.status_code == 200:
+        try:
+            status = _post_webhook(str(webhook_url), payload, timeout=30)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        if status == 200:
             return {"success": True}
-        else:
-            return {"success": False, "error": f"HTTP {response.status_code}: {response.text}"}
+        return {"success": False, "error": f"HTTP {status}"}
 
     def _send_email(self, config: dict[str, Any], report_id: int | None, test: bool) -> dict[str, Any]:
         """Send notification via SMTP email."""
@@ -670,15 +674,18 @@ class NotificationService:
         """按 report_metadata 伴随行反查 DailyDigest（report_metadata_id 优先，
         report_date 兜底——伴随行被清理后仍可取到当日报告）。"""
         from app.models.digest import DailyDigest
+        from app.services.digest.service import public_digest_filter
 
         digest = (
             self.db.query(DailyDigest)
+            .filter(public_digest_filter())
             .filter(DailyDigest.report_metadata_id == report.id)
             .first()
         )
         if digest is None:
             digest = (
                 self.db.query(DailyDigest)
+                .filter(public_digest_filter())
                 .filter(DailyDigest.report_date == report.report_date)
                 .first()
             )
@@ -771,6 +778,7 @@ class NotificationService:
             try:
                 response = requests.post(
                     api_url,
+                    allow_redirects=False,
                     json={
                         "chat_id": chat_id,
                         "text": text,
@@ -831,13 +839,7 @@ class NotificationService:
                 else:
                     payload = {"msgtype": "text", "text": {"content": content}}
 
-                response = requests.post(
-                    exposed_config["webhook_url"],
-                    json=payload,
-                    headers={"Content-Type": "application/json"},
-                    timeout=15,
-                )
-                return response.status_code == 200
+                return _post_webhook(exposed_config["webhook_url"], payload, timeout=15) == 200
 
             if config.channel_type == "email":
                 # Reuse the email path with a synthesised test-like body.
@@ -883,13 +885,7 @@ class NotificationService:
                     payload = {"msg_type": "text", "content": {"text": content}}
                 else:
                     payload = {"msgtype": "text", "text": {"content": content}}
-                response = requests.post(
-                    exposed_config["webhook_url"],
-                    json=payload,
-                    headers={"Content-Type": "application/json"},
-                    timeout=15,
-                )
-                return response.status_code == 200
+                return _post_webhook(exposed_config["webhook_url"], payload, timeout=15) == 200
 
             if config.channel_type == "email":
                 exposed_config["_etl_alert_subject"] = subject
@@ -952,7 +948,6 @@ class NotificationService:
             except Exception:
                 continue
         return sent
-
 
     def send_etl_alert(self, job_name: str, error_msg: str) -> int:
         """Send an ETL-failure alert to every active admin-owned channel.

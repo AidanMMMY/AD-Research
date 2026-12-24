@@ -31,7 +31,7 @@ export default function AIChat() {
   const isMobile = useIsMobile();
   const [searchParams] = useSearchParams();
   const symbolFromUrl = searchParams.get('symbol');
-  const [firstMessageSent, setFirstMessageSent] = useState(false);
+  const [showDraft, setShowDraft] = useState(Boolean(symbolFromUrl));
   const openSheet = useAIChatSheetStore((s) => s.openSheet);
   const controller = useAIChatController();
   const {
@@ -41,38 +41,17 @@ export default function AIChat() {
     setActiveSession,
     createMutation,
     deleteMutation,
-    handleSend,
+    setInput,
   } = controller;
 
-  // ── Auto-trigger first message when arriving via ?symbol=... ──────────
-  // Flow:
-  //   1. InstrumentDetail "打开AI助手" navigates to /chat?symbol=510300.SH
-  //   2. If we don't yet have a session, create one (and wait for its id).
-  //   3. Once a session is active, push `帮我看看 <symbol>` automatically.
-  // `firstMessageSent` is a per-mount latch so we only fire once per arrival.
-  const handleSendRef = useRef(handleSend);
-  useEffect(() => {
-    handleSendRef.current = handleSend;
-  });
+  // A shared link may prefill a draft but must never submit a message.
   useEffect(() => {
     if (!symbolFromUrl) return;
-    if (firstMessageSent) return;
-    if (!activeSession) {
-      // Kick off session creation if we don't have one yet.
-      if (createMutation.isIdle) {
-        createMutation.mutate();
-      }
-      return;
-    }
-    setFirstMessageSent(true);
-    void handleSendRef.current(`帮我看看 ${symbolFromUrl}`);
-    // `activeSession` is the stable signal we care about; handleSend goes
-    // through a ref so a re-created closure never re-fires the effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSession, symbolFromUrl]);
+    if (!useAIChatSheetStore.getState().draft) setInput(`帮我看看 ${symbolFromUrl.slice(0, 40)}`);
+    setShowDraft(true);
+  }, [symbolFromUrl, setInput]);
 
-  // Show session sidebar on desktop; toggle on mobile
-  const showSidebar = !isMobile || !activeSession;
+  const showSidebar = !isMobile || (!activeSession && !showDraft);
 
   // ── 页内键盘避让（2026-08-03 移动端审计）────────────────────────────
   // iOS/Android 弹出键盘只缩 visualViewport、不触发 window resize，
@@ -182,7 +161,7 @@ export default function AIChat() {
             controller={controller}
             variant="page"
             showBack={isMobile}
-            onBack={() => setActiveSession(null)}
+            onBack={() => { setActiveSession(null); setShowDraft(false); }}
           />
         )}
       </div>

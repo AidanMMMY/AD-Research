@@ -3,7 +3,7 @@ import './command-center.css';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  CalendarOutlined, LineChartOutlined, ReadOutlined, RightOutlined,
+  CalendarOutlined, ExperimentOutlined, LineChartOutlined, ReadOutlined, RightOutlined,
   SearchOutlined, StarOutlined, TrophyOutlined,
 } from '@ant-design/icons';
 import { useQueries, useQuery } from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import { useScores } from '@/hooks/useScores';
 import { useFavorites } from '@/hooks/useFavorites';
 import { usePoolList } from '@/hooks/usePoolDetail';
 import { useMarketStream } from '@/hooks/useMarketStream';
+import { deskKey, fetchBrief } from '@/api/researchDesk';
 import { statsApi } from '@/api/stats';
 import { newsApi } from '@/api/news';
 import { useFundFlowMarket, useFundFlowSignals, useFundFlowEtf, sortField } from '@/api/fundFlow';
@@ -18,6 +19,27 @@ import { formatAmount, formatNumber, formatPercent, formatPercentRaw } from '@/u
 import { formatDateTime } from '@/utils/datetime';
 import DigestSummaryCard from '@/components/DigestSummaryCard';
 import MarketPanel, { tone } from './MarketPanel';
+
+function ResearchBrief() {
+  const query = useQuery({
+    queryKey: [...deskKey, 'brief'], queryFn: fetchBrief, staleTime: 30_000,
+    refetchInterval: 120_000, retry: false,
+  });
+  const data = query.data;
+  return <nav aria-label="私人研究工具" className="desk-focus">
+    <Link to="/research-desk"><ExperimentOutlined /> 研究跟踪
+      {data && data.count > 0 && <b>{data.count} 项待核对</b>}
+      {data && data.invites > 0 && <b>{data.invites} 个邀请</b>}
+    </Link>
+    {query.isError && <button type="button" onClick={() => void query.refetch()}>提醒读取失败，重试</button>}
+    {data?.items.map(row => <Link key={row.id} to={'/research-desk?case=' + row.id}>
+      {row.symbol} · {row.changed ? '报告更新' : '到期'}
+    </Link>)}
+    <div><Link to="/filing-changes">报告对比</Link>
+      <Link to="/holdings-overlap">持仓穿透</Link>
+      <Link to="/scenarios">情景分析</Link></div>
+  </nav>;
+}
 
 function DashboardHeader() {
   const navigate = useNavigate();
@@ -141,18 +163,23 @@ function Briefing() {
 
 function Rankings() {
   const query = useScores({ limit: 5 });
+  const dates = [...new Set(query.data?.items.map(item =>
+    [item.market, item.trade_date].filter(Boolean).join(' ')).filter(Boolean))];
+  const template = query.data?.template_id;
+  const suffix = template == null ? '' : '?template_id=' + template;
   return (
     <section className="desk-panel desk-scores" aria-label="综合评分">
       <div className="desk-head">
         <h2><TrophyOutlined />综合评分</h2>
-        <small>{query.data?.trade_date}</small>
+        {template != null && <small>模板 #{template}</small>}
         <Link to="/scores">排名<RightOutlined /></Link>
       </div>
       {!query.data?.items?.length ? <PanelMessage query={query}>暂无评分</PanelMessage> : <>
-        <div className="desk-rank desk-caption"><span>标的</span><span>近一月</span><span>评分</span></div>
+        <small className="desk-score-dates">评分交易日 {dates.join(' · ') || query.data.trade_date || '未知'}</small>
+        <div className="desk-rank desk-caption"><span>当前范围排名 · 标的</span><span>近一月</span><span>评分</span></div>
         {query.data.items.map((item, i) => (
-          <Link className="desk-rank desk-row" key={item.etf_code} to={`/instruments/${item.etf_code}`}>
-            <span><i>{i + 1}</i><b title={item.etf_code}>{item.name_zh || item.etf_name || item.etf_code}</b></span>
+          <Link className="desk-rank desk-row" key={item.etf_code} to={`/instruments/${item.etf_code}${suffix}`}>
+            <span><i>{item.rank_overall ?? i + 1}</i><b title={[item.etf_code, item.market, item.trade_date].filter(Boolean).join(" · ")}>{item.name_zh || item.etf_name || item.etf_code}</b></span>
             <span className={tone(item.return_1m)}>{formatPercent(item.return_1m)}</span>
             <strong>{formatNumber(item.composite_score, 1)}</strong>
           </Link>
@@ -209,12 +236,18 @@ function Coverage() {
       retry: false,
     })),
   });
+  const queries = [instruments, scores, categories, pools];
+  const failed = queries.filter(q => q.isError);
+  const updated = Math.min(...queries.map(q => q.dataUpdatedAt));
   return (
     <div className="desk-coverage">
       <Link to="/instruments">标的总数 <b>{formatNumber(instruments.data, 0)}</b></Link>
       <Link to="/scores">评分记录 <b>{formatNumber(scores.data, 0)}</b></Link>
       <Link to="/instruments">标的分类 <b>{formatNumber(categories.data, 0)}</b></Link>
       <Link to="/pools">标的池 <b>{formatNumber(pools.data?.length, 0)}</b></Link>
+      {failed.length > 0
+        ? <button type="button" onClick={() => failed.forEach(q => void q.refetch())}>统计加载失败，重试</button>
+        : <small>{updated ? '统计读取于 ' + formatDateTime(new Date(updated).toISOString()) : '正在读取统计…'}</small>}
     </div>
   );
 }
@@ -223,6 +256,7 @@ export default function Dashboard() {
   return (
     <div className="research-desk">
       <DashboardHeader />
+      <ResearchBrief />
       <div className="desk-grid">
         <MarketPanel />
         <DigestSummaryCard />

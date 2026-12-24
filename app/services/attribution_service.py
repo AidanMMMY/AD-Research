@@ -1,6 +1,6 @@
 """Performance attribution service.
 
-Simplified Brinson model for analyzing return sources.
+Single-instrument timing versus a passive buy-and-hold benchmark.
 """
 
 import logging
@@ -27,25 +27,6 @@ class AttributionService:
     def __init__(self, db: Session):
         self.db = db
 
-    def _calculate_benchmark_return(
-        self,
-        etf_code: str,
-        start_date: date,
-        end_date: date,
-    ) -> float:
-        """Calculate buy-and-hold benchmark return using adjusted close prices."""
-        df = price_repository.get_bars(
-            self.db, etf_code, start_date, end_date, adjusted=True
-        )
-        if df.empty or len(df) < 2:
-            return 0.0
-
-        first_close = float(df["adj_close"].iloc[0])
-        last_close = float(df["adj_close"].iloc[-1])
-        if first_close > 0:
-            return (last_close - first_close) / first_close * 100
-        return 0.0
-
     def _parse_date(self, value: Any) -> date | None:
         """Parse a date value from string or date object."""
         if value is None:
@@ -56,25 +37,17 @@ class AttributionService:
             return date.fromisoformat(value)
         return None
 
-    def analyze_backtest(self, backtest_id: int) -> dict[str, Any]:
-        """Analyze a backtest's return attribution.
+    def analyze_backtest(self, backtest_id: int, user_id: int | None = None) -> dict[str, Any]:
+        """Compare an unlevered single-symbol run with holding that same symbol.
 
-        Uses a simplified Brinson model:
-        - Allocation Effect (timing): from strategy's ability to be in market
-        - Selection Effect (picking): from choosing right entry/exit points
-        - Interaction Effect: residual
-
-        Args:
-            backtest_id: Backtest result ID.
-
-        Returns:
-            Dict with attribution breakdown.
+        The benchmark holds from the first close through the last close, with
+        no fees. Cash earns zero. Net timing includes costs. Security selection
+        and interaction are structurally zero for a single instrument.
         """
-        backtest = (
-            self.db.query(BacktestResult)
-            .filter(BacktestResult.id == backtest_id)
-            .first()
-        )
+        query = self.db.query(BacktestResult).filter(BacktestResult.id == backtest_id)
+        if user_id is not None:
+            query = query.filter(BacktestResult.user_id == user_id)
+        backtest = query.first()
         if not backtest:
             return {"error": "Backtest not found"}
 
@@ -87,37 +60,51 @@ class AttributionService:
         start_date = self._parse_date(backtest.start_date)
         end_date = self._parse_date(backtest.end_date)
 
-        # Calculate benchmark return (buy and hold)
-        benchmark_return = 0.0
-        if etf_code and start_date and end_date:
-            benchmark_return = self._calculate_benchmark_return(
-                etf_code, start_date, end_date
-            )
+        if metrics.get("error"):
+            return {"error": "No valid backtest returns for attribution"}
 
-        excess_return = total_return - benchmark_return
-        total_days = metrics.get("trading_days", 252)
+        # New runs store the benchmark and trading-session counts at execution
+        # time. Older runs can only reconstruct them from available daily bars.
+        benchmark_return = metrics.get("benchmark_return")
+        sessions = metrics.get("trading_days", 0)
+        held = metrics.get("days_in_market")
+        method = "single_instrument_timing"
+        if benchmark_return is None or held is None:
+            method = "reconstructed_timing"
+            dates: set[date] = set()
+            if etf_code and start_date and end_date:
+                frame = price_repository.get_bars(
+                    self.db, etf_code, start_date, end_date, adjusted=True
+                )
+                if not frame.empty:
+                    dates = set(frame["trade_date"])
+                    first = float(frame["adj_close"].iloc[0])
+                    if first > 0:
+                        benchmark_return = (float(frame["adj_close"].iloc[-1]) / first - 1) * 100
+            sessions = len(dates)
+            exposed = set()
+            for trade in trades:
+                entry = self._parse_date(trade.get("entry_date"))
+                exit_date = self._parse_date(trade.get("exit_date"))
+                if entry and exit_date:
+                    exposed.update(d for d in dates if entry <= d <= exit_date)
+            held = len(exposed)
 
-        # Calculate actual days in market across all closed trades
-        in_market_days = 0
-        if trades:
-            for t in trades:
-                entry = self._parse_date(t.get("entry_date"))
-                exit_ = self._parse_date(t.get("exit_date"))
-                if entry and exit_ and exit_ >= entry:
-                    in_market_days += (exit_ - entry).days + 1
-
-            allocation_ratio = in_market_days / total_days if total_days > 0 else 1.0
-            avg_trade_return = sum(t.get("pnl_pct", 0) for t in trades) / len(trades) if trades else 0
-
-            allocation_effect = benchmark_return * (allocation_ratio - 1.0)
-            selection_effect = avg_trade_return * allocation_ratio
-            interaction_effect = total_return - allocation_effect - selection_effect
-        else:
-            allocation_ratio = 0.0
-            allocation_effect = 0
-            selection_effect = 0
-            interaction_effect = 0
-            avg_trade_return = 0
+        if benchmark_return is None:
+            method = "benchmark_unavailable"
+        excess_return = total_return - benchmark_return if benchmark_return is not None else None
+        allocation_effect = excess_return if excess_return is not None else 0.0
+        selection_effect = interaction_effect = 0.0
+        gross_timing = cost_effect = None
+        initial = metrics.get("initial_capital")
+        gross_pnl = metrics.get("gross_trading_pnl")
+        fees = metrics.get("total_fees")
+        if initial and gross_pnl is not None and fees is not None and benchmark_return is not None:
+            gross_timing = gross_pnl / initial * 100 - benchmark_return
+            cost_effect = -fees / initial * 100
+            allocation_effect = gross_timing + cost_effect
+            excess_return = allocation_effect
+        avg_trade_return = sum(t.get("pnl_pct", 0) for t in trades) / len(trades) if trades else 0
 
         denominator: float | None
         if abs(total_return) > ZERO_RETURN_EPSILON:
@@ -135,17 +122,22 @@ class AttributionService:
             )
 
         def _pct(value: float) -> float | None:
-            if denominator is None:
+            if denominator is None or excess_return is None:
                 return None
             return round(value / denominator * 100, 2)
 
         return {
             "backtest_id": backtest_id,
             "total_return": round(total_return, 2),
-            "benchmark_return": round(benchmark_return, 2),
-            "excess_return": round(excess_return, 2),
+            "method": method,
+            "benchmark_return": (
+                round(benchmark_return, 2) if benchmark_return is not None else None
+            ),
+            "excess_return": round(excess_return, 2) if excess_return is not None else None,
             "attribution": {
                 "allocation_effect": round(allocation_effect, 2),
+                "gross_timing_effect": gross_timing,
+                "cost_effect": cost_effect,
                 "selection_effect": round(selection_effect, 2),
                 "interaction_effect": round(interaction_effect, 2),
             },
@@ -153,7 +145,9 @@ class AttributionService:
                 "allocation_pct": _pct(allocation_effect),
                 "selection_pct": _pct(selection_effect),
                 "interaction_pct": _pct(interaction_effect),
-                "in_market_pct": round(allocation_ratio * 100, 2),
+                "in_market_pct": (
+                    round(held / sessions * 100, 2) if sessions else (None if trades else 0.0)
+                ),
                 "avg_trade_return": round(avg_trade_return, 2),
             },
             "trade_stats": {

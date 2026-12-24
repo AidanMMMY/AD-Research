@@ -5,19 +5,11 @@ codes), so the nightly pipeline silently skipped 95% of the universe and
 returned empty results. cninfo publishes a public, key-free endpoint that
 contains every stock listed on it:
 
-    GET http://www.cninfo.com.cn/new/data/szse_stock.json
+    GET https://www.cninfo.com.cn/new/data/szse_stock.json
 
-The endpoint returns SZSE keys but the value-side actually contains
-*all* A-share + B-share + CDR codes with their correct orgId prefix
-(``gssh`` for SH, ``gssz`` for SZ, ``gfbj`` for BSE).  We pull the
-endpoint, filter category=``A股``, infer the Tushare exchange suffix from
-the code prefix, and emit a deterministic Tushare ``ts_code`` → orgId
-mapping.
-
-We also POST a sanity-check call against the announcement-query endpoint
-to verify the orgId for a couple of representative codes — that catches
-prefix rotations from the historic ``gszz0600001``-style entries that
-still live in the existing mapping file.
+An orgId is opaque and may be shared by old and new security codes.
+Derive the exchange suffix from the security code and keep the ID
+supplied by the feed. No announcement endpoint is called here.
 
 Usage::
 
@@ -51,8 +43,8 @@ log = logging.getLogger(__name__)
 
 
 # cninfo public endpoints — both probed via the disclosure search page
-_SZSE_LIST_URL = "http://www.cninfo.com.cn/new/data/szse_stock.json"
-_HKE_LIST_URL = "http://www.cninfo.com.cn/new/data/hke_stock.json"
+_SZSE_LIST_URL = "https://www.cninfo.com.cn/new/data/szse_stock.json"
+_HKE_LIST_URL = "https://www.cninfo.com.cn/new/data/hke_stock.json"
 
 _HTTP_HEADERS = {
     "User-Agent": (
@@ -60,7 +52,7 @@ _HTTP_HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
     ),
     "X-Requested-With": "XMLHttpRequest",
-    "Referer": "http://www.cninfo.com.cn/new/disclosure/stock?stockCode=&orgId=",
+    "Referer": "https://www.cninfo.com.cn/new/disclosure/stock?stockCode=&orgId=",
 }
 
 _HTTP_TIMEOUT = 15
@@ -79,7 +71,7 @@ def _infer_suffix(code: str) -> str | None:
         return None
     if code.startswith(("60", "68")):
         return ".SH"
-    if code.startswith(("00", "002", "300")):
+    if code.startswith(("00", "30")):
         return ".SZ"
     if code.startswith(("8", "920", "430")):
         return ".BJ"
@@ -113,7 +105,7 @@ def _fetch_json(url: str) -> dict[str, Any] | None:
 
 
 def _collect_stock_lists() -> list[dict[str, Any]]:
-    """Return the union of all cninfo stockList entries (deduped by orgId).
+    """Return the union of stockList entries, preferring A-share records.
 
     Some dual-listed companies (e.g. A+H) share an ``orgId`` between the
     SZSE/SSE feed and the HKE feed; cninfo's stockList exposes the *same*
@@ -125,6 +117,9 @@ def _collect_stock_lists() -> list[dict[str, Any]]:
     # Prefer A-share over HK so we keep the 6-digit A-share codes.
     rank = {"A股": 0, "B股": 1, "CDR": 2, "港股": 3, None: 9, "": 9}
     by_org: dict[str, dict[str, Any]] = {}
+    # An orgId can identify both the former and the current code. Keep
+    # ChiNext codes independently, regardless of ordering in the feed.
+    chinext = {}
     for url in (_SZSE_LIST_URL, _HKE_LIST_URL):
         body = _fetch_json(url)
         if not body:
@@ -133,6 +128,8 @@ def _collect_stock_lists() -> list[dict[str, Any]]:
             org_id = entry.get("orgId")
             if not org_id:
                 continue
+            if entry.get("category") == "A股" and str(entry.get("code")).startswith("30"):
+                chinext[entry["code"]] = entry
             cur = by_org.get(org_id)
             if cur is None or rank.get(entry.get("category"), 9) < rank.get(
                 cur.get("category"), 9
@@ -140,13 +137,13 @@ def _collect_stock_lists() -> list[dict[str, Any]]:
                 by_org[org_id] = entry
         log.info("pulled %s -> %d entries (%d unique orgIds)", url,
                  len(body.get("stockList") or []), len(by_org))
-    return list(by_org.values())
+    return [r for r in by_org.values() if r.get("code") not in chinext] + list(chinext.values())
 
 
 # Code prefixes we want to KEEP.  cninfo's stockList includes other
 # instruments like LOFs/funds/namespaces — we only emit rows for plain
 # A-share 6-digit codes (so 9900xx and other funds are skipped).
-_KEEP_CATEGORY = {"A股", "B股"}  # B-shares also publish periodic reports
+_KEEP_CATEGORY = {"A股"}
 
 
 def _build_mapping(stock_list: list[dict[str, Any]]) -> dict[str, str]:

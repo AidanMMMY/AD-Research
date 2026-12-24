@@ -309,9 +309,10 @@ def get_crypto_signals(
     code: str,
     limit: int = Query(20, ge=1, le=200),
     service: SignalService = Depends(get_signal_service),
+    current_user=Depends(get_current_user),
 ):
     """Recent trading signals for a cryptocurrency."""
-    return service.get_signals_for_etf(code, limit=limit)
+    return service.get_signals(etf_code=code, limit=limit, user_id=current_user.id)
 
 
 # ---------------------------------------------------------------------------
@@ -324,10 +325,11 @@ def get_crypto_research(
     code: str,
     limit: int = Query(5, ge=1, le=50),
     db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
 ):
     """Recent AI-generated research notes for a cryptocurrency."""
     service = ResearchService(db)
-    notes = service.get_notes(instrument_code=code, limit=limit)
+    notes = service.get_notes(instrument_code=code, limit=limit, user_id=current_user.id)
     return [
         {
             "id": n.id,

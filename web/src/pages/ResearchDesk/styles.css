@@ -1,0 +1,76 @@
+.rd-page { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); color: var(--text-primary); }
+.rd-page p, .rd-page h2, .rd-form p { margin: 0; overflow-wrap: anywhere; line-height: 1.65; white-space: pre-wrap; }
+.rd-page small, .rd-form small { color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.rd-page a { color: var(--accent); }
+.rd-lead, .rd-body { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr); gap: 22px; }
+.rd-lead, .rd-card { padding: clamp(16px, 2vw, 28px); border-radius: 18px; border: 1px solid var(--border-default); background: var(--card-bg); }
+.rd-lead { background: linear-gradient(112deg, var(--accent-soft), var(--card-bg) 80%); align-items: center; }
+.rd-lead strong { display: block; margin: 5px 0; font-size: clamp(26px, 3vw, 38px); letter-spacing: -.03em; }
+.rd-lead p, .rd-card aside p { color: var(--text-secondary); font-size: 14px; }
+.rd-context, .rd-card aside { display: grid; align-content: start; gap: 8px; padding-left: 22px; border-left: 1px solid var(--border-default); }
+.rd-card aside { font-size: 14px; }
+.rd-card h2 { font-size: clamp(17px, 1.5vw, 21px); font-weight: 600; margin-top: 4px; }
+.rd-card { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.rd-tabs, .rd-actions, .rd-card header, .rd-card footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rd-card header a { font-size: 17px; letter-spacing: .02em; font-weight: 650; }
+.rd-card header > span:last-child, .rd-card footer small { margin-left: auto; color: var(--text-secondary); font-size: 13px; }
+.rd-contrary, .rd-last, .rd-card details section { margin-top: 14px; }
+.rd-contrary { padding-left: 12px; border-left: 3px solid var(--accent); }
+.rd-card footer, .rd-response { border-top: 1px solid var(--border-default); padding-top: 16px; }
+.rd-card summary { color: var(--accent); cursor: pointer; }
+.rd-form, .rd-form > label:not(.ant-checkbox-wrapper) { display: grid; gap: 14px; }
+.rd-form { margin-top: 18px; }
+.rd-form > label:not(.ant-checkbox-wrapper) { gap: 6px; }
+.rd-form .rd-actions { justify-content: flex-end; }
+.rd-form input[type="date"] { min-width: 0; }
+
+@media (width <= 720px) {
+  .rd-lead, .rd-body { grid-template-columns: minmax(0, 1fr); gap: 15px; }
+  .rd-context, .rd-card aside { border: none; border-top: 1px solid var(--border-default); padding: 12px 0 0; }
+  .rd-card footer small { margin-left: 0; }
+  .rd-tabs .ant-segmented-item-label, .rd-form .ant-segmented-item-label { padding: 4px 7px; font-size: 13px; }
+  .rd-form .ant-segmented-group, .rd-tabs .ant-segmented-group { flex-wrap: wrap; }
+  .rd-form input, .rd-form textarea { font-size: 16px; }
+}
+
+.rd-quote {
+  margin: 12px 0 0;
+  padding: 14px 16px;
+  background: var(--accent-soft);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rd-quote strong { color: var(--accent); font-size: 13px; }
+.rd-quote p { margin: 5px 0; }
+.rd-form { grid-template-columns: minmax(0, 1fr); }
+.rd-picker, .rd-picker label { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.rd-picker small { display: block; overflow-wrap: anywhere; }
+.rd-form select, .rd-options button {
+  width: 100%;
+  min-width: 0;
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: 9px;
+  background: var(--card-bg);
+  padding: 9px 12px;
+  cursor: pointer;
+}
+
+.rd-options {
+  max-height: min(32dvh, 310px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.rd-options section + section { margin-top: 14px; }
+.rd-options button { text-align: left; margin-top: 6px; line-height: 1.6; overflow-wrap: anywhere; }
+.rd-options button:hover, .rd-options button:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rd-picker .rd-quote { margin: 0; }
+.rd-picker a, .rd-quote a { white-space: nowrap; }
+.rd-form select { appearance: none; background: var(--card-bg) url("data:image/svg+xml,%3Csvg width='18' height='18' viewBox='0 0 18 18' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M4 7l5 5 5-5' stroke='%23818c9e' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") no-repeat right 9px center; padding-right: 32px; text-overflow: ellipsis; }

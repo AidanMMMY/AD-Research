@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Segmented, Table, Typography } from 'antd';
+import QueryFailure from '@/components/QueryFailure';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
@@ -24,10 +25,15 @@ const DAY_OPTIONS = [
 
 export default function AdminDataUsage() {
   const [days, setDays] = useState(7);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin', 'data-api-usage', days],
     queryFn: async () => (await adminDataUsageApi.usage(days)).data,
   });
+
+  if (isError) return <PageShell maxWidth="wide">
+    <PageHeader title="数据通道使用情况" />
+    <QueryFailure subject="数据通道统计" retry={refetch} />
+  </PageShell>;
 
   const totals = data?.totals ?? { requests: 0, errors: 0, avg_ms: null };
   const maxDay = Math.max(1, ...(data?.by_day.map((d) => d.requests) ?? [1]));

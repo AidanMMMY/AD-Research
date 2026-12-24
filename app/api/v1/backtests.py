@@ -87,8 +87,7 @@ def create_cross_sectional_backtest(
 
     Accepts the same envelope as ``BacktestCreate`` plus ``etf_codes``.
     The strategy that ``strategy_id`` points at in the DB is the one
-    that gets run on every symbol in the universe with equal-weight
-    daily rebalance to the long side of the signals.
+    that gets run on every symbol with equal starting allocations.
     """
     etf_codes = data.etf_codes or []
     if not etf_codes:
@@ -114,7 +113,6 @@ def create_cross_sectional_backtest(
         risk_free_rate=data.risk_free_rate,
         db=db,
         execution_price_model="open",
-        market="cn_a",
         apply_friction=True,
         etf_codes=etf_codes,
     )
@@ -153,10 +151,12 @@ def _serialize_engine_result(
                 else (str(t.exit_date) if t.exit_date else None)
             ),
             "entry_price": t.entry_price,
+            "raw_entry_price": t.raw_entry_price,
+            "raw_exit_price": t.raw_exit_price,
             "exit_price": t.exit_price,
             "side": t.side,
             "pnl": t.pnl,
-            "pnl_pct": t.pnl_pct,
+            "pnl_pct": round(t.pnl_pct * 100, 2),
         })
 
     config_snapshot = dict(extra_config or {})

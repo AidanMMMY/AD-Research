@@ -67,13 +67,13 @@ def _gh_api(path: str, params: dict | None = None) -> dict | list | None:
         return None
 
 
-def list_workflow_runs(per_page: int = 20) -> list[dict]:
+def list_workflow_runs(per_page: int = 20) -> list[dict] | None:
     """Return recent workflow runs for the deploy workflow."""
-    data = _gh_api("/runs", params={"per_page": str(per_page), "event": "push"})
-    if not data or "workflow_runs" not in data:  # type: ignore[operator]
-        return []
+    data = _gh_api("/workflows/deploy.yml/runs", params={"per_page": str(per_page)})
+    if not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list):
+        return None
     runs: list[dict] = []
-    for run in data["workflow_runs"]:  # type: ignore[index]
+    for run in data["workflow_runs"]:
         created = run.get("created_at", "")
         updated = run.get("updated_at", "")
         duration = 0

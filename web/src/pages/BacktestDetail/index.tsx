@@ -27,7 +27,16 @@ import { NULL_PLACEHOLDER } from '@/utils/format';
 import ExportButton from '@/components/ExportButton';
 // dataviz P0-1: ECharts cannot resolve CSS variables inside `option`.
 import { resolveChartColor, subscribeChartThemeCache } from '@/utils/chartColors';
-import type { AttributionEffect, BacktestMetrics, BacktestNAV, BacktestTrade } from '@/types/backtest';
+import type { BacktestMetrics, BacktestNAV, BacktestTrade } from '@/types/backtest';
+
+function readNavColors() {
+  return {
+    axisLine: resolveChartColor('--text-tertiary'),
+    splitLine: resolveChartColor('--border-default'),
+    accent: resolveChartColor('--accent'),
+    accentDim: resolveChartColor('--accent-dim'),
+  };
+}
 
 export default function BacktestDetail() {
   const { id } = useParams<{ id: string }>();
@@ -40,26 +49,9 @@ export default function BacktestDetail() {
   // matchMedia subscription (the existing hook handles listener registration
   // and teardown).
   const prefersReducedMotion = usePrefersReducedMotion();
-  // dataviz P0-1: bump on themechange so memoised chart colors re-resolve.
-  const [themeTick, setThemeTick] = useState(0);
-  useEffect(
-    () => subscribeChartThemeCache(() => setThemeTick((t) => t + 1)),
-    [],
-  );
-
-  const navData: BacktestNAV[] = data?.daily_nav || [];
-  // dataviz P0-1: ECharts cannot resolve `var(--xxx)` inside `option`. Read
-  // computed CSS values once per render (memoised on themeTick) so the
-  // line/grid/axis/tooltip colors track the active theme.
-  const navColors = useMemo(
-    () => ({
-      axisLine: resolveChartColor('--text-tertiary'),
-      splitLine: resolveChartColor('--border-default'),
-      accent: resolveChartColor('--accent'),
-      accentDim: resolveChartColor('--accent-dim'),
-    }),
-    [themeTick],
-  );
+  const [navColors, setNavColors] = useState(readNavColors);
+  useEffect(() => subscribeChartThemeCache(() => setNavColors(readNavColors())), []);
+  const navData = useMemo(() => data?.daily_nav ?? [], [data?.daily_nav]);
   const navOption: EChartsOption = useMemo(
     () => ({
       // Apple Design #4 Springs: critically-damped equivalent (cubicOut,
@@ -180,8 +172,10 @@ export default function BacktestDetail() {
   const tradeColumns = [
     { title: '入场日期', dataIndex: 'entry_date' },
     { title: '出场日期', dataIndex: 'exit_date' },
-    { title: '入场价', dataIndex: 'entry_price', render: (v: number) => <span className="tabular-nums">{v}</span> },
-    { title: '出场价', dataIndex: 'exit_price', render: (v: number) => <span className="tabular-nums">{v}</span> },
+    { title: '入场原价', dataIndex: 'raw_entry_price', render: (v?: number) => <span className="tabular-nums">{v ?? NULL_PLACEHOLDER}</span> },
+    { title: '出场原价', dataIndex: 'raw_exit_price', render: (v?: number) => <span className="tabular-nums">{v ?? NULL_PLACEHOLDER}</span> },
+    { title: '入场复权价', dataIndex: 'entry_price', render: (v: number) => <span className="tabular-nums">{v}</span> },
+    { title: '出场复权价', dataIndex: 'exit_price', render: (v: number) => <span className="tabular-nums">{v}</span> },
     {
       title: '收益',
       dataIndex: 'pnl_pct',
@@ -197,30 +191,6 @@ export default function BacktestDetail() {
           {v}%
         </span>
       ),
-    },
-  ];
-
-  const attributionColumns = [
-    { title: '板块/资产', dataIndex: 'sector', render: (v?: string) => v || NULL_PLACEHOLDER },
-    {
-      title: '配置效应',
-      dataIndex: 'allocation',
-      render: (v?: number) => (v != null ? <span className="tabular-nums">{`${v >= 0 ? '+' : ''}${v.toFixed(2)}%`}</span> : NULL_PLACEHOLDER),
-    },
-    {
-      title: '选股效应',
-      dataIndex: 'selection',
-      render: (v?: number) => (v != null ? <span className="tabular-nums">{`${v >= 0 ? '+' : ''}${v.toFixed(2)}%`}</span> : NULL_PLACEHOLDER),
-    },
-    {
-      title: '交互效应',
-      dataIndex: 'interaction',
-      render: (v?: number) => (v != null ? <span className="tabular-nums">{`${v >= 0 ? '+' : ''}${v.toFixed(2)}%`}</span> : NULL_PLACEHOLDER),
-    },
-    {
-      title: '合计',
-      dataIndex: 'total',
-      render: (v?: number) => (v != null ? <span className="tabular-nums">{`${v >= 0 ? '+' : ''}${v.toFixed(2)}%`}</span> : NULL_PLACEHOLDER),
     },
   ];
 
@@ -251,7 +221,7 @@ export default function BacktestDetail() {
         title={<HelpPopover termKey="nav_curve" mode={mode}>净值曲线</HelpPopover>}
         padding="md"
         extra={
-          <ExportButton
+          navData.length > 0 && <ExportButton
             rows={navData as unknown as Record<string, unknown>[]}
             filename={`backtest-${data.id}-daily-nav`}
             headers={['date', 'nav']}
@@ -259,52 +229,48 @@ export default function BacktestDetail() {
           />
         }
       >
-        <ReactECharts echarts={echarts} option={navOption} className="detail-chart" role="img" aria-label="回测净值图" />
+        {navData.length > 0 ? (
+          <ReactECharts echarts={echarts} option={navOption} className="detail-chart" role="img" aria-label="回测净值图" />
+        ) : (
+          <Alert type="info" showIcon message="这次回测没有保存每日净值，重新运行后可查看曲线。" />
+        )}
       </Panel>
     </div>
   );
 
-  const attributionTab = (
+  const attributionTab = attributionLoading ? (
+    <LoadingBlock size="sm" />
+  ) : !attribution ? (
+    <Alert type="warning" showIcon message="暂时无法加载归因数据。" />
+  ) : (
     <div className="detail-tab-panel">
-      <Panel title="归因概览" padding="md">
+      <Panel title="单标的收益比较" padding="md">
         <ResponsiveGrid cols={3} gap="md">
           {[
-            { title: '策略收益', value: attribution?.total_return, suffix: '%' },
-            { title: '基准收益', value: attribution?.benchmark_return, suffix: '%' },
-            { title: '超额收益', value: attribution?.excess_return, suffix: '%' },
-            { title: '配置贡献', value: attribution?.summary?.allocation_pct, suffix: '%' },
-            { title: '选股贡献', value: attribution?.summary?.selection_pct, suffix: '%' },
-            { title: '交互贡献', value: attribution?.summary?.interaction_pct, suffix: '%' },
+            { title: '策略净收益', value: attribution.total_return, suffix: '%' },
+            { title: '买入并持有收益', value: attribution.benchmark_return, suffix: '%' },
+            { title: '净超额收益', value: attribution.excess_return, suffix: ' 个百分点' },
           ].map((m) => (
-            <Statistic key={m.title} title={m.title} value={m.value} suffix={m.suffix} precision={2} />
+            <Statistic key={m.title} title={m.title} value={m.value ?? NULL_PLACEHOLDER} suffix={m.value == null ? undefined : m.suffix} precision={2} />
           ))}
         </ResponsiveGrid>
+        <p>基准按同一标的首日收盘买入、末日收盘卖出计算，使用复权价且不计费用。策略的闲置现金按零收益计算。</p>
       </Panel>
 
-      <Panel title="归因明细" padding="md">
-        {attributionLoading ? (
-          <LoadingBlock size="sm" />
+      <Panel title="择时与交易成本" padding="md">
+        {attribution.method === 'single_instrument_timing' ? (
+          <>
+            <ResponsiveGrid cols={3} gap="md">
+              <Statistic title="扣费前择时贡献" value={attribution.attribution?.gross_timing_effect ?? NULL_PLACEHOLDER} precision={2} suffix=" 个百分点" />
+              <Statistic title="交易成本影响" value={attribution.attribution?.cost_effect ?? NULL_PLACEHOLDER} precision={2} suffix=" 个百分点" />
+              <Statistic title="持仓交易日占比" value={attribution.summary?.in_market_pct ?? NULL_PLACEHOLDER} precision={2} suffix="%" />
+            </ResponsiveGrid>
+            <p>扣费前择时贡献与交易成本影响相加得到净超额收益。持仓天数含买入和卖出当日，同一天只计一次。</p>
+          </>
         ) : (
-          <Table
-            // 后端是单桶 Brinson 归因（attribution.allocation/selection/interaction_effect），
-            // 不是分行业 effects 数组（2026-08-08 对齐：此前恒为空表）。
-            dataSource={(() => {
-              const b = attribution?.attribution;
-              const rows: AttributionEffect[] = b
-                ? [
-                    { sector: '配置效应', allocation: b.allocation_effect },
-                    { sector: '选股效应', selection: b.selection_effect },
-                    { sector: '交互效应', interaction: b.interaction_effect },
-                  ]
-                : [];
-              return rows.map((e, i) => ({ ...e, key: e.sector || `${i}` }));
-            })()}
-            columns={attributionColumns}
-            rowKey="key"
-            size="small"
-            scroll={{ x: 'max-content' }}
-            pagination={{ pageSize: 10 }}
-          />
+          <Alert type="info" showIcon message={attribution.method === 'benchmark_unavailable'
+            ? '缺少同期行情，无法计算基准与超额收益。'
+            : '历史回测未保存逐笔费用。基准按当前可用行情重建，无法单独拆分择时与交易成本。'} />
         )}
       </Panel>
 
@@ -314,10 +280,10 @@ export default function BacktestDetail() {
             { title: '总交易次数', value: attribution?.trade_stats?.total_trades, suffix: undefined },
             { title: '盈利次数', value: attribution?.trade_stats?.winning_trades, suffix: undefined },
             { title: '亏损次数', value: attribution?.trade_stats?.losing_trades, suffix: undefined },
-            { title: '胜率', value: attribution?.trade_stats?.win_rate, suffix: '%' },
-            { title: '平均收益', value: attribution?.trade_stats?.avg_return, suffix: '%' },
+            { title: '胜率', value: metrics.win_rate, suffix: '%' },
+            { title: '平均收益', value: attribution.summary?.avg_trade_return, suffix: '%' },
           ].map((m) => (
-            <Statistic key={m.title} title={m.title} value={m.value} suffix={m.suffix} precision={m.suffix === '%' ? 2 : 0} />
+            <Statistic key={m.title} title={m.title} value={m.value ?? NULL_PLACEHOLDER} suffix={m.value == null ? undefined : m.suffix} precision={m.suffix === '%' ? 2 : 0} />
           ))}
         </ResponsiveGrid>
       </Panel>
@@ -333,7 +299,7 @@ export default function BacktestDetail() {
           <ExportButton
             rows={(data.trades || []) as unknown as Record<string, unknown>[]}
             filename={`backtest-${data.id}-trades`}
-            headers={['entry_date', 'exit_date', 'entry_price', 'exit_price', 'pnl_pct']}
+            headers={['entry_date', 'exit_date', 'raw_entry_price', 'raw_exit_price', 'entry_price', 'exit_price', 'pnl_pct']}
             successPrefix="已导出交易记录"
           />
         }
@@ -358,7 +324,7 @@ export default function BacktestDetail() {
 
   const dateRange = (data.daily_nav && data.daily_nav.length > 0)
     ? `${data.daily_nav[0].date} ~ ${data.daily_nav[data.daily_nav.length - 1].date}`
-    : null;
+    : `${data.start_date} ~ ${data.end_date}`;
 
   return (
     <PageShell maxWidth="wide">

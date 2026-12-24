@@ -1,3 +1,4 @@
+import QueryFailure from '@/components/QueryFailure';
 import { useState } from 'react';
 import {
   Table, Button, Modal, Form, Input, Select, Switch, Space, message, Alert, Tabs, Popconfirm,
@@ -34,7 +35,7 @@ export default function NotificationConfigPage() {
   const [activeTab, setActiveTab] = useState('all');
   const reducedMotion = usePrefersReducedMotion();
 
-  const { configs, isLoading, create, delete: deleteConfig, test } = useNotifications();
+  const { configs, isLoading, isError, refetch, create, delete: deleteConfig, test } = useNotifications();
 
   const handleCreate = async (values: any) => {
     try {
@@ -178,6 +179,8 @@ export default function NotificationConfigPage() {
       ),
     },
   ];
+
+  if (isError) return <PageShell><QueryFailure subject="推送配置" retry={refetch} /></PageShell>;
 
   return (
     <PageShell maxWidth="wide">

@@ -112,7 +112,9 @@ def _seed_backtest_result(
     db_session.add(br)
     db_session.commit()
     # Seed price history so benchmark-return lookup succeeds
-    _seed_etf_with_prices(db_session, etf_code, [100 * (1.001 ** i) for i in range(120)])
+    _seed_etf_with_prices(
+        db_session, etf_code, [100 * (1.001 ** i) for i in range(120)], start="2024-01-02"
+    )
     return br
 
 

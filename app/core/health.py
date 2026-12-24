@@ -39,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import UTC, date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
@@ -183,21 +184,15 @@ def _check_llm_keys() -> dict[str, Any]:
             "cooling_down": info.get("cooling_down", []),
             "last_used_provider": info.get("last_used_provider"),
         }
-        any_keyed = any(
-            v for k, v in info.items() if k.endswith("_available") and v
-        )
-        if any_keyed:
-            return {
-                "status": "ok",
-                "minimax_configured": minimax_ok,
-                "deepseek_configured": deepseek_ok,
-                **chain_fields,
-            }
+        active = set(chain_fields["active_chain"])
+        usable = active.difference(chain_fields["cooling_down"])
         return {
-            "status": "warn",
-            "detail": "no_llm_keys_configured",
-            "minimax_configured": False,
-            "deepseek_configured": False,
+            "status": "ok" if usable else "warn",
+            "detail": "configured" if usable else (
+                "all_providers_cooling_down" if active else "no_llm_keys_configured"
+            ),
+            "minimax_configured": minimax_ok,
+            "deepseek_configured": deepseek_ok,
             **chain_fields,
         }
     except FutureTimeoutError:
@@ -207,45 +202,42 @@ def _check_llm_keys() -> dict[str, Any]:
 
 
 def _check_data_staleness() -> dict[str, Any]:
-    """Freshness of the most recent daily bar in ``instrument_daily_bar``.
-
-    Non-critical: stale data is reported as ``warn`` so monitors can alert,
-    but it never flips the overall probe to ``degraded``.
-
-    ops incident 2026-07-16: the previous per-market join against ``etf_info``
-    scanned ~16M rows and took 6–15s, which made the whole ``/health``
-    endpoint time out and cascaded into QueuePool exhaustion. We now use the
-    much cheaper ``max(trade_date)`` over the whole table, served by a
-    dedicated NullPool engine with a hard statement timeout.
-    """
+    """Probe the composite primary key once per active symbol, never join all bars."""
     try:
         with _health_engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT max(trade_date) FROM instrument_daily_bar")
-            ).one()
-            overall_max = row[0]
+            rows = conn.execute(text("""
+                SELECT COALESCE(i.market, 'unknown'), max(b.trade_date)
+                FROM etf_info i
+                LEFT JOIN LATERAL (
+                    SELECT trade_date FROM instrument_daily_bar
+                    WHERE etf_code = i.code ORDER BY trade_date DESC LIMIT 1
+                ) b ON true
+                WHERE i.status = 'active'
+                GROUP BY 1
+            """)).all()
     except FutureTimeoutError:
         return {"status": "warn", "detail": "probe_timeout"}
     except Exception as exc:  # noqa: BLE001
         return {"status": "warn", "detail": exc.__class__.__name__}
 
-    if overall_max is None:
-        return {"status": "warn", "stale_markets": ["all"], "markets": {}}
-    if isinstance(overall_max, datetime):
-        overall_max = overall_max.date()
-    age = (date.today() - overall_max).days
-    status = "ok" if age <= _STALE_AFTER_DAYS else "warn"
-    return {
-        "status": status,
-        "stale_markets": [] if status == "ok" else ["all"],
-        "markets": {
-            "overall": {
-                "status": status,
-                "age_days": age,
-                "latest_date": overall_max.isoformat(),
-            }
-        },
-    }
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+
+    def describe(latest: date | None) -> dict[str, Any]:
+        if isinstance(latest, datetime):
+            latest = latest.date()
+        age = (today - latest).days if latest else None
+        return {
+            "status": "ok" if age is not None and 0 <= age <= _STALE_AFTER_DAYS else "warn",
+            "age_days": age,
+            "latest_date": latest.isoformat() if latest else None,
+        }
+
+    markets = {name: describe(value) for name, value in rows}
+    stale = sorted(name for name, data in markets.items() if data["status"] != "ok")
+    if not rows:
+        stale = ["all"]
+    markets["overall"] = describe(max((value for _, value in rows if value), default=None))
+    return {"status": "warn" if stale else "ok", "stale_markets": stale, "markets": markets}
 
 
 def _run_probes() -> dict[str, Any]:
@@ -296,7 +288,10 @@ def readiness_check() -> dict[str, Any]:
         if cached and (time.time() - cached_at) < _CACHE_TTL_SECONDS:
             return cached
 
+    from app.core.calendar import calendar_health
+
     components = _run_probes()
+    components["calendar"] = calendar_health()
 
     critical_ok = all(
         components[name]["status"] == "ok" for name in ("db", "redis")

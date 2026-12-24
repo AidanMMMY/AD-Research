@@ -36,6 +36,7 @@ from app.schemas.digest import (
     DigestSummary,
 )
 from app.services.digest.collector import SHANGHAI
+from app.services.digest.service import public_digest_filter
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,10 @@ def _to_detail(digest: DailyDigest) -> DigestDetail:
 def _get_latest(db: Session) -> DailyDigest | None:
     return (
         db.execute(
-            select(DailyDigest).order_by(DailyDigest.report_date.desc()).limit(1)
+            select(DailyDigest)
+            .where(public_digest_filter())
+            .order_by(DailyDigest.report_date.desc())
+            .limit(1)
         )
         .scalars()
         .first()
@@ -103,10 +107,13 @@ def list_digests(
     db: Session = Depends(get_db),
 ):
     """分页列出历史研报（report_date 倒序，不含 content_md 全文）。"""
-    total = db.scalar(select(func.count()).select_from(DailyDigest)) or 0
+    total = (
+        db.scalar(select(func.count()).select_from(DailyDigest).where(public_digest_filter())) or 0
+    )
     rows = (
         db.execute(
             select(DailyDigest)
+            .where(public_digest_filter())
             .order_by(DailyDigest.report_date.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
@@ -158,7 +165,11 @@ def get_digest_by_date(date_str: str, db: Session = Depends(get_db)):
             status_code=400, detail="日期格式非法，应为 YYYY-MM-DD"
         ) from None
     digest = (
-        db.execute(select(DailyDigest).where(DailyDigest.report_date == target))
+        db.execute(
+            select(DailyDigest)
+            .where(public_digest_filter())
+            .where(DailyDigest.report_date == target)
+        )
         .scalars()
         .first()
     )
@@ -178,7 +189,7 @@ def regenerate_digest(
     request: DigestRegenerateRequest | None = None,
     _: UserResponse = Depends(require_admin),
 ):
-    """后台线程异步重生成指定日（默认今天 Asia/Shanghai）的研报。
+    """后台线程异步重生成当天（Asia/Shanghai）的研报。
 
     直接复用调度入口 ``run_daily_digest``——同一把
     ``redis_lock("daily_digest")`` + ETLLog 记录，与 06:30 定时跑
@@ -190,6 +201,8 @@ def regenerate_digest(
         if request and request.target_date
         else datetime.now(SHANGHAI).date()
     )
+    if target != datetime.now(SHANGHAI).date():
+        raise HTTPException(status_code=422, detail="只支持重生成今日晨报，历史快照不完整")
     threading.Thread(
         target=run_daily_digest,
         kwargs={"target_date": target},
@@ -207,7 +220,9 @@ def regenerate_digest(
 @router.get("/{digest_id}", response_model=DigestDetail)
 def get_digest_by_id(digest_id: int, db: Session = Depends(get_db)):
     """按 id 取完整研报；无记录 404。"""
-    digest = db.get(DailyDigest, digest_id)
+    digest = db.scalar(
+        select(DailyDigest).where(public_digest_filter(), DailyDigest.id == digest_id)
+    )
     if digest is None:
         raise HTTPException(
             status_code=404, detail=f"Digest {digest_id} not found"

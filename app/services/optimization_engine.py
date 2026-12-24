@@ -44,7 +44,7 @@ def grid_search(
     risk_free_rate: float = 0.02,
     db: Any | None = None,
     execution_price_model: str = "open",
-    market: str = "cn_a",
+    market: str | None = None,
     apply_friction: bool = True,
 ) -> list[dict[str, Any]]:
     """Run a cartesian-product grid search across ``grid`` for ``strategy_type``.

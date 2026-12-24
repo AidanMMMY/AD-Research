@@ -126,6 +126,7 @@ class CryptoDailyPipeline(ETLPipeline):
         target_date = self.target_date or (
             datetime.now(UTC).date() - timedelta(days=1)
         )
+        self._effective_date = target_date
         start_date = target_date - timedelta(days=90)
         end_date = target_date
 

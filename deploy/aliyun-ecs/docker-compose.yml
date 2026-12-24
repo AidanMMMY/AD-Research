@@ -5,6 +5,8 @@ x-backend-env: &backend-env
   TZ: Asia/Shanghai
   DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-etf}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ad_research}
   REDIS_URL: redis://redis:6379/0
+  # Opt in only after starting the separate compose.cache.yml project.
+  CACHE_REDIS_URL: ${CACHE_REDIS_URL:-}
   APP_ENV: production
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   TUSHARE_TOKEN: ${TUSHARE_TOKEN:-}
@@ -104,7 +106,8 @@ services:
     image: redis:7-alpine
     container_name: alloyresearch-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    # Preserve current settings during rollout. Switch to noeviction after sizing.
+    command: redis-server --appendonly yes --maxmemory ${STATE_REDIS_MAXMEMORY:-256mb} --maxmemory-policy ${STATE_REDIS_POLICY:-allkeys-lru}
     volumes:
       - redis_data:/data
     healthcheck:
@@ -170,7 +173,7 @@ services:
         condition: service_healthy
     volumes:
       - web_dist:/app/web/dist
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - reports_data:/app/reports
     # entrypoint (rsync + alembic) and default CMD (uvicorn) live in Dockerfile.
     networks:
       - alloyresearch-network
@@ -204,6 +207,7 @@ services:
         condition: service_healthy
     volumes:
       - web_dist:/app/web/dist
+      - reports_data:/app/reports
       - cninfo_pdfs:/data/alloy-research/cninfo_pdfs
     # docker.sock deliberately NOT mounted here (removed 2026-08-06): the
     # cninfo worker parses untrusted PDFs and only the backend deploy panel
@@ -242,6 +246,7 @@ services:
         condition: service_healthy
     volumes:
       - web_dist:/app/web/dist
+      - reports_data:/app/reports
       - cninfo_pdfs:/data/alloy-research/cninfo_pdfs
       - cninfo_md:/data/alloy-research/cninfo_md
     # docker.sock deliberately NOT mounted here (removed 2026-08-06) — see
@@ -345,6 +350,7 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  reports_data:
   web_dist:
   cninfo_pdfs:
   cninfo_md:

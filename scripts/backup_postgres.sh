@@ -20,6 +20,7 @@
 # ============================================================
 
 set -euo pipefail
+umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-/data/backups/postgres}"
 RETENTION_DAYS="${RETENTION_DAYS:-7}"
@@ -38,6 +39,8 @@ mkdir -p "$BACKUP_DIR"
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="${BACKUP_DIR}/${POSTGRES_DB}_${TIMESTAMP}.sql.gz"
+PARTIAL=$(mktemp "${BACKUP_DIR}/.dump.XXXXXXXX")
+trap 'rm -f "$PARTIAL"' EXIT
 
 log_info "开始备份 ${POSTGRES_DB} → ${BACKUP_FILE}"
 
@@ -59,26 +62,27 @@ MIN_BACKUP_BYTES="${MIN_BACKUP_BYTES:-104857600}"  # 100MB；当前全量 ~3.2G
 # backend 分支保底并改走 compose 网络服务名 postgres（DNS 已验证可解析）。
 dump_ok=1
 if [ -n "$COMPOSE_FILE" ] && [ -f "$COMPOSE_FILE" ]; then
-    docker compose -f "$COMPOSE_FILE" exec -T postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$BACKUP_FILE" || dump_ok=0
+    docker compose -f "$COMPOSE_FILE" exec -T postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$PARTIAL" || dump_ok=0
 elif docker exec alloyresearch-postgres pg_dump --version >/dev/null 2>&1; then
-    docker exec alloyresearch-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$BACKUP_FILE" || dump_ok=0
+    docker exec alloyresearch-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$PARTIAL" || dump_ok=0
 elif docker exec "$BACKEND_CONTAINER" pg_dump --version >/dev/null 2>&1; then
-    docker exec "$BACKEND_CONTAINER" pg_dump -h postgres -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$BACKUP_FILE" || dump_ok=0
+    docker exec "$BACKEND_CONTAINER" pg_dump -h postgres -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$PARTIAL" || dump_ok=0
 elif command -v pg_dump >/dev/null 2>&1; then
     log_warn "容器内 pg_dump 均不可用，回退本地 pg_dump"
-    pg_dump -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$BACKUP_FILE" || dump_ok=0
+    pg_dump -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip > "$PARTIAL" || dump_ok=0
 else
     log_error "所有 pg_dump 通道均不可用（backend/postgres 容器无 pg_dump，本地未安装）"
     dump_ok=0
 fi
 
-ACTUAL_BYTES=$(stat -c %s "$BACKUP_FILE" 2>/dev/null || echo 0)
+ACTUAL_BYTES=$(wc -c < "$PARTIAL")
 if [ "$dump_ok" -eq 1 ] && [ "$ACTUAL_BYTES" -ge "$MIN_BACKUP_BYTES" ]; then
+    gzip -t "$PARTIAL"
+    ln "$PARTIAL" "$BACKUP_FILE"
     SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
     log_info "备份完成: ${BACKUP_FILE} (${SIZE})"
 else
     log_error "备份失败（导出中断或大小 ${ACTUAL_BYTES}B < 底线 ${MIN_BACKUP_BYTES}B）— 已删除残缺文件"
-    rm -f "$BACKUP_FILE"
     exit 1
 fi
 

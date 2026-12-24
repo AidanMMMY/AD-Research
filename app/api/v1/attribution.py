@@ -13,9 +13,10 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 def get_attribution(
     backtest_id: int,
     service: AttributionService = Depends(get_attribution_service),
+    current_user=Depends(get_current_user),
 ):
     """Get performance attribution for a backtest."""
-    result = service.analyze_backtest(backtest_id)
+    result = service.analyze_backtest(backtest_id, user_id=current_user.id)
     if "error" in result:
         raise HTTPException(status_code=404, detail=result["error"])
     return result

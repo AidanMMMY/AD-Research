@@ -69,18 +69,12 @@ class LLMService:
         temperature: float = 0.7,
         ttl: int = CACHE_TTL_VOLATILE,
     ) -> str:
-        """Chat with Redis caching (caches on last user message)."""
-        last_user = next(
-            (m["content"] for m in reversed(messages) if m["role"] == "user"),
-            "",
-        )
-        key = self._cache_key("chat", last_user, system or "", str(max_tokens))
-        cached = cache_get(key)
-        if cached is not None:
-            return cached
+        """Keep the caller interface, but never share private conversations via Redis.
 
+        The legacy llm:chat namespace can expire without being read or refreshed.
+        """
         try:
-            result = self.provider.chat(
+            return self.provider.chat(
                 messages=messages,
                 system=system,
                 max_tokens=max_tokens,
@@ -89,9 +83,6 @@ class LLMService:
         except Exception as exc:
             logger.error("LLM chat failed: %s", exc)
             raise DataProviderError(f"LLM chat failed: {exc}") from exc
-
-        cache_set(key, result, ttl=ttl)
-        return result
 
     # ------------------------------------------------------------------
     # Prompt Templates

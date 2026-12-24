@@ -33,6 +33,8 @@ import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
 import SectionHeading from '@/components/SectionHeading';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
+import axios from 'axios';
+import QueryFailure from '@/components/QueryFailure';
 import EmptyState from '@/components/EmptyState';
 import LoadingBlock from '@/components/LoadingBlock';
 import { useDeployments, useLogStream } from '@/hooks/useDeployments';
@@ -148,7 +150,7 @@ function DeploymentsTable({ data, loading }: { data: DeploymentRun[]; loading: b
       loading={loading}
       size="small"
       pagination={{ pageSize: 10, showSizeChanger: false }}
-      locale={{ emptyText: '暂无部署记录（请配置 GITHUB_TOKEN）' }}
+      locale={{ emptyText: '暂无部署记录' }}
       scroll={{ x: 'max-content' }}
     />
   );
@@ -344,6 +346,8 @@ export default function AdminDeployments() {
   const {
     deployments,
     isLoadingDeployments,
+    deploymentsError,
+    healthError,
     health,
     isLoadingHealth,
     triggerDeploy,
@@ -405,7 +409,7 @@ export default function AdminDeployments() {
       `}</style>
       <PageHeader
         title="部署管理"
-        description="部署仪表盘 — 查看部署历史、服务器状态和实时日志"
+        description="查看部署历史和服务器监控状态"
         extra={
           <Space>
             <Button
@@ -437,19 +441,26 @@ export default function AdminDeployments() {
           }
         />
         <Panel variant="default" padding="md">
-          <DeploymentsTable data={deployments} loading={isLoadingDeployments} />
+          {axios.isAxiosError(deploymentsError) && deploymentsError.response?.status === 503 &&
+          deploymentsError.response.data?.detail === '尚未配置 GitHub 部署历史'
+            ? <EmptyState title="尚未配置 GitHub 部署历史" description="请检查服务端仓库和访问令牌配置。" />
+            : deploymentsError
+              ? <QueryFailure subject="部署历史" retry={handleRefresh} />
+              : <DeploymentsTable data={deployments} loading={isLoadingDeployments} />}
         </Panel>
       </div>
 
       <div className="admin-section">
         <SectionHeading title="服务器健康" />
         <Panel variant="default" padding="md">
-          {isLoadingHealth ? (
+          {healthError ? (
+            <QueryFailure subject="服务器监控" retry={handleRefresh} />
+          ) : isLoadingHealth ? (
             <LoadingBlock size="md" />
           ) : containers.length === 0 ? (
             <EmptyState
-              title="暂无容器数据"
-              description="需要 Docker socket 访问权限"
+              title="容器监控未连接"
+              description="生产环境已隔离 Docker 管理接口。请在 ECS 查看容器指标和实时日志。"
             />
           ) : (
             <ResponsiveGrid cols={4} gap="md">
@@ -461,7 +472,7 @@ export default function AdminDeployments() {
         </Panel>
       </div>
 
-      <div className="admin-section">
+      {containers.length > 0 && <div className="admin-section">
         <SectionHeading title="实时日志" />
         <Panel variant="default" padding="md">
           <LogViewer
@@ -474,7 +485,7 @@ export default function AdminDeployments() {
             onContainerChange={handleLogContainerChange}
           />
         </Panel>
-      </div>
+      </div>}
     </PageShell>
   );
 }

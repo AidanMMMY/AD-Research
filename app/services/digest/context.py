@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+PUBLIC_SCOPE = "market_only_v1"
+
 
 @dataclass
 class DigestContext:
@@ -33,7 +35,7 @@ class DigestContext:
     scores: dict[str, Any] | None = None  # {"cn_a": [...], "us": [...]} 各 top10
     fund_flow: dict[str, Any] | None = None  # {"market","sector","micro"}
     news: dict[str, Any] | None = None  # {"buckets": {cat: [...]}, "total": int}
-    watchlist: dict[str, Any] | None = None  # {"primary_user","codes","items"}
+    watchlist: dict[str, Any] | None = None  # {"codes","items"}
     sentiment: list[dict[str, Any]] | None = None  # SentimentService.get_market_sentiment()
     sellside: list[dict[str, Any]] | None = None  # research_reports 窗口内 ≤10 条
 
@@ -71,6 +73,7 @@ class DigestContext:
         counts["sentiment"] = len(self.sentiment) if self.sentiment is not None else None
         counts["sellside"] = len(self.sellside) if self.sellside is not None else None
         return {
+            "scope": PUBLIC_SCOPE,
             "report_date": self.report_date.isoformat(),
             "window_start": self.window_start.isoformat(),
             "window_end": self.window_end.isoformat(),

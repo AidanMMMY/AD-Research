@@ -32,6 +32,9 @@ os.environ["REDIS_URL"] = _redis_url_with_db(
     os.environ.get("REDIS_URL", "redis://localhost:6379/0"), _TEST_REDIS_DB
 )
 
+# Never inherit a developer's separate cache instance from environment or .env.
+os.environ["CACHE_REDIS_URL"] = ""
+
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -54,6 +57,7 @@ def _isolated_test_redis():
 
     get_settings.cache_clear()
     redis_client.get_redis_client.cache_clear()
+    redis_client._dedicated_cache_client.cache_clear()
 
     client = redis_client.get_redis_client()
     try:

@@ -17,6 +17,8 @@ export interface BacktestTrade {
   exit_date?: string;
   entry_price: number;
   exit_price: number;
+  raw_entry_price?: number;
+  raw_exit_price?: number;
   side: string;
   pnl: number;
   pnl_pct: number;
@@ -81,12 +83,16 @@ export interface AttributionEffect {
 }
 
 export interface AttributionSummary {
-  allocation_pct?: number;
-  selection_pct?: number;
-  interaction_pct?: number;
+  in_market_pct?: number | null;
+  avg_trade_return?: number | null;
+  allocation_pct?: number | null;
+  selection_pct?: number | null;
+  interaction_pct?: number | null;
 }
 
 export interface AttributionBreakdown {
+  gross_timing_effect?: number | null;
+  cost_effect?: number | null;
   allocation_effect?: number;
   selection_effect?: number;
   interaction_effect?: number;
@@ -103,9 +109,9 @@ export interface AttributionTradeStats {
 export interface AttributionResponse {
   backtest_id?: number;
   total_return?: number;
-  benchmark_return?: number;
-  excess_return?: number;
-  /** 单桶 Brinson 归因（后端实际返回；effects 数组后端不存在，2026-08-08 对齐）。 */
+  benchmark_return?: number | null;
+  excess_return?: number | null;
+  method?: 'single_instrument_timing' | 'reconstructed_timing' | 'benchmark_unavailable';
   attribution?: AttributionBreakdown;
   effects?: AttributionEffect[];
   summary?: AttributionSummary;

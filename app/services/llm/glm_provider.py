@@ -90,13 +90,10 @@ class GLMProvider(LLMProvider):
                 }
             )
 
-        # max_tokens is intentionally not passed (mirrors the MiniMax /
-        # DeepSeek providers): callers' values (often 1024) would clip
-        # long-form generations like the daily digest; the model decides
-        # its own output length.
         response = self._client.chat.completions.create(
             model=self.model,
             messages=api_messages,
+            max_tokens=max_tokens,
             temperature=temperature,
         )
         return strip_think_tags(response.choices[0].message.content or "")

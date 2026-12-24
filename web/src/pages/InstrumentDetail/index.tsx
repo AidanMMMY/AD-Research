@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import './styles.css';
 import { Row, Col, Statistic, Descriptions, Radio, Checkbox, Space, Alert, Button, message, Tabs } from 'antd';
 import { StarOutlined, StarFilled, RobotOutlined, ReadOutlined, SmileOutlined, ArrowLeftOutlined, SearchOutlined } from '@ant-design/icons';
 import { useInstrumentDetail } from '@/hooks/useInstrumentList';
-import { useInstrumentScore } from '@/hooks/useScores';
+import LastUpdated from '@/components/LastUpdated';
+import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
+import { useInstrumentScore, useScoreTemplates } from '@/hooks/useScores';
 import { useFavoriteStatus } from '@/hooks/useFavorites';
 import { useAIHelp } from '@/hooks/useAIHelp';
 import { marketApi, researchApi } from '@/api';
@@ -110,6 +112,16 @@ function formatMarketCap(value: number, market?: string) {
 export default function InstrumentDetail() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const fromList = location.state?.fromList;
+  const listName = fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : null;
+  const backButton = (
+    <Button type="text" icon={<ArrowLeftOutlined />} className="ad-mb-3"
+      onClick={() => listName ? navigate(-1) : navigate('/instruments')}>
+      返回{listName ?? '标的列表'}
+    </Button>
+  );
   const { open } = useAIHelp();
   const queryClient = useQueryClient();
   const colorConvention = useSettingsStore((s) => s.colorConvention);
@@ -120,10 +132,18 @@ export default function InstrumentDetail() {
   // 等次级请求全部使用规范 code（2026-08-08 功能审计）。
   useEffect(() => {
     if (instrument?.code && instrument.code !== code) {
-      navigate(`/instruments/${encodeURIComponent(instrument.code)}`, { replace: true });
+      navigate({ pathname: `/instruments/${encodeURIComponent(instrument.code)}`, search: location.search },
+        { replace: true, state: location.state });
     }
-  }, [instrument, code, navigate]);
-  const { data: score } = useInstrumentScore(code || '');
+  }, [instrument, code, navigate, location.search, location.state]);
+  // The detail API omits template_id and may pick any template if it isn't specified.
+  const templates = useScoreTemplates();
+  const requestedTemplate = Number(searchParams.get('template_id'));
+  const templateId = Number.isSafeInteger(requestedTemplate) && requestedTemplate > 0
+    ? requestedTemplate : readableData(templates)?.find(t => t.is_default)?.id;
+  const templateName = readableData(templates)?.find(t => t.id === templateId)?.name ?? (templateId ? `#${templateId}` : '未知');
+  const scoreQuery = useInstrumentScore(code || '', templateId);
+  const score = readableData(scoreQuery);
   const { isFavorite: serverIsFavorite, toggle } = useFavoriteStatus(code || '');
   /* Response: optimistic favorite flip — the UI reflects the new state on
      pointer-down instead of waiting for the network round-trip. We roll
@@ -135,7 +155,6 @@ export default function InstrumentDetail() {
 
   /* Tab 状态入 URL query 支持深链（P1-6）；非法值回落默认 market。
      默认 tab 不写 query，保持旧链接 /instruments/:code 语义不变。 */
-  const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const activeTab: DetailTabKey = DETAIL_TABS.some((t) => t.key === tabParam)
     ? (tabParam as DetailTabKey)
@@ -148,7 +167,7 @@ export default function InstrumentDetail() {
         else next.set('tab', key);
         return next;
       },
-      { replace: true },
+      { replace: true, state: location.state },
     );
   };
 
@@ -268,14 +287,7 @@ export default function InstrumentDetail() {
   if (instrumentError) {
     return (
       <PageShell maxWidth="wide">
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/instruments')}
-          className="ad-mb-3"
-        >
-          返回标的列表
-        </Button>
+        {backButton}
         <Alert
           className="detail-error"
           message="加载标的详情失败"
@@ -288,14 +300,7 @@ export default function InstrumentDetail() {
   if (!instrument) {
     return (
       <PageShell maxWidth="wide">
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/instruments')}
-          className="ad-mb-3"
-        >
-          返回标的列表
-        </Button>
+        {backButton}
         <Alert
           className="detail-error"
           message="标的不存在"
@@ -358,20 +363,14 @@ export default function InstrumentDetail() {
 
   return (
     <PageShell maxWidth="wide" className="instrument-detail">
-      <Button
-        type="text"
-        icon={<ArrowLeftOutlined />}
-        onClick={() => navigate('/instruments')}
-        className="ad-mb-3"
-      >
-        返回标的列表
-      </Button>
+      {backButton}
       <PageHeader
         eyebrow="标的详情"
         title={instrument.name}
         description={metaParts.join(' · ') || '—'}
         extra={
           <div className="detail-hero__actions">
+            <Button onClick={() => navigate('/research-desk?symbol=' + encodeURIComponent(instrument.code))}>跟踪判断</Button>
             <Button
               type={isFavorite ? 'primary' : 'default'}
               icon={isFavorite ? <StarFilled /> : <StarOutlined />}
@@ -608,7 +607,14 @@ export default function InstrumentDetail() {
         padding="md"
         extra={<HelpTrigger tooltip="AI 解释评分维度" onClick={handleOpenHelp} />}
       >
+        <QueryStatusAlert label="评分模板" query={templates} />
+        <QueryStatusAlert label="标的评分" query={scoreQuery} />
         {score ? (
+          <>
+          <p className="ad-text-small">
+            评分交易日 {score.trade_date ?? '—'} · 市场 {score.market ?? instrument.market ?? '—'} · 模板 {templateName}
+            {' · '}<LastUpdated prefix="刷新于" at={scoreQuery.dataUpdatedAt} />
+          </p>
           <Row gutter={[16, 16]}>
             <Col xs={24} md={12}>
               <ScoreRadar data={score} />
@@ -620,8 +626,8 @@ export default function InstrumentDetail() {
                 <h3 className="instrument-detail__score-detail-title">评分详情</h3>
                 <Descriptions column={1}>
                   <Descriptions.Item label={<HelpPopover termKey="composite_score" mode={mode}>综合评分</HelpPopover>}>{score.composite_score}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="rank_overall" mode={mode}>全市场排名</HelpPopover>}>{score.rank_overall}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="rank_category" mode={mode}>分类排名</HelpPopover>}>{score.rank_category}</Descriptions.Item>
+                  <Descriptions.Item label="原始排名">{score.rank_overall ?? '—'}</Descriptions.Item>
+                  <Descriptions.Item label={<HelpPopover termKey="rank_category" mode={mode}>分类排名</HelpPopover>}>{score.rank_category ?? '—'}</Descriptions.Item>
                   <Descriptions.Item label={<HelpPopover termKey="score_return" mode={mode}>收益得分</HelpPopover>}>{score.score_return}</Descriptions.Item>
                   <Descriptions.Item label={<HelpPopover termKey="score_risk" mode={mode}>风险得分</HelpPopover>}>{score.score_risk}</Descriptions.Item>
                   <Descriptions.Item label={<HelpPopover termKey="score_sharpe" mode={mode}>夏普得分</HelpPopover>}>{score.score_sharpe}</Descriptions.Item>
@@ -631,6 +637,12 @@ export default function InstrumentDetail() {
               </div>
             </Col>
           </Row>
+          <p className="ad-text-small">原始排名取自同模板的评分批次，可能包含加密资产。评分榜的当前范围排名另按筛选条件计算。</p>
+          </>
+        ) : scoreQuery.isLoading || (!templateId && templates.isLoading) ? (
+          <LoadingBlock size="md" />
+        ) : scoreQuery.isError || (!templateId && templates.isError) ? null : !templateId ? (
+          <EmptyState title="未找到默认评分模板" />
         ) : (
           <EmptyState
             title="暂无评分数据"

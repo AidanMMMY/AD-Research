@@ -7,8 +7,10 @@ of price data, technical indicators, and composite scores.
 import json
 import logging
 from datetime import date, datetime, timedelta
+from functools import cached_property
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import DataProviderError
@@ -94,8 +96,11 @@ class ResearchService:
 
     def __init__(self, db: Session) -> None:
         self.db = db
-        provider = get_llm_provider()
-        self.llm = LLMService(provider)
+
+    @cached_property
+    def llm(self) -> LLMService:
+        """Only generation needs a configured provider."""
+        return LLMService(get_llm_provider())
 
     # ------------------------------------------------------------------
     # Daily Note
@@ -303,20 +308,34 @@ class ResearchService:
 
     def get_notes(
         self,
+        *,
+        user_id: int,
         instrument_code: str | None = None,
         note_type: str | None = None,
         limit: int = 20,
-        user_id: int | None = None,
+        offset: int = 0,
     ) -> list[ResearchNote]:
-        """Query research notes with optional filtering."""
-        q = self.db.query(ResearchNote)
-        if user_id:
-            q = q.filter(ResearchNote.user_id == user_id)
-        if instrument_code:
-            q = q.filter(ResearchNote.instrument_code == instrument_code)
+        """Apply owner, symbol and note-type constraints before pagination."""
+        q = self.db.query(ResearchNote).filter(ResearchNote.user_id == user_id)
+        if instrument_code and (code := instrument_code.strip().upper()):
+            # Preserve the former Web deep-link semantics, including
+            # bare mainland codes and the Shanghai .SH / .SS aliases.
+            suffixes = (".SH", ".SZ", ".BJ", ".SS")
+            base = code[:-3] if code.endswith(suffixes) else code
+            aliases = (
+                [base, *(base + suffix for suffix in suffixes)]
+                if base.isdigit() and len(base) == 6
+                else [code]
+            )
+            q = q.filter(func.upper(ResearchNote.instrument_code).in_(aliases))
         if note_type:
             q = q.filter(ResearchNote.note_type == note_type)
-        return q.order_by(ResearchNote.created_at.desc()).limit(limit).all()
+        return (
+            q.order_by(ResearchNote.created_at.desc(), ResearchNote.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
 
     def delete_note(self, note_id: int, user_id: int) -> bool:
         """Delete a research note if it belongs to the given user."""

@@ -54,6 +54,9 @@ class TestSpaFallback:
         r = client.get("/health")
         assert r.status_code == 200
         assert r.json()["status"] in ("ok", "degraded")
+        features = r.json()["account_features"]
+        assert isinstance(features["registration"], bool)
+        assert isinstance(features["password_reset"], bool)
 
     def test_missing_asset_returns_404(self):
         r = client.get("/assets/definitely-missing-12345.js")

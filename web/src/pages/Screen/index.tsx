@@ -1,11 +1,15 @@
-import { useState, useMemo, useEffect } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Table, List, Space, Select, InputNumber, Button, Row, Col } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import type { ColumnsType, TableProps } from 'antd/es/table';
 import { useScreenResults, useScreenPresets, useScreenCategories } from '@/hooks/useScreenResults';
 import { useScoreTemplates } from '@/hooks/useScores';
 import { useInstrumentMarkets } from '@/hooks/useInstrumentList';
+import { useInstrumentLink } from '@/hooks/useInstrumentLink';
+import type { ScreenFilters } from '@/types/screen';
+import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
+import { defaultFilters, describeFilters, filterParams, readFilters } from './filters';
 import { useScreenStore } from '@/stores/screen';
 import { useAIHelp } from '@/hooks/useAIHelp';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -72,7 +76,7 @@ function MinMaxPair({
         step={step}
         min={min}
         max={max}
-        value={valueMin}
+        value={valueMin ?? null}
         onChange={(v) => onMinChange(v ?? undefined)}
       />
       <InputNumber
@@ -82,7 +86,7 @@ function MinMaxPair({
         step={step}
         min={min}
         max={max}
-        value={valueMax}
+        value={valueMax ?? null}
         onChange={(v) => onMaxChange(v ?? undefined)}
       />
     </Space.Compact>
@@ -91,64 +95,54 @@ function MinMaxPair({
 
 
 export default function Screen() {
-  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { open } = useAIHelp();
   const isMobile = useIsMobile();
   const mode = useSettingsStore((s) => s.mode);
-  const { filters, preset, setFilter, setFilters, resetFilters, applyPreset } = useScreenStore();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(isMobile ? 20 : 50);
+  const { saved, save } = useScreenStore();
+  const linked = searchParams.size > 0;
+  const filters = useMemo(() => linked ? readFilters(searchParams) : saved ?? defaultFilters,
+    [linked, searchParams, saved]);
+  const preset = filters.preset ?? null;
+  const pageNumber = Number(searchParams.get('page'));
+  const page = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1;
+  const size = Number(searchParams.get('limit'));
+  const pageSize = [20, 50, 100, 200].includes(size) ? size : 50;
+  const setPage = (nextPage: number, limit = pageSize) => {
+    setSearchParams(filterParams(filters, nextPage, limit), { replace: true, state: location.state });
+  };
+  const setFilters = (next: ScreenFilters, origin = '当前选择', debounce = false) => {
+    save(next);
+    setSearchParams(filterParams(next, 1, pageSize), { replace: true, state: { origin, debounce } });
+  };
+  const setFilter = <K extends keyof ScreenFilters>(key: K, value: ScreenFilters[K]) => {
+    const next = { ...(preset ? defaultFilters : filters), [key]: value };
+    if (key === 'market') delete next.category;
+    setFilters(next, '当前选择', key.endsWith('_min') || key.endsWith('_max'));
+  };
+  const resetFilters = () => setFilters(defaultFilters);
+  const applyPreset = (key: string | null) => setFilters(key ? { preset: key } : defaultFilters);
 
-  // Consume deep-link params (e.g. /screen?market=...&category=... from the
-  // "find similar instruments" jump on detail pages) once, then strip them
-  // from the URL so later manual filter edits are not clobbered on re-render.
-  useEffect(() => {
-    const market = searchParams.get('market');
-    const category = searchParams.get('category');
-    if (!market && !category) return;
-    if (market) setFilter('market', market);
-    if (category) setFilter('category', category);
-    setPage(1);
-    setSearchParams({}, { replace: true });
-  }, [searchParams, setFilter, setSearchParams]);
-
-  // Apple Design #1 Response: debounce InputNumber keystrokes so we don't
-  // refire useScreenResults on every digit. Pagination and preset stay
-  // immediate because they change discretely.
-  const debouncedFilters = useDebounce(filters, 250);
-
-  // Include pagination and active preset in API request
-  const queryFilters = useMemo(
-    () => ({
-      ...debouncedFilters,
-      ...(preset ? { preset } : {}),
-      offset: (page - 1) * pageSize,
-      limit: pageSize,
-    }),
-    [debouncedFilters, preset, page, pageSize]
-  );
-  const { data: results, isLoading, dataUpdatedAt: resultsUpdatedAt, isFetching: resultsFetching } = useScreenResults(queryFilters);
+  // Render explicit parameters on the first request. Defer only manual number entry.
+  const debounced = useDebounce(filters, 250);
+  const pendingInput = location.state?.debounce && debounced !== filters;
+  const resultsQuery = useScreenResults({
+    ...filters, offset: (page - 1) * pageSize, limit: pageSize,
+  }, !pendingInput);
+  const results = readableData(resultsQuery);
+  const { dataUpdatedAt: resultsUpdatedAt, isFetching: resultsFetching } = resultsQuery;
+  const isLoading = pendingInput || resultsQuery.isLoading;
+  const { openInstrument } = useInstrumentLink(!!results, filters.template_id);
   const { data: presets } = useScreenPresets();
   const { data: categories } = useScreenCategories({ market: filters.market });
   const { data: markets } = useInstrumentMarkets();
   const { data: scoreTemplates } = useScoreTemplates();
 
-  // Clear the selected category if it is not available in the current market.
-  // Depend on filters.market so the effect re-evaluates when market changes,
-  // even before the new categories query resolves.
-  useEffect(() => {
-    if (!filters.category || !categories) return;
-    const available = categories.some((c: any) => c.category === filters.category);
-    if (!available) {
-      setFilter('category', undefined);
-    }
-  }, [categories, filters.category, filters.market, setFilter]);
-
   // Compute whether the category dropdown should be disabled.
   // A market may legitimately have zero ETFs in any category — disable the select
   // and show an explanatory hint instead of presenting an empty list.
-  const categoryDisabled = !!(filters.market && categories && categories.length === 0);
+  const categoryDisabled = !!(!filters.category && filters.market && categories && categories.length === 0);
 
   const handleOpenHelp = () => {
     open({
@@ -168,13 +162,13 @@ export default function Screen() {
   const sortOrderFor = (field: string): 'ascend' | 'descend' | null =>
     filters.sort_by === field ? (filters.sort_order === 'asc' ? 'ascend' : 'descend') : null;
 
-  const handleTableChange: TableProps<any>['onChange'] = (_pagination, _tableFilters, sorter) => {
+  const handleTableChange: TableProps<any>['onChange'] = (_pagination, _tableFilters, sorter, extra) => {
+    if (extra.action !== 'sort') return;
     const s = Array.isArray(sorter) ? sorter[0] : sorter;
     const sortBy = s?.order ? String(s.field) : 'composite_score';
     const sortOrder = s?.order === 'ascend' ? 'asc' : 'desc';
     if (sortBy === filters.sort_by && sortOrder === filters.sort_order) return;
-    setFilters({ ...filters, sort_by: sortBy, sort_order: sortOrder });
-    setPage(1);
+    setFilters({ ...(preset ? {} : filters), sort_by: sortBy, sort_order: sortOrder });
   };
 
   const columns: ColumnsType<any> = [
@@ -194,7 +188,7 @@ export default function Screen() {
   const activeFilterCount =
     Object.entries(filters).filter(
       ([k, v]) =>
-        v !== undefined && v !== '' && k !== 'sort_by' && k !== 'sort_order' && k !== 'limit',
+        v !== undefined && v !== '' && k !== 'sort_by' && k !== 'sort_order' && k !== 'limit' && k !== 'preset',
     ).length + (preset ? 1 : 0);
 
   // Shared filter sections (presets + detailed groups) — inside the
@@ -244,7 +238,7 @@ export default function Screen() {
                 trigger="click"
                 content={
                   <>
-                    选好市场 / 分类 / 评分阈值等条件后再点查询，比空着全部条件直接查能显著减少响应时间。结果表会用选股条件快速收敛到关注的几只标的。
+                    修改条件后自动查询。复制当前地址即可分享筛选条件。
                   </>
                 }
               >
@@ -257,7 +251,7 @@ export default function Screen() {
               </ContextHint>
             </div>
             <span className="screen-filter-section__hint">
-              共 {(results?.count || 0).toLocaleString()} 只
+              共 {results?.count?.toLocaleString() ?? '—'} 只
             </span>
           </div>
           {/* Plain wrapper, not FilterToolbar: the toolbar's flex meta row
@@ -466,7 +460,7 @@ export default function Screen() {
         description="按评分、风险、收益、夏普等多维条件筛选全市场标的"
         extra={
           <Space size="middle">
-            <LastUpdated at={resultsUpdatedAt} loading={resultsFetching && !results} />
+            <LastUpdated prefix="结果刷新于" at={results ? resultsUpdatedAt : undefined} loading={resultsFetching && !results} />
             <HelpTrigger tooltip="AI 解释筛选逻辑" onClick={handleOpenHelp} />
           </Space>
         }
@@ -475,18 +469,28 @@ export default function Screen() {
       <div className="ad-mb-3" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
         想看现成榜单？<Link to="/scores">评分排名 →</Link>
       </div>
+      <Space wrap className="ad-mb-3">
+        <span className="ad-text-small">
+          {linked ? location.state?.origin ?? '链接条件' : saved ? '上次条件' : '默认条件'} · {preset
+            ? `预设 ${presets?.find(p => p.key === preset)?.name ?? preset}（调整条件或排序将退出预设）`
+            : describeFilters(filters)}
+        </span>
+        {linked && saved && !location.state?.origin && (
+          <Button size="small" onClick={() => setFilters(saved, '上次条件')}>沿用上次条件</Button>
+        )}
+      </Space>
       {isMobile ? (
         /* P3 (方向 C): mobile first screen carries zero filter chrome —
            presets + detailed filters live in the half sheet behind 筛选. */
         <div className="mobile-filter-bar">
           <FilterSheetButton
             activeCount={activeFilterCount}
-            onReset={() => { resetFilters(); setPage(1); }}
+            onReset={resetFilters}
           >
             {filterSections}
           </FilterSheetButton>
           <span className="mobile-filter-bar__meta">
-            共 {(results?.count || 0).toLocaleString()} 只
+            共 {results?.count?.toLocaleString() ?? '—'} 只
           </span>
         </div>
       ) : (
@@ -494,7 +498,7 @@ export default function Screen() {
           title="筛选条件"
           variant="default"
           extra={
-            <Button onClick={() => { resetFilters(); setPage(1); }}>
+            <Button onClick={resetFilters}>
               重置条件
             </Button>
           }
@@ -522,12 +526,13 @@ export default function Screen() {
           }
         />
         <Panel variant="default" padding="md">
-        {results?.items && results.items.length === 0 && !isLoading ? (
+        <QueryStatusAlert label="筛选结果" query={resultsQuery} />
+        {resultsQuery.isError && !results ? null : results?.items && results.items.length === 0 && !isLoading ? (
           <EmptyState
             title="暂无筛选结果"
             description="请调整筛选条件或重置后重试"
             action={
-              <Button onClick={() => { resetFilters(); setPage(1); }}>
+              <Button onClick={resetFilters}>
                 重置条件
               </Button>
             }
@@ -544,15 +549,16 @@ export default function Screen() {
               loading={isLoading}
               renderItem={(record: any) => (
                 <div
+                  data-row-key={record.code}
                   role="button"
                   tabIndex={0}
                   aria-label={`查看 ${record.name || record.code} 详情`}
                   className="mobile-list-item"
-                  onClick={() => navigate(`/instruments/${record.code}`)}
+                  onClick={() => openInstrument(record.code)}
                   onKeyDown={(e: React.KeyboardEvent<HTMLElement>) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      navigate(`/instruments/${record.code}`);
+                      openInstrument(record.code);
                     }
                   }}
                 >
@@ -616,23 +622,19 @@ export default function Screen() {
                 showSizeChanger: true,
                 showTotal: (total) => `共 ${total} 只`,
                 onChange: (newPage, newSize) => {
-                  setPage(newPage);
-                  if (newSize !== pageSize) {
-                    setPageSize(newSize);
-                    setPage(1);
-                  }
+                  setPage(newSize !== pageSize ? 1 : newPage, newSize);
                 },
               }}
               scroll={{ x: 'max-content' }}
               onRow={(record) => ({
-                onClick: () => navigate(`/instruments/${record.code}`),
+                onClick: () => openInstrument(record.code),
                 // Apple Design #10 Agency: result rows must be operable by keyboard.
                 tabIndex: 0,
                 role: 'link',
                 onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    navigate(`/instruments/${record.code}`);
+                    openInstrument(record.code);
                   }
                 },
               })}

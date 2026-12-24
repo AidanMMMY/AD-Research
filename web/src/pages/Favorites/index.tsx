@@ -1,7 +1,9 @@
+import QueryFailure from '@/components/QueryFailure';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Table,
+  message,
   List,
   Button,
   Popconfirm,
@@ -61,7 +63,7 @@ export default function Favorites() {
   const [bulkRemoving, setBulkRemoving] = useState(false);
 
   // 拉全量自选股（按加入时间倒序），上限 200 条
-  const { favorites, count, isLoading } = useFavorites(200);
+  const { favorites, count, isLoading, isError, refetch } = useFavorites(200);
 
   // 实时价：复用全应用唯一的 SSE 连接
   const codes = useMemo(
@@ -101,7 +103,7 @@ export default function Favorites() {
       queryClient.invalidateQueries({ queryKey: ['favorites'] });
       queryClient.invalidateQueries({ queryKey: ['favorite-status', code] });
     } catch {
-      /* swallow — UI 会通过 invalidate 重新拉数据自洽 */
+      message.error('移除失败，请稍后重试');
     } finally {
       setRemoving(null);
     }
@@ -114,13 +116,14 @@ export default function Favorites() {
     if (selectedRowKeys.length === 0) return;
     setBulkRemoving(true);
     try {
-      await Promise.all(
-        selectedRowKeys.map((key) =>
-          favoriteApi.remove(String(key)).then((r) => r.data).catch(() => null)
-        )
-      );
-      setSelectedRowKeys([]);
+      const results = await Promise.allSettled(selectedRowKeys.map(key => favoriteApi.remove(String(key))));
+      const failed = selectedRowKeys.filter((_, i) => results[i].status === 'rejected');
+      setSelectedRowKeys(failed);
+      const summary = `已移除 ${results.length - failed.length} 项`;
+      if (failed.length) message.warning(`${summary}，${failed.length} 项失败，已保留勾选`);
+      else message.success(summary);
       queryClient.invalidateQueries({ queryKey: ['favorites'] });
+      queryClient.invalidateQueries({ queryKey: ['favorite-status'] });
     } finally {
       setBulkRemoving(false);
     }
@@ -171,7 +174,7 @@ export default function Favorites() {
       ),
     },
     {
-      title: '当前价',
+      title: '最近收盘价',
       key: 'price',
       width: 110,
       align: 'right' as const,
@@ -186,6 +189,7 @@ export default function Favorites() {
             style={{ color: getReturnColor(tick.change_pct) }}
           >
             {tick.price.toFixed(2)}
+                  <small className="ad-text-muted"> {tick.ts ? formatDateTime(tick.ts, 'MM/DD') : '日期未知'}</small>
           </span>
         );
       },
@@ -289,6 +293,7 @@ export default function Favorites() {
                   style={{ color: getReturnColor(tick.change_pct) }}
                 >
                   {tick.price.toFixed(2)}
+                  <small className="ad-text-muted"> {tick.ts ? formatDateTime(tick.ts, 'MM/DD') : '日期未知'}</small>
                 </span>
                 <ReturnTagPct value={tick.change_pct} />
               </>
@@ -360,6 +365,8 @@ export default function Favorites() {
   // ─────────────────────────────────────────────────────────────
   // 加载中
   // ─────────────────────────────────────────────────────────────
+  if (isError) return <PageShell><QueryFailure subject="自选股" retry={refetch} /></PageShell>;
+
   if (isLoading) {
     return (
       <PageShell maxWidth="wide">
@@ -390,7 +397,7 @@ export default function Favorites() {
           <EmptyState
             icon={<StarFilled className="ad-icon-accent fav-empty-icon" />}
             title="还没有自选股"
-            description="在标的详情页或评分榜单中点击 ★ 即可加入自选。这里会汇总你的关注列表，并自动跟踪实时行情与相关新闻。"
+            description="在标的详情页或评分榜单中点击 ★ 即可加入自选。这里会汇总你的关注列表，并自动跟踪收盘行情与相关新闻。"
             action={
               <Space size="middle" wrap>
                 <Button
@@ -429,7 +436,7 @@ export default function Favorites() {
             <StarFilled className="ad-icon-accent" /> 我的自选股
           </span>
         }
-        description={`共 ${count} 只标的，按加入时间倒序排列。${isConnected ? '实时行情已连接' : '实时行情连接中…'}`}
+        description={`共 ${count} 只标的，按加入时间倒序排列。${isConnected ? '日线行情已连接' : '日线行情连接中…'}`}
         extra={
           <Space>
             {selectedRowKeys.length > 0 && (
@@ -558,7 +565,7 @@ export default function Favorites() {
         message="自选股跟踪说明"
         description={
           <span>
-            自选股是 <b>轻量级跟踪清单</b>，区别于「标的池」（中长期目标组合）和「模拟 / 真实交易」中的实际持仓。
+            自选股是 <b>轻量级跟踪清单</b>，区别于「标的池」（中长期目标组合）和「我的组合」中的实际持仓。
             如需给自选股配置权重 / 算法跟踪，请到{' '}
             <a onClick={() => navigate('/pools')}>标的池管理</a>。
           </span>

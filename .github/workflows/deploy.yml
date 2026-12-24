@@ -13,7 +13,7 @@ on:
         required: false
         default: "origin/main"
       skip_migrations:
-        description: "跳过 alembic 迁移校验（不推荐）"
+        description: "跳过 update.sh 内的 alembic 校验（工作流末尾仍会校验）"
         required: false
         default: "false"
       dry_run:
@@ -47,14 +47,11 @@ jobs:
       # ── 2. 同步代码：备份 head → fetch → reset --hard ──
       - name: Sync to origin/main (with head backup)
         id: sync_code
+        env:
+          TARGET_REF: ${{ github.event_name == 'push' && github.sha || inputs.ref || 'origin/main' }}
         run: |
           set -euo pipefail
           cd "${PROJECT_ROOT}"
-
-          TARGET_REF="origin/main"
-          if [ -n "${{ inputs.ref }}" ] && [ "${{ inputs.ref }}" != "origin/main" ]; then
-            TARGET_REF="${{ inputs.ref }}"
-          fi
 
           if ! PREVIOUS_LOG=$(bash "${PROJECT_ROOT}/scripts/rotate-log.sh" "${ROLLBACK_LOG_DIR}" "previous_head" "txt" "previous_head" 10 2>/dev/null); then
             echo "[WARN] 无法创建 ${ROLLBACK_LOG_DIR}，previous_head 将写入 /tmp"
@@ -68,7 +65,7 @@ jobs:
 
           # 确保目标 ref 存在
           git fetch --all --prune
-          if ! git rev-parse --verify "${TARGET_REF}" >/dev/null 2>&1; then
+          if ! TARGET_SHA=$(git rev-parse --verify --end-of-options "${TARGET_REF}^{commit}"); then
             echo "[ERROR] 目标 ref 不存在：${TARGET_REF}"
             exit 1
           fi
@@ -85,8 +82,7 @@ jobs:
             exit 1
           fi
 
-          git reset --hard "${TARGET_REF}"
-          echo "[INFO] 已同步到：$(git rev-parse --short HEAD)"
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
 
       # ── 2.4 CI 门禁 ──
       # 2026-08-06 deploy audit 首版；2026-08-18 重写：内联多行 python3 -c
@@ -98,10 +94,19 @@ jobs:
         run: |
           set -euo pipefail
           cd "${PROJECT_ROOT}"
-          SHA="$(git rev-parse HEAD)"
+          SHA="${TARGET_SHA}"
           bash "${PROJECT_ROOT}/scripts/ci_gate.sh" \
             "${{ github.repository }}" "${SHA}" "${GITHUB_TOKEN}" "deploy"
+          if [ "$(git rev-parse HEAD)" != "$DEPLOY_PREVIOUS_SHA" ] || [ -n "$(git status --porcelain)" ]; then
+            echo "::error::工作树在 CI 等待期间发生变动，中止发布"
+            exit 1
+          fi
+          git reset --hard "${SHA}"
+          echo "[INFO] 已同步到：$(git rev-parse --short HEAD)"
         env:
+          TARGET_SHA: ${{ steps.sync_code.outputs.target_sha }}
+          DEPLOY_PREVIOUS_SHA: ${{ steps.sync_code.outputs.previous_head }}
+          PUSH_BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # ── 2.5 部署前基线健康检查 ──
@@ -135,6 +140,8 @@ jobs:
         if: ${{ inputs.dry_run != 'true' }}
         env:
           FORCE: 1
+          DEPLOY_PREVIOUS_SHA: ${{ steps.sync_code.outputs.previous_head }}
+          SKIP_MIGRATIONS: ${{ inputs.skip_migrations }}
         # 2026-07-23 fix：加 timeout-minutes: 15 —— 否则 GitHub Actions 默认 step 无
         # 超时只能等 job-level 45min 截断；#316/#317 都是 step 5 跑 > 20 min 才结束，
         # 与 job-level timeout 一起切掉的是 runner host（不是 update.sh）的真实故障。
@@ -147,13 +154,13 @@ jobs:
           set -euo pipefail
           cd "${PROJECT_ROOT}/deploy/aliyun-ecs"
 
-          EXTRA_ARGS=""
-          if [ "${{ inputs.skip_migrations }}" = "true" ]; then
-            EXTRA_ARGS="--no-db"
+          set --
+          if [ "${SKIP_MIGRATIONS}" = "true" ]; then
+            set -- --no-db
           fi
 
-          bash update.sh ${EXTRA_ARGS}
-          rc=$?
+          rc=0
+          bash update.sh "$@" || rc=$?
           echo "::notice::update.sh exit code: ${rc}"
           # 退出非零时输出 backend 健康信息以便排查
           if [ "${rc}" -ne 0 ]; then
@@ -170,6 +177,8 @@ jobs:
         if: ${{ inputs.dry_run != 'true' && steps.update_sh.outcome == 'failure' }}
         env:
           FORCE: 1
+          DEPLOY_PREVIOUS_SHA: ${{ steps.sync_code.outputs.previous_head }}
+          SKIP_MIGRATIONS: ${{ inputs.skip_migrations }}
         timeout-minutes: 15
         # 最终重试：失败硬退出，不再继续后续 step（健康检查、迁移、通知）
         continue-on-error: false
@@ -179,12 +188,12 @@ jobs:
           set -euo pipefail
           cd "${PROJECT_ROOT}/deploy/aliyun-ecs"
 
-          EXTRA_ARGS=""
-          if [ "${{ inputs.skip_migrations }}" = "true" ]]; then
-            EXTRA_ARGS="--no-db"
+          set --
+          if [ "${SKIP_MIGRATIONS}" = "true" ]; then
+            set -- --no-db
           fi
 
-          bash update.sh ${EXTRA_ARGS}
+          bash update.sh "$@"
 
       # ── 3.5 Backend smoke check：导入 + 迁移 + endpoint ping ──
       - name: Backend smoke check
@@ -301,10 +310,10 @@ jobs:
 
       # ── 6. 失败时自动回滚 + 通知 ──
       - name: Rollback on failure
-        if: failure()
+        if: failure() && steps.ci_gate.outcome == 'success'
         run: |
           set -euo pipefail
-          PREVIOUS_HEAD=$(cat "${ROLLBACK_LOG_DIR}/previous_head" 2>/dev/null || echo "")
+          PREVIOUS_HEAD="${{ steps.sync_code.outputs.previous_head }}"
           CURRENT_HEAD=$(cd "${PROJECT_ROOT}" && git rev-parse HEAD 2>/dev/null || echo "unknown")
 
           echo "::error::部署失败，current=${CURRENT_HEAD:0:7}，准备回滚到 previous=${PREVIOUS_HEAD:0:7}"
@@ -358,7 +367,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${PROJECT_ROOT}"
-          PREVIOUS_HEAD=$(cat "${ROLLBACK_LOG_DIR}/previous_head" 2>/dev/null || echo "")
+          PREVIOUS_HEAD="${{ steps.sync_code.outputs.previous_head }}"
           CURRENT_HEAD=$(git rev-parse HEAD)
 
           {

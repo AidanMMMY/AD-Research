@@ -23,14 +23,14 @@ CNINFO rate-limiting is undocumented; in practice the site tolerates a
 small burst but will start returning HTTP 503 once you cross ~30 req/min.
 We sleep ~2s between calls and retry once on 429/503.
 
-The provider is best-effort: every public method returns ``list[dict]``
-and is expected to swallow transient failures and return an empty list
-rather than raise.
+Market scans require complete, valid pages. Legacy per-stock requests
+remain best-effort for interactive lookups.
 """
 
 import json
 import logging
 import time
+from calendar import monthrange
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -67,17 +67,12 @@ def _date_slices(start_date: date, end_date: date, max_years: int = _MAX_DATE_SL
     """Yield (slice_start, slice_end) date pairs covering [start_date, end_date]."""
     slice_start = start_date
     while slice_start <= end_date:
-        slice_end = min(
-            end_date,
-            slice_start.replace(year=slice_start.year + max_years),
-        )
-        # ``replace(year=...)`` can overflow for leap-day; clamp to month-end.
-        if slice_end.year != slice_start.year + max_years:
-            # Reached the upper bound already, no need to adjust.
-            pass
-        elif slice_end.month == 2 and slice_end.day == 29:
-            slice_end = date(slice_end.year, 2, 28)
+        target = min(slice_start.year + max_years, 9999)
+        day = min(slice_start.day, monthrange(target, slice_start.month)[1])
+        slice_end = min(end_date, slice_start.replace(year=target, day=day))
         yield slice_start, slice_end
+        if slice_end == end_date:
+            break
         slice_start = slice_end + timedelta(days=1)
 
 
@@ -119,9 +114,7 @@ class CninfoProvider:
         """
         if not ts_code:
             return None
-        path = (
-            Path(__file__).parent.parent / "static" / "cninfo_org_ids.json"
-        )
+        path = Path(__file__).parent.parent / "static" / "cninfo_org_ids.json"
         if not path.exists():
             logger.warning("Cninfo org-id table not found at %s", path)
             return None
@@ -141,6 +134,7 @@ class CninfoProvider:
         *,
         page_size: int = 30,
         max_pages: int = 5,
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         """Fetch periodic announcements for one ``org_id``.
 
@@ -159,6 +153,8 @@ class CninfoProvider:
         """
         category = _PERIOD_TO_CATEGORY.get(period_type)
         if not category:
+            if strict:
+                raise ValueError("cninfo: invalid period")
             logger.warning("Unknown period_type %s for cninfo", period_type)
             return []
 
@@ -166,6 +162,13 @@ class CninfoProvider:
         seen_ids: set[str] = set()
 
         for slice_start, slice_end in _date_slices(start_date, end_date):
+            if strict:
+                out.extend(
+                    self._fetch_reports(
+                        slice_start, slice_end, period_type, org_id, page_size, max_pages
+                    )
+                )
+                continue
             se_date = f"{slice_start.isoformat()}~{slice_end.isoformat()}"
             page_num = 1
             while page_num <= max_pages:
@@ -193,9 +196,7 @@ class CninfoProvider:
                 if not body:
                     break
 
-                announcements = body.get("announcements") or body.get(
-                    "announcement"
-                ) or []
+                announcements = body.get("announcements") or body.get("announcement") or []
                 if not announcements:
                     break
 
@@ -216,34 +217,83 @@ class CninfoProvider:
 
         return out
 
-    def fetch_market_reports(self, start: date, end: date) -> list[dict[str, Any]]:
+    def fetch_market_reports(
+        self, start: date, end: date, *, period_type: str = "all"
+    ) -> list[dict[str, Any]]:
         """Fetch market-wide pages by category. Fail closed on upstream denial."""
+        if start > end or (end - start).days > 730:
+            raise ValueError("cninfo: invalid date window (max span 730 days)")
+        return self._fetch_reports(start, end, period_type, "", 30, 400)
+
+    def _fetch_reports(
+        self, start: date, end: date, period_type: str, org_id: str, page_size: int, max_pages: int
+    ) -> list[dict[str, Any]]:
+        if period_type != "all" and period_type not in _PERIOD_TO_CATEGORY:
+            raise ValueError("cninfo: invalid period")
         reports = {}
         for period, category in _PERIOD_TO_CATEGORY.items():
-            for page in range(1, 401):
-                body = self._post_form({
-                    "stock": "", "tabName": "fulltext", "column": "szse",
-                    "pageSize": "30", "pageNum": str(page), "category": category,
-                    "plate": "", "seDate": f"{start.isoformat()}~{end.isoformat()}",
-                    "searchkey": "", "secid": "", "sortName": "", "sortType": "",
-                    "isHLtitle": "false",
-                }, strict=True)
+            if period_type not in ("all", period):
+                continue
+            category_ids: set[str] = set()
+            expected = None
+            for page in range(1, max_pages + 1):
+                body = self._post_form(
+                    {
+                        "stock": "",
+                        "tabName": "fulltext",
+                        "column": "szse",
+                        "pageSize": str(page_size),
+                        "pageNum": str(page),
+                        "category": category,
+                        "plate": "",
+                        "seDate": f"{start.isoformat()}~{end.isoformat()}",
+                        "searchkey": "",
+                        "secid": org_id,
+                        "sortName": "",
+                        "sortType": "",
+                        "isHLtitle": "false",
+                    },
+                    strict=True,
+                )
                 if not isinstance(body, dict) or "announcements" not in body:
                     raise RuntimeError("cninfo: missing announcements")
                 items = body["announcements"]
-                if items is None and body.get("totalAnnouncement") == 0:
-                    break
-                if not isinstance(items, list) or (not items and body.get("hasMore")):
+                total = body.get("totalAnnouncement")
+                if total is not None:
+                    if not str(total).isdigit() or (
+                        expected is not None and int(total) != expected
+                    ):
+                        raise RuntimeError("cninfo: inconsistent announcement count")
+                    expected = int(total)
+                if items is None and expected == 0:
+                    items = []
+                if not isinstance(items, list) or (
+                    not items and (expected != 0 or body.get("hasMore"))
+                ):
                     raise RuntimeError("cninfo: incomplete page")
-                before = len(reports)
+                before = len(category_ids)
                 for item in items:
-                    org = str(item.get("orgId") or "")
+                    if not isinstance(item, dict):
+                        raise RuntimeError("cninfo: malformed announcement")
+                    org = str(item.get("orgId") or org_id)
                     row = _normalise_announcement(item, org, period)
-                    if row and row["sec_code"]:
-                        reports[row["announcement_id"]] = row
-                if items and len(reports) == before:
+                    if not row or not row["sec_code"]:
+                        raise RuntimeError("cninfo: malformed announcement")
+                    category_ids.add(row["announcement_id"])
+                    previous = reports.get(row["announcement_id"])
+                    if previous and previous != row:
+                        raise RuntimeError("cninfo: conflicting announcement ID")
+                    reports[row["announcement_id"]] = row
+                if items and len(category_ids) == before:
                     raise RuntimeError("cninfo: invalid or repeated page")
-                if not body.get("hasMore", len(items) >= 30):
+                more = (
+                    len(category_ids) < expected
+                    if expected is not None
+                    else len(items) >= page_size
+                )
+                if not body.get("hasMore", more):
+                    if expected is not None and len(category_ids) != expected:
+                        raise RuntimeError("cninfo: incomplete announcement coverage")
                     break
             else:
                 raise RuntimeError("cninfo: page limit reached")
@@ -254,6 +304,8 @@ class CninfoProvider:
         org_id: str,
         start_date: date,
         end_date: date,
+        *,
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         """Fetch all four periodic report types in one call.
 
@@ -271,12 +323,13 @@ class CninfoProvider:
                         start_date=start_date,
                         end_date=end_date,
                         period_type=period,
+                        strict=strict,
                     )
                 )
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning(
-                    "cninfo %s fetch failed for %s: %s", period, org_id, exc
-                )
+                if strict:
+                    raise
+                logger.warning("cninfo %s fetch failed for %s: %s", period, org_id, exc)
         return out
 
     # ------------------------------------------------------------------
@@ -299,14 +352,14 @@ class CninfoProvider:
                 timeout=_REQUEST_TIMEOUT,
             )
         except requests.RequestException as exc:
+            if strict:
+                raise RuntimeError(f"cninfo request failed: {type(exc).__name__}") from exc
             logger.warning("cninfo POST failed: %s", exc)
             return None
 
         # Rate-limit / transient — sleep once and retry, then give up.
         if resp.status_code in (429, 503):
-            logger.warning(
-                "cninfo HTTP %s — sleeping 5s and retrying once", resp.status_code
-            )
+            logger.warning("cninfo HTTP %s — sleeping 5s and retrying once", resp.status_code)
             time.sleep(5)
             try:
                 resp = requests.post(
@@ -316,6 +369,8 @@ class CninfoProvider:
                     timeout=_REQUEST_TIMEOUT,
                 )
             except requests.RequestException as exc:
+                if strict:
+                    raise RuntimeError(f"cninfo retry failed: {type(exc).__name__}") from exc
                 logger.warning("cninfo retry failed: %s", exc)
                 return None
 
@@ -323,15 +378,16 @@ class CninfoProvider:
             if strict:
                 raise RuntimeError(f"cninfo HTTP {resp.status_code}")
             logger.warning(
-                "cninfo HTTP %s body=%s",
+                "cninfo HTTP %s",
                 resp.status_code,
-                resp.text[:200] if resp.text else "",
             )
             return None
 
         try:
             return resp.json()
         except ValueError as exc:
+            if strict:
+                raise RuntimeError("cninfo: invalid JSON") from exc
             logger.warning("cninfo response was not valid JSON: %s", exc)
             return None
 
@@ -354,11 +410,7 @@ def _normalise_announcement(
     period_type: str,
 ) -> dict[str, Any] | None:
     """Map a single upstream record to the keys on ``CninfoReport``."""
-    announcement_id = (
-        ann.get("announcementId")
-        or ann.get("announcement_id")
-        or ann.get("id")
-    )
+    announcement_id = ann.get("announcementId") or ann.get("announcement_id") or ann.get("id")
     if announcement_id is None:
         return None
     announcement_id = str(announcement_id)
@@ -366,9 +418,7 @@ def _normalise_announcement(
     title = ann.get("announcementTitle") or ann.get("announcement_title") or ""
     adjunct_url = ann.get("adjunctUrl") or ann.get("adjunct_url") or ""
 
-    announcement_time = ann.get("announcementTime") or ann.get(
-        "announcement_time"
-    )
+    announcement_time = ann.get("announcementTime") or ann.get("announcement_time")
     if not announcement_time:
         return None
 

@@ -15,21 +15,18 @@ Key layout
     llm:cache_misses:<YYYY-MM-DD>    - counter
     sentiment:hot_symbols            - sorted set, score=watch count
 
-The class is thin: it just wraps ``app.core.redis_client.get_redis_client``
-to keep key conventions in one place.
+Only successful article and retail results use the evictable cache.
+Debounce, usage accounting and watch counts stay on the state server.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
-import logging
 from datetime import date
 from typing import Any
 
+from app.core.cache import cache_get, cache_set
 from app.core.redis_client import get_redis_client
-
-logger = logging.getLogger(__name__)
 
 
 class SentimentCache:
@@ -52,6 +49,8 @@ class SentimentCache:
 
     def __init__(self, redis_client: Any | None = None) -> None:
         self._redis = redis_client
+        # Explicit injection retains single-store semantics for callers and tests.
+        self._result_client = redis_client
 
     # ------------------------------------------------------------------
     # Redis accessor
@@ -103,39 +102,27 @@ class SentimentCache:
     # Article results
     # ------------------------------------------------------------------
     def get_article(self, url: str) -> dict | None:
-        raw = self.redis.get(self.article_key(url))
-        if raw is None:
-            return None
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            logger.warning("Bad JSON in article cache for %s", url)
-            return None
+        result = cache_get(self.article_key(url), client=self._result_client)
+        return result if isinstance(result, dict) else None
 
     def set_article(self, url: str, payload: dict) -> None:
-        self.redis.setex(
-            self.article_key(url),
-            self.ARTICLE_TTL_SECONDS,
-            json.dumps(payload, default=str),
+        cache_set(
+            self.article_key(url), payload, self.ARTICLE_TTL_SECONDS, client=self._result_client
         )
 
     # ------------------------------------------------------------------
     # Retail aggregation
     # ------------------------------------------------------------------
     def get_retail(self, symbol: str, window_hours: int) -> dict | None:
-        raw = self.redis.get(self.retail_key(symbol, window_hours))
-        if raw is None:
-            return None
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            return None
+        result = cache_get(self.retail_key(symbol, window_hours), client=self._result_client)
+        return result if isinstance(result, dict) else None
 
     def set_retail(self, symbol: str, window_hours: int, payload: dict) -> None:
-        self.redis.setex(
+        cache_set(
             self.retail_key(symbol, window_hours),
+            payload,
             self.RETAIL_TTL_SECONDS,
-            json.dumps(payload, default=str),
+            client=self._result_client,
         )
 
     # ------------------------------------------------------------------

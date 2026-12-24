@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { marketApi } from '@/api/market';
+import type { MarketSnapshotItem } from '@/types/instrument';
 
 export interface MarketTick {
   price: number;
   change_pct: number | null;
-  /** Trade timestamp in ms (server-provided). 0 when unknown. */
+  /** Trade timestamp in ms. Never substitute the response arrival time. */
   ts: number;
-  /** Optional display name (when backend provides it). */
+  source: 'sse' | 'rest';
   name?: string;
-  /** Optional market tag (when backend provides it). */
   market?: string;
 }
 
@@ -18,38 +18,55 @@ export interface UseMarketStreamResult {
   latest: MarketLatest;
   isConnected: boolean;
   error: string | null;
-  /** Manually force-reconnect (e.g. user pulled-to-refresh). */
   reconnect: () => void;
 }
 
 const MAX_BACKOFF_MS = 30_000;
-const DEFAULT_BACKOFF_MS = 1_000;
-const STREAM_PATH = '/stream/prices';
+const STREAM_TIMEOUT_MS = 15_000; // Five missed 3s server snapshots.
+const FALLBACK_INTERVAL_MS = 30_000;
 
-/**
- * Subscribe to a Server-Sent Events stream of latest daily prices for a set
- * of instrument codes. Reuses the same single SSE connection for the whole
- * list of symbols — the backend batches the snapshot and pushes it every
- * ~3 seconds as a JSON array of `{ code, price, change_pct, ... }` rows.
- *
- * The backend endpoint at `/api/v1/stream/prices` is currently unauthenticated
- * (public data), so no token needs to be passed via query string. If auth is
- * later added, append `&token=<jwt>` to the URL — EventSource does not
- * support custom headers.
- */
+interface QuoteRow {
+  code: string;
+  price?: number | null;
+  change_pct?: number | null;
+  timestamp?: number;
+  trade_date?: string;
+  name?: string | null;
+  market?: string;
+}
+
+function snapshotRow(row: MarketSnapshotItem & { trade_date?: string; timestamp?: number }): QuoteRow {
+  return {
+    code: row.etf_code, price: row.close, name: row.etf_name, change_pct: row.change_pct,
+    timestamp: row.timestamp, trade_date: row.trade_date,
+  };
+}
+
+function quoteTime(row: QuoteRow) {
+  if (row.timestamp && row.timestamp > 0 && Number.isFinite(new Date(row.timestamp).getTime())) {
+    return row.timestamp;
+  }
+  if (!row.trade_date || !/^\d{4}-\d{2}-\d{2}$/.test(row.trade_date)) return 0;
+  const ts = Date.parse(row.trade_date);
+  return ts > 0 && new Date(ts).toISOString().startsWith(row.trade_date) ? ts : 0;
+}
+
+function parseMessage(message: string): QuoteRow[] {
+  const parsed = JSON.parse(message);
+  const data = parsed?.data ?? parsed;
+  return Array.isArray(data) ? data : [data];
+}
+
+/** A daily close may be repeated for hours. Only use arrival time to detect a stalled stream. */
 export function useMarketStream(codes: string[]): UseMarketStreamResult {
   const [latest, setLatest] = useState<MarketLatest>({});
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Bump this counter to force a reconnect.
   const [reconnectNonce, setReconnectNonce] = useState(0);
-
-  const esRef = useRef<EventSource | null>(null);
-  const reconnectTimeoutRef = useRef<number | null>(null);
-  const backoffRef = useRef(DEFAULT_BACKOFF_MS);
-  const codeList = codes.filter(Boolean).join(',');
-  // Reset quotes and connection state together on a subscription switch.
+  const codeList = [...new Set(codes.filter(Boolean))].join(',');
   const [previousList, setPreviousList] = useState(codeList);
+  const cache = useRef({ codeList, latest });
+
   if (previousList !== codeList) {
     setPreviousList(codeList);
     setLatest({});
@@ -57,217 +74,156 @@ export function useMarketStream(codes: string[]): UseMarketStreamResult {
     setError(null);
   }
 
-  // Keep the fallback poll stable when ticks arrive.
-  const isConnectedRef = useRef(false);
-  const latestRef = useRef<MarketLatest>(latest);
   useEffect(() => {
-    isConnectedRef.current = isConnected;
-    latestRef.current = latest;
-  }, [isConnected, latest]);
-
-  const close = useCallback(() => {
-    if (reconnectTimeoutRef.current !== null) {
-      window.clearTimeout(reconnectTimeoutRef.current);
-      reconnectTimeoutRef.current = null;
-    }
-    if (esRef.current) {
-      esRef.current.close();
-      esRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
+    if (cache.current.codeList !== codeList) cache.current = { codeList, latest: {} };
     if (!codeList) return;
 
+    const requested = new Set(codeList.split(','));
+    const received = new Map<string, number>();
+    const lastPoll = new Map<string, number>();
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+    const url = `${baseUrl}/stream/prices?${new URLSearchParams({ codes: codeList })}`;
+    let stream: EventSource | undefined;
+    let retryTimer: number | undefined;
+    let backoff = 1_000;
     let cancelled = false;
+    let polling = false;
+    let lastMessage = Date.now();
 
-    const connect = () => {
+    const merge = (rows: QuoteRow[], source: MarketTick['source']) => {
       if (cancelled) return;
-      close();
+      const next = { ...cache.current.latest };
+      let changed = false;
+      let accepted = false;
+      for (const row of rows) {
+        if (typeof row?.code !== 'string' || typeof row.price !== 'number' ||
+            !Number.isFinite(row.price) || row.price <= 0) continue;
+        const ts = quoteTime(row);
+        // The stream may resolve a bare symbol to a market-qualified code.
+        const bare = row.code.replace(/\.(SH|SZ|SS|BJ|US|HK|JP)$/i, '');
+        const keys = bare === row.code ? [row.code] : [row.code, bare];
+        for (const code of keys) {
+          if (!requested.has(code)) continue;
+          const previous = next[code];
+          if (previous && (ts < previous.ts ||
+              (ts === previous.ts && source === 'rest' && previous.source === 'sse'))) continue;
+          accepted = true;
+          if (source === 'sse') received.set(code, Date.now());
+          const tick: MarketTick = {
+            price: row.price,
+            change_pct: typeof row.change_pct === 'number' && Number.isFinite(row.change_pct)
+              ? row.change_pct : null,
+            ts, source, name: row.name ?? previous?.name, market: row.market ?? previous?.market,
+          };
+          if (previous && previous.price === tick.price && previous.change_pct === tick.change_pct &&
+              previous.source === source && previous.ts === ts && previous.name === tick.name &&
+              previous.market === tick.market) continue;
+          next[code] = tick;
+          changed = true;
+        }
+      }
+      if (accepted && source === 'sse') {
+        lastMessage = Date.now();
+        setIsConnected(true);
+        setError(null);
+        backoff = 1_000;
+      }
+      if (changed) {
+        cache.current.latest = next;
+        setLatest(next);
+      }
+    };
 
-      const params = new URLSearchParams();
-      // Backend accepts either `?codes=510300,159915` (single param, CSV)
-      // or repeated `?codes=...&codes=...`. We use CSV to match what
-      // usePriceStream already does.
-      params.set('codes', codeList);
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
-      const url = `${baseUrl}${STREAM_PATH}?${params.toString()}`;
+    const pollMissing = async () => {
+      if (cancelled || polling) return;
+      const now = Date.now();
+      const missing = [...requested].filter(code =>
+        now - (received.get(code) ?? -Infinity) >= STREAM_TIMEOUT_MS &&
+        now - (lastPoll.get(code) ?? -Infinity) >= FALLBACK_INTERVAL_MS);
+      if (!missing.length) return;
+      polling = true;
+      missing.forEach(code => lastPoll.set(code, now));
+      try {
+        const { data } = await marketApi.snapshot(missing);
+        if (!cancelled) merge((data?.items ?? []).map(snapshotRow), 'rest');
+      } catch {
+        if (!cancelled && !received.size) setError('行情快照读取失败');
+      } finally {
+        polling = false;
+      }
+    };
 
+    const retry = () => {
+      if (cancelled || retryTimer != null) return;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = undefined;
+        connect();
+      }, backoff);
+      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+    };
+
+    function connect() {
+      if (cancelled) return;
       let es: EventSource;
       try {
         es = new EventSource(url);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setError(`无法建立 SSE 连接: ${msg}`);
-        scheduleReconnect();
+      } catch {
+        setError('无法建立行情连接');
+        retry();
         return;
       }
-      esRef.current = es;
-
+      stream = es;
       es.onopen = () => {
-        if (cancelled) return;
-        setIsConnected(true);
-        setError(null);
-        backoffRef.current = DEFAULT_BACKOFF_MS;
+        if (cancelled || stream !== es) return;
+        lastMessage = Date.now();
       };
-
-      es.onmessage = (event) => {
-        if (cancelled) return;
+      es.onmessage = event => {
+        if (cancelled || stream !== es) return;
         try {
-          const parsed: unknown = JSON.parse(event.data);
-          // The backend wraps snapshots in an envelope: {"data": [...rows],
-          // "unknown": [...]}. Unwrap it first; bare arrays / single-row
-          // objects are still accepted for backwards compatibility.
-          const envelope: unknown =
-            parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'data' in parsed
-              ? (parsed as { data?: unknown }).data
-              : parsed;
-          type Row = {
-            code?: string;
-            price?: number;
-            change_pct?: number;
-            timestamp?: number;
-            name?: string;
-            market?: string;
-          };
-          const rows: Row[] = Array.isArray(envelope)
-            ? (envelope as Row[])
-            : envelope && typeof envelope === 'object' && 'code' in envelope
-              ? [envelope as Row]
-              : [];
-
-          if (rows.length === 0) return;
-          setLatest((prev) => {
-            const next: MarketLatest = { ...prev };
-            for (const r of rows) {
-              if (!r || typeof r.code !== 'string') continue;
-              const code = r.code;
-              const previous = prev[code];
-              if (typeof r.price !== 'number') continue;
-              next[code] = {
-                price: r.price,
-                change_pct:
-                  typeof r.change_pct === 'number' ? r.change_pct : null,
-                ts: typeof r.timestamp === 'number' ? r.timestamp : 0,
-                name: r.name ?? previous?.name,
-                market: r.market ?? previous?.market,
-              };
-            }
-            return next;
-          });
+          merge(parseMessage(event.data), 'sse');
         } catch {
-          // ignore malformed events
+          // Malformed messages must not postpone the fallback timer.
         }
       };
-
-      es.addEventListener('error', (event) => {
-        // EventSource fires onerror for any connection issue; we treat
-        // anything in non-OPEN state as a hard disconnect and reconnect.
-        if (cancelled) return;
-        const evt = event as MessageEvent | Event;
-        const data = (evt as MessageEvent).data;
-        if (typeof data === 'string' && data) {
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed && typeof parsed.error === 'string') {
-              setError(parsed.error);
-            }
-          } catch {
-            // SSE keep-alive comments or empty error events
-          }
-        }
-        // During native retries the connection moves to CONNECTING, not CLOSED.
-        if (es.readyState !== EventSource.OPEN) setIsConnected(false);
+      es.addEventListener('error', () => {
+        if (cancelled || stream !== es) return;
+        setIsConnected(false);
+        setError('行情推送中断');
+        received.clear();
+        void pollMissing();
+        // Native EventSource retries CONNECTING on its own.
         if (es.readyState === EventSource.CLOSED) {
           es.close();
-          if (esRef.current === es) esRef.current = null;
-          scheduleReconnect();
+          stream = undefined;
+          retry();
         }
       });
-    };
-
-    const scheduleReconnect = () => {
-      if (cancelled) return;
-      const delay = Math.min(backoffRef.current, MAX_BACKOFF_MS);
-      reconnectTimeoutRef.current = window.setTimeout(() => {
-        backoffRef.current = Math.min(backoffRef.current * 2, MAX_BACKOFF_MS);
-        connect();
-      }, delay);
-    };
+    }
 
     connect();
+    const initial = window.setTimeout(() => void pollMissing(), 2_000);
+    const watchdog = window.setInterval(() => {
+      if (Date.now() - lastMessage >= STREAM_TIMEOUT_MS) {
+        setIsConnected(false);
+        setError('行情推送超时');
+      }
+      void pollMissing();
+    }, 5_000);
 
     return () => {
       cancelled = true;
-      close();
+      stream?.close();
+      window.clearTimeout(initial);
+      window.clearInterval(watchdog);
+      window.clearTimeout(retryTimer);
     };
-  }, [codeList, close, reconnectNonce]);
+  }, [codeList, reconnectNonce]);
 
   const reconnect = useCallback(() => {
     setIsConnected(false);
-    backoffRef.current = DEFAULT_BACKOFF_MS;
-    setReconnectNonce((n) => n + 1);
+    setError(null);
+    setReconnectNonce(n => n + 1);
   }, []);
-
-  // ── REST snapshot fallback ────────────────────────────────────────────
-  // EventSource reports `isConnected` as soon as the HTTP stream opens, even
-  // when the backend produces zero rows (e.g. an instrument-code format the
-  // stream can't resolve). And a real network drop can wedge the stream for
-  // up to MAX_BACKOFF_MS between retries. As a safety net we poll the REST
-  // snapshot endpoint every 30s and merge any rows into `latest`, so the UI
-  // still shows the last daily close even when the live stream is silent.
-  useEffect(() => {
-    if (!codeList) return;
-    const validCodes = codeList.split(',');
-
-    let cancelled = false;
-
-    const poll = async () => {
-      if (cancelled) return;
-      try {
-        const res = await marketApi.snapshot(validCodes);
-        const rows = res.data?.items ?? [];
-        if (cancelled || rows.length === 0) return;
-        setLatest((prev) => {
-          const next: MarketLatest = { ...prev };
-          for (const r of rows) {
-            if (!r || typeof r.etf_code !== 'string') continue;
-            const code = r.etf_code;
-            const previous = prev[code];
-            if (typeof r.close !== 'number') continue;
-            // An undated snapshot must not inherit an unrelated trade date.
-            if (previous?.ts && previous.price === r.close && previous.change_pct === r.change_pct) continue;
-            next[code] = {
-              price: r.close,
-              change_pct:
-                typeof r.change_pct === 'number' ? r.change_pct : null,
-              ts: 0,
-              name: r.etf_name ?? previous?.name,
-              market: previous?.market,
-            };
-          }
-          return next;
-        });
-      } catch {
-        // best-effort fallback — ignore failures
-      }
-    };
-
-    // Prime the UI shortly after mount if the stream hasn't delivered data
-    // yet, then keep a slow background poll running as a safety net.
-    const initial = window.setTimeout(() => {
-      if (!isConnectedRef.current || Object.keys(latestRef.current).length === 0) {
-        void poll();
-      }
-    }, 2_000);
-    const interval = window.setInterval(() => void poll(), 30_000);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(initial);
-      window.clearInterval(interval);
-    };
-  }, [codeList]);
 
   return useMemo(
     () => ({ latest, isConnected, error, reconnect }),

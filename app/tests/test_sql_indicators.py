@@ -857,3 +857,26 @@ def test_batch_calculate_indicators_sql_skips_all_null_record(monkeypatch) -> No
     assert written == 0
     db.execute.assert_not_called()
     db.commit.assert_not_called()
+
+
+@pytestmark_sql
+@pytest.mark.parametrize("factor", [2.0, 0.5])
+def test_atr_uses_latest_factor_for_all_quotes(parity_db, factor):
+    """Splits and reverse splits leave the adjusted daily high-low range at one."""
+    from app.data.indicators.sql_calculator import sql_calculate_full_history
+
+    db, register = parity_db
+    code = _short_code(f"split_atr_{factor}")
+    register(code)
+    frame = _make_synthetic_bars(n=20)
+    frame["adj_factor"] = [1.0] * 10 + [factor] * 10
+    frame["close"] = frame["open"] = 50 * factor / frame["adj_factor"]
+    frame["high"] = frame["close"] * 1.01
+    frame["low"] = frame["close"] * 0.99
+    _insert_synthetic_bars(db, code, frame)
+    actual = sql_calculate_full_history(db, [code])
+    pandas_atr = calculate_single_etf(code, frame)["atr14"]
+    assert len(actual) == 20
+    assert all(row["atr14"] is None for row in actual[:13])
+    assert [row["atr14"] for row in actual[13:]] == pytest.approx([1.0] * 7)
+    assert pandas_atr.iloc[13:].tolist() == pytest.approx([1.0] * 7)

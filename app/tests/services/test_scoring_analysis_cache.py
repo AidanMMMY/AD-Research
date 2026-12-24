@@ -7,7 +7,7 @@
   缓存命中时不再读 DB；
 - Redis 故障时 ``try_cache_*`` 静默回退 DB（热路径不 5xx）。
 
-测试用进程内 FakeRedis（patch ``app.core.cache.get_redis_client``），
+测试用进程内 FakeRedis（patch ``app.core.cache.get_cache_redis_client``），
 不依赖真实 Redis；项目未引入 fakeredis，参照
 ``app/tests/news/conftest.py`` 的最小 shim 模式。
 """
@@ -56,9 +56,9 @@ class _FakeRedis:
 @pytest.fixture
 def fake_redis(monkeypatch) -> _FakeRedis:
     r = _FakeRedis()
-    # app.core.cache 在模块 import 时把 get_redis_client 绑进了自己的
+    # app.core.cache 在模块 import 时把 get_cache_redis_client 绑进了自己的
     # 命名空间，必须 patch cache 模块里的引用才生效。
-    monkeypatch.setattr("app.core.cache.get_redis_client", lambda: r)
+    monkeypatch.setattr("app.core.cache.get_cache_redis_client", lambda: r)
     return r
 
 
@@ -220,7 +220,7 @@ def test_redis_outage_falls_back_to_db(db_session, monkeypatch):
     def _boom():
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr("app.core.cache.get_redis_client", _boom)
+    monkeypatch.setattr("app.core.cache.get_cache_redis_client", _boom)
 
     scoring = ScoringService(db_session)
     template = _seed_scores(db_session, scoring)

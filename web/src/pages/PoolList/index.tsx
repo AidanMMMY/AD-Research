@@ -1,3 +1,4 @@
+import QueryFailure from '@/components/QueryFailure';
 import './styles.css';
 
 import { useState } from 'react';
@@ -19,7 +20,7 @@ import type { Pool } from '@/types/pool';
 export default function PoolList() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: pools, isLoading: poolsLoading } = usePoolList();
+  const { data: pools, isLoading: poolsLoading, isError, refetch } = usePoolList();
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [form] = Form.useForm();
@@ -150,12 +151,14 @@ export default function PoolList() {
     );
   };
 
+  if (isError) return <PageShell><QueryFailure subject="标的池" retry={refetch} /></PageShell>;
+
   return (
     <PageShell maxWidth="wide">
       <PageHeader
         eyebrow="组合"
         title="标的池管理"
-        description="管理关注池与研究篮子，用于分组跟踪标的。注：标的池是关注列表，不是实际持仓——实际持仓请到「模拟交易」或「真实交易」页面查看。"
+        description="管理关注池与研究篮子，用于分组跟踪标的。注：标的池是关注列表，不是实际持仓——实际持仓请到「我的组合」查看。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
             新建池

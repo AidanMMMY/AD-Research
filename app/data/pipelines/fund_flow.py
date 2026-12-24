@@ -15,8 +15,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy import func, select
@@ -30,7 +31,7 @@ from app.data.providers.eastmoney_fund_flow_provider import (
 )
 from app.data.providers.etf_flow_provider import EtfFlowProvider
 from app.data.providers.flow_signals_provider import FlowSignalsProvider
-from app.data.providers.fund_flow_provider import FundFlowProvider
+from app.data.providers.fund_flow_provider import FundFlowProvider, _coerce_date
 from app.models.fund_flow import (
     EtfFundFlow,
     FlowSignal,
@@ -124,6 +125,10 @@ def _df_to_records(df: pd.DataFrame | None) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def _shanghai_today() -> date:
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date()
+
+
 class FundFlowPipeline(ETLPipeline):
     """资金流日终 ETL Pipeline (4 个 sub-task 独立容错)。"""
 
@@ -134,7 +139,7 @@ class FundFlowPipeline(ETLPipeline):
         from app.data.providers.akshare_provider import AkshareProvider
 
         super().__init__(provider=AkshareProvider(), db=db)
-        self.target_date = target_date or date.today()
+        self.target_date = target_date or _shanghai_today()
         self._ff_provider = FundFlowProvider()
         self._etf_provider = EtfFlowProvider()
         self._signals_provider = FlowSignalsProvider()
@@ -148,10 +153,23 @@ class FundFlowPipeline(ETLPipeline):
     def run(self) -> ETLResult:
         """Run 4 sub-tasks independently with try/except guards."""
         result = ETLResult()
+        self.sub_task_warnings.clear()
         self._create_log()
+        try:
+            if self.target_date > _shanghai_today():
+                result.quality = "future_date"
+                raise ValueError(f"Future fund flow date: {self.target_date}")
+            trading_day = is_trading_day(self.target_date)
+        except ValueError as exc:
+            result.error = str(exc)
+            result.quality = result.quality or "calendar_unavailable"
+            self._log.extra_data = {"date": self.target_date.isoformat(), "quality": result.quality}
+            self._update_log(status="failed", error=result.error)
+            return result
 
-        # 非交易日直接跳过，避免周末/节假日把数据错标到 target_date
-        if not is_trading_day(self.target_date):
+        if not trading_day:
+            result.quality = "market_closed"
+            self._log.extra_data = {"date": self.target_date.isoformat(), "quality": result.quality}
             msg = f"{self.target_date} is not an A-share trading day; skipped"
             result.warnings.append(msg)
             result.success = True
@@ -193,11 +211,24 @@ class FundFlowPipeline(ETLPipeline):
             result.success = result.records > 0
             # 关键子任务为空/失败时记 partial 而非 success，warnings 写入
             # error_msg，避免 etl_log 把 degraded run 伪装成成功。
-            status = "success" if not empty_tasks else "partial"
+            status = "partial" if empty_tasks or result.warnings else "success"
+            if not result.records:
+                status = "failed"
+            result.quality = status
+            self._log.extra_data = {
+                "date": self.target_date.isoformat(),
+                "quality": status,
+                "source": "tushare" if self.target_date != _shanghai_today() else "multi_source",
+                "expected": len(sub_tasks),
+                "actual": len(sub_tasks) - len(empty_tasks),
+                "counts": results,
+            }
             error_msg = "; ".join(result.warnings) or None
             if empty_tasks:
                 note = f"empty sub-tasks: {', '.join(empty_tasks)}"
                 error_msg = f"{error_msg}; {note}" if error_msg else note
+            if not result.success:
+                result.error = error_msg
             try:
                 self._update_log(
                     status=status,
@@ -237,18 +268,36 @@ class FundFlowPipeline(ETLPipeline):
     # Sub-tasks
     # -----------------------------------------------------------------
 
+    def _allow_snapshot(self, task: str) -> bool:
+        if self.target_date == _shanghai_today():
+            return True
+        self.sub_task_warnings.append(f"{task}: snapshot unavailable for {self.target_date}")
+        return False
+
+    def _matching_date(self, rows: list[dict], source: str) -> list[dict]:
+        valid = [
+            {**row, "trade_date": self.target_date}
+            for row in rows if _coerce_date(row.get("trade_date")) == self.target_date
+        ]
+        if len(valid) != len(rows):
+            self.sub_task_warnings.append(
+                f"{source}: excluded {len(rows) - len(valid)} missing/mismatched dates"
+            )
+        return valid
+
     def _run_individual(self) -> int:
         """个股主力资金流 (akshare 排行；失败时降级 EastMoney push2 直连)。"""
-        rows = self._ff_provider.fetch_individual_rank(indicator="今日")
+        if not self._allow_snapshot("individual"):
+            return 0
+        rows = self._matching_date(
+            self._ff_provider.fetch_individual_rank(indicator="今日"), "individual"
+        )
         if not rows:
             # akshare 东财接口失败 (生产 ECS 被封 / 接口失效) 时降级：
             # EastMoney push2 直连拉候选集的实时资金流。
-            rows = self._fetch_individual_fallback()
+            rows = self._matching_date(self._fetch_individual_fallback(), "eastmoney")
         if not rows:
             return 0
-        # 补 trade_date (Pipeline 显式以 target_date 写入)
-        for r in rows:
-            r["trade_date"] = self.target_date
         return self._upsert_individual(rows)
 
     _FALLBACK_CANDIDATE_LIMIT = 200
@@ -278,6 +327,7 @@ class FundFlowPipeline(ETLPipeline):
                 "medium_net": quote.get("medium_net"),
                 "small_net": quote.get("small_net"),
                 "source": "eastmoney",
+                "trade_date": quote.get("trade_date", _shanghai_today()),
             })
         if out:
             self.sub_task_warnings.append(
@@ -304,7 +354,7 @@ class FundFlowPipeline(ETLPipeline):
     def _run_sector(self) -> int:
         """行业 + 概念 + 地域 板块资金流。"""
         try:
-            rows = self._ff_provider.fetch_sector_history(self.target_date)
+            rows = self._matching_date(self._ff_provider.fetch_sector_history(self.target_date), "sector")
         except Exception as exc:
             logger.warning("Dated sector feed failed: %s", type(exc).__name__)
             rows = []
@@ -314,19 +364,21 @@ class FundFlowPipeline(ETLPipeline):
                 continue
             # A live snapshot must never be relabelled as historical data.
             sub = []
-            if self.target_date == date.today():
+            if self.target_date == _shanghai_today():
                 sub = self._ff_provider.fetch_sector_rank(
                     sector_type=f"{kind}资金流", indicator="今日"
                 )
             if not sub:
                 self.sub_task_warnings.append(f"sector: missing {kind} for {self.target_date}")
-            rows.extend(sub)
+            rows.extend(self._matching_date(sub, "sector_rank"))
         return self._upsert_sector(rows)
 
     def _run_etf(self) -> int:
         """ETF 现价 + 折溢价 + 份额差分 → etf_fund_flow。"""
-        spot_rows = self._etf_provider.fetch_etf_spot()
-        fund_daily_rows = self._etf_provider.fetch_etf_fund_daily()
+        if not self._allow_snapshot("etf"):
+            return 0
+        spot_rows = self._matching_date(self._etf_provider.fetch_etf_spot(), "etf_spot")
+        fund_daily_rows = self._matching_date(self._etf_provider.fetch_etf_fund_daily(), "etf_daily")
 
         # merge: spot 提供 shares_outstanding + turnover; fund_daily 提供更准的 net_value
         price_map: dict[str, dict[str, Any]] = {
@@ -358,13 +410,14 @@ class FundFlowPipeline(ETLPipeline):
             merged, [{"ts_code": k, "shares_outstanding": v} for k, v in prev_shares_map.items()]
         )
 
-        for r in merged:
-            r["trade_date"] = self.target_date
-
         return self._upsert_etf(merged)
 
     def _run_signals(self) -> int:
         """综合资金信号 (聚合多源)。"""
+        # Shareholder and AH feeds are latest-only. A partial historical
+        # recomputation would overwrite complete stored signals on conflict.
+        if not self._allow_snapshot("signals"):
+            return 0
         # 1) 主力 — 从 individual_fund_flow 读 (今天写入的)
         main_map = self._fetch_main_map(self.target_date)
 

@@ -70,6 +70,7 @@ class AShareETLPipeline(ETLPipeline):
             else:
                 target_date = min(yesterday, latest + timedelta(days=1))
 
+        self._effective_date = target_date
         # 3. Fetch daily bars (fetch a small window to cover weekends/holidays)
         start_date = target_date - timedelta(days=7)
         end_date = target_date

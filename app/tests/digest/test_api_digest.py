@@ -132,9 +132,15 @@ def _digest(
         summary_md=summary_md,
         content_md=content_md,
         sections_json=sections
-        or [{"key": "overnight_news", "title": "一、隔夜全球要闻",
-             "status": "success", "chars": 100}],
-        data_snapshot_json={"report_date": report_date.isoformat()},
+        or [
+            {
+                "key": "overnight_news",
+                "title": "一、隔夜全球要闻",
+                "status": "success",
+                "chars": 100,
+            }
+        ],
+        data_snapshot_json={"scope": "market_only_v1", "report_date": report_date.isoformat()},
         llm_model="fake-model-v1",
     )
 
@@ -238,10 +244,17 @@ def test_latest_summary_404_when_empty(client):
 
 def test_latest_sections_null_falls_back_to_empty_list(client, db_session):
     """failed 行 sections_json 为 NULL 时按 [] 返回（前端按数组渲染）。"""
-    _seed(db_session, [
-        DailyDigest(report_date=date(2026, 8, 3), status="failed",
-                    error_msg="boom"),
-    ])
+    _seed(
+        db_session,
+        [
+            DailyDigest(
+                report_date=date(2026, 8, 3),
+                status="failed",
+                data_snapshot_json={"scope": "market_only_v1"},
+                error_msg="boom",
+            ),
+        ],
+    )
     resp = client.get(f"{BASE}/latest")
     assert resp.status_code == 200
     body = resp.json()
@@ -309,18 +322,15 @@ def test_regenerate_forbidden_for_normal_user(client):
     assert resp.status_code == 403
 
 
-def test_regenerate_accepts_and_dispatches(admin_client):
+def test_regenerate_rejects_historical_live_data(admin_client):
     fake_run = MagicMock()
     with patch("app.api.v1.digest.run_daily_digest", fake_run), \
          patch("app.api.v1.digest.threading.Thread", _SyncThread):
         resp = admin_client.post(
-            f"{BASE}/regenerate", json={"target_date": "2026-08-01"}
+            f"{BASE}/regenerate", json={"target_date": "2000-01-01"}
         )
-    assert resp.status_code == 202
-    body = resp.json()
-    assert body["status"] == "accepted"
-    assert body["report_date"] == "2026-08-01"
-    fake_run.assert_called_once_with(target_date=date(2026, 8, 1))
+    assert resp.status_code == 422
+    fake_run.assert_not_called()
 
 
 def test_regenerate_default_date_is_today_shanghai(admin_client):
@@ -336,3 +346,18 @@ def test_regenerate_default_date_is_today_shanghai(admin_client):
     assert resp.status_code == 202
     assert resp.json()["report_date"] == expected.isoformat()
     fake_run.assert_called_once_with(target_date=expected)
+
+
+@pytest.mark.parametrize("snapshot", [None, {"package_rows": {"watchlist": 0}}, {"scope": "user"}])
+def test_unreviewed_digests_are_hidden_from_every_read(client, db_session, snapshot):
+    legacy = _digest(date(2026, 8, 4), content_md="private", summary_md="private")
+    legacy.data_snapshot_json = snapshot
+    _seed(db_session, [legacy])
+    for suffix in ("/latest", "/latest/summary", f"/{legacy.id}", "/by-date/2026-08-04"):
+        assert client.get(BASE + suffix).status_code == 404
+    public = _digest(date(2026, 8, 3))
+    _seed(db_session, [public])
+    page = client.get(BASE).json()
+    assert page["total"] == 1
+    assert page["items"][0]["id"] == public.id
+    assert client.get(f"{BASE}/latest").json()["id"] == public.id

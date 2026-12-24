@@ -171,6 +171,7 @@ def test_collect_payload_batch_matches_and_unknown(
     assert snap["name"] == "沪深300ETF"
     assert snap["market"] == "A股"
     assert snap["price"] == 110.0
+    assert snap["trade_date"] == "2026-08-14"
     assert snap["change_pct"] == 10.0
     assert snap["volume"] == 2000
     assert isinstance(snap["timestamp"], int) and snap["timestamp"] > 0
@@ -190,3 +191,19 @@ async def test_price_stream_end_to_end_via_threadpool(
     payload = json.loads(events[0][len("data: "):])
     assert payload["data"][0]["code"] == "510300.SH"
     assert payload["data"][0]["change_pct"] == 10.0
+
+
+async def test_price_stream_rejects_unbounded_or_empty_codes():
+    for codes in [", ", ",".join(f"DEMO{i}" for i in range(201)), "X" * 21]:
+        with pytest.raises(stream.HTTPException) as error:
+            await stream.price_stream(codes)
+        assert error.value.status_code == 422
+
+
+def test_rest_snapshot_carries_matching_trade_date(stream_session_factory):
+    from app.services.market_data_service import MarketDataService
+
+    _seed_prices(stream_session_factory)
+    with stream_session_factory() as db:
+        item = MarketDataService(db).get_snapshot(["510300.SH"]).items[0]
+        assert item.trade_date == date(2026, 8, 14)

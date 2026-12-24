@@ -20,6 +20,10 @@ const PoolDetail = lazy(() => import('./pages/PoolDetail'));
 const ScoreRanking = lazy(() => import('./pages/ScoreRanking'));
 const ReportBrowser = lazy(() => import('./pages/ReportBrowser'));
 const CorrelationAnalysis = lazy(() => import('./pages/CorrelationAnalysis'));
+const ResearchDesk = lazy(() => import('./pages/ResearchDesk'));
+const FilingChanges = lazy(() => import('./pages/FilingChanges'));
+const Scenarios = lazy(() => import('./pages/Scenarios'));
+const HoldingsOverlap = lazy(() => import('./pages/HoldingsOverlap'));
 const ReturnComparison = lazy(() => import('./pages/ReturnComparison'));
 const SectorRotation = lazy(() => import('./pages/SectorRotation'));
 const Macro = lazy(() => import('./pages/Macro'));
@@ -151,7 +155,7 @@ export const routes: RouteConfig[] = [
   // ---- 个股（合并到标的列表，通过 instrument_type=STOCK 筛选） ----
   // 2026-07-23: 永久重定向到 /instruments，保留 :code 形态
   { path: '/stocks', element: <Navigate to="/instruments?type=stock" replace />, auth: true },
-  { path: '/stocks/:code', element: <Navigate to="/instruments/:code" replace />, auth: true },
+  { path: '/stocks/:code', element: <LegacyEtfRedirect />, auth: true },
   // === 行情与市场 ===
   // 2026-08-02 IA 调整：加密货币自「交易」组移入（行情品类而非交易动作）
   { path: '/crypto', element: wrap(CryptoList), auth: true, menu: { name: '加密货币', icon: 'GoldOutlined', group: 'market' } },
@@ -167,10 +171,14 @@ export const routes: RouteConfig[] = [
   { path: '/screen', element: wrap(Screen), auth: true, menu: { name: '全市场筛选器', icon: 'FilterOutlined', group: 'screen' } },
   { path: '/scores', element: wrap(ScoreRanking), auth: true, menu: { name: '评分排名', icon: 'TrophyOutlined', group: 'screen' } },
   { path: '/correlation', element: wrap(CorrelationAnalysis), auth: true, menu: { name: '相关性分析', icon: 'ApartmentOutlined', group: 'screen' } },
+  { path: '/holdings-overlap', element: wrap(HoldingsOverlap), auth: true, menu: { name: '持仓重叠体检', icon: 'ExperimentOutlined', group: 'screen' } },
   { path: '/comparison', element: wrap(ReturnComparison), auth: true, menu: { name: '收益对比', icon: 'LineChartOutlined', group: 'screen' } },
   { path: '/pools', element: wrap(PoolList), auth: true, menu: { name: '标的池管理', icon: 'AppstoreOutlined', group: 'screen' } },
   { path: '/pools/:id', element: wrap(PoolDetail), auth: true },
   // === 资讯与研究 ===
+  { path: '/research-desk', element: wrap(ResearchDesk), auth: true, menu: { name: '研究跟踪', icon: 'ExperimentOutlined', group: 'research' } },
+  { path: '/filing-changes', element: wrap(FilingChanges), auth: true, menu: { name: '报告变化对比', icon: 'FileTextOutlined', group: 'research' } },
+  { path: '/scenarios', element: wrap(Scenarios), auth: true, menu: { name: '情景分析', icon: 'FundOutlined', group: 'research' } },
   { path: '/news', element: wrap(NewsFeed), auth: true, menu: { name: '资讯', icon: 'ReadOutlined', group: 'research' } },
   { path: '/news/:id', element: wrap(NewsDetail), auth: true },
   // 每日夜间 AI 综合研报（B6, 2026-08-02）：晨读主入口，支持 ?date=YYYY-MM-DD 直达
@@ -196,7 +204,7 @@ export const routes: RouteConfig[] = [
   // === 交易 ===
   // 2026-08-02 IA 调整：模拟交易仅支持 USDT 加密合约，菜单 label 明示范围
   { path: '/paper-trading', element: wrap(PaperTrading), auth: true, menu: { name: '模拟交易', label: '模拟交易（加密）', icon: 'DollarOutlined', group: 'trade' } },
-  { path: '/live-trading', element: wrap(TradingPanel), auth: true, menu: { name: '真实交易', icon: 'ThunderboltOutlined', group: 'trade' } },
+  { path: '/live-trading', element: wrap(TradingPanel), auth: true },
   // Portfolio Center (P1) — aggregation page reachable from the Dashboard
   // "组合中心" chip row AND from the sidebar (trade group).
   { path: '/portfolio', element: wrap(Portfolio), auth: true, menu: { name: '我的组合', icon: 'WalletOutlined', group: 'trade' } },
@@ -242,7 +250,7 @@ export const sidebarGroups: SidebarGroup[] = [
   { key: 'research', label: '资讯与研究',       icon: 'ReadOutlined' },
   { key: 'macro',    label: '宏观与情绪',       icon: 'FundProjectionScreenOutlined' },
   { key: 'quant',    label: '量化与回测',       icon: 'ExperimentOutlined' },
-  { key: 'trade',    label: '交易',             icon: 'DollarOutlined' },
+  { key: 'trade',    label: '组合',             icon: 'DollarOutlined' },
   { key: 'learn',    label: '学习与助手',       icon: 'BookOutlined' },
   { key: 'ops',      label: '运维',             icon: 'ToolOutlined' },
   { key: 'admin',    label: '管理',             icon: 'SafetyCertificateOutlined' },

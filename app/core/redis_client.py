@@ -28,6 +28,23 @@ def get_redis_client() -> redis.Redis:
     )
 
 
+def get_cache_redis_client() -> redis.Redis:
+    """Return the client for disposable results only, never for application state."""
+    url = get_settings().cache_redis_url.strip()
+    return _dedicated_cache_client(url) if url else get_redis_client()
+
+
+@lru_cache(maxsize=1)
+def _dedicated_cache_client(url: str) -> redis.Redis:
+    # Never retry a configured cache failure against the state server.
+    return redis.from_url(
+        url,
+        decode_responses=True,
+        socket_connect_timeout=0.5,
+        socket_timeout=0.5,
+    )
+
+
 @contextmanager
 def redis_lock(
     lock_name: str,

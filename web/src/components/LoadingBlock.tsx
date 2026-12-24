@@ -45,6 +45,7 @@ export default function LoadingBlock({
   return (
     <div
       className={`loading-block ${className ?? ''}`.trim()}
+      role="status"
       aria-busy="true"
       aria-label="正在加载内容"
       style={style}

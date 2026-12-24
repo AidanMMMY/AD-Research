@@ -32,6 +32,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
+from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.indicators.market_config import get_market_config, normalise_market
 from app.data.indicators.risk import calculate_return_indicators, calculate_risk_indicators
 from app.data.indicators.technical import calculate_technical_indicators
@@ -225,7 +226,8 @@ def calculate_single_etf(
     # backfill scripts and external callers working even when they only
     # have raw close + adj_factor.
     if "qfq_close" not in df.columns:
-        adj_factor = df.get("adj_factor", pd.Series(1.0, index=df.index))
+        adj_factor = df.get("adj_factor", pd.Series(1.0, index=df.index)).astype(float).fillna(1.0)
+        adj_factor = adj_factor.where(adj_factor > 0, 1.0)
         latest_adj_factor = float(adj_factor.iloc[-1] if len(adj_factor) else 1.0)
         df["qfq_close"] = df["close"].astype(float) * adj_factor.astype(float) / latest_adj_factor
 
@@ -233,8 +235,9 @@ def calculate_single_etf(
     # technical, risk, and return metrics stay comparable across
     # splits / dividends / corporate actions while anchoring to the
     # latest market price level.
-    qfq_df = df[["trade_date", "open", "high", "low", "qfq_close", "volume", "amount"]].copy()
-    qfq_df = qfq_df.rename(columns={"qfq_close": "close"})
+    qfq_df = adjusted_ohlc(df, "qfq_close")[
+        ["trade_date", "open", "high", "low", "close", "volume", "amount"]
+    ].copy()
 
     if config is None:
         config = get_market_config(market)

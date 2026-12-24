@@ -1,0 +1,16 @@
+.filing-changes { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.filing-changes select { width: 100%; min-width: 0; min-height: 34px; padding: 4px 8px; color: var(--text-primary); background: var(--card-bg); border: 1px solid var(--border-default); border-radius: 8px; font: inherit; }
+.filing-controls { display: grid; grid-template-columns: minmax(0, 260px) 100px auto; justify-content: start; gap: 10px; margin-bottom: 12px; }
+.filing-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.filing-changes p { margin: 8px 0; line-height: 1.7; }
+.filing-change { border-top: 1px solid var(--border-default); padding: 16px 0 8px; }
+.filing-change .filing-pair { margin-top: 10px; }
+.filing-note { color: var(--text-secondary); font-size: 13px; }
+.filing-change mark { color: inherit; background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+@media (width <= 700px) {
+  .filing-controls { grid-template-columns: minmax(0, 1fr) auto; }
+  .filing-controls .ant-input { grid-column: 1 / -1; }
+  .filing-pair { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+.filing-needle { display: flex; flex-wrap: wrap; max-width: 680px; gap: 8px; margin-bottom: 12px; }
+.filing-needle input { flex: 1 1 210px; }

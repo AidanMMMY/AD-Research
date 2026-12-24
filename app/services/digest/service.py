@@ -28,12 +28,17 @@ from app.models.digest import DailyDigest
 from app.models.notification import NotificationConfig
 from app.models.scoring import ReportMetadata
 from app.services.digest.collector import DigestDataCollector
-from app.services.digest.context import DigestContext
+from app.services.digest.context import PUBLIC_SCOPE, DigestContext
 from app.services.digest.generator import DigestGenerator, DigestResult
 
 logger = logging.getLogger(__name__)
 
 REPORT_TYPE = "daily_digest"
+
+
+def public_digest_filter():
+    """Legacy reports may contain private portfolio details in any section."""
+    return DailyDigest.data_snapshot_json["scope"].as_string() == PUBLIC_SCOPE
 
 
 class DailyDigestService:
@@ -62,10 +67,13 @@ class DailyDigestService:
         collector = self.collector or DigestDataCollector(self.db)
         generator = self.generator or DigestGenerator()
 
-        if target_date is None:
-            from app.services.digest.collector import SHANGHAI
+        from app.services.digest.collector import SHANGHAI
 
-            target_date = datetime.now(SHANGHAI).date()
+        today = datetime.now(SHANGHAI).date()
+        target_date = target_date or today
+        # Live feeds cannot reconstruct point-in-time evidence. Reject before upsert.
+        if isinstance(collector, DigestDataCollector) and target_date != today:
+            raise ValueError("Live digest collection only supports today's date")
 
         digest = self._get_or_create(target_date)
         now = datetime.now(UTC)

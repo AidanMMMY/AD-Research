@@ -11,10 +11,10 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from jose import JWTError, jwt
+from fastapi.security import HTTPAuthorizationCredentials
 
-from app.api.deps import require_admin
-from app.config import auth_settings
+from app.api.deps import get_current_user, require_admin
+from app.config import get_settings
 from app.schemas.auth import UserResponse
 from app.schemas.deployment import DeploymentRun, ServerHealth
 from app.services.deployment_service import (
@@ -56,37 +56,8 @@ async def _require_admin_for_sse(request: Request) -> UserResponse:
     if not token:
         raise HTTPException(status_code=401, detail="Authentication required")
 
-    try:
-        payload = jwt.decode(token, auth_settings.SECRET_KEY, algorithms=["HS256"])
-        username = payload.get("sub")
-        if not username:
-            raise HTTPException(status_code=401, detail="Invalid token")
-    except JWTError as err:
-        raise HTTPException(status_code=401, detail="Invalid token") from err
-
-    # Verify user exists and is admin
-    from app.core.database import SessionLocal
-    from app.models.user import User
-
-    db = SessionLocal()
-    try:
-        user = db.query(User).filter(User.username == username).first()
-        if not user or not user.is_active:
-            raise HTTPException(status_code=401, detail="Invalid or inactive user")
-        if user.role != "admin":
-            raise HTTPException(status_code=403, detail="Admin access required")
-        if user.must_change_password:
-            # Keep the custom SSE query-token path aligned with the default
-            # auth dependency: pending admins must change password first.
-            raise HTTPException(status_code=403, detail="请先修改密码后再访问")
-        return UserResponse(
-            id=user.id,
-            username=user.username,
-            role=user.role,
-            must_change_password=user.must_change_password,
-        )
-    finally:
-        db.close()
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+    return require_admin(get_current_user(request, credentials))
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +70,12 @@ def api_list_deployments(
     _admin: UserResponse = Depends(require_admin),
 ):
     """List recent GitHub Actions deployment runs (admin only)."""
+    settings = get_settings()
+    if not settings.github_token or not settings.github_repo:
+        raise HTTPException(status_code=503, detail="尚未配置 GitHub 部署历史")
     runs = list_workflow_runs(per_page=20)
+    if runs is None:
+        raise HTTPException(status_code=502, detail="暂时无法读取 GitHub 部署历史")
     return runs
 
 

@@ -1,1 +1,25 @@
-Generic single-database configuration.
+PostgreSQL 初始化与升级
+
+在仓库根目录为目标数据库设置 DATABASE_URL 后执行以下命令。
+
+    alembic upgrade head
+    alembic current
+    alembic heads
+
+新库和已有版本库共用完整迁移链，后两条命令应指向同一个 head。升级报错应保留现场，
+先核对版本与表结构，不能用 create_all 或 stamp head 掩盖缺失的步骤。
+
+2026 年 7 月的两个历史迁移保留了原有 revision 和父链。首次写入超长版本号前将
+PostgreSQL 版本列扩为 text。首次使用通知表前补建早期空迁移遗漏的两张表，保留旧库
+中已有的通知数据。降级至 34ec665ad988 时保留这两张表和加宽后的版本列。已经越过
+这些迁移的库不会重跑修复，若其表结构有手工变更，需要另行核查。
+
+本地隔离验收
+
+以非 root 用户将 PostgreSQL 16 的 bin 目录加入 PATH，运行以下测试。
+
+    python -m pytest app/tests/test_postgres_migrations.py -q
+
+测试创建仅监听私有 Unix 套接字的临时集群，验证空库升级、ORM 表列覆盖、持仓统计
+视图及种子、旧数据保留、重复升级、备份还原和未知版本拒绝。没有 initdb、以 root
+运行或非 Unix 环境时测试会跳过。测试结束后销毁临时集群。

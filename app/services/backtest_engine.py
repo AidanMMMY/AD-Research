@@ -25,14 +25,17 @@ Friction model:
   - any other market: legacy symmetric commission + slippage.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.repositories import price_repository
+from app.models.etf import ETFInfo
+from app.services.backtest_market import instrument_profile
 from app.strategies.base import StrategyRegistry
 
 # ---------------------------------------------------------------------------
@@ -44,7 +47,7 @@ TRANSFER_FEE = 0.00001     # 过户费：双边 0.001%
 COMMISSION_MIN = 5.0       # 最低佣金 ¥5
 
 VALID_EXECUTION_MODELS = {"open", "close", "next_open"}
-VALID_MARKETS = {"cn_a", "us", "hk", "crypto", "other"}
+VALID_MARKETS = {"cn_a", "us", "hk", "jp", "crypto", "other"}
 
 # ---------------------------------------------------------------------------
 # Market-specific annualization factors (quant P0-4)
@@ -56,6 +59,7 @@ ANNUALIZATION_FACTORS: dict[str, int] = {
     "cn_a": 244,
     "us": 252,
     "hk": 247,
+    "jp": 252,
     "crypto": 365,
     "other": 252,  # legacy default — same as US convention
 }
@@ -122,6 +126,8 @@ class Trade:
         self.entry_date = entry_date
         self.exit_date = exit_date
         self.entry_price = entry_price
+        self.raw_entry_price = entry_price
+        self.raw_exit_price = exit_price
         self.exit_price = exit_price
         self.side = side
         self.pnl = pnl
@@ -139,7 +145,7 @@ class BacktestResult:
     def __init__(self):
         self.daily_nav: list[dict[str, Any]] = []
         self.trades: list[Trade] = []
-        self.metrics: dict[str, float] = {}
+        self.metrics: dict[str, Any] = {}
         self.signals: list[dict[str, Any]] = []
         # Cross-sectional-only breakdown (set when ``run_backtest`` was
         # driven in cross-sectional mode via ``etf_codes``). ``None``
@@ -174,6 +180,10 @@ def apply_cn_friction(
     notional: Decimal,
     action: str,
     commission_min: float = COMMISSION_MIN,
+    *,
+    commission_rate: float = COMMISSION_RATE,
+    slippage_rate: float = 0.0,
+    instrument_type: str = "STOCK",
 ) -> Decimal:
     """Compute A-share friction cost for a given notional and side.
 
@@ -182,16 +192,16 @@ def apply_cn_friction(
 
     A ¥5 minimum commission is applied per fill.
     """
-    if action == "buy":
-        rate = COMMISSION_RATE + TRANSFER_FEE
-    elif action == "sell":
-        rate = COMMISSION_RATE + TRANSFER_FEE + STAMP_TAX_SELL
-    else:
+    if action not in {"buy", "sell"}:
         raise ValueError(f"Unknown action: {action!r}")
 
-    fee = notional * Decimal(str(rate))
-    minimum = Decimal(str(commission_min))
-    return max(fee, minimum)
+    commission = max(notional * Decimal(str(commission_rate)), Decimal(str(commission_min)))
+    other_rate = Decimal(str(slippage_rate))
+    if instrument_type != "ETF":
+        other_rate += Decimal(str(TRANSFER_FEE))
+        if action == "sell":
+            other_rate += Decimal(str(STAMP_TAX_SELL))
+    return commission + notional * other_rate
 
 
 def _calculate_transaction_cost(
@@ -201,6 +211,7 @@ def _calculate_transaction_cost(
     action: str = "buy",
     market: str = "other",
     commission_min: float = COMMISSION_MIN,
+    instrument_type: str = "STOCK",
 ) -> float:
     """Return the absolute transaction cost charged on a notional trade.
 
@@ -210,7 +221,9 @@ def _calculate_transaction_cost(
     """
     if market == "cn_a":
         return float(apply_cn_friction(
-            Decimal(str(notional)), action, commission_min
+            Decimal(str(notional)), action, commission_min,
+            commission_rate=commission_rate, slippage_rate=slippage_rate,
+            instrument_type=instrument_type,
         ))
 
     total_cost_rate = commission_rate + slippage_rate
@@ -299,161 +312,118 @@ def _simulate(
     market: str,
     apply_friction: bool,
     risk_free_rate: float = 0.02,
+    instrument_type: str = "STOCK",
 ) -> BacktestResult:
-    """Run the per-bar simulation loop. Pure function over ``df``.
-
-    Extracted so that tests can drive the engine with an in-memory
-    DataFrame without needing a database session.
-
-    Look-ahead guard: under the default ``"open"`` execution model the
-    raw signal series is shifted by one bar before the loop, so the fill
-    at bar ``i``'s open executes the signal computed from bar ``i-1``'s
-    close. ``"close"`` is the legacy look-ahead baseline and
-    ``"next_open"`` already waits a full bar, so neither is shifted.
-    """
+    """Execute fills first, then mark the remaining position at the close."""
     result = BacktestResult()
-
-    if execution_price_model == "open":
-        # A signal derived from bar i's CLOSE cannot fill at bar i's
-        # OPEN (the open happens earlier in the session) — that would be
-        # classic look-ahead bias. Shift the series so bar i's open fill
-        # acts on the signal from bar i-1's close. The first bar gets a
-        # neutral 0 (no prior close to trade on).
+    # Both open models execute yesterday's decision on today's bar. A
+    # final-bar signal without a next session cannot generate a new fill.
+    fill_model = execution_price_model
+    if execution_price_model in {"open", "next_open"}:
         signals = signals.shift(1).fillna(0).astype(int)
+        fill_model = "open"
 
     capital = initial_capital
-    position = 0.0  # number of shares held
-    days_held = 0
+    position = 0.0
+    entry_cost = 0.0
+    entry_index = 0
+    days_in_market = 0
+    gross_pnl = 0.0
     current_trade: Trade | None = None
 
-    for i, row in df.iterrows():
+    for i, (_, row) in enumerate(df.iterrows()):
         trade_date = row["trade_date"]
-        # Use the configured execution-price model for signal fills.
-        # ``price`` is also used to mark daily NAV to market.
-        price = _execution_price(df, i, execution_price_model)
-        signal = signals.iloc[i]
-
-        # Record daily NAV using current market price (always adj_close
-        # for the mark-to-market, regardless of execution model).
+        price = _execution_price(df, i, fill_model)
+        raw_price = float(row["close"] if fill_model == "close" else row["open"])
+        signal = int(signals.iloc[i])
         mtm_price = float(row["adj_close"])
-        nav = capital + position * mtm_price
-        result.daily_nav.append({
-            "date": trade_date.isoformat(),
-            "nav": nav,
-            "price": mtm_price,
-            "signal": int(signal),
-        })
+        if not np.isfinite(mtm_price) or mtm_price <= 0:
+            raise ValueError(f"Invalid closing price on {trade_date}")
+        tradable = np.isfinite(price) and price > 0
 
-        # Signal execution logic
-        if current_trade is None:
-            # No position - check for entry signal
-            if signal == 1 and capital > 0:
-                cash_to_deploy = capital * position_size
-                if apply_friction:
-                    cost = _calculate_transaction_cost(
-                        cash_to_deploy,
-                        commission_rate,
-                        slippage_rate,
-                        action="buy",
-                        market=market,
-                    )
-                else:
-                    cost = 0.0
-                net_cash_to_invest = cash_to_deploy - cost
-                remaining_cash = capital - cash_to_deploy
-                position = net_cash_to_invest / price
-                capital = remaining_cash
-                current_trade = Trade(
-                    entry_date=trade_date,
-                    entry_price=price,
-                    side="long",
-                )
-                days_held = 0
+        if current_trade is None and signal == 1 and tradable and capital > 0:
+            # Solve budget = notional + fees, including the commission floor.
+            budget = capital * position_size
+            notional = budget
+            if apply_friction:
+                extra = slippage_rate
+                if market == "cn_a" and instrument_type != "ETF":
+                    extra += TRANSFER_FEE
+                notional = budget / (1 + commission_rate + extra)
+                if market == "cn_a":
+                    notional = min(notional, (budget - COMMISSION_MIN) / (1 + extra))
+            if notional > 0:
+                entry_cost = budget
+                position = notional / price
+                capital -= entry_cost
+                entry_index = i
+                current_trade = Trade(entry_date=trade_date, entry_price=price)
+                current_trade.raw_entry_price = raw_price
                 result.signals.append({
                     "date": trade_date.isoformat(),
                     "type": "BUY",
+                    "raw_price": raw_price,
                     "price": price,
                     "signal_strength": abs(signal),
                     "shares": position,
-                    "cost": cash_to_deploy,
-                })
-        else:
-            # Have position - check for exit conditions
-            days_held += 1
-            should_exit = False
-
-            if signal == -1:
-                should_exit = True  # SELL signal
-            elif days_held >= holding_period:
-                should_exit = True  # Max holding period reached
-
-            if should_exit:
-                notional = position * price
-                if apply_friction:
-                    cost = _calculate_transaction_cost(
-                        notional,
-                        commission_rate,
-                        slippage_rate,
-                        action="sell",
-                        market=market,
-                    )
-                else:
-                    cost = 0.0
-                sale_proceeds = notional - cost
-                pnl_pct = (price - current_trade.entry_price) / current_trade.entry_price
-                trade_pnl = sale_proceeds - (current_trade.entry_price * position)
-
-                capital = capital + sale_proceeds
-                current_trade.exit_date = trade_date
-                current_trade.exit_price = price
-                current_trade.pnl = trade_pnl
-                current_trade.pnl_pct = pnl_pct
-                result.trades.append(current_trade)
-
-                result.signals.append({
-                    "date": trade_date.isoformat(),
-                    "type": "SELL",
-                    "price": price,
-                    "pnl": trade_pnl,
-                    "pnl_pct": pnl_pct,
+                    "cost": entry_cost,
+                    "fee": entry_cost - notional,
                 })
 
-                position = 0
-                current_trade = None
-                days_held = 0
+        if current_trade is not None:
+            days_in_market += 1
 
-    # Close any open position at the end
-    if current_trade is not None and position > 0:
-        last_price = df["adj_close"].iloc[-1]
-        last_date = df["trade_date"].iloc[-1]
-        notional = position * last_price
-        if apply_friction:
-            cost = _calculate_transaction_cost(
-                notional,
-                commission_rate,
-                slippage_rate,
-                action="sell",
-                market=market,
-            )
-        else:
-            cost = 0.0
-        sale_proceeds = notional - cost
-        pnl_pct = (last_price - current_trade.entry_price) / current_trade.entry_price
-        trade_pnl = sale_proceeds - (current_trade.entry_price * position)
+        scheduled_exit = tradable and i > entry_index and (
+            signal == -1 or i - entry_index >= holding_period
+        )
+        if current_trade is not None and (scheduled_exit or i == len(df) - 1):
+            exit_price = price if scheduled_exit else mtm_price
+            notional = position * exit_price
+            fee = 0.0
+            if apply_friction:
+                fee = _calculate_transaction_cost(
+                    notional, commission_rate, slippage_rate, action="sell",
+                    market=market, instrument_type=instrument_type,
+                )
+            proceeds = notional - fee
+            capital += proceeds
+            current_trade.exit_date = trade_date
+            current_trade.exit_price = exit_price
+            current_trade.raw_exit_price = raw_price if scheduled_exit else float(row["close"])
+            gross_pnl += position * (exit_price - current_trade.entry_price)
+            current_trade.pnl = proceeds - entry_cost
+            current_trade.pnl_pct = current_trade.pnl / entry_cost
+            result.trades.append(current_trade)
+            result.signals.append({
+                "date": trade_date.isoformat(),
+                "type": "SELL",
+                "raw_price": current_trade.raw_exit_price,
+                "price": exit_price,
+                "shares": position,
+                "fee": fee,
+                "forced": not scheduled_exit,
+                "pnl": current_trade.pnl,
+                "pnl_pct": current_trade.pnl_pct,
+            })
+            position = 0.0
+            current_trade = None
 
-        capital = capital + sale_proceeds
-        current_trade.exit_date = last_date
-        current_trade.exit_price = last_price
-        current_trade.pnl = trade_pnl
-        current_trade.pnl_pct = pnl_pct
-        result.trades.append(current_trade)
+        result.daily_nav.append({
+            "date": trade_date.isoformat(),
+            "nav": capital + position * mtm_price,
+            "cash": capital,
+            "shares": position,
+            "price": mtm_price,
+            "raw_close": float(row["close"]),
+            "signal": signal,
+        })
 
     # Calculate metrics
     final_nav = result.daily_nav[-1]["nav"] if result.daily_nav else initial_capital
     total_return = (final_nav - initial_capital) / initial_capital
 
     # Daily returns for risk metrics
-    nav_series = pd.Series([d["nav"] for d in result.daily_nav])
+    nav_series = pd.Series([initial_capital] + [d["nav"] for d in result.daily_nav])
     daily_returns = nav_series.pct_change().dropna()
 
     # Max drawdown
@@ -558,6 +528,14 @@ def _simulate(
         "risk_free_rate": risk_free_rate,
         "execution_price_model": execution_price_model,
         "market": market,
+        "instrument_type": instrument_type,
+        "total_fees": sum(s["fee"] for s in result.signals),
+        "gross_trading_pnl": gross_pnl,
+        "days_in_market": days_in_market,
+        "benchmark_return": (
+            (float(df["adj_close"].iloc[-1]) / float(df["adj_close"].iloc[0]) - 1) * 100
+            if not df.empty else None
+        ),
         "apply_friction": apply_friction,
         # New metrics (quant P0-9). None means "not computable", NOT 0.
         "sortino_ratio": (
@@ -626,7 +604,7 @@ def run_backtest(
     risk_free_rate: float = 0.02,
     db: Any | None = None,
     execution_price_model: str = "open",
-    market: str = "cn_a",
+    market: str | None = None,
     apply_friction: bool = True,
     *,
     etf_codes: list[str] | None = None,
@@ -643,8 +621,7 @@ def run_backtest(
     2. **Cross-sectional** (``etf_codes`` is a non-empty list): load
        bars for every code in the universe, run ``_simulate`` per
        symbol, then aggregate per-symbol NAVs into a single portfolio
-       NAV with **equal weights rebalanced daily to the long side of
-       the signals**. Per-symbol ``BacktestResult``s are exposed under
+       NAV with **equal initial capital per symbol**. Per-symbol ``BacktestResult``s are exposed under
        ``result.per_symbol`` (list[dict]) and the combined portfolio
        metrics+trades+signals live at the top level.
 
@@ -658,7 +635,6 @@ def run_backtest(
             capital divided across the universe (cross-sectional).
         commission_rate: Per-trade commission rate (single side).
         slippage_rate: Per-trade slippage rate (single side).
-            Ignored when ``market="cn_a"`` and ``apply_friction=True``.
         position_size: Position size ratio (0.0 - 1.0).
         risk_free_rate: Annual risk-free rate used in Sharpe calculation.
         db: Optional SQLAlchemy session. If provided, reads adjusted bars
@@ -668,8 +644,7 @@ def run_backtest(
             bar's close; look-ahead safe), ``"close"`` (BASELINE —
             adj_close, has look-ahead bias), or ``"next_open"`` (next
             session adjusted OPEN).
-        market: ``"cn_a"`` (default, A-share friction) or ``"other"``
-            (legacy symmetric commission + slippage).
+        market: Optional explicit market override. Defaults to instrument metadata.
         apply_friction: When True (default), apply commission /
             stamp tax / transfer fees per ``market`` rules.
         etf_codes: When provided, run a cross-sectional backtest across
@@ -686,7 +661,7 @@ def run_backtest(
             f"Unknown execution_price_model {execution_price_model!r}; "
             f"expected one of {sorted(VALID_EXECUTION_MODELS)}"
         )
-    if market not in VALID_MARKETS:
+    if market is not None and market not in VALID_MARKETS:
         raise ValueError(
             f"Unknown market {market!r}; "
             f"expected one of {sorted(VALID_MARKETS)}"
@@ -738,8 +713,10 @@ def run_backtest(
     df["trade_date"] = pd.to_datetime(df["trade_date"]).dt.date
 
     # Generate signals using split/dividend adjusted close
-    signal_df = df.copy()
-    signal_df["close"] = signal_df["adj_close"]
+    info = db.get(ETFInfo, etf_code) if db is not None else None
+    inferred_market, instrument_type, currency = instrument_profile(etf_code, info)
+    market = market or inferred_market
+    signal_df = adjusted_ohlc(df)
     signals = get_strategy_signals(signal_df, strategy_type, params)
 
     result = _simulate(
@@ -754,8 +731,10 @@ def run_backtest(
         market=market,
         apply_friction=apply_friction,
         risk_free_rate=risk_free_rate,
+        instrument_type=instrument_type,
     )
-
+    result.metrics["currency"] = currency
+    result.metrics["base_currency"] = currency
     return result
 
 
@@ -778,10 +757,10 @@ def _run_backtest_cross_sectional(
     risk_free_rate: float,
     db: Any | None,
     execution_price_model: str,
-    market: str,
+    market: str | None,
     apply_friction: bool,
 ) -> BacktestResult:
-    """Run a multi-symbol backtest with equal-weight daily rebalance.
+    """Run a multi-symbol backtest with equal starting allocations.
 
     Mechanics:
         1. Run ``_simulate`` independently for each symbol with a 1/N
@@ -792,19 +771,14 @@ def _run_backtest_cross_sectional(
         4. Per-symbol ``BacktestResult``s are kept under
            ``result.per_symbol`` for diagnostics.
 
-    "Equal-weight daily rebalance to the long side" means each symbol
-    is independently entered/exited by its own signal stream; capital
-    allocated to a symbol is fixed at ``initial_capital / N`` so the
-    portfolio is structurally diversified across the universe. This is
-    a deliberate simplification of cross-sectional backtests — no
-    cross-symbol ranking, just N independent sleeves rebundled.
+    Each symbol trades independently. No daily rebalancing occurs.
     """
     if start_date is None or end_date is None:
         raise ValueError(
             "Cross-sectional backtest requires start_date and end_date"
         )
 
-    codes = [c for c in etf_codes if c]
+    codes = list(dict.fromkeys(c.strip() for c in etf_codes if c.strip()))
     if not codes:
         empty = BacktestResult()
         empty.metrics = {"error": BacktestResult.NO_DATA_ERROR}
@@ -842,10 +816,10 @@ def _run_backtest_cross_sectional(
             continue
 
         metrics = sub.metrics or {}
-        if "error" in metrics:
+        if "error" in metrics or not sub.daily_nav:
             per_symbol_results.append({
                 "etf_code": code,
-                "error": metrics.get("error"),
+                "error": metrics.get("error", "empty_nav"),
                 "trade_count": 0,
             })
             continue
@@ -866,6 +840,7 @@ def _run_backtest_cross_sectional(
             "error": BacktestResult.NO_DATA_ERROR,
             "mode": "cross_sectional",
             "universe_size": n_symbols,
+            "failed_codes": codes,
         }
         empty.per_symbol = per_symbol_results
         return empty
@@ -873,23 +848,46 @@ def _run_backtest_cross_sectional(
     # Build the combined NAV by date-aligned summation.
     all_dates = sorted({d for nav in nav_by_symbol.values() for d in nav})
     combined_nav: list[dict[str, Any]] = []
+    last_nav: dict[str, float] = {}
     for d in all_dates:
-        total = 0.0
-        for code, nav in nav_by_symbol.items():
-            total += nav.get(d, 0.0)
-        combined_nav.append({"date": d, "nav": total})
+        carried = []
+        uninvested = []
+        for code in codes:
+            values = nav_by_symbol.get(code, {})
+            if d in values:
+                last_nav[code] = values[d]
+            elif code in last_nav:
+                carried.append(code)
+            else:
+                uninvested.append(code)
+        combined_nav.append({
+            "date": d,
+            "nav": sum(last_nav.values()) + len(uninvested) * per_symbol_capital,
+            "carried_codes": carried,
+            "uninvested_codes": uninvested,
+        })
 
-    # Compute portfolio metrics from the combined NAV using the same
-    # formulae used in ``_simulate`` (kept light-weight on purpose).
+    # Each sleeve is measured in local units. No historical FX is available.
+    successful = [item["metrics"] for item in per_symbol_results if "metrics" in item]
+    markets = {m.get("market", market or "cn_a") for m in successful}
+    currencies = {m.get("currency", "unknown") for m in successful}
+    portfolio_market = next(iter(markets)) if len(markets) == 1 else "mixed"
+    # Weekend bars enter the union calendar when crypto is present.
+    annualization_market = "crypto" if "crypto" in markets else portfolio_market
     portfolio_metrics = _portfolio_metrics_from_nav(
-        combined_nav, initial_capital, market, risk_free_rate, trade_total,
-        n_symbols=len(nav_by_symbol),
+        combined_nav, initial_capital, annualization_market, risk_free_rate, trade_total,
+        n_symbols=n_symbols,
     )
+    portfolio_metrics["market"] = portfolio_market
+    portfolio_metrics["currencies"] = sorted(currencies)
+    portfolio_metrics["base_currency"] = next(iter(currencies)) if len(currencies) == 1 else None
+    portfolio_metrics["currency_basis"] = "local_returns_without_fx"
+    portfolio_metrics["failed_codes"] = [c for c in codes if c not in nav_by_symbol]
+    portfolio_metrics["successful_symbols"] = len(nav_by_symbol)
 
     result = BacktestResult()
     result.daily_nav = combined_nav
-    result.trades = []  # Combined-trade reconstruction is out of scope;
-                       # per-symbol trades are under ``per_symbol``.
+    result.trades = []  # Per-symbol summaries are available in per_symbol.
     result.signals = []
     result.metrics = portfolio_metrics
     # Attach per-symbol breakdown.
@@ -913,8 +911,7 @@ def _portfolio_metrics_from_nav(
     PLUS an extra ``mode`` and ``universe_size`` key so callers know
     they are looking at a cross-sectional run.
     """
-    nav_series = pd.Series([d["nav"] for d in daily_nav], dtype=float)
-    if nav_series.empty:
+    if not daily_nav:
         return {
             "mode": "cross_sectional",
             "universe_size": n_symbols,
@@ -922,6 +919,7 @@ def _portfolio_metrics_from_nav(
             "error": "empty_nav",
         }
 
+    nav_series = pd.Series([initial_capital] + [d["nav"] for d in daily_nav], dtype=float)
     daily_returns = nav_series.pct_change().dropna()
     final_nav = float(nav_series.iloc[-1])
     total_return = (final_nav - initial_capital) / initial_capital
@@ -942,7 +940,7 @@ def _portfolio_metrics_from_nav(
     else:
         sharpe = 0.0
 
-    trading_days = len(nav_series)
+    trading_days = len(daily_nav)
     years = trading_days / annualization if trading_days > 0 else 1
     annualized_return = (
         (1 + total_return) ** (1 / years) - 1 if years > 0 and total_return > -1
@@ -1023,7 +1021,7 @@ def run_walk_forward(
             "with end_date > start_date"
         )
 
-    total_days = (end - start).days
+    total_days = (end - start).days + 1
     train_days = int(total_days * train_pct)
     if train_days < 1:
         raise ValueError("train_pct too small for the given date range")
@@ -1032,18 +1030,7 @@ def run_walk_forward(
     # each fold's TEST segment is contiguous and non-overlapping with
     # the others (anchored partition).
     test_pool = total_days - train_days
-    if test_pool < n_folds:
-        # Not enough data for the requested number of folds; cap it.
-        n_folds = max(1, test_pool)
-    if n_folds < 1:
-        # train_pct leaves no test room at all — return an empty result.
-        return {
-            "folds": [],
-            "test_metrics_overall": {},
-            "ic_per_fold": [],
-        }
-
-    fold_len = test_pool // n_folds
+    n_folds = min(n_folds, test_pool)
 
     folds: list[dict[str, Any]] = []
     ic_per_fold: list[float | None] = []
@@ -1051,21 +1038,17 @@ def run_walk_forward(
     # Optional explicit param grid; if absent we fall back to a small
     # default grid based on the strategy_type. This keeps backward
     # compatibility for callers that don't supply one.
-    param_grid = backtest_config.get("param_grid")
+    backtest_config = dict(backtest_config)
+    param_grid = backtest_config.pop("param_grid", None)
     strategy_type = backtest_config.get("strategy_type")
     if param_grid is None and strategy_type is not None:
         param_grid = _default_param_grid(strategy_type, backtest_config.get("params", {}))
 
     for k in range(n_folds):
         train_start = start
-        train_end = start + pd.Timedelta(days=train_days).to_pytimedelta()
-        test_start = train_end + pd.Timedelta(days=1).to_pytimedelta()
-        # Last fold absorbs any leftover days.
-        test_end = (
-            test_start + pd.Timedelta(days=fold_len - 1).to_pytimedelta()
-            if k < n_folds - 1
-            else end
-        )
+        test_start = start + timedelta(days=train_days + k * test_pool // n_folds)
+        train_end = test_start - timedelta(days=1)
+        test_end = start + timedelta(days=train_days + (k + 1) * test_pool // n_folds - 1)
 
         # 1) Grid-search on the train window. Pick the params with the
         #    best Sharpe (tie-broken by total_return). The chosen
@@ -1106,10 +1089,12 @@ def run_walk_forward(
             "chosen_params": best_params,
             "train_score": best_score,
             "all_grid_scores": all_scores,
+            "search_count": len(all_scores),
         })
 
     return {
         "folds": folds,
+        "search_count": sum(f["search_count"] for f in folds),
         "test_metrics_overall": _aggregate_test_metrics(folds),
         "ic_per_fold": ic_per_fold,
     }

@@ -37,6 +37,9 @@ REPORT_DATE = date(2026, 8, 3)
 def _encryption_key(monkeypatch):
     """给 NotificationService 一个确定的 Fernet key（env → lru_cache 清理）。"""
     monkeypatch.setenv("NOTIFICATION_ENCRYPTION_KEY", "b7-test-encryption-key")
+    monkeypatch.setattr(
+        ns.socket, "getaddrinfo", lambda *args, **kwargs: [(None, None, None, "", ("8.8.8.8", 0))]
+    )
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -101,6 +104,7 @@ def _make_digest(db, content_md: str) -> tuple[DailyDigest, ReportMetadata]:
         title="8月3日 每日综合研报",
         summary_md="**隔夜** 美股上涨，A股关注量能。",
         content_md=content_md,
+        data_snapshot_json={"scope": "market_only_v1"},
     )
     db.add(digest)
     db.commit()
@@ -368,8 +372,9 @@ def test_wechat_work_alias_dispatches_as_wechat(db_session, monkeypatch):
     )
     calls: list[dict] = []
     monkeypatch.setattr(
-        ns.requests, "post",
-        lambda url, json=None, **kw: calls.append({"url": url, "json": json}) or FakeResponse(),
+        ns,
+        "_post_webhook",
+        lambda url, payload, **kw: calls.append({"url": url, "json": payload}) or 200,
     )
 
     result = svc.send_notification(config_id=cfg["id"], report_id=metadata.id)
@@ -391,8 +396,9 @@ def test_feishu_alias_dispatches_as_feishu(db_session, monkeypatch):
     )
     calls: list[dict] = []
     monkeypatch.setattr(
-        ns.requests, "post",
-        lambda url, json=None, **kw: calls.append({"url": url, "json": json}) or FakeResponse(),
+        ns,
+        "_post_webhook",
+        lambda url, payload, **kw: calls.append({"url": url, "json": payload}) or 200,
     )
 
     result = svc.send_notification(config_id=cfg["id"], report_id=metadata.id)
@@ -413,10 +419,20 @@ def test_dingtalk_alias_maps_platform(db_session, monkeypatch):
     )
     calls: list[dict] = []
     monkeypatch.setattr(
-        ns.requests, "post",
-        lambda url, json=None, **kw: calls.append({"url": url, "json": json}) or FakeResponse(),
+        ns,
+        "_post_webhook",
+        lambda url, payload, **kw: calls.append({"url": url, "json": payload}) or 200,
     )
 
     result = svc.send_notification(config_id=cfg["id"], report_id=metadata.id)
     assert result["success"] is True
     assert calls[0]["json"]["msgtype"] == "text"
+
+
+def test_legacy_digest_body_cannot_be_redistributed(db_session):
+    digest, metadata = _make_digest(db_session, "private positions")
+    digest.data_snapshot_json = {}
+    db_session.commit()
+    service = NotificationService(db_session)
+    assert service._load_digest(metadata) is None
+    assert service._build_digest_email(metadata) is None

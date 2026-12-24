@@ -61,13 +61,6 @@ class RiskAnalysisService:
         merged = merged.sort_values("trade_date").dropna()
         return merged.set_index("trade_date").tail(window)
 
-    @staticmethod
-    def _portfolio_returns(returns: pd.DataFrame, weights: list[float]) -> pd.Series:
-        """Return weighted portfolio return series."""
-        weights_arr = np.array(weights)
-        weights_arr = weights_arr / weights_arr.sum()
-        return (returns * weights_arr).sum(axis=1)
-
     def analyze_instrument(
         self,
         code: str,
@@ -95,6 +88,9 @@ class RiskAnalysisService:
         if len(codes) < 2:
             return {"error": "Portfolio analysis requires at least 2 codes"}
 
+        if len(set(codes)) != len(codes):
+            return {"error": "Portfolio codes must be unique"}
+
         returns_df = self._load_returns(codes, window=window, end_date=end_date)
         if returns_df.empty or len(returns_df) < 2:
             return {"error": "Insufficient price data for portfolio analysis"}
@@ -108,14 +104,18 @@ class RiskAnalysisService:
         if len(weights) != len(codes):
             return {"error": "weights length must match codes length"}
 
-        portfolio = self._portfolio_returns(returns_df[codes], weights)
+        weights_arr = np.asarray(weights, dtype=float)
+        total = weights_arr.sum()
+        if not np.isfinite(weights_arr).all() or not np.isfinite(total) or total <= 0:
+            return {"error": "Portfolio weights must be finite with a positive sum"}
+        weights_arr = weights_arr / total
+        portfolio = returns_df[codes] @ weights_arr
         result = self._compute_metrics(portfolio, confidence=confidence)
         result["codes"] = codes
-        result["weights"] = [round(w, 6) for w in weights]
+        result["weights"] = [round(float(w), 6) for w in weights_arr]
 
         # Per-instrument contribution to portfolio volatility
         cov = returns_df[codes].cov() * 252
-        weights_arr = np.array(weights)
         port_var = weights_arr @ cov.values @ weights_arr
         if port_var > 0:
             marginal = cov.values @ weights_arr
@@ -144,7 +144,7 @@ class RiskAnalysisService:
 
         # Cumulative return for max drawdown
         cum = (1 + returns).cumprod()
-        running_max = cum.cummax()
+        running_max = cum.cummax().clip(lower=1.0)
         drawdown = (cum - running_max) / running_max
         max_dd = drawdown.min() * 100
 

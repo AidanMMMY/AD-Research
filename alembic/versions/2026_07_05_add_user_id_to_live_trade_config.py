@@ -24,6 +24,13 @@ depends_on: str | None = None
 
 def upgrade() -> None:
     """Add ``user_id`` FK + index to ``live_trade_config`` (NULL-safe)."""
+    # Alembic creates version_num as VARCHAR(32). This is the first
+    # longer revision, and Alembic writes its ID immediately after upgrade().
+    # Keep every published ID and widen before that write, never on "current".
+    # Downgrades retain the width for subsequent branch/head transitions.
+    if op.get_context().dialect.name == "postgresql":
+        op.alter_column("alembic_version", "version_num", type_=sa.Text())
+
     op.add_column(
         "live_trade_config",
         sa.Column(

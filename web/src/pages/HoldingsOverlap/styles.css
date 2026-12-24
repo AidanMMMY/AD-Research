@@ -1,0 +1,14 @@
+.overlap { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.overlap-controls, .overlap-parts, .overlap-parts > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.overlap-controls, .overlap-parts { margin-block: 12px; }
+.overlap-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.overlap-summary > div { padding: 22px; background: var(--card-bg); border: 1px solid var(--border-default); border-radius: 15px; }
+.overlap-summary > div:first-child { background: var(--accent); color: var(--text-on-accent); }
+.overlap-summary strong { display: block; font-size: clamp(25px, 3vw, 38px); margin: 10px 0; font-variant-numeric: tabular-nums; }
+.overlap-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border-default); font-variant-numeric: tabular-nums; }
+.overlap-controls span, .overlap-row span, .overlap-row small { color: var(--text-secondary); font-size: 13px; }
+@media (width <= 767px) {
+  .overlap-summary { grid-template-columns: minmax(0, 1fr); }
+  .overlap-row { grid-template-columns: 1fr auto; }
+  .overlap-row span { grid-row: 2; grid-column: 1 / -1; }
+}

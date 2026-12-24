@@ -37,6 +37,7 @@ from app.models.microstructure import (
 from app.models.news import XueqiuFetchState, XueqiuUserCache
 from app.models.news_source_meta import NewsSourceMeta
 from app.models.pool import ETFPools, PoolMember, PoolSnapshot, PoolWeight
+from app.models.research_desk import DeskPreference, ResearchCase, ResearchExchange, ResearchReview
 from app.models.research_report import ResearchReport
 from app.models.scoring import ETFScore, ReportMetadata, ScoreTemplate
 from app.models.sw_industry_index import SWIndustryIndexReturn
@@ -109,6 +110,7 @@ __all__ = [
     "MarginBalance",
     "RestrictedRelease",
     # Research reports (Eastmoney)
+    "DeskPreference", "ResearchCase", "ResearchExchange", "ResearchReview",
     "ResearchReport",
     # Cninfo (巨潮资讯) periodic reports
     "CninfoReport",

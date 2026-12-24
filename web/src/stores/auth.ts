@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { authApi } from '@/api';
+import { useAIChatSheetStore } from '@/pages/AIChat/aiChatSheetStore';
+import { usePoolStore } from './pool';
 
 interface User {
   id: number;
@@ -16,14 +18,17 @@ interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
   login: (username: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  clearSession: () => void;
+  session: number;
   setTokens: (access: string, refresh: string) => Promise<void>;
   setUser: (user: User | null) => void;
 }
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
+      session: 0,
       token: null,
       refreshToken: null,
       user: null,
@@ -37,6 +42,7 @@ export const useAuthStore = create<AuthState>()(
         localStorage.setItem('token', data.access_token);
         localStorage.setItem('refresh_token', data.refresh_token);
         set({
+          session: get().session + 1,
           token: data.access_token,
           refreshToken: data.refresh_token,
           user: data.user,
@@ -45,25 +51,30 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: async () => {
-        try {
-          await authApi.logout();
-        } catch {
-          // Ignore network errors during logout
-        }
+        const pending = authApi.logout();
+        get().clearSession();
+        await pending.catch(() => undefined);
+      },
+
+      clearSession: () => {
+        useAIChatSheetStore.setState(useAIChatSheetStore.getInitialState());
+        usePoolStore.setState(usePoolStore.getInitialState());
+        localStorage.removeItem('ad-research:command-palette:recent');
         localStorage.removeItem('token');
         localStorage.removeItem('refresh_token');
-        set({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+        set({ session: get().session + 1, token: null, refreshToken: null, user: null, isAuthenticated: false });
       },
 
       setTokens: async (access, refresh) => {
         localStorage.setItem('token', access);
         if (refresh) localStorage.setItem('refresh_token', refresh);
-        set({ token: access, refreshToken: refresh || null, isAuthenticated: true });
+        else localStorage.removeItem('refresh_token');
+        set({ token: access, refreshToken: refresh || null, isAuthenticated: true, user: null, session: get().session + 1 });
         try {
           const { data: user } = await authApi.me();
-          set({ user });
+          if (get().token === access) set({ user });
         } catch {
-          // 如果 me 失败，保持现有 user；useMe 的错误边界会处理 logout
+          // RequireAuth retries identity verification before showing private views.
         }
       },
 

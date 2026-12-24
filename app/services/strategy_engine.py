@@ -5,13 +5,16 @@ that can run any registered strategy on a single instrument or on a universe
 of instruments.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pandas as pd
 from sqlalchemy.orm import Session
 
+from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.repositories import price_repository
+from app.models.etf import ETFInfo
+from app.services.backtest_market import completed_through, instrument_profile
 from app.strategies.base import StrategyRegistry
 
 # Extra calendar days added to the requested lookback when fetching bars,
@@ -33,7 +36,7 @@ def _fetch_bars(
     if df.empty:
         return df
 
-    df = df.rename(columns={"close": "raw_close", "adj_close": "close"})
+    df = adjusted_ohlc(df)
     df["etf_code"] = etf_code
 
     numeric_cols = ["open", "high", "low", "close", "volume"]
@@ -51,20 +54,16 @@ def run_strategy_on_instrument(
     params: dict[str, Any],
     trade_date: date,
     lookback_days: int = 120,
+    *,
+    decision_time: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Run a single strategy on a single instrument for the latest bar.
 
     Returns a list containing zero or one signal dict. The signal dict has
     keys: ``type`` (BUY/SELL/HOLD), ``strength`` (0-100), ``metadata``.
 
-    Look-ahead protection (quant P0-6):
-      When ``trade_date`` equals today AND the most recent bar in the
-      fetched frame is dated AFTER ``trade_date``, we drop that bar and
-      run the strategy on the previous bar only.  This avoids
-      accidentally using today's intraday / end-of-session prices as
-      if they were known at the strategy decision time.  The signal is
-      flagged ``metadata["stale"] = True`` so downstream consumers
-      (paper trading, alerts) can react accordingly.
+    Use the latest completed bar available at the decision time, including
+    the previous session when today's close has not yet been published.
     """
     strategy_class = StrategyRegistry.get(strategy_type)
     if strategy_class is None:
@@ -76,45 +75,32 @@ def run_strategy_on_instrument(
     start = trade_date - pd.Timedelta(days=lookback_days + LOOKBACK_BUFFER)
     df = _fetch_bars(db, etf_code, start, trade_date)
 
+    if df.empty:
+        return []
+    info = db.get(ETFInfo, etf_code) if db is not None else None
+    market, _, _ = instrument_profile(etf_code, info)
+    cutoff = completed_through(market, trade_date, decision_time or datetime.now(UTC))
+    dates = pd.to_datetime(df["trade_date"]).dt.date
+    df = df.loc[dates <= cutoff].reset_index(drop=True)
     if df.empty or len(df) < min_needed:
         return []
-
-    # Look-ahead guard: if we're evaluating "today" but the last bar in
-    # the frame is newer than the requested trade_date, that bar
-    # cannot be used to make a decision for ``trade_date``.
-    stale = False
-    if trade_date == date.today():
-        last_bar_date = df["trade_date"].iloc[-1]
-        # ``last_bar_date`` is a ``date`` (already cast in
-        # ``_fetch_bars`` via ``pd.to_datetime(...).dt.date`` upstream).
-        if isinstance(last_bar_date, pd.Timestamp):
-            last_bar_date = last_bar_date.date()
-        if last_bar_date != trade_date:
-            df = df.iloc[:-1].reset_index(drop=True)
-            stale = True
-            if len(df) < min_needed:
-                # Not enough history left after dropping the look-ahead
-                # bar. Refuse to emit a signal.
-                return []
+    as_of = pd.Timestamp(df["trade_date"].iloc[-1]).date()
 
     result = strategy.generate(df)
     if result is None:
         return []
 
     metadata = dict(result.metadata or {})
-    if stale:
-        metadata["stale"] = True
-        metadata["as_of_date"] = (
-            df["trade_date"].iloc[-1].isoformat()
-            if hasattr(df["trade_date"].iloc[-1], "isoformat")
-            else str(df["trade_date"].iloc[-1])
-        )
+    metadata["as_of_date"] = as_of.isoformat()
+    metadata["stale"] = as_of < trade_date
 
-    return [{
-        "type": result.signal_type,
-        "strength": result.strength,
-        "metadata": metadata,
-    }]
+    return [
+        {
+            "type": result.signal_type,
+            "strength": result.strength,
+            "metadata": metadata,
+        }
+    ]
 
 
 def _fetch_universe_bars(
@@ -124,13 +110,11 @@ def _fetch_universe_bars(
     end_date: date,
 ) -> pd.DataFrame:
     """Fetch adjusted daily bars for multiple instruments."""
-    df = price_repository.get_bars_for_codes(
-        db, etf_codes, start_date, end_date, adjusted=True
-    )
+    df = price_repository.get_bars_for_codes(db, etf_codes, start_date, end_date, adjusted=True)
     if df.empty:
         return df
 
-    df = df.rename(columns={"close": "raw_close", "adj_close": "close"})
+    df = adjusted_ohlc(df)
 
     numeric_cols = ["open", "high", "low", "close", "volume"]
     for col in numeric_cols:
@@ -147,6 +131,8 @@ def run_strategy_on_universe(
     params: dict[str, Any],
     trade_date: date,
     lookback_days: int = 120,
+    *,
+    decision_time: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Run a strategy across a universe of instruments.
 
@@ -163,17 +149,39 @@ def run_strategy_on_universe(
 
     strategy = strategy_class(params, db=db)
 
+    now = decision_time or datetime.now(UTC)
     if strategy.family == "cross_sectional" and hasattr(strategy, "generate_universe"):
         start = trade_date - pd.Timedelta(days=lookback_days + LOOKBACK_BUFFER)
         df = _fetch_universe_bars(db, etf_codes, start, trade_date)
         if df.empty:
             return []
-        return strategy.generate_universe(df, trade_date)
+        infos = {}
+        if db is not None:
+            infos = {row.code: row for row in db.query(ETFInfo).filter(ETFInfo.code.in_(etf_codes))}
+        cutoffs = {
+            code: completed_through(instrument_profile(code, infos.get(code))[0], trade_date, now)
+            for code in etf_codes
+        }
+        df = df.copy()
+        df["trade_date"] = pd.to_datetime(df["trade_date"])
+        df = df.loc[df["trade_date"] <= pd.to_datetime(df["etf_code"].map(cutoffs))]
+        if df.empty:
+            return []
+        latest = df.groupby("etf_code")["trade_date"].max()
+        signals = strategy.generate_universe(df, trade_date)
+        for signal in signals:
+            as_of = latest[signal["etf_code"]].date()
+            signal["metadata"] = {
+                **(signal.get("metadata") or {}),
+                "as_of_date": as_of.isoformat(),
+                "stale": as_of < trade_date,
+            }
+        return signals
 
     all_signals = []
     for code in etf_codes:
         signals = run_strategy_on_instrument(
-            db, code, strategy_type, params, trade_date, lookback_days
+            db, code, strategy_type, params, trade_date, lookback_days, decision_time=now
         )
         for sig in signals:
             sig["etf_code"] = code

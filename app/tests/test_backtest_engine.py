@@ -184,6 +184,8 @@ def test_open_fill_uses_adjusted_price_basis():
     # Signal at bar 2 -> shifted fill at bar 3's adjusted open.
     expected_entry = float(df.iloc[3]["open"]) * 2.0
     expected_exit = float(df.iloc[8]["open"]) * 2.0
+    assert trade.raw_entry_price == pytest.approx(float(df.iloc[3]["open"]))
+    assert trade.raw_exit_price == pytest.approx(float(df.iloc[8]["open"]))
     assert trade.entry_price == pytest.approx(expected_entry)
     assert trade.exit_price == pytest.approx(expected_exit)
 
@@ -214,7 +216,7 @@ def test_cn_stamp_tax_sell_only():
 
     # Small notional: minimum commission of ¥5 applies.
     tiny = apply_cn_friction(Decimal("100"), "buy")
-    assert tiny == Decimal(str(COMMISSION_MIN))
+    assert tiny == Decimal(str(COMMISSION_MIN)) + Decimal("100") * Decimal(str(TRANSFER_FEE))
 
 
 def test_simulate_cn_market_charges_stamp_tax():
@@ -230,7 +232,7 @@ def test_simulate_cn_market_charges_stamp_tax():
         signals,
         initial_capital=initial_cap,
         commission_rate=COMMISSION_RATE,
-        slippage_rate=0.0,  # CN friction ignores slippage
+        slippage_rate=0.0,
         position_size=1.0,
         holding_period=10,
         execution_price_model="close",
@@ -273,10 +275,10 @@ def test_simulate_cn_market_charges_stamp_tax():
 # ---------------------------------------------------------------------------
 
 
-def test_walk_forward_split():
+def test_walk_forward_split(monkeypatch):
     """run_walk_forward must produce n_folds folds with non-overlapping
     train/test segments, anchored on the full date range."""
-    df = _make_bars(n=120, seed=5)
+    df = _make_bars(n=132, seed=5)
     cfg = {
         "etf_code": "TEST",
         "strategy_type": "dummy",
@@ -321,7 +323,7 @@ def test_walk_forward_split():
             apply_friction=kwargs.get("apply_friction", True),
         )
 
-    be.run_backtest = fake_run_backtest
+    monkeypatch.setattr(be, "run_backtest", fake_run_backtest)
 
     result = run_walk_forward(cfg, train_pct=0.6, n_folds=3, db=None)
 

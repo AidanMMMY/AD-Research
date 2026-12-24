@@ -205,8 +205,15 @@ def test_verify_success_returns_token_pair(client, db_session, fixed_code):
     assert body["user"]["must_change_password"] is False
     assert "id" in body["user"]
 
-    payload = jwt.decode(body["access_token"], auth_settings.SECRET_KEY, algorithms=["HS256"])
-    assert payload["sub"] == "aidan1"
+    payload = jwt.decode(
+        body["access_token"],
+        auth_settings.SECRET_KEY,
+        algorithms=["HS256"],
+        audience=auth_module.ACCESS_AUDIENCE,
+    )
+    assert payload["sub"] == str(body["user"]["id"])
+    assert payload["purpose"] == "access"
+    assert payload["jti"] and payload["sid"]
 
     user = db_session.query(User).filter(User.username == "aidan1").first()
     db_session.refresh(user)
@@ -398,7 +405,7 @@ def test_check_username_available_taken_and_suggestions(client, fixed_code):
 def test_magic_link_verifies_and_redirects(client, db_session, fixed_code):
     _register(client)
     user = db_session.query(User).filter(User.username == "aidan1").first()
-    token = registration_service.create_magic_link_token(user.id)
+    token = registration_service.create_magic_link_token(db_session.query(EmailVerification).one())
 
     resp = client.get(f"{API}/verify-link", params={"token": token}, follow_redirects=False)
     assert resp.status_code == 302
@@ -423,6 +430,8 @@ def test_magic_link_expired_reason(client, db_session, fixed_code):
         {
             "sub": str(user.id),
             "purpose": "register_verify",
+            "aud": registration_service.MAIL_AUDIENCE,
+            "jti": "1",
             "iat": now - timedelta(minutes=30),
             "exp": now - timedelta(minutes=15),
         },

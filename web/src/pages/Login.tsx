@@ -1,5 +1,6 @@
+import { returnPath } from '@/utils/returnPath';
 import { useState, useEffect } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { message } from 'antd';
 import { AxiosError } from 'axios';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
@@ -13,10 +14,12 @@ import { getMarketClocks } from '@/utils/marketSessions';
 interface HealthReport {
   db: string;
   redis: string;
+  account_features?: { registration: boolean; password_reset: boolean };
 }
 
 export default function Login() {
   const navigate = useNavigate();
+  const destination = returnPath(useLocation().state);
   const { login, isAuthenticated } = useAuthStore();
   const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({ username: '', password: '' });
@@ -42,7 +45,7 @@ export default function Login() {
         return res.json() as Promise<HealthReport>;
       })
       .then((data) => {
-        if (!cancelled) setHealth({ db: data.db, redis: data.redis });
+        if (!cancelled) setHealth(data);
       })
       .catch(() => {
         if (!cancelled) setHealth(null);
@@ -61,7 +64,7 @@ export default function Login() {
     try {
       await login(form.username, form.password);
       message.success('登录成功');
-      navigate('/dashboard', { replace: true });
+      navigate(destination, { replace: true });
     } catch (err) {
       // Distinguish 401 (bad credentials) from 5xx (server fault).
       // Collapsing both into "用户名密码不正确" hid real bugs in the past
@@ -94,7 +97,7 @@ export default function Login() {
   // during render (render-phase side effect). Placed after all hooks so the
   // hook order stays stable across renders.
   if (isAuthenticated && token) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={destination} replace />;
   }
 
   return (
@@ -119,8 +122,10 @@ export default function Login() {
       )}
       hint={
         <>
-          <Link to="/forgot-password" className="register-link">忘记密码？</Link>
-          <Link to="/register" className="register-link register-link--accent">创建账号 →</Link>
+          {health?.account_features?.password_reset
+            ? <Link to="/forgot-password" className="register-link">忘记密码？</Link>
+            : <span>获取账号或重置密码请联系管理员</span>}
+          {health?.account_features?.registration && <Link to="/register" className="register-link register-link--accent">创建账号 →</Link>}
         </>
       }
     >

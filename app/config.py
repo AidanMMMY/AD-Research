@@ -7,10 +7,15 @@ Use `get_settings()` to retrieve a cached Settings instance.
 import logging
 import os
 from functools import lru_cache
+from typing import Annotated
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
+
+# Keep plain str access for SDKs, but omit credentials from tracebacks and repr.
+_SensitiveStr = Annotated[str, Field(repr=False)]
 
 # P0-7 (2026-07-16): ``SECRET_KEY`` must not ship with the well-known
 # placeholder that was previously hard-coded as the default in this
@@ -49,37 +54,39 @@ class Settings(BaseSettings):
     )
 
     # Database
-    database_url: str = "postgresql+psycopg2://etf:etf_research_password@localhost:5432/ad_research"
+    database_url: _SensitiveStr = "postgresql+psycopg2://etf:etf_research_password@localhost:5432/ad_research"
 
     # Redis
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: _SensitiveStr = "redis://localhost:6379/0"
+    # Empty keeps the shared Redis deployment. Use a separate server for eviction.
+    cache_redis_url: _SensitiveStr = ""
 
     # Data provider
-    tushare_token: str = ""
+    tushare_token: _SensitiveStr = ""
 
     # US market data providers (free tiers sufficient for hobby use)
-    finnhub_api_key: str = ""  # https://finnhub.io/register (60 req/min free)
-    tiingo_api_key: str = ""  # https://www.tiingo.com/account/token (1k/day free)
-    fmp_api_key: str = ""  # https://site.financialmodelingprep.com (250/day free)
+    finnhub_api_key: _SensitiveStr = ""  # https://finnhub.io/register (60 req/min free)
+    tiingo_api_key: _SensitiveStr = ""  # https://www.tiingo.com/account/token (1k/day free)
+    fmp_api_key: _SensitiveStr = ""  # https://site.financialmodelingprep.com (250/day free)
 
     # Macro data (free with registration, takes ~2 minutes)
-    fred_api_key: str = (
+    fred_api_key: _SensitiveStr = (
         ""  # https://fred.stlouisfed.org/docs/api/api_key.html (US macro: GDP/CPI/unemployment/yields)
     )
-    bls_api_key: str = (
+    bls_api_key: _SensitiveStr = (
         ""  # https://data.bls.gov/registrationEngine/ (optional — public API works w/o key but rate-limited)
     )
-    bea_api_key: str = ""  # https://apps.bea.gov/API/signup/ (optional — same as BLS)
+    bea_api_key: _SensitiveStr = ""  # https://apps.bea.gov/API/signup/ (optional — same as BLS)
 
     # Binance / Crypto (public REST endpoints do not require API key)
-    binance_api_key: str = ""  # https://www.binance.com/en/my/settings/api-management
-    binance_api_secret: str = ""  # Needed only for account/trading endpoints (Phase 3)
+    binance_api_key: _SensitiveStr = ""  # https://www.binance.com/en/my/settings/api-management
+    binance_api_secret: _SensitiveStr = ""  # Needed only for account/trading endpoints (Phase 3)
 
     # Binance trading (Phase 3 – live trading)
     # Testnet: https://testnet.binance.vision/
     # Production: https://www.binance.com/
-    binance_testnet_key: str = ""  # Testnet API key
-    binance_testnet_secret: str = ""  # Testnet API secret
+    binance_testnet_key: _SensitiveStr = ""  # Testnet API key
+    binance_testnet_secret: _SensitiveStr = ""  # Testnet API secret
     binance_trading_enabled: bool = False  # Master switch — must be True for live orders
     binance_max_order_value_usdt: float = 100.0  # Max USDT per single order
     binance_max_daily_loss_usdt: float = 500.0  # Max daily realised loss before circuit-breaker
@@ -90,7 +97,7 @@ class Settings(BaseSettings):
 
     # AI / LLM — 主链路是 MiniMax（provider 直接读 MINIMAX_API_KEY /
     # MINIMAX_CN_API_KEY env）；DeepSeek 仅作 legacy 回滚路径保留。
-    deepseek_api_key: str = ""  # legacy rollback: https://platform.deepseek.com/
+    deepseek_api_key: _SensitiveStr = ""  # legacy rollback: https://platform.deepseek.com/
 
     # Per-user daily cap on the research-reports "生成摘要" on-demand
     # endpoint. Counted in Redis with a 24h TTL keyed by user + date.
@@ -141,7 +148,7 @@ class Settings(BaseSettings):
     # "AbuseAlleviationError" without a key); a key lifts the block and
     # raises the rate limit. Empty = free anonymous tier. Env:
     # ``JINA_API_KEY``.
-    jina_api_key: str = ""
+    jina_api_key: _SensitiveStr = ""
 
     # News auto-translation pipeline (2026-07-26). Non-Chinese articles
     # get their title + body translated to Chinese at ingestion time so
@@ -198,7 +205,7 @@ class Settings(BaseSettings):
     # Xueqiu (雪球) cookie — raw "Cookie:" header value from a logged-in
     # browser session. Must include xq_a_token=...; u=...; device_id=...
     # The crawler is read-only and never attempts to log in.
-    xueqiu_cookie: str = ""
+    xueqiu_cookie: _SensitiveStr = ""
 
     # SEC EDGAR — data.sec.gov requires a descriptive User-Agent per
     # https://www.sec.gov/os/accessing-edgar-data. Set this to a real
@@ -219,7 +226,7 @@ class Settings(BaseSettings):
     # rest of the news pipeline keeps running. ``wechat_rss_feed_id`` is
     # the comma-separated list of feed ids to subscribe to (one per
     # WeChat public account); see docs/dev-notes/20260704-wechat-rss-integration.md.
-    wechat_rss_base_url: str = "http://localhost:4000"
+    wechat_rss_base_url: _SensitiveStr = "http://localhost:4000"
     wechat_rss_feed_id: str = ""  # e.g. "MP_WXS_1234567890" (泽平宏观)
     # Optional per-feed identity map so posts from different WeChat
     # accounts get distinct ``source`` names instead of the shared
@@ -243,21 +250,21 @@ class Settings(BaseSettings):
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: _SensitiveStr = ""
     smtp_from: str = ""
     smtp_use_tls: bool = True
 
     # Notification encryption (used by NotificationService to encrypt
     # sensitive webhook/email credentials at rest). Kept here rather than
     # AuthSettings because it is not an authentication concern.
-    notification_encryption_key: str = ""
+    notification_encryption_key: _SensitiveStr = ""
 
     # 每日夜间 AI 综合研报（Daily Digest, 2026-08-03）。全局一份报告，
     # 自选/持仓透视取"主用户"的 UserFavorite ∪ PaperTradePosition。
     digest_primary_username: str = "aidan"
 
     # Deployment dashboard (Vercel-like admin page)
-    github_token: str = ""  # GitHub personal access token for Actions API
+    github_token: _SensitiveStr = ""  # GitHub personal access token for Actions API
     github_repo: str = ""  # e.g. "owner/repo-name"
     deploy_docker_socket: str = "/var/run/docker.sock"
 
@@ -321,10 +328,10 @@ class AuthSettings(BaseSettings):
     object if the resolved value is one of the well-known placeholders.
     """
 
-    SECRET_KEY: str = ""
+    SECRET_KEY: _SensitiveStr = ""
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
     ADMIN_USERNAME: str = "admin"
-    ADMIN_PASSWORD: str = ""
+    ADMIN_PASSWORD: _SensitiveStr = ""
     # Self-registration master switch (2026-10-25). Default off: flip it
     # only after walking the full email → verify → login flow once. When
     # off, POST /auth/register 404s and the unverified-email login gate is
@@ -334,7 +341,7 @@ class AuthSettings(BaseSettings):
     # ── 静态数据 API Key（2026-11-04，外部只读数据消费方专用）──
     # X-API-Key 请求头直接放行（无需 JWT 登录/续期），映射到专用服务账号
     # （普通 user 角色：admin/交易域天然不可达）。撤销=换 key；置空=关闭通道。
-    DATA_API_KEY: str = ""
+    DATA_API_KEY: _SensitiveStr = ""
     DATA_API_USERNAME: str = "external_data_1"
     # Password-reset master switch (2026-10-25). Independent of registration
     # because most existing accounts have no email on file — enable only for

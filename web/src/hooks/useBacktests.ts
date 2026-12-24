@@ -29,6 +29,8 @@ export function useBacktests(strategyId?: number) {
   return {
     backtests: backtestsQuery.data?.items || [],
     isLoading: backtestsQuery.isLoading,
+    isError: backtestsQuery.isError,
+    refetch: backtestsQuery.refetch,
     create: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
   };

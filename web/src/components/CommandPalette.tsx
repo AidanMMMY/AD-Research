@@ -1,3 +1,4 @@
+import { useAuthStore } from '@/stores/auth';
 import React, {
   useCallback,
   useEffect,
@@ -17,13 +18,15 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useFocusRestore } from '@/hooks/useFocusRestore';
 import {
-  globalSearch,
+  globalSearch, filterPages, pageToSuggestion,
   type Suggestion,
   type SuggestionType,
 } from '@/api/globalSearch';
 import './CommandPalette.css';
 
-const RECENT_KEY = 'ad-research:command-palette:recent';
+function recentKey() {
+  return 'ad-research:command-palette:recent:' + useAuthStore.getState().user?.id;
+}
 const MAX_RECENT = 6;
 const DEBOUNCE_MS = 250;
 
@@ -32,10 +35,13 @@ const DEBOUNCE_MS = 250;
  * ------------------------------------------------------------------------- */
 function loadRecent(): Suggestion[] {
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(recentKey());
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT) : [];
+    const pages = filterPages('', useAuthStore.getState().user?.role === 'admin');
+    return Array.isArray(parsed) ? parsed.filter(item =>
+      item?.type === 'page' ? pages.some(p => p.path === item.href)
+        : /^\/(instruments|news)\/[^/]+$/.test(item?.href)).slice(0, MAX_RECENT) : [];
   } catch {
     return [];
   }
@@ -47,7 +53,7 @@ function pushRecent(item: Suggestion): void {
       0,
       MAX_RECENT
     );
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(recentKey(), JSON.stringify(next));
   } catch {
     /* swallow — storage may be unavailable / full */
   }
@@ -105,6 +111,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   const [query, setQuery] = useState('');
+  const admin = useAuthStore(state => state.user?.role === 'admin');
+  const [failures, setFailures] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
   const debounced = useDebounced(query, DEBOUNCE_MS);
   const [results, setResults] = useState<Suggestion[]>([]);
   const [recent, setRecent] = useState<Suggestion[]>([]);
@@ -117,6 +126,8 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   useEffect(() => {
     if (!open) return;
     setQuery('');
+    setResults([]);
+    setFailures([]);
     setActiveIndex(0);
     setRecent(loadRecent());
     const t = setTimeout(() => inputRef.current?.focus({ cursor: 'end' }), 20);
@@ -127,16 +138,19 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    globalSearch(debounced).then((res) => {
+    if (query !== debounced) return;
+    setBusy(true);
+    globalSearch(debounced, admin).then((res) => {
       if (!cancelled) {
+        setFailures(res.failures);
+        setBusy(false);
         setResults(res.data);
-        setActiveIndex(0);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [debounced, open]);
+  }, [debounced, query, admin, open]);
 
   const hasQuery = query.trim().length > 0;
 
@@ -147,7 +161,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (!hasQuery && recent.length > 0) {
       sections.push({ key: 'recent', title: '最近访问', items: recent });
     }
-    const pages = results.filter((r) => r.type === 'page');
+    const pages = filterPages(query, admin).map(pageToSuggestion);
     const instruments = results.filter((r) => r.type === 'instrument');
     const news = results.filter((r) => r.type === 'news');
     if (pages.length) sections.push({ key: 'page', title: '页面', items: pages });
@@ -170,7 +184,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       });
     }
     return out;
-  }, [hasQuery, recent, results]);
+  }, [hasQuery, recent, results, query, admin]);
 
   const flat = useMemo(() => rows.map((r) => r.item), [rows]);
 
@@ -196,9 +210,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (e.nativeEvent.isComposing || !flat.length) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setActiveIndex((i) => Math.min(i + 1, flat.length - 1));
+        setActiveIndex((i) => Math.max(0, Math.min(i + 1, flat.length - 1)));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setActiveIndex((i) => Math.max(i - 1, 0));
@@ -233,7 +248,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
             className="cmdk__input"
             placeholder="搜索页面、标的、资讯…"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); setResults([]); setFailures([]); setBusy(true); }}
             aria-label="命令面板搜索"
             role="combobox"
             aria-expanded
@@ -246,9 +261,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <kbd className="cmdk__esc">Esc</kbd>
         </div>
 
+        {failures.length > 0 && <div role="status" className="cmdk__empty">{failures.join('、')}暂时无法搜索</div>}
         <div className="cmdk__results" id="cmdk-listbox" role="listbox" ref={listRef}>
           {rows.length === 0 ? (
-            <div className="cmdk__empty">没有匹配结果</div>
+            <div className="cmdk__empty">{busy ? '搜索中…' : failures.length ? '其他范围没有匹配结果' : '没有匹配结果'}</div>
           ) : (
             rows.map((row) => {
               const active = row.index === activeIndex;

@@ -23,7 +23,7 @@ backfill to admin here instead of deleting data, since deleting
 100K+ signal rows would have lost operational history.
 
 Revision ID: 2026_07_05_add_user_id_to_8_business_tables
-Revises: 2026_07_05_add_user_id_to_live_trade_config
+Revises: 34ec665ad988
 Create Date: 2025-07-05 01:30:00.000000
 """
 
@@ -58,8 +58,47 @@ _NEW_USER_ID_TABLES = (
 _BACKFILL_ONLY_TABLES = ("live_trade_config",)
 
 
+def _ensure_notification_tables() -> None:
+    """Restore the DDL missing from the historical 57929df92f76 placeholder.
+
+    Some installations created these tables outside Alembic. Place this
+    repair at the first dependency so a partially upgraded DB also works.
+    Never drop pre-existing data on downgrade. Later revisions add the owner,
+    encrypted URL and log index in their normal order.
+    """
+    op.create_table(
+        "notification_config",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("name", sa.String(100), nullable=False),
+        sa.Column("channel_type", sa.String(20), nullable=False),
+        sa.Column("config_json", sa.JSON(), nullable=False),
+        sa.Column("is_active", sa.Boolean()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        if_not_exists=True,
+    )
+    op.create_table(
+        "notification_log",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column(
+            "config_id",
+            sa.Integer(),
+            sa.ForeignKey("notification_config.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("report_id", sa.Integer(), sa.ForeignKey("report_metadata.id", ondelete="SET NULL")),
+        sa.Column("status", sa.String(20)),
+        sa.Column("error_msg", sa.String(500)),
+        sa.Column("sent_at", sa.DateTime(timezone=True)),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        if_not_exists=True,
+    )
+
+
 def upgrade() -> None:
     """Add user_id columns to 8 business tables; backfill NULLs to admin; flip to NOT NULL."""
+
+    _ensure_notification_tables()
 
     # Step 1: add the column as NULLABLE for the 7 new tables.
     for table in _NEW_USER_ID_TABLES:

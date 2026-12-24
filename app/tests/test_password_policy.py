@@ -292,7 +292,8 @@ def test_me_response_carries_must_change_password(db_session, seeded_users):
     member = seeded_users["member"]
     member.must_change_password = True
     db_session.commit()
-    token = auth_module.create_access_token(member.username, member.role, "me-test-jti")
+    token, _ = auth_module._issue_token_pair(db_session, member)
+    db_session.commit()
 
     # Exercise the real JWT dependency; only its DB/Redis infrastructure
     # is replaced with the in-memory fixtures.
@@ -314,7 +315,8 @@ def test_password_change_pending_auth_boundaries_and_new_access(db_session, seed
     member = seeded_users["member"]
     member.must_change_password = True
     db_session.commit()
-    old_access = auth_module.create_access_token(member.username, member.role, "pending-jti")
+    old_access, _ = auth_module._issue_token_pair(db_session, member)
+    db_session.commit()
     old_headers = {"Authorization": f"Bearer {old_access}"}
 
     app.dependency_overrides[auth_module._get_db] = _override_db(db_session)
@@ -343,6 +345,7 @@ def test_password_change_pending_auth_boundaries_and_new_access(db_session, seed
             )
             assert changed.status_code == 200, changed.text
             new_access = changed.json()["access_token"]
+            assert client.get("/api/v1/auth/me", headers=old_headers).status_code == 401
 
             # No get_current_user override: this exercises JWT decoding,
             # the DB lookup and the post-change flag through the real path.
@@ -360,7 +363,8 @@ def test_password_change_pending_admin_is_blocked(db_session, seeded_users):
     admin = seeded_users["admin"]
     admin.must_change_password = True
     db_session.commit()
-    token = auth_module.create_access_token(admin.username, admin.role, "pending-admin-jti")
+    token, _ = auth_module._issue_token_pair(db_session, admin)
+    db_session.commit()
 
     app.dependency_overrides[deps_module.get_db] = _override_db(db_session)
     try:
@@ -387,7 +391,8 @@ async def test_deployment_sse_rejects_password_change_pending_admin(db_session, 
     admin = seeded_users["admin"]
     admin.must_change_password = True
     db_session.commit()
-    token = auth_module.create_access_token(admin.username, admin.role, "pending-sse-jti")
+    token, _ = auth_module._issue_token_pair(db_session, admin)
+    db_session.commit()
     request = Request(
         {
             "type": "http",
@@ -398,7 +403,10 @@ async def test_deployment_sse_rejects_password_change_pending_admin(db_session, 
         }
     )
 
-    with patch("app.core.database.SessionLocal", return_value=db_session):
+    with (
+        patch("app.api.deps.SessionLocal", sessionmaker(bind=db_session.get_bind())),
+        patch("app.api.deps.is_token_blacklisted", return_value=False),
+    ):
         with pytest.raises(HTTPException) as exc_info:
             await deployments_module._require_admin_for_sse(request)
 

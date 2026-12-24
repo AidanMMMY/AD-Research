@@ -1,119 +1,92 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import ReactECharts from 'echarts-for-react/lib/core';
 import echarts from '@/utils/echarts';
 import type { EChartsOption } from 'echarts';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { resolveChartColors } from '@/utils/chartColors';
+import { resolveChartColor, resolveChartColors, subscribeChartThemeCache } from '@/utils/chartColors';
 
 interface SeriesData {
   name: string;
-  dates: string[];
-  values: number[];
+  values: (number | null)[];
 }
 
 interface ReturnCurveProps {
+  dates: string[];
   series: SeriesData[];
+  reducedMotion?: boolean;
 }
 
-/**
- * Return-curve chart. Echarts cannot resolve `var(--xxx)` strings, so all
- * CSS-variable references are resolved via getComputedStyle at render time.
- * The component re-resolves on theme changes because the `option` object
- * is regenerated whenever `useIsMobile` or the data series change, and
- * ReactECharts' internal listener responds to the `themechange` event
- * by re-rendering its host component on the next data update.
- */
-export default function ReturnCurve({ series }: ReturnCurveProps) {
+function chartColors() {
+  return {
+    palette: resolveChartColors(
+      Array.from({ length: 10 }, (_, i) => `--chart-series-${i + 1}`),
+      [
+        '#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9',
+        '#F0E442', '#D55E00', '#000000', '#4f46e5', '#65a30d',
+      ],
+    ),
+    bgElevated: resolveChartColor('--bg-elevated'),
+    borderDefault: resolveChartColor('--border-default'),
+    textPrimary: resolveChartColor('--text-primary'),
+    textSecondary: resolveChartColor('--text-secondary'),
+    textTertiary: resolveChartColor('--text-tertiary'),
+  };
+}
+
+export default function ReturnCurve({ series, dates: allDates, reducedMotion }: ReturnCurveProps) {
   const isMobile = useIsMobile();
-  // Bump when the active theme changes so memoized CSS-var lookups
-  // re-run and the echarts instance repaints in the new palette.
-  const [themeTick, setThemeTick] = useState(0);
-
-  useEffect(() => {
-    const handler = () => setThemeTick((t) => t + 1);
-    document.addEventListener('themechange', handler);
-    return () => document.removeEventListener('themechange', handler);
-  }, []);
-
-  const allDates = series[0]?.dates || [];
-  // Keep x-axis labels readable: target ~8 labels across the chart
-  const labelInterval = Math.max(0, Math.floor(allDates.length / 8));
-
-  // Resolve the categorical series palette once per render. We provide 10
-  // distinct hues so up to 10 compared instruments do not share a color.
-  // `themeTick` is bumped on theme changes so the resolved values repaint.
-  const palette = useMemo(
-    () =>
-      resolveChartColors(
-        Array.from({ length: 10 }, (_, i) => `--chart-series-${i + 1}`),
-        [
-          '#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9',
-          '#F0E442', '#D55E00', '#000000', '#4f46e5', '#65a30d',
-        ],
-      ),
-    [themeTick],
-  );
-  const bgElevated = useMemo(
-    () => resolveChartColors(['--bg-elevated'], ['#F3F5F7']),
-    [],
-  );
-  const borderDefault = useMemo(
-    () => resolveChartColors(['--border-default'], ['#e5e7eb']),
-    [],
-  );
-  const textPrimary = useMemo(
-    () => resolveChartColors(['--text-primary'], ['#0F1115']),
-    [],
-  );
-  const textSecondary = useMemo(
-    () => resolveChartColors(['--text-secondary'], ['#5B6778']),
-    [],
-  );
-  const textTertiary = useMemo(
-    () => resolveChartColors(['--text-tertiary'], ['#8894A4']),
-    [],
-  );
+  const [colors, setColors] = useState(chartColors);
+  useEffect(() => subscribeChartThemeCache(() => setColors(chartColors())), []);
+  const { palette, bgElevated, borderDefault, textPrimary, textSecondary, textTertiary } = colors;
+  const [showData, setShowData] = useState(false);
+  const labelInterval = Math.max(0, Math.floor(allDates.length / (isMobile ? 3 : 8)));
 
   const option: EChartsOption = {
+    animation: !reducedMotion,
     backgroundColor: 'transparent',
     textStyle: { fontFamily: '--font-sans' },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: bgElevated[0],
-      borderColor: borderDefault[0],
-      textStyle: { color: textPrimary[0] },
+      confine: true,
+      valueFormatter: value => typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '无报价',
+      backgroundColor: bgElevated,
+      borderColor: borderDefault,
+      textStyle: { color: textPrimary },
     },
     legend: {
+      type: 'scroll',
       top: 0,
-      textStyle: { color: textSecondary[0], fontSize: isMobile ? 11 : 12 },
-      pageTextStyle: { color: textSecondary[0] },
+      textStyle: { color: textSecondary, fontSize: 12 },
+      pageTextStyle: { color: textSecondary },
     },
-    grid: { left: isMobile ? 45 : 50, right: 20, top: 40, bottom: 30, borderColor: borderDefault[0] },
+    grid: { left: isMobile ? 45 : 50, right: 20, top: 40, bottom: 30, borderColor: borderDefault },
     xAxis: {
       type: 'category',
       data: allDates,
       axisLabel: {
-        fontSize: isMobile ? 9 : 10,
-        color: textSecondary[0],
+        fontSize: 12,
+        color: textSecondary,
         interval: labelInterval,
       },
-      axisLine: { lineStyle: { color: textTertiary[0] } },
-      axisTick: { lineStyle: { color: textTertiary[0] } },
+      axisLine: { lineStyle: { color: textTertiary } },
+      axisTick: { lineStyle: { color: textTertiary } },
       splitLine: { show: false },
     },
     yAxis: {
       type: 'value',
-      axisLabel: { formatter: '{value}%', fontSize: isMobile ? 9 : 10, color: textSecondary[0] },
-      axisLine: { lineStyle: { color: textTertiary[0] } },
-      axisTick: { lineStyle: { color: textTertiary[0] } },
-      splitLine: { show: true, lineStyle: { color: borderDefault[0], type: 'dashed', opacity: 0.5 } },
+      axisLabel: { formatter: '{value}%', fontSize: 12, color: textSecondary },
+      axisLine: { lineStyle: { color: textTertiary } },
+      axisTick: { lineStyle: { color: textTertiary } },
+      splitLine: { show: true, lineStyle: { color: borderDefault, type: 'dashed', opacity: 0.5 } },
     },
     series: series.map((s, idx) => ({
       name: s.name,
       type: 'line',
       data: s.values,
-      smooth: true,
-      symbol: 'none',
+      connectNulls: false,
+      symbol: 'circle',
+      symbolSize: 5,
+      showSymbol: allDates.length <= 60 || s.values.includes(null),
       lineStyle: {
         width: 2,
       },
@@ -123,5 +96,31 @@ export default function ReturnCurve({ series }: ReturnCurveProps) {
     })),
   };
 
-  return <ReactECharts echarts={echarts} option={option} style={{ height: isMobile ? 240 : 320 }} role="img" aria-label="收益曲线图" />;
+  return (
+    <>
+      <ReactECharts echarts={echarts} option={option} notMerge style={{ height: isMobile ? 240 : 320 }} role="img" aria-label="收益曲线图" />
+      <details onToggle={event => setShowData(event.currentTarget.open)}>
+        <summary>查看收益数据表</summary>
+        {showData && (
+          <div className="ad-table-scroll" style={{ maxHeight: 320, overflow: 'auto' }}>
+            <table aria-label="按交易日对齐的收益率">
+              <thead>
+                <tr><th scope="col">交易日</th>{series.map(line => <th scope="col" key={line.name}>{line.name}</th>)}</tr>
+              </thead>
+              <tbody>
+                {allDates.map((date, i) => (
+                  <tr key={date}>
+                    <th scope="row">{date}</th>
+                    {series.map(line => (
+                      <td key={line.name}>{line.values[i] == null ? '无报价' : `${line.values[i].toFixed(2)}%`}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </details>
+    </>
+  );
 }

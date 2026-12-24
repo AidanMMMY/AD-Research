@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import dayjs from 'dayjs';
+import { toLocal } from '@/utils/datetime';
 import { Tooltip } from 'antd';
 
 /**
@@ -31,16 +31,16 @@ export default function LastUpdated({
   className,
   style,
 }: LastUpdatedProps) {
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
 
   // Re-render every 30s so the relative label keeps moving.
   useEffect(() => {
-    const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
-  const ts = at ?? (iso ? new Date(iso).getTime() : undefined);
-  if (!ts) {
+  const ts = at ?? (iso ? toLocal(iso).valueOf() : undefined);
+  if (!ts || ts < 0 || !Number.isFinite(new Date(ts).getTime())) {
     if (loading) {
       return (
         <span className={className} style={style}>
@@ -51,13 +51,14 @@ export default function LastUpdated({
     return null;
   }
 
-  const absolute = dayjs(ts).format('YYYY-MM-DD HH:mm:ss');
-  const diff = dayjs().diff(dayjs(ts), 'minute');
+  const absolute = toLocal(ts).format('YYYY-MM-DD HH:mm:ss');
+  const diff = Math.floor((now - ts) / 60_000);
   let relative: string;
-  if (diff < 1) relative = '刚刚';
+  if (diff < -1) relative = absolute;
+  else if (diff < 1) relative = '刚刚';
   else if (diff < 60) relative = `${diff} 分钟前`;
   else if (diff < 60 * 24) relative = `${Math.floor(diff / 60)} 小时前`;
-  else relative = dayjs(ts).format('MM-DD HH:mm');
+  else relative = toLocal(ts).format('YYYY-MM-DD HH:mm');
 
   return (
     <Tooltip title={absolute}>

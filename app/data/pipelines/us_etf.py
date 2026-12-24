@@ -123,6 +123,7 @@ class USDailyPipeline(ETLPipeline):
         self._expected_codes = codes
 
         target_date = self.target_date or (date.today() - timedelta(days=1))
+        self._effective_date = target_date
         start_date = target_date - timedelta(days=7)
         end_date = target_date
 

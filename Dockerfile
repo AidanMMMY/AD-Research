@@ -63,8 +63,7 @@ ENV PIP_INDEX_URL=${PIP_INDEX_URL}
 ENV POETRY_REPOSITORIES_PYPI_URL=${POETRY_REPOSITORIES_PYPI_URL}
 
 # Runtime system dependencies（不再装 gcc —— 无编译需求）:
-# - gosu: used by entrypoint to drop to non-root while preserving group
-#   memberships needed for the docker socket.
+# - gosu: used by entrypoint to drop to non-root.
 # - postgresql-client / rsync: entrypoint 与运维脚本沿用（语义不变）。
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gosu \
@@ -72,8 +71,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rsync \
     && rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user. The entrypoint will dynamically add it to the
-# host's docker group when /var/run/docker.sock is mounted.
+# Create a non-root user.
 RUN groupadd -r app && useradd -r -g app -d /app -s /sbin/nologin app
 
 # Python dependencies: copy the pre-built venv from the builder stage and
@@ -103,4 +101,4 @@ RUN mkdir -p reports && chown -R app:app /app/reports
 EXPOSE 8000
 
 ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

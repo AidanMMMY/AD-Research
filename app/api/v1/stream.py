@@ -10,13 +10,13 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 # anyio 随 FastAPI/Starlette 传递安装（fastapi 强依赖 starlette→anyio），
 # to_thread.run_sync 与 FastAPI 内部共用同一线程池。
 import anyio.to_thread
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -230,7 +230,7 @@ def _build_snapshot(
         ts_seconds = trade_date.timestamp()
     elif trade_date is not None:
         # ``trade_date`` is often a ``datetime.date`` (no tz, no time component).
-        ts_seconds = datetime.combine(trade_date, datetime.min.time()).timestamp()
+        ts_seconds = datetime.combine(trade_date, datetime.min.time(), tzinfo=UTC).timestamp()
     else:
         ts_seconds = 0.0
 
@@ -241,6 +241,7 @@ def _build_snapshot(
         "price": float(latest_close) if latest_close else 0.0,
         "change_pct": float(change_pct),
         "volume": latest.volume or 0,
+        "trade_date": trade_date.isoformat() if trade_date else None,
         "timestamp": int(ts_seconds * 1000),
     }
 
@@ -319,10 +320,12 @@ async def _price_stream(
 
 @router.get("/prices")
 async def price_stream(
-    codes: str = Query(..., description="Comma-separated instrument codes, e.g. 510300.SH,159915.SZ"),
+    codes: str = Query(..., max_length=4400, description="Comma-separated instrument codes, e.g. 510300.SH,159915.SZ"),
 ):
     """Stream real-time price updates via SSE."""
-    code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    code_list = list(dict.fromkeys(c.strip() for c in codes.split(",") if c.strip()))
+    if not code_list or len(code_list) > 200 or any(len(code) > 20 for code in code_list):
+        raise HTTPException(status_code=422, detail="请订阅 1 至 200 个有效标的")
 
     return StreamingResponse(
         _price_stream(code_list),

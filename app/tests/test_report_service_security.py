@@ -92,9 +92,10 @@ def test_generate_report_other_users_pool_hidden(db_session, owner_scoped):
         )
 
 
-def test_generate_report_owner_and_shared_visible(db_session, owner_scoped):
+def test_generate_report_owner_and_shared_visible(db_session, owner_scoped, tmp_path):
     """Own pool + NULL-owner shared pool remain reportable."""
     svc = ReportService(db_session)
+    svc.reports_dir = str(tmp_path)
     alice = _user(owner_scoped["alice"])
 
     meta = svc.generate_pool_report(
@@ -118,3 +119,16 @@ def test_report_request_schema_allowlist():
         ReportGenerateRequest(report_type="pool_weekly", format="../../x", pool_id=1)
     ok = ReportGenerateRequest(report_type="pool_weekly", format="html", pool_id=1)
     assert ok.report_type == "pool_weekly"
+
+
+def test_repeat_reports_preserve_previous_artifacts(db_session, owner_scoped, tmp_path, monkeypatch):
+    svc = ReportService(db_session)
+    svc.reports_dir = str(tmp_path)
+    contents = iter(["first", "second"])
+    monkeypatch.setattr(svc, "_generate_pool_html", lambda *_: next(contents))
+    pool_id = owner_scoped["p_alice"].id
+    reports = [svc.generate_pool_report(pool_id) for _ in range(2)]
+    assert all(report.status == "done" for report in reports)
+    assert [(tmp_path / os.path.basename(r.file_path)).read_text() for r in reports] == [
+        "first", "second"
+    ]

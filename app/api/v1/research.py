@@ -253,14 +253,20 @@ def generate_research_note(
 @router.get("/notes", response_model=list[NoteResponse])
 def list_my_research_notes(
     note_type: str | None = Query(None),
-    limit: int = Query(20, le=50),
+    symbol: str | None = Query(None, max_length=32),
+    limit: int = Query(20, ge=1, le=50),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List AI research notes for the current user."""
-    _require_ai()
-    service = ResearchService(db)
-    notes = service.get_notes(note_type=note_type, limit=limit, user_id=current_user.id)
+    """Read the owner's history, including when generation is offline."""
+    notes = ResearchService(db).get_notes(
+        user_id=current_user.id,
+        instrument_code=symbol,
+        note_type=note_type,
+        limit=limit,
+        offset=offset,
+    )
     # Attach instrument names from the related ETFInfo rows.
     codes = {n.instrument_code for n in notes}
     instruments = {i.code: i for i in db.query(ETFInfo).filter(ETFInfo.code.in_(codes)).all()}
@@ -278,18 +284,20 @@ def list_my_research_notes(
 def get_research_notes(
     instrument_code: str,
     note_type: str | None = Query(None),
-    limit: int = Query(20, le=50),
+    limit: int = Query(20, ge=1, le=50),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get AI research notes for an instrument."""
-    _require_ai()
-    service = ResearchService(db)
-    notes = service.get_notes(instrument_code=instrument_code, note_type=note_type, limit=limit, user_id=current_user.id)
-    instrument = db.query(ETFInfo).filter(ETFInfo.code == instrument_code).first()
-    name = instrument.name if instrument else None
-    name_zh = instrument.name_zh if instrument else None
-    return [_note_to_response(n, name=name, name_zh=name_zh) for n in notes]
+    """Read the owner's history for an instrument."""
+    return list_my_research_notes(
+        note_type=note_type,
+        symbol=instrument_code,
+        limit=limit,
+        offset=offset,
+        db=db,
+        current_user=current_user,
+    )
 
 
 @router.delete("/notes/{note_id}")
@@ -299,7 +307,6 @@ def delete_research_note(
     current_user: User = Depends(get_current_user),
 ):
     """Delete a research note owned by the current user."""
-    _require_ai()
     service = ResearchService(db)
     ok = service.delete_note(note_id, user_id=current_user.id)
     if not ok:

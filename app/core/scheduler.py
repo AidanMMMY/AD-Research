@@ -258,8 +258,8 @@ def cleanup_stuck_etl_jobs(threshold_minutes: int = _STUCK_ETL_THRESHOLD_MINUTES
 
     When a container is SIGKILLed or a process dies without updating its
     ``ETLLog`` row, the record stays ``running`` and the Redis lock may still
-    be held.  This function marks those rows as ``failed`` and deletes the
-    associated Redis locks so the next scheduled run is not blocked.
+    be held.  Only mark stale rows failed. Redis leases expire automatically;
+    a historical log cannot prove ownership of the current lease.
 
     ``threshold_minutes`` is the **default** max runtime; jobs listed in
     ``_ETL_JOB_MAX_RUNTIME_MINUTES`` use their own (longer) threshold so a
@@ -282,6 +282,7 @@ def cleanup_stuck_etl_jobs(threshold_minutes: int = _STUCK_ETL_THRESHOLD_MINUTES
             .filter(ETLLog.status == "running")
             .filter(ETLLog.start_time < cutoff)
             .order_by(ETLLog.start_time.asc())
+            .with_for_update(skip_locked=True)
             .all()
         )
 
@@ -296,7 +297,6 @@ def cleanup_stuck_etl_jobs(threshold_minutes: int = _STUCK_ETL_THRESHOLD_MINUTES
             min_threshold,
         )
 
-        client = get_redis_client()
         for log in stuck_logs:
             job_name = log.job_name or "unknown"
             threshold = _stuck_threshold_for(job_name, threshold_minutes)
@@ -333,14 +333,6 @@ def cleanup_stuck_etl_jobs(threshold_minutes: int = _STUCK_ETL_THRESHOLD_MINUTES
                 log.error_msg or ""
             ) + "; [scheduler-cleanup] process terminated or lease expired"
             cleaned += 1
-
-            for lock_name in _lock_names_for_job(job_name):
-                lock_key = f"lock:{lock_name}"
-                try:
-                    if client.delete(lock_key):
-                        logger.info("Released Redis lock %s", lock_key)
-                except Exception:
-                    logger.exception("Failed to delete Redis lock %s", lock_key)
 
         try:
             db.commit()
@@ -1124,6 +1116,17 @@ def run_weekly_pool_reports():
                 # P1-3：与调度循环同款可观测性——warning + 失败计数器
                 # （原先仅 print，docker logs 检索无级别、无聚合维度）。
                 _record_loop_failure("weekly_pool_reports", f"pool:{pool_id}", e)
+
+
+def run_research_reminders():
+    """Notify only users who explicitly enabled the daily email."""
+    from app.services.research_desk import daily_mail
+
+    with redis_lock("research_reminders", expire_seconds=1800) as acquired:
+        if acquired:
+            with SessionLocal() as db:
+                return daily_mail(db)
+    return 0
 
 
 def run_daily_digest(target_date: date | None = None):
@@ -2035,6 +2038,11 @@ def init_scheduler():
     # 每日 AI 综合研报（Daily Digest，B4）：06:30 收口
     # [前一日 06:30, 当日 06:30) 数据窗口，全局 job_defaults 已含
     # misfire_grace_time=300 + coalesce，无需重复声明。
+    scheduler.add_job(
+        run_research_reminders,
+        trigger=CronTrigger(hour=8, minute=15, timezone="Asia/Shanghai"),
+        id="research_reminders", name="研究核对提醒", replace_existing=True, max_instances=1,
+    )
     scheduler.add_job(
         run_daily_digest,
         trigger=CronTrigger(hour=6, minute=30, timezone="Asia/Shanghai"),

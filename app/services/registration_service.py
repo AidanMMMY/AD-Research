@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 CODE_TTL_MINUTES = 10
 MAX_CODE_ATTEMPTS = 5
 MAGIC_LINK_MINUTES = 15
+MAIL_AUDIENCE = "alloyresearch-email"
 MAGIC_LINK_PURPOSE = "register_verify"
 PASSWORD_RESET_LINK_PURPOSE = "password_reset_link"
 
@@ -97,8 +98,9 @@ def normalize_email(email: str) -> str:
     return (email or "").strip().lower()
 
 
-def get_user_by_email(db: Session, email: str) -> User | None:
-    return db.query(User).filter(User.email == normalize_email(email)).first()
+def get_user_by_email(db: Session, email: str, *, lock: bool = False) -> User | None:
+    query = db.query(User).filter(User.email == normalize_email(email))
+    return (query.with_for_update() if lock else query).first()
 
 
 def username_taken(db: Session, username: str) -> bool:
@@ -166,18 +168,16 @@ def issue_verification_code(
         EmailVerification.consumed_at.is_(None),
     ).update({"consumed_at": now}, synchronize_session=False)
     code = _generate_code()
-    db.add(
-        EmailVerification(
-            user_id=user.id,
-            code_hash=_hash_code(code),
-            expires_at=now + timedelta(minutes=CODE_TTL_MINUTES),
-            attempts=0,
-            purpose=purpose,
-        )
+    proof = EmailVerification(
+        user_id=user.id,
+        code_hash=_hash_code(code),
+        expires_at=now + timedelta(minutes=CODE_TTL_MINUTES),
+        attempts=0,
+        purpose=purpose,
     )
-    if purpose == PURPOSE_PASSWORD_RESET:
-        return code, build_reset_link(user)
-    return code, build_magic_link(user)
+    db.add(proof)
+    db.flush()
+    return code, build_magic_link(proof)
 
 
 def consume_verification_code(
@@ -201,6 +201,7 @@ def consume_verification_code(
             EmailVerification.consumed_at.is_(None),
         )
         .order_by(EmailVerification.id.desc())
+        .with_for_update()
         .first()
     )
     if row is None:
@@ -214,7 +215,38 @@ def consume_verification_code(
         row.attempts += 1
         db.flush()
         raise CodeInvalidError(max(0, MAX_CODE_ATTEMPTS - row.attempts))
+    if not _consume_proof(db, user.id, row.id, purpose):
+        raise CodeInvalidError(0)
     mark_email_verified(db, user)
+
+
+def _pending_proof(db: Session, user_id: int, proof_id: int, purpose: str):
+    return db.query(EmailVerification).filter(
+        EmailVerification.id == proof_id,
+        EmailVerification.user_id == user_id,
+        EmailVerification.purpose == purpose,
+        EmailVerification.consumed_at.is_(None),
+        EmailVerification.attempts < MAX_CODE_ATTEMPTS,
+    )
+
+
+def _consume_proof(db: Session, user_id: int, proof_id: int, purpose: str) -> bool:
+    # Both the OTP and the email button claim this same row, in the same
+    # transaction as the password change. Only one concurrent update wins.
+    return (
+        _pending_proof(db, user_id, proof_id, purpose).update(
+            {"consumed_at": _utcnow()}, synchronize_session=False
+        )
+        == 1
+    )
+
+
+def revoke_password_reset_proofs(db: Session, user_id: int) -> None:
+    db.query(EmailVerification).filter(
+        EmailVerification.user_id == user_id,
+        EmailVerification.purpose == PURPOSE_PASSWORD_RESET,
+        EmailVerification.consumed_at.is_(None),
+    ).update({"consumed_at": _utcnow()}, synchronize_session=False)
 
 
 def mark_email_verified(db: Session, user: User) -> None:
@@ -256,34 +288,56 @@ def create_registration(
 # ── Magic links (short-lived JWTs, zero extra storage) ──
 
 
-def create_magic_link_token(user_id: int, purpose: str = MAGIC_LINK_PURPOSE) -> str:
+def create_magic_link_token(proof: EmailVerification) -> str:
+    """Bind each link to its own durable verification row and intended flow."""
     now = _utcnow()
     payload = {
-        "sub": str(user_id),
-        "purpose": purpose,
+        "sub": str(proof.user_id),
+        "aud": MAIL_AUDIENCE,
+        "jti": str(proof.id),
+        "purpose": (
+            PASSWORD_RESET_LINK_PURPOSE
+            if proof.purpose == PURPOSE_PASSWORD_RESET
+            else MAGIC_LINK_PURPOSE
+        ),
         "iat": now,
         "exp": now + timedelta(minutes=MAGIC_LINK_MINUTES),
     }
     return jwt.encode(payload, auth_settings.SECRET_KEY, algorithm="HS256")
 
 
-def build_magic_link(user: User) -> str:
+def build_magic_link(proof: EmailVerification) -> str:
     base = get_settings().frontend_base_url.rstrip("/")
-    return f"{base}/api/v1/auth/verify-link?token={create_magic_link_token(user.id)}"
+    route = "reset-link" if proof.purpose == PURPOSE_PASSWORD_RESET else "verify-link"
+    return f"{base}/api/v1/auth/{route}?token={create_magic_link_token(proof)}"
 
 
-def build_reset_link(user: User) -> str:
-    """One-click reset link for the email's primary button.
-
-    The token is a 15-minute JWT with ``purpose=password_reset_link``; the
-    GET /auth/reset-link hop validates it, then 302s to the frontend page
-    which posts the same token back to /auth/reset-password.
-    """
-    base = get_settings().frontend_base_url.rstrip("/")
-    return (
-        f"{base}/api/v1/auth/reset-link"
-        f"?token={create_magic_link_token(user.id, PASSWORD_RESET_LINK_PURPOSE)}"
+def resolve_magic_link(db: Session, token: str, purpose: str, *, consume: bool) -> User:
+    """Validate before redirect, atomically claim only when applying the action."""
+    payload = jwt.decode(
+        token,
+        auth_settings.SECRET_KEY,
+        algorithms=["HS256"],
+        audience=MAIL_AUDIENCE,
+        options={"require_exp": True, "require_aud": True, "require_jti": True},
     )
+    expected = (
+        PASSWORD_RESET_LINK_PURPOSE if purpose == PURPOSE_PASSWORD_RESET else MAGIC_LINK_PURPOSE
+    )
+    if payload.get("purpose") != expected:
+        raise ValueError("wrong purpose")
+    user_id = int(payload["sub"])
+    proof_id = int(payload["jti"])
+    user = db.get(User, user_id, with_for_update=consume)
+    if user is None or not user.is_active:
+        raise ValueError("unknown user")
+    if consume:
+        valid = _consume_proof(db, user_id, proof_id, purpose)
+    else:
+        valid = _pending_proof(db, user_id, proof_id, purpose).first() is not None
+    if not valid:
+        raise ValueError("invalid or superseded proof")
+    return user
 
 
 # ── Outbound emails ──

@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
-import { Radio } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Radio, Space } from 'antd';
+import { toLocal } from '@/utils/datetime';
+import { validCloses, compareReturns } from './returns';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { marketApi } from '@/api/market';
 import { useChartMotion } from '@/hooks/useChartMotion';
 import PageShell from '@/components/PageShell';
@@ -15,23 +17,17 @@ import './styles.css';
 import { useSettingsStore } from '@/stores/settings';
 
 const TIME_RANGE_OPTIONS = [
-  { label: '1月', value: 30 },
-  { label: '3月', value: 90 },
-  { label: '6月', value: 180 },
-  { label: '1年', value: 252 },
+  { label: '1月', value: 1 },
+  { label: '3月', value: 3 },
+  { label: '6月', value: 6 },
+  { label: '1年', value: 12 },
   { label: '全部', value: 0 },
 ];
-
-interface SeriesData {
-  name: string;
-  dates: string[];
-  values: number[];
-}
 
 export default function ReturnComparison() {
   const settingsMode = useSettingsStore((s) => s.mode);
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
-  const [timeRange, setTimeRange] = useState<number>(252);
+  const [timeRange, setTimeRange] = useState<number>(12);
   const [mode, setMode] = useState<'normalized' | 'percentage'>('normalized');
   // Apple Design #14: when the user prefers reduced motion, drop the
   // curve's intro animation so range / mode switches cut to the new data
@@ -54,52 +50,35 @@ export default function ReturnComparison() {
     return map;
   }, [snapshots]);
 
-  const etfQueries = useQuery({
-    queryKey: ['return-comparison', selectedCodes, timeRange],
-    queryFn: async () => {
-      const results = await Promise.all(
-        selectedCodes.map((code) =>
-          marketApi.history(code, { limit: timeRange || undefined }).then((r) => ({
-            code,
-            items: r.data.items,
-          }))
-        )
-      );
-      return results;
-    },
-    enabled: selectedCodes.length >= 1,
-    staleTime: 60_000,
+  const [today, setToday] = useState(() => toLocal(Date.now()));
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = toLocal(Date.now());
+      setToday(previous => previous.isSame(now, 'day') ? previous : now);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const period = {
+    start_date: timeRange ? today.subtract(timeRange, 'month').format('YYYY-MM-DD') : undefined,
+    end_date: today.format('YYYY-MM-DD'),
+    adjusted: false,
+  };
+  const queries = useQueries({
+    queries: selectedCodes.map(code => ({
+      queryKey: ['return-comparison', code, period],
+      queryFn: () => marketApi.history(code, period).then(r => r.data.items),
+      select: validCloses,
+      staleTime: 60_000,
+    })),
   });
-
-  const series: SeriesData[] = useMemo(() => {
-    if (!etfQueries.data) return [];
-    return etfQueries.data.map(({ code, items }) => {
-      const etfName = nameMap.get(code) || code;
-      if (mode === 'normalized') {
-        const base = items[0]?.close || 1;
-        return {
-          name: `${code} ${etfName}`,
-          dates: items.map((d) => d.trade_date),
-          values: items.map((d) => ((d.close - base) / base) * 100),
-        };
-      } else {
-        const dailyReturns: number[] = [];
-        const dates: string[] = [];
-        for (let i = 1; i < items.length; i++) {
-          const ret = ((items[i].close - items[i - 1].close) / items[i - 1].close) * 100;
-          dailyReturns.push(ret);
-          dates.push(items[i].trade_date);
-        }
-        return {
-          name: `${code} ${etfName}`,
-          dates,
-          values: dailyReturns,
-        };
-      }
-    });
-  }, [etfQueries.data, mode, nameMap]);
-
-  const visibleSeries = series.filter((s) => s.dates.length > 0);
+  const instruments = queries.flatMap(({ data: prices }, i) => {
+    if (!prices?.size || (mode === 'percentage' && prices.size < 2)) return [];
+    const code = selectedCodes[i];
+    const name = nameMap.get(code);
+    return [{ name: name && name !== code ? `${code} ${name}` : code, prices }];
+  });
+  const comparison = compareReturns(instruments, mode);
+  const pending = queries.some(q => q.isPending);
 
   return (
     <PageShell maxWidth="wide">
@@ -121,6 +100,7 @@ export default function ReturnComparison() {
             <div className="return-comparison__config-cell return-comparison__config-cell--time-range">
               <div className="ad-filter-label">时间范围</div>
               <Radio.Group
+                aria-label="时间范围"
                 value={timeRange}
                 onChange={(e) => setTimeRange(e.target.value)}
                 optionType="button"
@@ -136,6 +116,7 @@ export default function ReturnComparison() {
             <div className="return-comparison__config-cell return-comparison__config-cell--display-mode">
               <div className="ad-filter-label">显示模式</div>
               <Radio.Group
+                aria-label="显示模式"
                 value={mode}
                 onChange={(e) => setMode(e.target.value)}
                 optionType="button"
@@ -153,23 +134,45 @@ export default function ReturnComparison() {
       </Panel>
 
       <Panel title={mode === 'normalized' ? '归一化收益曲线' : '日收益率'} variant="default">
-        {selectedCodes.length < 1 ? (
-          <EmptyState
-            title="请选择标的"
-            description="请至少选择1只标的"
-          />
-        ) : etfQueries.isLoading ? (
+        <Space wrap size="middle">
+          {queries.map((query, i) => {
+            const count = query.data?.size ?? 0;
+            const status = query.isPending ? '加载中'
+              : query.isError ? (query.data ? '刷新失败，使用上次结果' : '加载失败')
+              : !count ? '无有效报价'
+              : mode === 'percentage' && count < 2 ? '报价不足两日'
+              : `${count} 个报价日`;
+            return (
+              <span className="ad-text-small" key={selectedCodes[i]}>
+                {selectedCodes[i]} · {status}
+                {query.isError && (
+                  <Button size="small" loading={query.isFetching} onClick={() => void query.refetch()}
+                    aria-label={`重试 ${selectedCodes[i]}`}>重试</Button>
+                )}
+              </span>
+            );
+          })}
+        </Space>
+        {!selectedCodes.length ? (
+          <EmptyState title="请选择标的" description="请至少选择 1 只标的" />
+        ) : pending && !instruments.length ? (
           <LoadingBlock size="lg" className="ad-spin-center" />
-        ) : visibleSeries.length > 0 ? (
-          <div className="ad-chart-container" data-reduced-motion={reducedMotion ? 'true' : undefined}>
-            <ReturnCurve series={visibleSeries} />
-          </div>
-        ) : (
-          <EmptyState
-            title="暂无数据"
-            description="所选标的暂无历史行情数据"
-          />
-        )}
+        ) : !comparison ? (
+          <EmptyState title="无共同报价日" description="请扩大时间范围或调整标的后再比较" />
+        ) : comparison.dates.length > 0 ? (
+          <>
+            <p className="ad-text-small">
+              {comparison.dates[0]} 至 {comparison.dates[comparison.dates.length - 1]} · 未复权收盘价 ·
+              {mode === 'normalized' ? '以已加载标的首个共同报价日为起点' : '与各自上一有效报价日比较'}
+              {pending && '（加载中，比较区间可能变化）'}
+            </p>
+            <div className="return-comparison__chart" data-reduced-motion={reducedMotion ? 'true' : undefined}>
+              <ReturnCurve {...comparison} reducedMotion={reducedMotion} />
+            </div>
+          </>
+        ) : !queries.some(q => q.isError) ? (
+          <EmptyState title="暂无可比收益" description="请扩大时间范围或调整标的" />
+        ) : null}
       </Panel>
     </PageShell>
   );

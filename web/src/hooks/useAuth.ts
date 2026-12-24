@@ -37,10 +37,10 @@ export function useMe() {
   }, [queryClient, token]);
 
   useEffect(() => {
-    if (query.data) {
+    if (query.data && token === useAuthStore.getState().token) {
       setUser(query.data.data);
     }
-  }, [query.data, setUser]);
+  }, [query.data, setUser, token]);
 
   return query;
 }

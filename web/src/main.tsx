@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigProvider, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import App from './App';
+import { useAuthStore } from './stores/auth';
 import {
   getInitialTheme,
   resolveTheme,
@@ -33,7 +34,7 @@ document.documentElement.setAttribute('data-theme', initialResolved);
 // (settings store value is the source of truth; SSR/no-store fallback is
 // "china" via the :root CSS rules above).
 
-const queryClient = new QueryClient({
+const createQueryClient = () => new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 60_000,
@@ -191,12 +192,26 @@ function ThemedApp() {
   );
 }
 
+// A new tree and cache on identity changes isolate even late mutation callbacks.
+function SessionRoot() {
+  const session = useAuthStore((state) => state.session);
+  const client = useMemo(() => createQueryClient(), [session]);
+  useEffect(() => () => client.clear(), [client]);
+  return <QueryClientProvider key={session} client={client}><ThemedApp /></QueryClientProvider>;
+}
+
+// Rehydrate all session-scoped stores together on cross-tab account changes.
+window.addEventListener('storage', (event) => {
+  if (event.key !== 'auth-storage' && event.key !== null) return;
+  const { token } = useAuthStore.getState();
+  if (token !== localStorage.getItem('token')) {
+    document.documentElement.style.visibility = 'hidden';
+    window.location.reload();
+  }
+});
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ThemedApp />
-    </QueryClientProvider>
-  </React.StrictMode>,
+  <React.StrictMode><SessionRoot /></React.StrictMode>,
 );
 
 // P7c (2026-07-16): start Web Vitals observers once React has begun

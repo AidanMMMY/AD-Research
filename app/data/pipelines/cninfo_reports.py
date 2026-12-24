@@ -1,7 +1,7 @@
 """Cninfo periodic report ETL pipeline.
 
-Daily job that fetches the periodic reports published in the last 24h
-from cninfo for the B-tier universe (HS300 + CS500) and upserts the
+Daily job that fetches periodic reports over a rolling window
+from cninfo for the configured A-share universe and upserts the
 metadata into ``cninfo_reports``.  PDF download + text extraction are
 performed out-of-band by the API endpoints.
 
@@ -12,8 +12,9 @@ re-use the parent's ``run_with_retry`` for the backoff logic.
 """
 
 import logging
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.data.providers.base import DataProvider
@@ -70,7 +71,11 @@ class CninfoReportsPipeline(ETLPipeline):
         provider = _CninfoProviderAdapter()
         super().__init__(provider=provider, db=db)
         self.service = service or CninfoReportService(db)
+        if window_days < 0:
+            raise ValueError("window_days must be nonnegative")
         self.window_days = window_days
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        self._window = (today - timedelta(days=window_days), today)
 
     # ------------------------------------------------------------------
     # Override the default run() — we don't need normalize / validate
@@ -82,36 +87,47 @@ class CninfoReportsPipeline(ETLPipeline):
         result = ETLResult()
         self._create_log()
 
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        start = today - timedelta(days=self.window_days)
+        self._window = (start, today)
         try:
-            today = date.today()
-            start = today - timedelta(days=self.window_days)
-
-            records = self.extract()
-            if not records:
-                result.warnings.append("Extract returned empty list")
-                result.success = True
-                self._update_log(status="success", records=0)
-                return result
-
-            upserts = self.transform(records)
-            written = self.load(upserts)
+            written = self.load(self.transform(self.extract()))
+            counts = getattr(self.service, "market_scan_counts", {})
+            expected = counts.get("expected") if isinstance(counts, dict) else None
+            if expected is not None and expected != written:
+                raise RuntimeError(f"cninfo: wrote {written} of {expected} matching reports")
+            if written <= 0 and expected != 0:
+                raise RuntimeError("cninfo: unverified empty scan")
             result.records = written
             result.success = True
-            self._update_log(status="success", records=written)
-            logger.info(
-                "CninfoReportsPipeline: upserted %d announcements (raw=%d, window=%s..%s)",
-                written,
-                len(records),
-                start,
-                today,
-            )
+            result.quality = "complete" if written else "no_matching_reports"
+            if not written:
+                result.warnings.append("Verified scan found no matching reports")
+            status = "success" if written else "skipped"
         except Exception as exc:
-            error_msg = str(exc)
-            result.success = False
-            result.error = error_msg
-            self._update_log(status="failed", error=error_msg)
-            logger.error("CninfoReportsPipeline failed: %s", error_msg)
+            self.db.rollback()
+            result.error = (
+                str(exc)
+                if isinstance(exc, (RuntimeError, ValueError)) and str(exc).startswith("cninfo")
+                else f"cninfo scan failed: {type(exc).__name__}"
+            )
+            result.quality = "scan_failed"
+            status = "failed"
+            logger.error("CninfoReportsPipeline failed: %s", result.error)
 
+        counts = getattr(self.service, "market_scan_counts", {})
+        counts = counts if isinstance(counts, dict) else {}
+        result.records = counts.get("actual", result.records)
+        self._log.extra_data = {
+            "date": today.isoformat(),
+            "window_start": start.isoformat(),
+            "source": self.provider.name,
+            "quality": result.quality,
+            "scanned": counts.get("scanned"),
+            "expected": counts.get("expected"),
+            "actual": result.records,
+        }
+        self._update_log(status=status, records=result.records, error=result.error)
         return result
 
     # ------------------------------------------------------------------
@@ -120,8 +136,7 @@ class CninfoReportsPipeline(ETLPipeline):
 
     def extract(self) -> list[dict[str, Any]]:
         """One paginated market scan per report category, not per stock."""
-        today = date.today()
-        start = today - timedelta(days=self.window_days)
+        start, today = self._window
         written = self.service.refresh_market_reports(start, today)
         return [{"_synthetic_count": written}]
 

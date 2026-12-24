@@ -8,6 +8,8 @@ class AttributionBreakdown(BaseModel):
     """Attribution breakdown."""
 
     allocation_effect: float
+    gross_timing_effect: float | None = None
+    cost_effect: float | None = None
     selection_effect: float
     interaction_effect: float
 
@@ -15,9 +17,11 @@ class AttributionBreakdown(BaseModel):
 class AttributionPercentages(BaseModel):
     """Attribution percentages."""
 
-    allocation_pct: float
-    selection_pct: float
-    interaction_pct: float
+    in_market_pct: float | None = None
+    avg_trade_return: float | None = None
+    allocation_pct: float | None
+    selection_pct: float | None
+    interaction_pct: float | None
 
 
 class TradeStats(BaseModel):
@@ -32,9 +36,10 @@ class AttributionResponse(BaseModel):
     """Attribution analysis response."""
 
     backtest_id: int
+    method: str
     total_return: float
-    benchmark_return: float
-    excess_return: float
+    benchmark_return: float | None
+    excess_return: float | None
     attribution: AttributionBreakdown
     summary: AttributionPercentages
     trade_stats: TradeStats

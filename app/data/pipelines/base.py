@@ -8,7 +8,7 @@ import contextlib
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pandas as pd
 from sqlalchemy.orm import Session
@@ -39,6 +39,7 @@ class ETLResult:
     records: int = 0
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
+    quality: str | None = None
 
 
 class ETLPipeline(ABC):
@@ -58,6 +59,7 @@ class ETLPipeline(ABC):
         self.db = db
         self._log: ETLLog | None = None
         self._expected_codes: list[str] | None = None
+        self._effective_date: date | None = None
 
     @property
     @abstractmethod
@@ -137,17 +139,56 @@ class ETLPipeline(ABC):
         result = ETLResult()
         self._create_log()
 
+        market = _PROVIDER_MARKET_MAP.get(self.provider.name)
+        actual = 0
+
+        def quality(reason: str) -> None:
+            result.quality = reason
+            target = self._effective_date or getattr(self, "target_date", None)
+            self._log.extra_data = {
+                "quality": reason,
+                "date": target.isoformat() if target else None,
+                "source": self.provider.name,
+                "expected": (
+                    len(set(self._expected_codes)) if self._expected_codes is not None else None
+                ),
+                "actual": actual,
+                "written": result.records,
+            }
+
+        failure = "source_error"
         try:
             # 1. Extract
             raw_df = self.extract()
             if raw_df.empty:
-                result.warnings.append("Extract returned empty DataFrame")
+                target = self._effective_date or getattr(self, "target_date", None)
+                closed = False
+                if market == "A股" and target:
+                    from app.core.calendar import is_trading_day
+
+                    failure = "calendar_unavailable"
+                    closed = not is_trading_day(target)
+                if closed or self._expected_codes == []:
+                    reason = "market_closed" if closed else "no_work"
+                    quality(reason)
+                    result.success = True
+                    result.warnings.append(reason)
+                    self._update_log(status="skipped", records=0)
+                    return result
+                failure = "empty_extract"
+                raise ValueError(f"{self.provider.name}: empty extract for {target or 'requested range'}")
 
             # 2. Normalize
+            failure = "validation_error"
             normalized_df = normalize(raw_df)
+            expected = set(self._expected_codes or [])
+            codes = set(normalized_df["etf_code"].dropna())
+            actual = len(expected & codes) if expected else len(codes)
+            if not actual:
+                failure = "no_matching_codes"
+                raise ValueError("No matching instruments in extract")
 
             # 3. Validate
-            market = _PROVIDER_MARKET_MAP.get(self.provider.name)
             validation = validate_all(
                 normalized_df,
                 expected_codes=self._expected_codes,
@@ -158,21 +199,30 @@ class ETLPipeline(ABC):
                 raise ValueError(f"Validation failed: {'; '.join(validation.errors)}")
 
             # 4. Load
+            failure = "load_error"
             records = self.load(normalized_df)
+            if records <= 0:
+                failure = "empty_load"
+                raise ValueError("Nonempty extract produced no written rows")
             result.records = records
 
             # 5. Post-process
+            failure = "post_process_error"
             self.post_process()
 
             # 6. Success
             result.success = True
-            self._update_log(status="success", records=records)
+            partial = bool(expected - codes)
+            quality("incomplete_coverage" if partial else "complete")
+            self._update_log(status="partial" if partial else "success", records=records)
 
         except Exception as exc:
             error_msg = str(exc)
             result.success = False
             result.error = error_msg
-            self._update_log(status="failed", error=error_msg)
+            self.db.rollback()
+            quality(failure)
+            self._update_log(status="failed", records=result.records, error=error_msg)
             # P0-6 (2026-07-16): notify admins on hard failure so a silent
             # crash doesn't go unnoticed until the next morning's
             # freshness check. Imported lazily so the ETL base class

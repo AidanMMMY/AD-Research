@@ -214,7 +214,7 @@ export default function AIChatConversation({
   return (
     <div className="phase5c-chat-area">
       {/* Mobile back button */}
-      {showBack && activeSession && (
+      {showBack && (
         <div className="phase5c-mobile-back">
           <Button type="text" onClick={onBack}>
             ← 返回列表

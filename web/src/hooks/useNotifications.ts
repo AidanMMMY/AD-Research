@@ -31,6 +31,8 @@ export function useNotifications() {
   return {
     configs: configsQuery.data || [],
     isLoading: configsQuery.isLoading,
+    isError: configsQuery.isError,
+    refetch: configsQuery.refetch,
     create: createMutation.mutateAsync,
     delete: deleteMutation.mutateAsync,
     test: testMutation.mutateAsync,

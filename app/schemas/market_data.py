@@ -27,6 +27,7 @@ class MarketDataHistoryResponse(BaseModel):
 
 
 class SnapshotItem(BaseModel):
+    trade_date: date | None = None
     etf_code: str
     etf_name: str | None = None
     close: float | None = None

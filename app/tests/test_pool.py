@@ -575,3 +575,33 @@ def test_read_snapshots_other_users_pool_hidden(owner_scoped_db, db_session):
     bob = _user_resp(seeded["bob"])
 
     assert service.get_snapshots(seeded["p_alice"].id, current_user=bob) is None
+
+
+def test_risk_parity_uses_covariance_and_reports_fallback(pool_with_etfs, db_session, monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    from app.services.risk_analysis_service import RiskAnalysisService
+
+    pool, codes = pool_with_etfs
+    service = PoolEnhancementService(db_session)
+    fallback = service.suggest_weights(pool.id, "risk_parity")
+    assert {s["algorithm"] for s in fallback} == {"inverse_volatility"}
+    assert all(w.weight_source == "inverse_volatility" for w in db_session.query(PoolWeight))
+
+    # All three series have equal volatility. Only the first two are correlated.
+    a, b, c = np.tile(np.array([
+        [1, 1, 1, 1, -1, -1, -1, -1],
+        [1, 1, -1, -1, 1, 1, -1, -1],
+        [1, -1, 1, -1, 1, -1, 1, -1],
+    ]), (1, 4))
+    returns = pd.DataFrame(dict(zip(codes, [a, 0.8 * a + 0.6 * b, c], strict=True)))
+    monkeypatch.setattr(RiskAnalysisService, "_load_returns", lambda *args, **kwargs: returns)
+    suggestions = service.suggest_weights(pool.id, "risk_parity")
+    assert {s["algorithm"] for s in suggestions} == {"risk_parity"}
+    weights = {s["etf_code"]: s["suggested_weight"] for s in suggestions}
+    assert sum(weights.values()) == pytest.approx(100)
+    assert weights[codes[2]] > weights[codes[1]] > 0
+    vector = np.array([weights[code] for code in codes]) / 100
+    contributions = vector * (returns.cov().to_numpy() @ vector)
+    assert contributions / contributions.sum() == pytest.approx([1 / 3] * 3, abs=0.0002)

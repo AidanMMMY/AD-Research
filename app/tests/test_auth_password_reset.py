@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -145,12 +146,20 @@ def _latest_verification(db_session, user_id, purpose="password_reset"):
     )
 
 
+def _issue_link(db_session, user, purpose="password_reset"):
+    _, link = registration_service.issue_verification_code(db_session, user, purpose)
+    db_session.commit()
+    return parse_qs(urlparse(link).query)["token"][0]
+
+
 def _expired_reset_token(user_id: int) -> str:
     now = datetime.now(UTC)
     return jwt.encode(
         {
             "sub": str(user_id),
             "purpose": "password_reset_link",
+            "aud": registration_service.MAIL_AUDIENCE,
+            "jti": "1",
             "iat": now - timedelta(minutes=30),
             "exp": now - timedelta(minutes=15),
         },
@@ -258,8 +267,15 @@ def test_reset_password_success_returns_tokens_and_revokes_old_refresh(
     assert body["user"]["username"] == "aidan1"
     assert body["user"]["must_change_password"] is False
 
-    payload = jwt.decode(body["access_token"], auth_settings.SECRET_KEY, algorithms=["HS256"])
-    assert payload["sub"] == "aidan1"
+    payload = jwt.decode(
+        body["access_token"],
+        auth_settings.SECRET_KEY,
+        algorithms=["HS256"],
+        audience=auth_module.ACCESS_AUDIENCE,
+    )
+    assert payload["sub"] == str(body["user"]["id"])
+    assert payload["purpose"] == "access"
+    assert payload["jti"] and payload["sid"]
 
     # 旧 refresh 全部吊销（另一台设备被踢）
     old_still_valid = (
@@ -404,12 +420,20 @@ def test_reset_password_disabled_404(client, monkeypatch, fixed_code):
 
 def test_reset_password_via_token(client, db_session):
     user = _create_user(db_session)
-    token = registration_service.create_magic_link_token(
-        user.id, registration_service.PASSWORD_RESET_LINK_PURPOSE
-    )
+    token = _issue_link(db_session, user)
     resp = client.post(f"{API}/reset-password", json={"token": token, "new_password": NEW_PASSWORD})
     assert resp.status_code == 200, resp.text
     assert resp.json()["refresh_token"]
+    replay = client.post(
+        f"{API}/reset-password", json={"token": token, "new_password": "another-password42"}
+    )
+    assert replay.status_code == 400
+    assert (
+        "error=invalid"
+        in client.get(f"{API}/reset-link", params={"token": token}, follow_redirects=False).headers[
+            "location"
+        ]
+    )
 
     login = client.post(f"{API}/login", json={"username": "aidan1", "password": NEW_PASSWORD})
     assert login.status_code == 200
@@ -426,7 +450,7 @@ def test_reset_password_expired_token_410(client, db_session):
 
 def test_reset_password_wrong_purpose_token_400(client, db_session):
     user = _create_user(db_session)
-    register_token = registration_service.create_magic_link_token(user.id)
+    register_token = _issue_link(db_session, user, "register")
     resp = client.post(
         f"{API}/reset-password",
         json={"token": register_token, "new_password": NEW_PASSWORD},
@@ -439,9 +463,7 @@ def test_reset_password_wrong_purpose_token_400(client, db_session):
 
 def test_reset_link_redirects_with_token_and_email(client, db_session):
     user = _create_user(db_session)
-    token = registration_service.create_magic_link_token(
-        user.id, registration_service.PASSWORD_RESET_LINK_PURPOSE
-    )
+    token = _issue_link(db_session, user)
     resp = client.get(f"{API}/reset-link", params={"token": token}, follow_redirects=False)
     assert resp.status_code == 302
     location = resp.headers["location"]
@@ -461,7 +483,7 @@ def test_reset_link_expired_reason(client, db_session):
 
 def test_reset_link_wrong_purpose_invalid(client, db_session):
     user = _create_user(db_session)
-    register_token = registration_service.create_magic_link_token(user.id)
+    register_token = _issue_link(db_session, user, "register")
     resp = client.get(f"{API}/reset-link", params={"token": register_token}, follow_redirects=False)
     assert resp.status_code == 302
     assert "error=invalid" in resp.headers["location"]
@@ -510,3 +532,30 @@ def test_registration_rows_default_to_register_purpose(client, db_session, monke
     user = db_session.query(User).filter(User.username == "aidan2").first()
     row = _latest_verification(db_session, user.id, purpose="register")
     assert row is not None
+
+
+@pytest.mark.parametrize("first", ["code", "token"])
+def test_reset_code_and_link_are_one_proof(client, db_session, fixed_code, first):
+    user = _create_user(db_session)
+    previous = _issue_link(db_session, user)
+    token = _issue_link(db_session, user)
+    route = f"{API}/reset-password"
+    assert (
+        client.post(route, json={"token": previous, "new_password": NEW_PASSWORD}).status_code
+        == 400
+    )
+    proof = {"token": token}
+    otp = {"email": user.email, "code": fixed_code["code"]}
+    initial, replay = (otp, proof) if first == "code" else (proof, otp)
+    assert client.post(route, json={**initial, "new_password": NEW_PASSWORD}).status_code == 200
+    assert client.post(route, json={**replay, "new_password": OLD_PASSWORD}).status_code == 400
+
+
+def test_weak_new_password_does_not_consume_reset_link(client, db_session):
+    user = _create_user(db_session)
+    token = _issue_link(db_session, user)
+    route = f"{API}/reset-password"
+    assert client.post(route, json={"token": token, "new_password": "weak"}).status_code == 422
+    assert (
+        client.post(route, json={"token": token, "new_password": NEW_PASSWORD}).status_code == 200
+    )

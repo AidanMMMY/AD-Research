@@ -71,26 +71,13 @@ log_info "deploy 日志: ${DEPLOY_LOG}"
 #   使用 flock 做真正的跨进程互斥锁。无论手动还是自动 deploy，
 #   启动时尝试获取 /var/run/ad-research-deploy.lock 的非阻塞排他锁；
 #   获取失败说明已有其他 deploy 在运行，立即退出让路。
-#   trap 确保本进程退出时释放锁并删除锁文件。
+#   Keep the inode stable. Closing the descriptor releases flock on exit.
 LOCK_FILE="${LOCK_FILE:-/var/run/ad-research-deploy.lock}"
-
-_cleanup_deploy_lock() {
-    rm -f "$LOCK_FILE"
-}
-trap _cleanup_deploy_lock EXIT
-
-# 确保锁文件存在（flock 需要一个已存在的文件描述符目标）
-mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
-: > "$LOCK_FILE" 2>/dev/null || {
-    log_warn "无法写入锁文件 ${LOCK_FILE}（可能缺权限），继续运行但互斥失效"
-}
-
-# 尝试获取非阻塞排他锁
-exec 200>"$LOCK_FILE"
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 200>>"$LOCK_FILE"
 if ! flock -n 200; then
-    log_info "检测到另一个 deploy 进程正在运行，本次让路退出"
-    log_info "（如需强制覆盖：先确认无其他 update.sh 在跑，或删除 ${LOCK_FILE}）"
-    exit 0
+    log_error "另一个部署进程仍在运行，稍后重试"
+    exit 75
 fi
 echo "$$ $(date -Iseconds 2>/dev/null || date) $0 FORCE=${FORCE:-0} HOST=$(hostname)" >&200
 log_info "已获取 deploy 互斥锁: ${LOCK_FILE}"
@@ -133,7 +120,9 @@ log_info "当前部署版本: ${GIT_SHA}"
 export GIT_SHA
 
 # 记录部署前 HEAD（previous_head），与 rollback.sh 保持一致的命名/轮换策略
-if PREVIOUS_HEAD_LOG=$(bash "${ROTATE_HELPER}" "${DEPLOY_LOG_DIR}" "previous_head" "txt" "previous_head" 10 2>/dev/null); then
+if [ -n "${DEPLOY_PREVIOUS_SHA:-}" ]; then
+    log_info "沿用工作流同步前版本: ${DEPLOY_PREVIOUS_SHA}"
+elif PREVIOUS_HEAD_LOG=$(bash "${ROTATE_HELPER}" "${DEPLOY_LOG_DIR}" "previous_head" "txt" "previous_head" 10 2>/dev/null); then
     git rev-parse HEAD > "${PREVIOUS_HEAD_LOG}"
     log_info "previous_head 已写入: ${PREVIOUS_HEAD_LOG}"
 fi
@@ -181,6 +170,11 @@ log_step "2/4 停止旧容器"
 # compose 里 celery 拆成 indicator / cninfo 两个独立 worker，避免一个 queue
 # 阻塞另一个；update.sh 必须分别 stop，不能假定单一 celery-worker。
 docker compose stop backend nginx celery-worker-indicator celery-worker-cninfo
+if ! bash "$SCRIPT_DIR/preserve-reports.sh"; then
+    log_error "旧报告迁移失败，保留原容器并尝试恢复运行"
+    docker compose start backend nginx celery-worker-indicator celery-worker-cninfo || true
+    exit 1
+fi
 
 # ── 2.5 清理可能残留的孤儿容器（防止上一次 deploy 失败留下同名容器导致 Conflict）
 log_step "2.5/4 清理残留容器"

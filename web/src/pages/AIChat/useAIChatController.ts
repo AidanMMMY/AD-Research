@@ -1,3 +1,5 @@
+import { useAuthStore } from '@/stores/auth';
+import { message } from 'antd';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { chatApi } from '@/api/chat';
@@ -70,6 +72,7 @@ export function useAIChatController() {
   });
 
   const handleSend = async (override?: string) => {
+    const session = useAuthStore.getState().session;
     const content = override ?? input;
     if (!content.trim() || sending) return;
     if (override === undefined) {
@@ -90,11 +93,11 @@ export function useAIChatController() {
       finish('fetch', 'done');
       start('llm');
       // Real SSE stream — parses meta/delta/done frames server-side.
-      let receivedContent = false;
+
       await new Promise<void>((resolve, reject) => {
         chatApi.streamMessage(sessionId!, content, {
           onDelta: (chunk) => {
-            receivedContent = true;
+
             appendStreamed(chunk);
           },
           onDone: () => {
@@ -104,23 +107,16 @@ export function useAIChatController() {
           },
           onError: (err) => {
             finish('llm', 'error');
-            // If no chunks arrived, fall back to the legacy POST.
-            if (!receivedContent) {
-              chatApi.sendMessage(sessionId!, content)
-                .then((res) => {
-                  appendStreamed(res.data.content);
-                  finish('stream', 'done');
-                  resolve();
-                })
-                .catch(() => reject(new Error(err.error)));
-              return;
-            }
-            resolve();
+            reject(new Error(err.error));
           },
         }).catch(reject);
       });
       queryClient.invalidateQueries({ queryKey: ['chat-messages', sessionId] });
     } catch {
+      if (session === useAuthStore.getState().session) {
+        if (!useAIChatSheetStore.getState().draft) setInput(content);
+        message.warning('发送未完成，请核对会话后手动重试');
+      }
       finish('llm', 'error');
     }
     setSending(false);

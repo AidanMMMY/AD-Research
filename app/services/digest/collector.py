@@ -13,9 +13,7 @@
 4. fund_flow  资金流（大盘 + 板块 top10 + 微观结构摘要）
 5. news       窗口内重要资讯（importance>=4 ≤40 条 + importance=3
               补齐到 60 条，按 event_category 分桶）
-6. watchlist  主用户（settings.digest_primary_username）的
-              UserFavorite ∪ PaperTradePosition 标的，逐标的行情/
-              窗口内关联新闻/最新评分——「分析重点」落点
+6. watchlist  公开评分榜的 A 股和美股各前三名，逐标的行情、新闻与评分
 7. sentiment  watchlist 标的的近 3 日情绪（依赖包 6，故顺序固定）
 8. sellside   卖方研报（research_reports 窗口内 ≤10 条）
 
@@ -38,13 +36,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.models.etf import ETFInfo, InstrumentDailyBar
-from app.models.favorite import UserFavorite
 from app.models.research_report import ResearchReport
 from app.models.scoring import ETFScore
-from app.models.trading import PaperTradeAccount, PaperTradePosition
-from app.models.user import User
 from app.services import fund_flow_service, microstructure_service
 from app.services.digest.context import DigestContext
 
@@ -348,59 +342,20 @@ class DigestDataCollector:
         ctx.facts["news"] = "\n".join(lines)
 
     # ------------------------------------------------------------------
-    # 6. 主用户自选 ∪ 持仓（分析重点）
+    # 6. Public market sample. User favorites and positions stay in the
+    # authenticated, owner-scoped research endpoints.
     # ------------------------------------------------------------------
 
-    def _primary_user(self) -> User | None:
-        return (
-            self.db.execute(
-                select(User).where(
-                    User.username == get_settings().digest_primary_username
-                )
-            )
-            .scalars()
-            .first()
-        )
-
     def _collect_watchlist(self, ctx: DigestContext) -> None:
-        user = self._primary_user()
-        if user is None:
-            # 主用户不存在属于配置问题——记 degraded 由外层捕获不合适，
-            # 这里直接产出空包并在 facts 中声明，prompt 会如实说明。
-            ctx.watchlist = {"primary_user": None, "codes": [], "items": []}
-            ctx.facts["watchlist"] = (
-                f"（主用户 {get_settings().digest_primary_username} 不存在，"
-                "无自选/持仓数据）"
+        scores = ctx.scores or {}
+        codes = list(
+            dict.fromkeys(
+                row["etf_code"]
+                for market in ("cn_a", "us")
+                for row in scores.get(market, [])[:3]
+                if row.get("etf_code")
             )
-            return
-
-        fav_codes = [
-            r[0]
-            for r in self.db.execute(
-                select(UserFavorite.etf_code).where(
-                    UserFavorite.username == user.username
-                )
-            ).all()
-        ]
-        position_rows = (
-            self.db.execute(
-                select(PaperTradePosition)
-                .join(
-                    PaperTradeAccount,
-                    PaperTradePosition.account_id == PaperTradeAccount.id,
-                )
-                .where(
-                    PaperTradeAccount.user_id == user.id,
-                    PaperTradeAccount.status == "active",
-                    PaperTradePosition.quantity > 0,
-                )
-            )
-            .scalars()
-            .all()
         )
-        position_map = {p.instrument_code: p for p in position_rows}
-        codes = sorted(set(fav_codes) | set(position_map))
-
         start_utc = ctx.window_start.astimezone(UTC).replace(tzinfo=None)
         end_utc = ctx.window_end.astimezone(UTC).replace(tzinfo=None)
 
@@ -452,26 +407,11 @@ class DigestDataCollector:
                 .mappings()
                 .all()
             )
-            pos = position_map.get(code)
             items.append(
                 {
                     "code": code,
                     "name": (info.name_zh or info.name) if info else code,
                     "market": info.market if info else None,
-                    "is_favorite": code in fav_codes,
-                    "position": (
-                        {
-                            "quantity": float(pos.quantity),
-                            "avg_cost": float(pos.avg_cost),
-                            "unrealized_pnl": (
-                                float(pos.unrealized_pnl)
-                                if pos.unrealized_pnl is not None
-                                else None
-                            ),
-                        }
-                        if pos
-                        else None
-                    ),
                     "bar": (
                         {
                             "trade_date": bar.trade_date.isoformat(),
@@ -502,27 +442,9 @@ class DigestDataCollector:
                 }
             )
 
-        ctx.watchlist = {
-            "primary_user": user.username,
-            "codes": codes,
-            "items": items,
-        }
-
-        lines = [
-            f"主用户 {user.username} 自选 {len(fav_codes)} 只 + "
-            f"持仓 {len(position_map)} 只，合计 {len(codes)} 只标的："
-        ]
+        ctx.watchlist = {"codes": codes, "items": items}
+        lines = [f"公开评分榜样本（A 股和美股各取前三名，共 {len(codes)} 只）："]
         for it in items:
-            tags = []
-            if it["is_favorite"]:
-                tags.append("自选")
-            if it["position"]:
-                p = it["position"]
-                pnl = p["unrealized_pnl"]
-                pnl_txt = f"，浮盈亏 {pnl:+.2f}" if pnl is not None else ""
-                tags.append(
-                    f"持仓 {p['quantity']:g} 股 @ 成本 {p['avg_cost']:g}{pnl_txt}"
-                )
             bar = it["bar"]
             if bar and bar["close"] is not None:
                 chg = bar["change_pct"]
@@ -538,8 +460,7 @@ class DigestDataCollector:
                 else "无评分"
             )
             lines.append(
-                f"· {it['name']}({it['code']}，{it['market'] or '—'}) "
-                f"[{'；'.join(tags) or '—'}] {bar_txt}｜{score_txt}"
+                f"· {it['name']}({it['code']}，{it['market'] or '—'}) " f"{bar_txt}｜{score_txt}"
             )
             for r in it["news"]:
                 lines.append("    新闻：" + _render_news_line(r, with_market=False))

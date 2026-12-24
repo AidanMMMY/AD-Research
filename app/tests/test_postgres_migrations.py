@@ -1,0 +1,128 @@
+"""Run the real Alembic chain against an ephemeral, socket-only PostgreSQL cluster."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pytest
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from app.core.database import Base
+from app.models import (  # noqa: F401
+    etf_scan_log,
+    favorite,
+    futures,
+    notification,
+    refresh_token,
+    research,
+    search_trends,
+    sec_filing,
+    user_article_state,
+    user_device,
+)
+from app.services.news._model_loader import load_news_models
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def postgres():
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("initdb requires a non-root Unix user")
+    initdb = shutil.which("initdb")
+    if not initdb:
+        pytest.skip("Put the PostgreSQL server bin directory on PATH for migration tests")
+
+    # A short private path keeps Unix socket names under the platform limit.
+    # Do not inherit any database credentials, PGHOSTADDR, service file or .env.
+    with TemporaryDirectory(prefix="alloy-pg-", dir="/tmp") as directory:
+        env = {
+            "PATH": f"{Path(initdb).parent}:{os.environ['PATH']}",
+            "HOME": directory,
+            "LC_ALL": "C",
+            "PYTHONPATH": str(ROOT),
+            "PGHOST": directory,
+            "PGUSER": "migration_test",
+            "PGDATABASE": "postgres",
+            "DATABASE_URL": f"postgresql+psycopg2://migration_test@/postgres?host={directory}",
+            "ENABLE_SCHEDULER": "false",
+        }
+
+        def run(*args, check=True):
+            result = subprocess.run(
+                args, cwd=directory, env=env, capture_output=True, text=True, timeout=90
+            )
+            if check and result.returncode:
+                log = Path(directory, "server.log")
+                if log.is_file():
+                    print(log.read_text()[-1000:])
+                pytest.fail(f"{args[0]} failed\n{result.stdout}\n{result.stderr}")
+            return result
+
+        run("initdb", "-D", "db", "-U", "migration_test", "-A", "trust", "-E", "UTF8", "--locale=C")
+        run("pg_ctl", "-D", "db", "-l", "server.log", "-o", f"-h '' -k {directory}", "start")
+        try:
+            yield run
+        finally:
+            run("pg_ctl", "-D", "db", "-m", "fast", "stop")
+
+
+def test_empty_upgrade_legacy_data_and_restore(postgres):
+    alembic = (sys.executable, "-m", "alembic", "-c", str(ROOT / "alembic.ini"))
+    head = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_current_head()
+
+    def sql(query, database="postgres"):
+        return postgres(
+            "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", query
+        ).stdout.strip()
+
+    assert not sql("SELECT tablename FROM pg_tables WHERE schemaname='public'")
+    postgres(*alembic, "upgrade", "head")
+    assert sql("SELECT version_num FROM alembic_version") == head
+    load_news_models()
+    columns = sql(
+        "SELECT table_name || '.' || column_name FROM information_schema.columns "
+        "WHERE table_schema='public'"
+    ).splitlines()
+    missing = {
+        f"{table.name}.{column.name}"
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+    } - set(columns)
+    assert not missing
+    assert sql("SELECT count(*) FROM etf_holding_unavailable") == "33"
+    sql("SELECT * FROM etf_holding_stats LIMIT 1")
+
+    # Simulate a pre-ownership installation with notifications populated outside Alembic.
+    postgres(*alembic, "downgrade", "34ec665ad988")
+    sql(
+        "INSERT INTO notification_config (name, channel_type, config_json) VALUES ('old', 'email', '{}')"
+    )
+    sql(
+        "INSERT INTO notification_log (config_id, status) SELECT id, 'sent' FROM notification_config"
+    )
+    postgres(*alembic, "upgrade", "head")
+    postgres(*alembic, "upgrade", "head")
+    legacy = (
+        "SELECT name, user_id, status FROM notification_config c "
+        "JOIN notification_log l ON l.config_id=c.id"
+    )
+    assert sql(legacy) == "old|1|sent"
+    assert sql("SELECT count(*) FROM pg_index WHERE NOT indisvalid") == "0"
+    postgres("pg_dump", "-Fc", "-f", "snapshot.dump")
+    postgres("createdb", "restored")
+    postgres("pg_restore", "--exit-on-error", "-d", "restored", "snapshot.dump")
+    assert sql("SELECT version_num FROM alembic_version", "restored") == head
+    assert sql(legacy, "restored") == "old|1|sent"
+    sql("SELECT * FROM etf_holding_stats LIMIT 1", "restored")
+
+    # Never convert an unexpected migration state into a successful install.
+    sql("UPDATE alembic_version SET version_num='unknown_revision'")
+    failed = postgres(*alembic, "upgrade", "head", check=False)
+    assert failed.returncode != 0 and "unknown_revision" in failed.stderr + failed.stdout
+    assert sql("SELECT version_num FROM alembic_version") == "unknown_revision"
+    assert sql(legacy) == "old|1|sent"

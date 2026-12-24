@@ -34,6 +34,8 @@ export function useDeployments() {
 
   return {
     deployments: deploymentsQuery.data || [],
+    deploymentsError: deploymentsQuery.error,
+    healthError: healthQuery.isError,
     isLoadingDeployments: deploymentsQuery.isLoading,
     health: healthQuery.data,
     isLoadingHealth: healthQuery.isLoading,

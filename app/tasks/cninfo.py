@@ -4,12 +4,12 @@ These tasks offload network-I/O-heavy periodic report fetching from the
 backend container to dedicated celery workers.
 """
 
-import contextlib
 import json
 import logging
 import time
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from app.core.celery_app import celery_app
 from app.core.database import SessionLocal
@@ -51,12 +51,14 @@ def backfill_cninfo_reports(
     Returns:
         Dict with ``processed``, ``written``, ``skipped`` counters.
     """
+    if report_type != "all" and report_type not in _ALL_TYPES:
+        raise ValueError("cninfo: invalid report type")
     all_codes = _load_ts_codes()
     shard = all_codes[offset : offset + limit]
     if not shard:
         return {"processed": 0, "written": 0, "skipped": 0}
 
-    end_date = date.today()
+    end_date = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     start_date = end_date - timedelta(days=years * 365)
 
     db = SessionLocal()
@@ -67,7 +69,6 @@ def backfill_cninfo_reports(
         t0 = time.time()
 
         for idx, ts_code in enumerate(shard):
-            iter_start = time.time()
             try:
                 if report_type == "all":
                     written = service.fetch_for_stock(ts_code, start_date, end_date)
@@ -82,19 +83,26 @@ def backfill_cninfo_reports(
                         start_date=start_date,
                         end_date=end_date,
                         period_type=report_type,
+                        strict=True,
                     )
                     written = 0
                     stock_code = ts_code.split(".")[0]
                     for rec in raw:
-                        with contextlib.suppress(Exception):
-                            written += service._upsert(rec, ts_code, stock_code, org_id)
+                        written += service._upsert(rec, ts_code, stock_code, org_id)
                 if written > 0:
                     total_written += written
             except Exception as exc:
-                log.warning("[%d/%d] %s FAILED: %s", idx + 1, len(shard), ts_code, exc)
-                continue
+                db.rollback()
+                # Do not continue an entire shard after upstream denial.
+                reason = (
+                    str(exc)
+                    if isinstance(exc, RuntimeError) and str(exc).startswith("cninfo")
+                    else type(exc).__name__
+                )
+                raise RuntimeError(
+                    f"cninfo backfill stopped at {idx + 1}/{len(shard)}: {reason}"
+                ) from None
 
-            time.time() - iter_start
             if (idx + 1) % _ETA_INTERVAL == 0:
                 done = idx + 1
                 avg = (time.time() - t0) / done
@@ -153,7 +161,12 @@ def refresh_cninfo_reports_daily(self, window_days: int = 7) -> dict:
             return {"skipped": "recent attempt"}
         with SessionLocal() as db:
             result = CninfoReportsPipeline(db, window_days=window_days).run()
-        client.set(key, "ok" if result.success else "failed", ex=3600)
+        client.set(key, result.quality or ("ok" if result.success else "failed"), ex=3600)
         if not result.success:
             raise RuntimeError(result.error or "cninfo refresh failed")
-        return {"success": True, "records": result.records, "error": None}
+        return {
+            "success": True,
+            "records": result.records,
+            "quality": result.quality,
+            "error": None,
+        }

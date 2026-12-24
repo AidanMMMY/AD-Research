@@ -29,9 +29,10 @@ import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from jose import jwt
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_current_user_allow_password_change
+from app.api.deps import ACCESS_AUDIENCE, get_current_user, get_current_user_allow_password_change
 from app.config import auth_settings, get_settings
 from app.core.audit import client_ip_from_headers
 from app.core.database import SessionLocal
@@ -47,7 +48,7 @@ from app.core.rate_limit import (
     clear_login_attempts,
 )
 from app.core.redis_client import blacklist_token
-from app.models.email_verification import PURPOSE_PASSWORD_RESET
+from app.models.email_verification import PURPOSE_PASSWORD_RESET, PURPOSE_REGISTER
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.models.user_device import UserDevice
@@ -132,14 +133,17 @@ def _client_ip(http_request: Request) -> str | None:
 # ── Token creation / verification ──
 
 
-def create_access_token(username: str, role: str, jti: str) -> str:
+def create_access_token(user: User, session_id: int) -> str:
     """Create a short-lived JWT with a unique jti for revocation."""
     now = datetime.now(UTC)
     expire = now + timedelta(minutes=ACCESS_TOKEN_MINUTES)
     payload = {
-        "sub": username,
-        "role": role,
-        "jti": jti,
+        "sub": str(user.id),
+        "aud": ACCESS_AUDIENCE,
+        "purpose": "access",
+        "sid": session_id,
+        "role": user.role,
+        "jti": _generate_jti(),
         "iat": now,
         "exp": expire,
     }
@@ -157,15 +161,15 @@ def _issue_token_pair(db: Session, user: User) -> tuple[str, str]:
     The caller owns the transaction/commit so token issuance can be atomic
     with login bookkeeping or a password change.
     """
-    access_token = create_access_token(user.username, user.role, _generate_jti())
     raw_refresh = _generate_refresh_token()
-    db.add(
-        RefreshToken(
-            user_id=user.id,
-            token_hash=_hash_token(raw_refresh),
-            expires_at=datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS),
-        )
+    session = RefreshToken(
+        user_id=user.id,
+        token_hash=_hash_token(raw_refresh),
+        expires_at=datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS),
     )
+    db.add(session)
+    db.flush()
+    access_token = create_access_token(user, session.id)
     return access_token, raw_refresh
 
 
@@ -193,7 +197,7 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.query(User).filter(User.username == request.username).first()
+    user = db.query(User).filter(User.username == request.username).with_for_update().first()
     if not user or not _verify_password(request.password, user.password_hash):
         logger.warning(
             "Failed login attempt: %s",
@@ -339,8 +343,8 @@ def verify_registration(
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = registration_service.get_user_by_email(db, email)
-    if user is None:
+    user = registration_service.get_user_by_email(db, email, lock=True)
+    if user is None or not user.is_active:
         return JSONResponse(
             status_code=400,
             content={"detail": "invalid code", "remaining_attempts": 0},
@@ -390,7 +394,7 @@ def resend_verification(
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = registration_service.get_user_by_email(db, email)
+    user = registration_service.get_user_by_email(db, email, lock=True)
     if user is None or user.email_verified_at is not None:
         # Unknown / already-verified email: 202 without sending anything
         # (enumeration protection mirrors /register).
@@ -446,12 +450,7 @@ def verify_link(token: str, db: Session = Depends(_get_db)):
         return RedirectResponse(f"{frontend}/register/verify?{urlencode(params)}", status_code=302)
 
     try:
-        payload = jwt.decode(token, auth_settings.SECRET_KEY, algorithms=["HS256"])
-        if payload.get("purpose") != registration_service.MAGIC_LINK_PURPOSE:
-            raise ValueError("wrong purpose")
-        user = db.get(User, int(payload["sub"]))  # type: ignore[arg-type]
-        if user is None:
-            raise ValueError("unknown user")
+        user = registration_service.resolve_magic_link(db, token, PURPOSE_REGISTER, consume=True)
     except jwt.ExpiredSignatureError:
         return _redirect("0", reason="expired")
     except (jwt.JWTError, ValueError, TypeError, KeyError):
@@ -468,24 +467,6 @@ def verify_link(token: str, db: Session = Depends(_get_db)):
 
 
 # ── Self-service password reset (2026-10-25) ──
-
-
-def _resolve_reset_link_token(token: str, db: Session) -> User:
-    """Decode a password-reset-link JWT into its user.
-
-    Raises ``jwt.ExpiredSignatureError`` for a past-exp token and
-    ``ValueError`` for anything else malformed (wrong purpose, unknown /
-    inactive user, bad payload) — the two callers map these onto their
-    public failure modes (410 / 400 on POST, error=expired / error=invalid
-    on the GET redirect).
-    """
-    payload = jwt.decode(token, auth_settings.SECRET_KEY, algorithms=["HS256"])
-    if payload.get("purpose") != registration_service.PASSWORD_RESET_LINK_PURPOSE:
-        raise ValueError("wrong purpose")
-    user = db.get(User, int(payload["sub"]))  # type: ignore[arg-type]
-    if user is None or not user.is_active:
-        raise ValueError("unknown user")
-    return user
 
 
 @router.post("/forgot-password", status_code=202)
@@ -527,7 +508,7 @@ def forgot_password(
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = registration_service.get_user_by_email(db, email)
+    user = registration_service.get_user_by_email(db, email, lock=True)
     if user is not None and user.is_active:
         code, reset_link = registration_service.issue_verification_code(
             db, user, purpose=PURPOSE_PASSWORD_RESET
@@ -557,7 +538,9 @@ def reset_password(
         # Token mode: the proof is a signed 15-min JWT, not a guessable
         # code — no brute-force budget needed.
         try:
-            user = _resolve_reset_link_token(body.token, db)
+            user = registration_service.resolve_magic_link(
+                db, body.token, PURPOSE_PASSWORD_RESET, consume=True
+            )
         except jwt.ExpiredSignatureError:
             raise HTTPException(status_code=410, detail="reset link expired")
         except (jwt.JWTError, ValueError, TypeError, KeyError):
@@ -571,7 +554,7 @@ def reset_password(
                 detail="Too many requests",
                 headers={"Retry-After": str(retry_after)},
             )
-        user = registration_service.get_user_by_email(db, email)
+        user = registration_service.get_user_by_email(db, email, lock=True)
         if user is None or not user.is_active:
             # Unknown email is indistinguishable from a wrong code.
             return JSONResponse(
@@ -584,6 +567,7 @@ def reset_password(
     # in front of it, anyone could confirm password guesses without a
     # valid code.
     if error := validate_password(body.new_password):
+        db.rollback()
         raise HTTPException(status_code=422, detail=error)
 
     if not body.token:
@@ -646,7 +630,7 @@ def reset_link(token: str, db: Session = Depends(_get_db)):
 
     On success the still-valid token is forwarded to the page
     (/reset-password?token=…&email=…) — the page posts it back to
-    /reset-password, so no server-side single-use state is needed. Failures
+    /reset-password, where the corresponding proof is consumed. Failures
     redirect with an ``error`` reason, never JSON (mirrors /verify-link).
     """
     frontend = get_settings().frontend_base_url.rstrip("/")
@@ -655,7 +639,9 @@ def reset_link(token: str, db: Session = Depends(_get_db)):
         return RedirectResponse(f"{frontend}/reset-password?{urlencode(query)}", status_code=302)
 
     try:
-        user = _resolve_reset_link_token(token, db)
+        user = registration_service.resolve_magic_link(
+            db, token, PURPOSE_PASSWORD_RESET, consume=False
+        )
     except jwt.ExpiredSignatureError:
         return _redirect({"error": "expired"})
     except (jwt.JWTError, ValueError, TypeError, KeyError):
@@ -698,7 +684,7 @@ def change_password(
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.query(User).filter(User.username == current_user.username).first()
+    user = db.query(User).filter(User.id == current_user.id).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -714,6 +700,7 @@ def change_password(
 
     user.password_hash = _hash_password(request.new_password)
     user.must_change_password = False
+    registration_service.revoke_password_reset_proofs(db, user.id)
 
     # Revoke every existing refresh token, including this session's old
     # token. Issue a replacement pair below so the current browser does
@@ -743,47 +730,30 @@ def change_password(
 @router.post("/refresh", response_model=RefreshResponse)
 def refresh(request: RefreshRequest, db: Session = Depends(_get_db)):
     """Exchange a refresh token for a new access token (token rotation)."""
-    token_hash = _hash_token(request.refresh_token)
-
-    stored = (
-        db.query(RefreshToken)
-        .filter(
-            RefreshToken.token_hash == token_hash,
-            RefreshToken.revoked.is_(False),
-        )
-        .first()
-    )
-
-    # SQLite drops tzinfo on DateTime(timezone=True); treat naive as UTC
-    expires_at = stored.expires_at if stored else None
-    if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
-
-    if not stored or expires_at < datetime.now(UTC):
-        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
-
-    # Revoke old refresh token (rotation)
-    stored.revoked = True
-
-    # Issue new refresh token
+    # Compare and rotate in one statement. Keep the row ID stable so
+    # logout can revoke the session even during a concurrent refresh.
+    now = datetime.now(UTC)
     raw_refresh = _generate_refresh_token()
-    new_hash = _hash_token(raw_refresh)
-    db.add(
-        RefreshToken(
-            user_id=stored.user_id,
-            token_hash=new_hash,
-            expires_at=datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS),
+    stored = db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.token_hash == _hash_token(request.refresh_token),
+            RefreshToken.revoked.is_(False),
+            RefreshToken.expires_at > now,
         )
-    )
-    db.commit()
-
-    # Get user for new access token
-    user = db.query(User).filter(User.id == stored.user_id).first()
+        .values(
+            token_hash=_hash_token(raw_refresh), expires_at=now + timedelta(days=REFRESH_TOKEN_DAYS)
+        )
+        .returning(RefreshToken.id, RefreshToken.user_id, RefreshToken.device_id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if stored is None:
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    user = db.get(User, stored.user_id)
     if not user or not user.is_active:
+        db.rollback()
         raise HTTPException(status_code=401, detail="User inactive or deleted")
-
-    jti = _generate_jti()
-    access_token = create_access_token(user.username, user.role, jti)
+    access_token = create_access_token(user, stored.id)
 
     # Update device last_active.
     # Scope the UPDATE by user_id as well as device_id so a tampered or
@@ -800,26 +770,24 @@ def refresh(request: RefreshRequest, db: Session = Depends(_get_db)):
             )
             .update({"last_active_at": datetime.now(UTC)})
         )
-        db.commit()
+    db.commit()
 
     return RefreshResponse(access_token=access_token, refresh_token=raw_refresh)
 
 
 @router.post("/logout")
 def logout(
+    request: Request,
     current_user: UserResponse = Depends(get_current_user_allow_password_change),
+    db: Session = Depends(_get_db),
 ):
-    """Logout: blacklist the current access token's jti in Redis.
-
-    The jti is extracted in get_current_user and attached to the request
-    via the internal `_current_jti` context variable.
-    """
-    from app.api.deps import _current_jti
-
-    jti = _current_jti.get()
-    if jti:
-        # TTL is the remaining token lifetime; we use a safe upper bound
-        blacklist_token(jti, ttl=ACCESS_TOKEN_MINUTES * 60)
+    """Revoke this session, including previously issued access tokens."""
+    db.query(RefreshToken).filter(
+        RefreshToken.id == request.state.session_id,
+        RefreshToken.user_id == current_user.id,
+    ).update({"revoked": True})
+    db.commit()
+    blacklist_token(request.state.access_jti, ttl=_remaining_ttl(request.state.access_exp))
     return {"detail": "Logged out"}
 
 

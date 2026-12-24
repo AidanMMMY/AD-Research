@@ -50,6 +50,7 @@ from app.api.v1 import (
     pools,
     reports,
     research,
+    research_desk,
     research_reports,
     scoring,
     screening,
@@ -63,7 +64,7 @@ from app.api.v1 import (
     strategies,
     stream,
 )
-from app.config import get_settings
+from app.config import auth_settings, get_settings
 from app.core.scheduler import init_scheduler, scheduler, shutdown_scheduler
 
 settings = get_settings()
@@ -198,6 +199,10 @@ def health_check():
         ),
         "checked_at": report.get("checked_at"),
         "components": components,
+        "account_features": {
+            "registration": auth_settings.REGISTRATION_ENABLED,
+            "password_reset": auth_settings.PASSWORD_RESET_ENABLED,
+        },
     }
     # Always 200 — the body carries the real verdict (constraint: report
     # per-component status even when DB is degraded).
@@ -229,6 +234,7 @@ app.include_router(etl_status.router, prefix=f"{settings.api_v1_prefix}/etl", ta
 app.include_router(scoring.router, prefix=f"{settings.api_v1_prefix}/scores", tags=["Scoring"])
 app.include_router(screening.router, prefix=f"{settings.api_v1_prefix}/screen", tags=["Screening"])
 app.include_router(reports.router, prefix=f"{settings.api_v1_prefix}/reports", tags=["Reports"])
+app.include_router(research_desk.router, prefix=f"{settings.api_v1_prefix}/research-desk", tags=["Research Desk"])
 app.include_router(digest.router, prefix=f"{settings.api_v1_prefix}/digest", tags=["Digest"])
 app.include_router(
     research_reports.router,
@@ -474,6 +480,9 @@ if web_dist.exists():
 _SCHEDULER_LOCK_PATH = os.path.join(tempfile.gettempdir(), "ad_research_scheduler.lock")
 
 
+_scheduler_lock_file = None
+
+
 def _try_acquire_scheduler_leadership() -> bool:
     """Attempt to become the worker that runs the scheduler.
 
@@ -486,15 +495,24 @@ def _try_acquire_scheduler_leadership() -> bool:
     if os.environ.get("ENABLE_SCHEDULER", "").lower() not in {"1", "true", "yes"}:
         return False
 
-    lock_fd = open(_SCHEDULER_LOCK_PATH, "w")
+    global _scheduler_lock_file
+    lock_fd = open(_SCHEDULER_LOCK_PATH, "a")
     try:
         fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except (BlockingIOError, OSError):
+    except OSError:
+        lock_fd.close()
         return False
 
     # Stash the fd on the module so the OS keeps the lock until process exit.
-    _SCHEDULER_LOCK_PATH_fd = lock_fd  # noqa: F841 (intentionally held)
+    _scheduler_lock_file = lock_fd
     return True
+
+
+def _release_scheduler_leadership() -> None:
+    global _scheduler_lock_file
+    if _scheduler_lock_file is not None:
+        _scheduler_lock_file.close()
+        _scheduler_lock_file = None
 
 
 @app.on_event("startup")
@@ -515,10 +533,14 @@ async def startup_event():
         init_scheduler()
         logging.getLogger(__name__).warning("[Scheduler] Started on worker pid=%s", os.getpid())
     except Exception as exc:
+        _release_scheduler_leadership()
         logging.getLogger(__name__).exception("[Scheduler] Failed to start at startup: %s", exc)
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
     """Run on application shutdown."""
-    shutdown_scheduler()
+    try:
+        shutdown_scheduler()
+    finally:
+        _release_scheduler_leadership()

@@ -75,6 +75,8 @@ class BacktestService:
                     "entry_date": t.entry_date.isoformat(),
                     "exit_date": t.exit_date.isoformat() if t.exit_date else None,
                     "entry_price": t.entry_price,
+                    "raw_entry_price": t.raw_entry_price,
+                    "raw_exit_price": t.raw_exit_price,
                     "exit_price": t.exit_price,
                     "side": t.side,
                     "pnl": round(t.pnl, 2),
@@ -83,7 +85,14 @@ class BacktestService:
                 for t in result.trades
             ],
             config_snapshot={
+                # Store execution history with the run, independently of future
+                # price revisions, and expose it only in the response arrays.
+                "_daily_nav": result.daily_nav,
+                "_signals": result.signals,
                 "etf_code": etf_code,
+                "market": result.metrics.get("market"),
+                "instrument_type": result.metrics.get("instrument_type"),
+                "currency": result.metrics.get("currency"),
                 "strategy_type": strategy_type,
                 "params": params,
                 "initial_capital": initial_capital,
@@ -103,7 +112,8 @@ class BacktestService:
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
             "metrics": result.metrics,
-            "trades": result.trades,
+            "trades": backtest.trades,
+            "config_snapshot": {k: v for k, v in backtest.config_snapshot.items() if not k.startswith("_")},
             "daily_nav": result.daily_nav,
             "signals": result.signals,
             "created_at": backtest.created_at.isoformat() if backtest.created_at else None,
@@ -111,8 +121,18 @@ class BacktestService:
 
     def get_backtests(self, strategy_id: int | None = None, limit: int = 50, user_id: int | None = None) -> list[dict[str, Any]]:
         """Get backtest results."""
-        query = self.db.query(BacktestResult)
-        if user_id:
+        # Do not transfer the full per-bar execution snapshots on the list route.
+        query = self.db.query(
+            BacktestResult.id,
+            BacktestResult.strategy_id,
+            BacktestResult.config_snapshot["etf_code"].as_string().label("etf_code"),
+            BacktestResult.start_date,
+            BacktestResult.end_date,
+            BacktestResult.metrics,
+            BacktestResult.trades,
+            BacktestResult.created_at,
+        )
+        if user_id is not None:
             query = query.filter(BacktestResult.user_id == user_id)
         if strategy_id:
             query = query.filter(BacktestResult.strategy_id == strategy_id)
@@ -122,7 +142,7 @@ class BacktestService:
                 "id": r.id,
                 "strategy_id": r.strategy_id,
                 # etf_code is not a table column; it lives in config_snapshot.
-                "etf_code": (r.config_snapshot or {}).get("etf_code"),
+                "etf_code": r.etf_code,
                 "start_date": r.start_date.isoformat() if r.start_date else None,
                 "end_date": r.end_date.isoformat() if r.end_date else None,
                 "metrics": r.metrics,
@@ -135,11 +155,14 @@ class BacktestService:
     def get_backtest(self, backtest_id: int, user_id: int | None = None) -> dict[str, Any] | None:
         """Get a single backtest by ID."""
         query = self.db.query(BacktestResult).filter(BacktestResult.id == backtest_id)
-        if user_id:
+        if user_id is not None:
             query = query.filter(BacktestResult.user_id == user_id)
         r = query.first()
         if not r:
             return None
+        snapshot = dict(r.config_snapshot or {})
+        daily_nav = snapshot.pop("_daily_nav", [])
+        signals = snapshot.pop("_signals", [])
         return {
             "id": r.id,
             "strategy_id": r.strategy_id,
@@ -147,8 +170,9 @@ class BacktestService:
             "end_date": r.end_date.isoformat() if r.end_date else None,
             "metrics": r.metrics,
             "trades": r.trades,
-            "daily_nav": [],  # Not persisted to save space
-            "config_snapshot": r.config_snapshot,
+            "daily_nav": daily_nav,
+            "signals": signals,
+            "config_snapshot": snapshot,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
 
@@ -172,7 +196,7 @@ class BacktestService:
         position_size: float = 1.0,
         risk_free_rate: float = 0.02,
         execution_price_model: str = "open",
-        market: str = "cn_a",
+        market: str | None = None,
         apply_friction: bool = True,
     ) -> dict[str, Any]:
         """Internal entry point for walk-forward evaluation.

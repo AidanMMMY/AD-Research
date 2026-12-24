@@ -20,7 +20,8 @@ import ThemeTag, { ThemeTagVariant } from '@/components/ThemeTag';
 import InstrumentCodeTag from '@/components/InstrumentCodeTag';
 import HelpTrigger from '@/components/HelpTrigger';
 import ContextHint from '@/components/ContextHint';
-import DataFreshnessHint from '@/components/DataFreshnessHint';
+import LoadingBlock from '@/components/LoadingBlock';
+import DataFreshnessHint, { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
 import SignalDetailDrawer from '@/components/SignalDetailDrawer';
 import ExportButton from '@/components/ExportButton';
 import { useSignals } from '@/hooks/useSignals';
@@ -144,7 +145,9 @@ function ImportanceStars({ value }: { value: number | null }) {
 export default function SignalDashboard() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const { data: signals, isLoading, dataUpdatedAt } = useSignals();
+  const signalsQuery = useSignals();
+  const { isLoading, dataUpdatedAt } = signalsQuery;
+  const signals = readableData(signalsQuery);
   const { open } = useAIHelp();
   const [familyFilter, setFamilyFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -159,11 +162,7 @@ export default function SignalDashboard() {
   const [eventMarketFilter, setEventMarketFilter] = useState<NewsMarket | 'all'>('all');
   const [eventImportanceMin, setEventImportanceMin] = useState<number>(1);
 
-  const {
-    data: eventSignalsData,
-    isLoading: eventSignalsLoading,
-    dataUpdatedAt: eventSignalsUpdatedAt,
-  } = useQuery({
+  const eventQuery = useQuery({
     queryKey: ['news-event-signals', eventMarketFilter, eventCategoryFilter, eventImportanceMin],
     queryFn: async () => {
       const params = {
@@ -180,6 +179,12 @@ export default function SignalDashboard() {
     staleTime: 60_000,
   });
 
+  const {
+    isLoading: eventSignalsLoading,
+    dataUpdatedAt: eventSignalsUpdatedAt,
+  } = eventQuery;
+
+  const eventSignalsData = readableData(eventQuery);
   const eventSignals = useMemo<EventSignal[]>(() => eventSignalsData?.items ?? [], [eventSignalsData]);
 
   const filteredEventSignals = useMemo(() => {
@@ -487,7 +492,7 @@ export default function SignalDashboard() {
         eyebrow="交易"
         title="信号看板"
         description="查看最新交易信号汇总，监控买入、卖出、持有信号分布"
-        extra={<DataFreshnessHint at={dataUpdatedAt} />}
+        extra={<DataFreshnessHint at={signals ? dataUpdatedAt : undefined} prefix="上次刷新" />}
       />
 
       <div className="phase5c-kpi-strip phase5c-kpi-strip--cols-3">
@@ -499,7 +504,7 @@ export default function SignalDashboard() {
           <div key={m.title} className="phase5c-kpi-cell">
             <div className="phase5c-kpi-cell__label">{m.title}</div>
             <div className={`phase5c-kpi-cell__value tabular-nums phase5c-kpi-cell__value--${m.color}`}>
-              {m.value}
+              {signals?.items ? m.value : '—'}
             </div>
           </div>
         ))}
@@ -536,10 +541,11 @@ export default function SignalDashboard() {
               </>
             }
           >
-            <FilterToolbar total={filteredItems.length} className="signal-dashboard__toolbar">
+            <FilterToolbar total={signals?.items ? filteredItems.length : undefined} className="signal-dashboard__toolbar">
               <Row gutter={[12, 12]}>
                 <Col xs={12} sm={8} md={6}>
                   <Select
+                    aria-label="信号类型"
                     value={typeFilter}
                     onChange={setTypeFilter}
                     options={typeOptions}
@@ -548,6 +554,7 @@ export default function SignalDashboard() {
                 </Col>
                 <Col xs={12} sm={8} md={6}>
                   <Select
+                    aria-label="策略家族"
                     value={familyFilter}
                     onChange={setFamilyFilter}
                     options={familyOptions}
@@ -559,7 +566,10 @@ export default function SignalDashboard() {
             </FilterToolbar>
           </ContextHint>
 
-          {isMobile ? (
+          <QueryStatusAlert label="交易信号" query={signalsQuery} />
+          {!signals?.items ? (
+            signalsQuery.isPending ? <LoadingBlock size="md" /> : signalsQuery.isError ? null : <span>信号数据未知</span>
+          ) : isMobile ? (
             /* Mobile: hairline row-list. Row click opens the same
                SignalDetailDrawer as desktop rows. */
             <>
@@ -640,7 +650,7 @@ export default function SignalDashboard() {
           title="事件信号"
           extra={
             <Space size="small">
-              <DataFreshnessHint at={eventSignalsUpdatedAt} />
+              <DataFreshnessHint at={eventSignalsData ? eventSignalsUpdatedAt : undefined} prefix="上次刷新" />
               <ExportButton
                 rows={filteredEventSignals as unknown as Record<string, unknown>[]}
                 filename={`event-signals-${eventCategoryFilter}-${eventMarketFilter}`}
@@ -661,10 +671,11 @@ export default function SignalDashboard() {
               </>
             }
           >
-            <FilterToolbar total={filteredEventSignals.length} className="signal-dashboard__toolbar">
+            <FilterToolbar total={eventSignalsData?.items ? filteredEventSignals.length : undefined} className="signal-dashboard__toolbar">
               <Row gutter={[12, 12]} align="middle">
                 <Col xs={12} sm={8} md={5}>
                   <Select
+                    aria-label="事件分类"
                     value={eventCategoryFilter}
                     onChange={setEventCategoryFilter}
                     options={EVENT_CATEGORY_OPTIONS}
@@ -674,6 +685,7 @@ export default function SignalDashboard() {
                 </Col>
                 <Col xs={12} sm={8} md={4}>
                   <Select
+                    aria-label="市场"
                     value={eventMarketFilter}
                     onChange={setEventMarketFilter}
                     options={MARKET_OPTIONS}
@@ -698,7 +710,10 @@ export default function SignalDashboard() {
             </FilterToolbar>
           </ContextHint>
 
-          {isMobile ? (
+          <QueryStatusAlert label="事件信号" query={eventQuery} />
+          {!eventSignalsData?.items ? (
+            eventQuery.isPending ? <LoadingBlock size="md" /> : eventQuery.isError ? null : <span>信号数据未知</span>
+          ) : isMobile ? (
             /* Mobile: hairline row-list. 点标题开原文（外链唯一入口）；
                生成 stays as an inline action in the meta line. */
             <>

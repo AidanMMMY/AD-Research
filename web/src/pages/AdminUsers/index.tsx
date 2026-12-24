@@ -410,7 +410,7 @@ export default function AdminUsers() {
         {initialPasswordInfo && (
           <>
             <Typography.Paragraph>
-              此密码只显示一次，用户首次登录将被要求修改。请复制并安全地转交给用户
+              账号已创建，未发送邮件。此密码只显示一次，用户首次登录将被要求修改。请复制并安全地转交给用户
               <Typography.Text strong> {initialPasswordInfo.username}</Typography.Text>。
             </Typography.Paragraph>
             <Typography.Paragraph>

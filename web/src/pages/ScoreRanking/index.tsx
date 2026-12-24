@@ -1,8 +1,12 @@
 import './styles.css';
 
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Table, List, Tabs, Segmented, Select } from 'antd';
+import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
+import { useInstrumentLink } from '@/hooks/useInstrumentLink';
+import type { InstrumentScore } from '@/types/score';
+import type { ColumnsType } from 'antd/es/table';
 import { useScores, useScoreTemplates } from '@/hooks/useScores';
 import { useAIHelp } from '@/hooks/useAIHelp';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -25,7 +29,14 @@ import { clickableRow } from '@/utils/a11y';
 import { buildScoreRankingContext } from '@/utils/helpContext';
 import { getQuickQuestions } from '@/utils/helpPrompts';
 
-type TopTab = 'ranking' | 'templates';
+const SORTS = {
+  rank_overall: '当前范围排名', rank_overall_original: '原始排名', rank_category: '分类排名',
+  composite_score: '综合评分', score_return: '收益', score_risk: '风险',
+  score_sharpe: '夏普', score_liquidity: '流动性', score_trend: '趋势',
+};
+type SortKey = keyof typeof SORTS;
+const PAGE_SIZE = 20;
+
 
 /** 市场筛选：'all' 不传参；cn_a / us 由后端映射为 A股 / US。数字币暂不纳入排名。 */
 type MarketFilter = 'all' | 'cn_a' | 'us';
@@ -45,36 +56,63 @@ const TYPE_OPTIONS: { value: TypeFilter; label: string }[] = [
 ];
 
 export default function ScoreRanking() {
-  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const { open } = useAIHelp();
   const isMobile = useIsMobile();
   const mode = useSettingsStore((s) => s.mode);
-  const [topTab, setTopTab] = useState<TopTab>('ranking');
-  const [templateId, setTemplateId] = useState<number | undefined>();
-  const [marketFilter, setMarketFilter] = useState<MarketFilter>('all');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const { data: scoresData, dataUpdatedAt: scoresUpdatedAt, isFetching } = useScores({
+  const topTab = params.get('tab') === 'templates' ? 'templates' : 'ranking';
+  const template = Number(params.get('template_id'));
+  const templateId = Number.isSafeInteger(template) && template > 0 ? template : undefined;
+  const marketFilter = MARKET_OPTIONS.find(option => option.value === params.get('market'))?.value ?? 'all';
+  const typeFilter = TYPE_OPTIONS.find(option => option.value === params.get('instrument_type'))?.value ?? 'all';
+  const sortBy = (Object.keys(SORTS) as SortKey[]).find(key => key === params.get('sort_by'));
+  const descending = params.get('sort_order') === 'desc';
+  const update = (changes: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(params);
+    if (!changes.page) next.delete('page');
+    Object.entries(changes).forEach(([key, value]) => {
+      if (!value || value === 'all') next.delete(key);
+      else next.set(key, value);
+    });
+    setParams(next, { replace: true });
+  };
+  const scoresQuery = useScores({
     template_id: templateId,
     market: marketFilter === 'all' ? undefined : marketFilter,
     instrument_type: typeFilter === 'all' ? undefined : typeFilter,
     limit: 50,
   });
-  const { data: templates } = useScoreTemplates();
-
-  const activeTemplate = templates?.find((t) =>
-    templateId ? t.id === templateId : t.is_default,
-  );
-
-  const activeTemplateKey = String(templateId || templates?.find((t) => t.is_default)?.id || '');
+  const scoresData = readableData(scoresQuery);
+  const { dataUpdatedAt: scoresUpdatedAt, isFetching } = scoresQuery;
+  const templatesQuery = useScoreTemplates();
+  const templates = readableData(templatesQuery);
+  const effectiveTemplateId = scoresData?.template_id || templateId || templates?.find(t => t.is_default)?.id;
+  const activeTemplate = templates?.find(t => t.id === effectiveTemplateId);
+  const activeTemplateKey = String(effectiveTemplateId ?? '');
+  const templateName = activeTemplate?.name ?? (effectiveTemplateId ? `#${effectiveTemplateId}` : '未知');
+  const link = useInstrumentLink(!!scoresData, effectiveTemplateId);
+  const items = useMemo(() => {
+    const rows = scoresData?.items ?? [];
+    if (!sortBy) return rows;
+    return [...rows].sort((a, b) => {
+      const left = a[sortBy];
+      const right = b[sortBy];
+      if (left == null || right == null) return Number(left == null) - Number(right == null);
+      return descending ? right - left : left - right;
+    });
+  }, [scoresData, sortBy, descending]);
+  const pagination = {
+    current: Math.min(Math.max(1, Math.floor(Number(params.get('page'))) || 1), Math.ceil(items.length / PAGE_SIZE) || 1),
+    pageSize: PAGE_SIZE,
+    size: 'small' as const,
+    showSizeChanger: false,
+    hideOnSinglePage: true,
+    onChange: (page: number) => update({ page: String(page) }),
+  };
   const templateOptions = templates?.map((t) => ({ value: String(t.id), label: t.name })) || [];
 
-  // Mean composite score of the visible slice — always has a value when
-  // items exist, unlike the old "榜首收益得分" card which could read 0.0.
-  const avgScore =
-    scoresData?.items && scoresData.items.length > 0
-      ? scoresData.items.reduce((sum: number, it: any) => sum + (it.composite_score ?? 0), 0) /
-        scoresData.items.length
-      : undefined;
+  const validScores = items.map(row => row.composite_score).filter(Number.isFinite);
+  const avgScore = validScores.length ? validScores.reduce((sum, score) => sum + score, 0) / validScores.length : undefined;
 
   const handleOpenHelp = () => {
     open({
@@ -87,50 +125,50 @@ export default function ScoreRanking() {
 
   const tableWrapClass = 'ad-table-scroll ad-table-sticky';
 
-  const columns = [
-    {
-      title: <HelpPopover termKey="rank_overall" mode={mode}>全市场排名</HelpPopover>,
-      dataIndex: 'rank_overall',
-      // Wide enough for 5-char title + sorter + help icon on one line.
-      width: 132,
-      sorter: (a: any, b: any) => (a.rank_overall ?? Infinity) - (b.rank_overall ?? Infinity),
-      render: (v: number) => (
-        <span className={`tabular-nums score-rank-cell ${v <= 3 ? 'score-rank-cell--top3' : 'score-rank-cell--normal'}`}>
-          {v}
-        </span>
-      ),
-    },
-    {
-      title: <HelpPopover termKey="rank_category" mode={mode}>分类排名</HelpPopover>,
-      dataIndex: 'rank_category',
-      // Wide enough for 4-char title + sorter + help icon on one line.
-      width: 116,
-      responsive: ['md'] as ('md' | 'lg' | 'xl' | 'xxl')[],
-      sorter: (a: any, b: any) => (a.rank_category ?? Infinity) - (b.rank_category ?? Infinity),
-      render: (v: number) => <span className="tabular-nums font-mono ad-text-tertiary">{v}</span>,
-    },
-    {
-      title: '标的',
-      render: (_: unknown, record: any) => <InstrumentCodeTag code={record.etf_code} name={record.etf_name} name_zh={record.name_zh} />,
-    },
-    {
-      title: <HelpPopover termKey="composite_score" mode={mode}>综合评分</HelpPopover>,
-      sorter: (a: any, b: any) => (a.composite_score ?? -Infinity) - (b.composite_score ?? -Infinity),
-      render: (_: unknown, record: any) => <ScoreBar score={record.composite_score} />,
-      width: 180,
-    },
-    { title: <HelpPopover termKey="score_return" mode={mode}>收益</HelpPopover>, dataIndex: 'score_return', width: 80, sorter: (a: any, b: any) => (a.score_return ?? -Infinity) - (b.score_return ?? -Infinity), render: (v: number) => <span className="tabular-nums font-mono ad-text-secondary">{v?.toFixed(1)}</span> },
-    { title: <HelpPopover termKey="score_risk" mode={mode}>风险</HelpPopover>, dataIndex: 'score_risk', width: 80, sorter: (a: any, b: any) => (a.score_risk ?? -Infinity) - (b.score_risk ?? -Infinity), render: (v: number) => <span className="tabular-nums font-mono ad-text-secondary">{v?.toFixed(1)}</span> },
-    { title: <HelpPopover termKey="score_sharpe" mode={mode}>夏普</HelpPopover>, dataIndex: 'score_sharpe', width: 80, responsive: ['md'] as ('md' | 'lg' | 'xl' | 'xxl')[], sorter: (a: any, b: any) => (a.score_sharpe ?? -Infinity) - (b.score_sharpe ?? -Infinity), render: (v: number) => <span className="tabular-nums font-mono ad-text-secondary">{v?.toFixed(1)}</span> },
-    { title: <HelpPopover termKey="score_liquidity" mode={mode}>流动性</HelpPopover>, dataIndex: 'score_liquidity', width: 90, responsive: ['md'] as ('md' | 'lg' | 'xl' | 'xxl')[], sorter: (a: any, b: any) => (a.score_liquidity ?? -Infinity) - (b.score_liquidity ?? -Infinity), render: (v: number) => <span className="tabular-nums font-mono ad-text-secondary">{v?.toFixed(1)}</span> },
-    { title: <HelpPopover termKey="score_trend" mode={mode}>趋势</HelpPopover>, dataIndex: 'score_trend', width: 80, responsive: ['md'] as ('md' | 'lg' | 'xl' | 'xxl')[], sorter: (a: any, b: any) => (a.score_trend ?? -Infinity) - (b.score_trend ?? -Infinity), render: (v: number) => <span className="tabular-nums font-mono ad-text-secondary">{v?.toFixed(1)}</span> },
-    {
-      title: '近 7 日',
-      key: 'sparkline_7d',
-      width: 100,
-      render: (_: unknown, record: any) => <SparklineCell code={record.etf_code} days={7} />,
-    },
-  ];
+  const columns = useMemo<ColumnsType<InstrumentScore>>(() => {
+    const sortable = (field: SortKey) => ({
+      dataIndex: field,
+      sorter: true,
+      sortOrder: field !== sortBy ? null : descending ? 'descend' as const : 'ascend' as const,
+    });
+    const dimensions: SortKey[] = ['score_return', 'score_risk', 'score_sharpe', 'score_liquidity', 'score_trend'];
+    return [
+      {
+        title: SORTS.rank_overall, width: 148, ...sortable('rank_overall'),
+        render: (v: number) => (
+          <span className={`tabular-nums score-rank-cell ${v != null && v <= 3 ? 'score-rank-cell--top3' : 'score-rank-cell--normal'}`}>
+            {v ?? '—'}
+          </span>
+        ),
+      },
+      {
+        title: '标的',
+        render: (_, record) => <InstrumentCodeTag code={record.etf_code} name={record.etf_name} name_zh={record.name_zh} />,
+      },
+      { title: '市场', dataIndex: 'market', render: value => value ?? '—' },
+      { title: '评分交易日', dataIndex: 'trade_date', render: value => value ?? '—' },
+      { title: SORTS.rank_overall_original, ...sortable('rank_overall_original'), render: value => value ?? '—' },
+      { title: SORTS.rank_category, ...sortable('rank_category'), render: value => value ?? '—' },
+      {
+        title: <HelpPopover termKey="composite_score" mode={mode}>综合评分</HelpPopover>,
+        ...sortable('composite_score'),
+        render: (score: number) => score == null ? '—' : <ScoreBar score={score} />,
+        width: 180,
+      },
+      ...dimensions.map(field => ({
+        title: <HelpPopover termKey={field} mode={mode}>{SORTS[field]}</HelpPopover>,
+        ...sortable(field),
+        width: 90,
+        render: (v: number) => <span className="tabular-nums font-mono ad-text-secondary">{v?.toFixed(1) ?? '—'}</span>,
+      })),
+      {
+        title: '近 7 日',
+        key: 'sparkline_7d',
+        width: 100,
+        render: (_, record) => <SparklineCell code={record.etf_code} days={7} />,
+      },
+    ];
+  }, [mode, sortBy, descending]);
 
   return (
     <PageShell maxWidth="wide">
@@ -151,8 +189,8 @@ export default function ScoreRanking() {
       <PageHeader
         eyebrow="评分"
         title="评分排名"
-        description="查看全市场标的综合评分排名，对比不同模板下的多维评估结果"
-        extra={<LastUpdated at={scoresUpdatedAt} loading={isFetching && !scoresData} />}
+        description="按市场、标的类型和评分模板查看排名"
+        extra={<LastUpdated at={scoresData ? scoresUpdatedAt : undefined} prefix="榜单刷新于" loading={isFetching && !scoresData} />}
       />
       {/* P1-2 互跳引导（2026-08-02 IA 调整）：评分排名 ↔ 全市场筛选器 */}
       <div className="ad-mb-3" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -161,7 +199,7 @@ export default function ScoreRanking() {
 
       <Tabs
         activeKey={topTab}
-        onChange={(k) => setTopTab(k as TopTab)}
+        onChange={(k) => update({ tab: k === 'ranking' ? undefined : k })}
         className="ad-mb-5"
         items={[
           { key: 'ranking', label: '排名' },
@@ -179,7 +217,9 @@ export default function ScoreRanking() {
                   <div className="score-summary-card__label">榜首标的</div>
                   {/* 与表格内同款 chip 行为一致：点击跳标的详情 */}
                   <Link
-                    to={`/instruments/${encodeURIComponent(scoresData.items[0].etf_code)}`}
+                    to={link.href(scoresData.items[0].etf_code)}
+                    state={link.state}
+                    onClick={() => link.remember(scoresData.items[0].etf_code)}
                     className="instrument-code-tag--clickable"
                   >
                     <InstrumentCodeTag code={scoresData.items[0].etf_code} name={scoresData.items[0].etf_name} name_zh={scoresData.items[0].name_zh} />
@@ -192,10 +232,10 @@ export default function ScoreRanking() {
                 <Panel variant="default" className="score-summary-card">
                   <div className="score-summary-card__label">使用模板</div>
                   <div className="score-summary-card__value score-summary-card__value--name">
-                    {activeTemplate?.name ?? '默认'}
+                    {templateName}
                   </div>
                   <div className="score-summary-card__sub">
-                    {activeTemplate ? `${Object.keys(activeTemplate.weights ?? {}).length} 个维度` : '系统内置'}
+                    {activeTemplate ? `${Object.keys(activeTemplate.weights ?? {}).length} 个维度` : '模板信息未知'}
                   </div>
                 </Panel>
 
@@ -205,7 +245,7 @@ export default function ScoreRanking() {
                     {scoresData.items.length}
                   </div>
                   <div className="score-summary-card__sub">
-                    当前页 Top {scoresData.items.length}
+                    当前范围 Top {scoresData.items.length}
                   </div>
                 </Panel>
 
@@ -223,7 +263,7 @@ export default function ScoreRanking() {
           )}
 
           <SectionHeading
-            title={`综合评分 Top ${scoresData?.items.length || 0}`}
+            title={items.length ? `综合评分 Top ${items.length}` : '综合评分'}
             action={
               isMobile ? (
                 /* P3 (方向 C): the template picker moves into a sheet on
@@ -244,7 +284,7 @@ export default function ScoreRanking() {
                     aria-label="市场"
                     className="ad-w-full"
                     value={marketFilter}
-                    onChange={(v) => setMarketFilter(v as MarketFilter)}
+                    onChange={(v) => update({ market: String(v) })}
                     options={MARKET_OPTIONS}
                   />
                   <div className="ad-text-small ad-text-tertiary">类型</div>
@@ -252,7 +292,7 @@ export default function ScoreRanking() {
                     aria-label="类型"
                     className="ad-w-full"
                     value={typeFilter}
-                    onChange={(v) => setTypeFilter(v as TypeFilter)}
+                    onChange={(v) => update({ instrument_type: String(v) })}
                     options={TYPE_OPTIONS}
                   />
                   <div className="ad-text-small ad-text-tertiary">评分模板</div>
@@ -260,7 +300,7 @@ export default function ScoreRanking() {
                     aria-label="评分模板"
                     className="ad-w-full"
                     value={activeTemplateKey}
-                    onChange={(key) => setTemplateId(Number(key))}
+                    onChange={(key) => update({ template_id: String(key) })}
                     options={templateOptions}
                   />
                   {activeTemplate && (
@@ -275,21 +315,21 @@ export default function ScoreRanking() {
                   <Segmented
                     aria-label="市场"
                     value={marketFilter}
-                    onChange={(v) => setMarketFilter(v as MarketFilter)}
+                    onChange={(v) => update({ market: String(v) })}
                     options={MARKET_OPTIONS}
                   />
                   <span className="ad-text-small ad-text-tertiary">类型</span>
                   <Segmented
                     aria-label="类型"
                     value={typeFilter}
-                    onChange={(v) => setTypeFilter(v as TypeFilter)}
+                    onChange={(v) => update({ instrument_type: String(v) })}
                     options={TYPE_OPTIONS}
                   />
                   <span className="ad-text-small ad-text-tertiary">模板</span>
                   <Segmented
                     aria-label="评分模板"
                     value={activeTemplateKey}
-                    onChange={(key) => setTemplateId(Number(key))}
+                    onChange={(key) => update({ template_id: String(key) })}
                     options={templateOptions}
                   />
                 </div>
@@ -297,7 +337,25 @@ export default function ScoreRanking() {
             }
           />
 
-          <Panel
+          <p className="ad-text-small">
+            当前范围排名不含加密资产。原始排名取自同模板的评分批次，可能包含加密资产。
+            各市场分别取最新评分交易日，排序仅作用于本榜展示的前 50 项。
+          </p>
+          <QueryStatusAlert label="评分模板" query={templatesQuery} />
+          <QueryStatusAlert label="评分榜单" query={scoresQuery} />
+          {isMobile && (
+            <Select aria-label="榜单排序" className="ad-w-full ad-mb-3"
+              value={sortBy ? `${sortBy}:${descending ? 'desc' : 'asc'}` : ''}
+              options={[{ value: '', label: '默认排名' }, ...Object.entries(SORTS).flatMap(([key, label]) => [
+                { value: `${key}:asc`, label: `${label}升序` }, { value: `${key}:desc`, label: `${label}降序` },
+              ])]}
+              onChange={value => {
+                const [sort_by, sort_order] = value.split(':');
+                update({ sort_by, sort_order });
+              }}
+            />
+          )}
+          {!scoresData && scoresQuery.isError ? null : <Panel
             variant="default"
             padding="md"
             extra={
@@ -313,18 +371,20 @@ export default function ScoreRanking() {
                  综合评分；次行 = 收益/风险/夏普 次级分。整行可点进详情。 */
               <List
                 className="ad-list-compact mobile-list"
-                dataSource={scoresData?.items || []}
-                renderItem={(record: any) => (
+                dataSource={items}
+                loading={scoresQuery.isPending}
+                renderItem={(record: InstrumentScore) => (
                   <div
+                    data-row-key={record.etf_code}
                     role="button"
                     tabIndex={0}
                     aria-label={`查看 ${record.etf_name || record.etf_code} 详情`}
                     className="mobile-list-item"
-                    onClick={() => navigate(`/instruments/${record.etf_code}`)}
+                    onClick={() => link.openInstrument(record.etf_code)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        navigate(`/instruments/${record.etf_code}`);
+                        link.openInstrument(record.etf_code);
                       }
                     }}
                   >
@@ -337,7 +397,7 @@ export default function ScoreRanking() {
                               : 'score-rank-cell--normal'
                           }`}
                         >
-                          {record.rank_overall}
+                          #{record.rank_overall ?? '—'}
                         </span>
                         <InstrumentCodeTag
                           code={record.etf_code}
@@ -353,6 +413,9 @@ export default function ScoreRanking() {
                       </div>
                     </div>
                     <div className="mobile-list-item__tags">
+                      <span className="mobile-list-item__meta">
+                        当前范围排名 {record.rank_overall ?? '—'} · {record.market ?? '—'} · 评分交易日 {record.trade_date ?? '—'} · 原始排名 {record.rank_overall_original ?? '—'}
+                      </span>
                       {record.score_return != null && (
                         <span className="tabular-nums mobile-list-item__meta">
                           收益 {record.score_return.toFixed(1)}
@@ -382,9 +445,7 @@ export default function ScoreRanking() {
                   </div>
                 )}
                 pagination={{
-                  pageSize: 20,
-                  size: 'small',
-                  showSizeChanger: false,
+                  ...pagination,
                   className: 'mobile-list-pagination',
                 }}
                 locale={{
@@ -394,21 +455,30 @@ export default function ScoreRanking() {
             ) : (
             <div className={tableWrapClass}>
               <Table
-                dataSource={scoresData?.items || []}
+                dataSource={items}
+                loading={scoresQuery.isPending}
                 columns={columns}
                 rowKey="etf_code"
                 size="small"
                 rowClassName="score-ranking-row--pressable"
                 scroll={{ x: 'max-content' }}
-                pagination={false}
+                pagination={pagination}
+                onChange={(_, __, sorter, extra) => {
+                  if (extra.action !== 'sort') return;
+                  const order = Array.isArray(sorter) ? sorter[0] : sorter;
+                  update({
+                    sort_by: order.order ? String(order.field) : undefined,
+                    sort_order: !order.order ? undefined : order.order === 'descend' ? 'desc' : 'asc',
+                  });
+                }}
                 locale={{
                   emptyText: <EmptyState title="暂无数据" />,
                 }}
-                onRow={(record) => clickableRow(() => navigate(`/instruments/${record.etf_code}`))}
+                onRow={(record) => clickableRow(() => link.openInstrument(record.etf_code))}
               />
             </div>
             )}
-          </Panel>
+          </Panel>}
         </>
       )}
 

@@ -1,7 +1,7 @@
 """Redis caching utilities.
 
 Provides helpers for caching service-layer results with JSON serialization
-and TTL. Keys are prefixed with ``etf:`` to avoid collisions.
+and TTL. Use the state client directly for locks, counters and business state.
 """
 
 import json
@@ -10,7 +10,9 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, TypeVar
 
-from app.core.redis_client import get_redis_client
+import redis
+
+from app.core.redis_client import get_cache_redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -25,64 +27,57 @@ def _make_key(*parts: Any) -> str:
     return ":".join([KEY_PREFIX] + [str(p) for p in parts if p is not None])
 
 
-def cache_get(key: str) -> Any | None:
-    """Get a JSON-decoded value from Redis."""
-    client = get_redis_client()
-    value = client.get(key)
-    if value is None:
-        return None
+# Connection, configuration and serialization failures are cache misses. Do not
+# log keys, payloads or exception messages (they may contain credentials).
+_CACHE_ERRORS = (redis.RedisError, OSError, ValueError, TypeError, OverflowError)
+
+
+def cache_get(key: str, *, client: redis.Redis | None = None) -> Any | None:
+    """Get a JSON-decoded result, returning a miss on cache failure."""
     try:
-        return json.loads(value)
-    except json.JSONDecodeError:
-        return value
+        if client is None:
+            client = get_cache_redis_client()
+        value = client.get(key)
+        return None if value is None else json.loads(value)
+    except _CACHE_ERRORS as exc:
+        logger.debug("Cache read skipped (%s)", type(exc).__name__)
+        return None
 
 
-def cache_set(key: str, value: Any, ttl: int = DEFAULT_TTL) -> None:
-    """Set a JSON-encoded value in Redis with TTL."""
-    client = get_redis_client()
-    client.setex(key, ttl, json.dumps(value, default=str))
+def cache_set(
+    key: str, value: Any, ttl: int = DEFAULT_TTL, *, client: redis.Redis | None = None
+) -> None:
+    """Best-effort JSON write with TTL."""
+    try:
+        if client is None:
+            client = get_cache_redis_client()
+        client.setex(key, ttl, json.dumps(value, default=str))
+    except _CACHE_ERRORS as exc:
+        logger.debug("Cache write skipped (%s)", type(exc).__name__)
 
 
 def cache_delete(key: str) -> None:
-    """Delete a key from Redis."""
-    client = get_redis_client()
-    client.delete(key)
+    """Best-effort deletion of a cached result."""
+    try:
+        get_cache_redis_client().delete(key)
+    except _CACHE_ERRORS as exc:
+        logger.debug("Cache delete skipped (%s)", type(exc).__name__)
 
 
 def cache_invalidate_pattern(pattern: str) -> None:
-    """Delete all keys matching a glob pattern."""
-    client = get_redis_client()
-    for key in client.scan_iter(match=pattern):
-        client.delete(key)
-
-
-def try_cache_get(key: str) -> Any | None:
-    """Fault-tolerant :func:`cache_get` — Redis 故障时返回 None（视同未命中）。
-
-    用于热路径（评分榜 / 分析端点）：缓存宕机不应把只读查询打成 5xx，
-    回退去查 DB 即可。故障只记 debug 日志，避免刷屏。
-    """
+    """Delete matching results. Remaining entries expire by TTL on failure."""
     try:
-        return cache_get(key)
-    except Exception as exc:
-        logger.debug("cache_get(%s) failed, falling back to DB: %s", key, exc)
-        return None
+        client = get_cache_redis_client()
+        for key in client.scan_iter(match=pattern):
+            client.delete(key)
+    except _CACHE_ERRORS as exc:
+        logger.debug("Cache invalidation skipped (%s)", type(exc).__name__)
 
 
-def try_cache_set(key: str, value: Any, ttl: int = DEFAULT_TTL) -> None:
-    """Fault-tolerant :func:`cache_set` — Redis 故障时静默跳过写入。"""
-    try:
-        cache_set(key, value, ttl=ttl)
-    except Exception as exc:
-        logger.debug("cache_set(%s) failed, skipping: %s", key, exc)
-
-
-def try_cache_invalidate_pattern(pattern: str) -> None:
-    """Fault-tolerant :func:`cache_invalidate_pattern` — Redis 故障时静默跳过。"""
-    try:
-        cache_invalidate_pattern(pattern)
-    except Exception as exc:
-        logger.debug("cache_invalidate_pattern(%s) failed, skipping: %s", pattern, exc)
+# Legacy names used by scoring and analysis. All cache operations are best-effort.
+try_cache_get = cache_get
+try_cache_set = cache_set
+try_cache_invalidate_pattern = cache_invalidate_pattern
 
 
 def cached(ttl: int = DEFAULT_TTL, key_func: Callable[..., str] | None = None):

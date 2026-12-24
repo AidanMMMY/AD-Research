@@ -223,7 +223,9 @@ def suggest_pool_weights(
 ):
     """Generate suggested weights for pool members using an algorithm.
 
-    Supported algorithms: equal, score, risk_parity.
+    Supported algorithms: equal, score, risk_parity, inverse_volatility.
+    Risk parity falls back to inverse_volatility if the covariance estimate
+    is unavailable or no positive solution converges. Check the result algorithm.
     (M21-3 owner-scoped; 403 if the pool is not writable by the caller.)
     """
     try:

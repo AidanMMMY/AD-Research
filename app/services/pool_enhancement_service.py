@@ -15,6 +15,25 @@ from app.models.etf import ETFIndicator, ETFInfo
 from app.models.pool import ETFPools, PoolMember, PoolSnapshot, PoolWeight
 from app.models.scoring import ETFScore
 from app.schemas.auth import UserResponse
+from app.services.risk_analysis_service import RiskAnalysisService
+
+
+def _equal_risk_weights(covariance: np.ndarray) -> np.ndarray:
+    """Solve x_i (C x)_i = 1 by positive coordinate updates, then normalize."""
+    diagonal = np.diag(covariance)
+    if not np.isfinite(covariance).all() or np.any(diagonal <= 0):
+        raise ValueError("Risk parity requires positive, finite variances")
+    x = 1 / np.sqrt(diagonal)
+    for _ in range(200):
+        for i, variance in enumerate(diagonal):
+            other = covariance[i] @ x - variance * x[i]
+            root = np.hypot(other, 2 * np.sqrt(variance))
+            x[i] = 2 / (root + other) if other >= 0 else (root - other) / (2 * variance)
+        contributions = x * (covariance @ x)
+        if np.max(np.abs(contributions - 1)) < 1e-7:
+            return x / x.sum()
+    raise ValueError("Equal risk contributions did not converge")
+
 
 
 class PoolEnhancementService:
@@ -231,7 +250,7 @@ class PoolEnhancementService:
 
         Args:
             pool_id: The pool ID.
-            algorithm: One of "equal", "score", "risk_parity".
+            algorithm: One of "equal", "score", "risk_parity", "inverse_volatility".
             template_id: Score template ID (required for "score" algorithm).
             current_user: Authenticated caller; used to enforce owner-scoped
                 write access (M21-3). ``None`` skips the check (internal).
@@ -255,6 +274,8 @@ class PoolEnhancementService:
             suggestions = self._suggest_by_score(codes, template_id)
         elif algorithm == "risk_parity":
             suggestions = self._suggest_by_risk_parity(codes)
+        elif algorithm == "inverse_volatility":
+            suggestions = self._suggest_by_inverse_volatility(codes)
         else:
             suggestions = self._suggest_by_equal(codes)
 
@@ -278,13 +299,13 @@ class PoolEnhancementService:
             weight = existing_weights.get(suggestion["etf_code"])
             if weight:
                 weight.suggested_weight = suggestion["suggested_weight"]
-                weight.weight_source = algorithm
+                weight.weight_source = suggestion["algorithm"]
             else:
                 weight = PoolWeight(
                     pool_id=pool_id,
                     etf_code=suggestion["etf_code"],
                     suggested_weight=suggestion["suggested_weight"],
-                    weight_source=algorithm,
+                    weight_source=suggestion["algorithm"],
                 )
                 self.db.add(weight)
 
@@ -380,11 +401,18 @@ class PoolEnhancementService:
         ]
 
     def _suggest_by_risk_parity(self, codes: list[str]) -> list[dict[str, Any]]:
-        """Suggest weights inversely proportional to volatility (risk parity).
+        """Use aligned returns; label any fallback with its actual algorithm."""
+        returns = RiskAnalysisService(self.db)._load_returns(codes, window=252)
+        if len(returns) < 20 or not set(codes).issubset(returns.columns):
+            return self._suggest_by_inverse_volatility(codes)
+        try:
+            weights = _equal_risk_weights(returns[codes].cov().to_numpy())
+        except ValueError:
+            return self._suggest_by_inverse_volatility(codes)
+        return self._risk_suggestions(codes, weights, "risk_parity")
 
-        Higher volatility gets lower weight. Uses 20-day volatility from
-        the latest indicator data (stored as decimal, e.g. 0.20 ≈ 20%).
-        """
+    def _suggest_by_inverse_volatility(self, codes: list[str]) -> list[dict[str, Any]]:
+        """Use the most recent 20-day historical volatilities."""
         indicators = self._get_latest_indicators(codes)
         vol_map = {}
         for ind in indicators:
@@ -403,30 +431,30 @@ class PoolEnhancementService:
         inv_vols = {code: 1.0 / vol_map[code] for code in codes}
         total_inv = sum(inv_vols.values())
 
-        raw_weights = {code: inv_vols[code] / total_inv * 100 for code in codes}
-        rounded = {code: round(w, 2) for code, w in raw_weights.items()}
-        diff = 100.0 - sum(rounded.values())
-        if codes:
-            rounded[codes[-1]] = round(rounded[codes[-1]] + diff, 2)
+        weights = np.array([inv_vols[code] / total_inv for code in codes])
+        return self._risk_suggestions(codes, weights, "inverse_volatility")
 
-        etf_names = {
-            e.code: e.name
+    def _risk_suggestions(
+        self, codes: list[str], weights: np.ndarray, algorithm: str
+    ) -> list[dict[str, Any]]:
+        # Largest remainders preserve nonnegative weights and the 100% budget.
+        scaled = weights * 10000
+        units = np.floor(scaled).astype(int)
+        missing = 10000 - int(units.sum())
+        units[np.argsort(units - scaled, kind="stable")[:missing]] += 1
+        infos = {
+            e.code: e
             for e in self.db.query(ETFInfo).filter(ETFInfo.code.in_(codes)).all()
         }
-        etf_name_zh_map = {
-            e.code: e.name_zh
-            for e in self.db.query(ETFInfo).filter(ETFInfo.code.in_(codes)).all()
-        }
-
         return [
             {
                 "etf_code": code,
-                "etf_name": etf_names.get(code),
-                "name_zh": etf_name_zh_map.get(code),
-                "suggested_weight": rounded[code],
-                "algorithm": "risk_parity",
+                "etf_name": getattr(infos.get(code), "name", None),
+                "name_zh": getattr(infos.get(code), "name_zh", None),
+                "suggested_weight": int(units[i]) / 100,
+                "algorithm": algorithm,
             }
-            for code in codes
+            for i, code in enumerate(codes)
         ]
 
     # ------------------------------------------------------------------

@@ -1,0 +1,110 @@
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import DataFreshnessHint from '@/components/DataFreshnessHint';
+import LastUpdated from '@/components/LastUpdated';
+import Microstructure from '@/pages/Microstructure';
+import NewsHealth from '@/pages/NewsHealth';
+import SignalDashboard from '@/pages/SignalDashboard';
+import { useAuthStore } from '@/stores/auth';
+import client from '@/api/client';
+
+vi.mock('@/hooks/useAIHelp', () => ({ useAIHelp: () => ({ open: vi.fn() }) }));
+vi.mock('@/api/client', () => ({ default: { get: vi.fn() } }));
+
+beforeEach(() => {
+  useAuthStore.setState({ user: { id: 7, username: 'admin', role: 'admin' } });
+  const getStyle = window.getComputedStyle.bind(window);
+  vi.stubGlobal('getComputedStyle', (element: Element) => getStyle(element));
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+  }));
+  vi.mocked(client.get).mockRejectedValue(new Error('503'));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function page(element: React.ReactNode, summary?: object) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (summary) qc.setQueryData(['microstructure', 'summary'], summary, { updatedAt: Date.now() - 120_000 });
+  return render(<QueryClientProvider client={qc}><MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{element}</MemoryRouter></QueryClientProvider>);
+}
+
+it.each([0, -1, '', 'invalid', null, NaN, Infinity])('shows unknown for invalid refresh %s', (at) => {
+  render(<DataFreshnessHint at={at} prefix="上次刷新" />);
+  expect(screen.getByText('上次刷新 —')).toBeInTheDocument();
+});
+
+it('does not present an invalid refresh as recent', () => {
+  const { container } = render(<LastUpdated at={Infinity} />);
+  expect(container).toBeEmptyDOMElement();
+});
+
+it('does not replace an unavailable microstructure summary with zeros', async () => {
+  page(<Microstructure />);
+  await screen.findByText(/概览.*失败/);
+  expect(screen.queryByText('0.00')).toBeNull();
+  expect(screen.queryByText('暂无龙虎榜数据')).toBeNull();
+});
+
+it('preserves real zeros in a stale summary and leaves absent fields unknown', async () => {
+  const { container } = page(<Microstructure />, { hsgt: { north_net: 0 }, release: { upcoming_30d_count: 0 } });
+  await screen.findByText(/概览.*上次/);
+  expect(Array.from(container.querySelectorAll('.stat-card__value'), el => el.textContent)).toEqual(['—', '0.00', '—', '0']);
+});
+
+it('does not claim the scheduler is stopped after a 503', async () => {
+  page(<NewsHealth />);
+  await screen.findByText(/资讯健康.*失败/);
+  expect(screen.queryByText(/未运行/)).toBeNull();
+  expect(screen.queryByText(/天前/)).toBeNull();
+});
+
+it('shows both signal failures independently of empty results', async () => {
+  page(<SignalDashboard />);
+  await screen.findByText(/交易信号.*失败/);
+  await screen.findByText(/事件信号.*失败/);
+  expect(screen.queryByText(/暂无.*信号/)).toBeNull();
+});
+
+it('does not infer worker metrics or scheduler state from missing fields', async () => {
+  vi.mocked(client.get).mockResolvedValue({ data: { sources: [] } });
+  page(<NewsHealth />);
+  await screen.findByText(/调度状态未知/);
+  expect(screen.queryByText(/未运行/)).toBeNull();
+  expect(screen.queryByText('0')).toBeNull();
+});
+
+it('keeps operations details out of the ordinary user view', async () => {
+  useAuthStore.setState({ user: { id: 8, username: 'reader', role: 'user' } });
+  vi.mocked(client.get).mockResolvedValue({ data: { sources: [], scheduler_running: false } });
+  page(<NewsHealth />);
+  await screen.findByText('数据源健康度');
+  expect(screen.queryByText(/APScheduler|Worker|AI 清理/)).toBeNull();
+});
+
+it('shows a retry for read failures and clears the alert after a real zero response', async () => {
+  page(<Microstructure />);
+  const button = await screen.findByRole('button', { name: '重试读取微结构概览' });
+  vi.mocked(client.get).mockResolvedValue({ data: { hsgt: { north_net: 0 } } });
+  fireEvent.click(button);
+  await screen.findByText('0.00');
+  expect(screen.queryByText(/概览.*失败/)).toBeNull();
+});
+
+it('does not display stale operations data after authorization is denied', async () => {
+  vi.mocked(client.get).mockRejectedValue({ response: { status: 403 } });
+  page(<Microstructure />, { hsgt: { north_net: 753.99 } });
+  await screen.findByText(/无权查看微结构概览/);
+  expect(screen.queryByText('753.99')).toBeNull();
+});
+
+it('converts the summary amount in yuan into the displayed hundred-million yuan unit', async () => {
+  vi.mocked(client.get).mockResolvedValue({ data: { hsgt: { north_net: 500_000_000 } } });
+  page(<Microstructure />);
+  expect(await screen.findByText('5.00')).toBeInTheDocument();
+  expect(screen.getByText('亿元')).toBeInTheDocument();
+});

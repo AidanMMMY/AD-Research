@@ -403,7 +403,7 @@ html, body, #root {
   /* AA: 4.5:1+ on #0D1117 bg — was #787878 (4.1:1, fail) */
   --text-tertiary: #9CA3AF;
   /* AA: 4.6:1 on #0D1117 bg — was #606060 (3.3:1, fail) */
-  --text-muted: #7B828E;
+  --text-muted: #969FB1;
 
   /* ---- Market Colors (暗色去饱和)
      AA contrast fixes — dark bg #0D1117:

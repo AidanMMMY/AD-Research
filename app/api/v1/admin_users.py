@@ -20,6 +20,7 @@ from app.schemas.user import (
     UserUpdateRequest,
 )
 from app.services.password_policy import generate_random_password, validate_password
+from app.services.registration_service import revoke_password_reset_proofs
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +132,7 @@ def update_user(
     actor: UserResponse = Depends(require_admin),
 ):
     """Update user role and active status (admin only)."""
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -145,6 +146,10 @@ def update_user(
         new_role=update_data.get("role"),
         new_is_active=update_data.get("is_active"),
     )
+
+    if update_data.get("is_active") is False:
+        _revoke_all_refresh_tokens(db, user.id)
+        revoke_password_reset_proofs(db, user.id)
 
     for key, value in update_data.items():
         if value is not None and hasattr(user, key):
@@ -183,7 +188,7 @@ def reset_password(
     and all of their refresh tokens are revoked. The plaintext is
     returned once in ``initial_password``.
     """
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -191,6 +196,7 @@ def reset_password(
 
     user.password_hash = _hash_password(initial_password)
     user.must_change_password = True
+    revoke_password_reset_proofs(db, user.id)
     _revoke_all_refresh_tokens(db, user.id)
     db.commit()
 

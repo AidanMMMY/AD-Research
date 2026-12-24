@@ -13,9 +13,9 @@ class BacktestCreate(BaseModel):
     etf_code: str
     start_date: date
     end_date: date
-    initial_capital: float = 100000.0
-    commission_rate: float = 0.001
-    slippage_rate: float = 0.001
+    initial_capital: float = Field(default=100000.0, gt=0, allow_inf_nan=False)
+    commission_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
+    slippage_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
     position_size: float = 1.0
     risk_free_rate: float = 0.02
 
@@ -34,8 +34,8 @@ class BacktestMetrics(BaseModel):
     avg_win: float
     avg_loss: float
     trading_days: int
-    commission_rate: float = 0.001
-    slippage_rate: float = 0.001
+    commission_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
+    slippage_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
     position_size: float = 1.0
     risk_free_rate: float = 0.02
     # New (quant P0-9) — None means "not computable" rather than 0
@@ -110,9 +110,7 @@ class CrossSectionalBacktestCreate(BacktestCreate):
     """
 
     etf_codes: list[str] | None = None
-    # Allocation per symbol is fixed at ``1 / len(etf_codes)`` (equal
-    # weights, daily rebalance to the long side of signals). No
-    # configurable field for that today.
+    # Capital is divided equally among distinct symbols at inception.
 
 
 # ---------------------------------------------------------------------------
@@ -139,13 +137,13 @@ class OptimizeRequest(BaseModel):
     )
     start_date: date
     end_date: date
-    initial_capital: float = 100000.0
-    commission_rate: float = 0.001
-    slippage_rate: float = 0.001
+    initial_capital: float = Field(default=100000.0, gt=0, allow_inf_nan=False)
+    commission_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
+    slippage_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
     position_size: float = 1.0
     risk_free_rate: float = 0.02
     execution_price_model: str = "open"
-    market: str = "cn_a"
+    market: str | None = None
     apply_friction: bool = True
     top_n: int = Field(10, ge=1, le=100, description="Number of Pareto-optimal rows to return")
 
@@ -210,11 +208,11 @@ class CompositeBacktestRequest(CompositeStrategyConfig):
     etf_code: str = Field(..., description="Single-instrument target")
     start_date: date
     end_date: date
-    initial_capital: float = 100000.0
-    commission_rate: float = 0.001
-    slippage_rate: float = 0.001
+    initial_capital: float = Field(default=100000.0, gt=0, allow_inf_nan=False)
+    commission_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
+    slippage_rate: float = Field(default=0.001, ge=0, allow_inf_nan=False)
     position_size: float = 1.0
     risk_free_rate: float = 0.02
     execution_price_model: str = "open"
-    market: str = "cn_a"
+    market: str | None = None
     apply_friction: bool = True

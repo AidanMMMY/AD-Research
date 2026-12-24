@@ -1,9 +1,10 @@
 """Cninfo periodic report API endpoints.
 
-Five endpoints (matching the listing-events style):
+Six endpoints (matching the listing-events style):
 
     GET    /cninfo-reports                       — paginated list
     GET    /cninfo-reports/coverage              — coverage summary
+    GET    /cninfo-reports/changes               — compare two fiscal periods
     GET    /cninfo-reports/{id}                  — single report + preview
     GET    /cninfo-reports/{id}/download         — admin-only PDF download
     POST   /cninfo-reports/refresh               — admin-only manual refresh
@@ -28,6 +29,7 @@ from app.schemas.cninfo_report import (
     CninfoReportListResponse,
 )
 from app.services.cninfo_report_service import CninfoReportService
+from app.services.filing_changes import FilingChanges, Period, Topic, compare_filings
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +77,23 @@ def get_cninfo_coverage(
 ) -> CninfoReportCoverage:
     """Return coverage summary (totals + breakdowns)."""
     return service.get_coverage()
+
+
+@router.get("/changes")
+def get_filing_changes(
+    ts_code: str = Query(pattern=r"^[0-9]{6}\.(SH|SZ|BJ)$"),
+    adjunct_type: Period = "annual",
+    previous_id: int | None = Query(None, ge=1),
+    current_id: int | None = Query(None, ge=1),
+    topic: Topic = "all",
+    keyword: str = Query("", max_length=48),
+    db: Session = Depends(get_db),
+) -> FilingChanges:
+    """Compare two versions from one instrument and one periodic report category."""
+    try:
+        return compare_filings(db, ts_code, adjunct_type, previous_id, current_id, topic, keyword)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/{report_id}", response_model=CninfoReportDetail)

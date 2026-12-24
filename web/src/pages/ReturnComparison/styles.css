@@ -79,3 +79,29 @@
     min-height: auto;
   }
 }
+
+.return-comparison__chart summary {
+  margin-block: var(--space-3);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.return-comparison__chart table {
+  width: 100%;
+  font-size: var(--text-small-size);
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+}
+
+.return-comparison__chart :is(td, th) {
+  padding: var(--space-2) var(--space-3);
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.return-comparison__chart thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+}

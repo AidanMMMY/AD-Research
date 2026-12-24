@@ -1,40 +1,27 @@
-import { create } from 'zustand';
+import { useMemo } from 'react';
+import { createStore, useStore } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { useAuthStore } from '@/stores/auth';
 import type { ScreenFilters } from '@/types/screen';
 
 interface ScreenState {
-  filters: ScreenFilters;
-  preset: string | null;
-  setFilter: (key: keyof ScreenFilters, value: ScreenFilters[keyof ScreenFilters]) => void;
-  setFilters: (filters: ScreenFilters) => void;
-  resetFilters: () => void;
-  applyPreset: (preset: string | null) => void;
+  saved?: ScreenFilters;
+  save: (filters: ScreenFilters) => void;
 }
 
-const defaultFilters: ScreenFilters = {
-  limit: 50,
-  sort_by: 'composite_score',
-  sort_order: 'desc',
-};
-
-export const useScreenStore = create<ScreenState>()(
-  persist(
-    (set) => ({
-      filters: { ...defaultFilters },
-      preset: null,
-
-      setFilter: (key, value) =>
-        set((state) => ({ filters: { ...state.filters, [key]: value } })),
-
-      setFilters: (filters) => set({ filters }),
-
-      resetFilters: () => set({ filters: { ...defaultFilters }, preset: null }),
-
-      applyPreset: (preset) => set({ preset, filters: { ...defaultFilters } }),
-    }),
-    {
-      name: 'screen-storage',
-      partialize: (state) => ({ filters: state.filters, preset: state.preset }),
-    }
-  )
-);
+// The legacy unscoped key has no owner. Never import another user's last filters.
+export function useScreenStore() {
+  const userId = useAuthStore(s => s.user?.id);
+  const session = useAuthStore(s => s.session);
+  const store = useMemo(() => {
+    const createState = (set: (update: Partial<ScreenState>) => void): ScreenState => ({
+      save: saved => {
+        if (session === useAuthStore.getState().session) set({ saved });
+      },
+    });
+    return userId == null
+      ? createStore<ScreenState>()(createState)
+      : createStore<ScreenState>()(persist(createState, { name: `screen-storage:${userId}` }));
+  }, [userId, session]);
+  return useStore(store);
+}

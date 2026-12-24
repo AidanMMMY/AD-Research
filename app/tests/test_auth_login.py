@@ -172,3 +172,53 @@ def test_refresh_rotates_and_returns_new_refresh_token(db_session, seeded_user):
             assert second.status_code == 200, second.text
         finally:
             app.dependency_overrides.clear()
+
+
+def test_logout_revokes_one_whole_session_including_rotated_pair(db_session, seeded_user):
+    first_access, first_refresh = auth_module._issue_token_pair(db_session, seeded_user)
+    other_access, _ = auth_module._issue_token_pair(db_session, seeded_user)
+    db_session.commit()
+    app.dependency_overrides[auth_module._get_db] = _override_db(db_session)
+    try:
+        with (
+            patch("app.api.deps.SessionLocal", sessionmaker(bind=db_session.get_bind())),
+            patch("app.api.deps.is_token_blacklisted", return_value=False),
+            patch("app.api.v1.auth.blacklist_token") as blacklist,
+            TestClient(app) as client,
+        ):
+            api = "/api/v1/auth"
+
+            def headers(token):
+                return {"Authorization": f"Bearer {token}"}
+
+            rotated = client.post(f"{api}/refresh", json={"refresh_token": first_refresh})
+            assert rotated.status_code == 200
+            pair = rotated.json()
+            assert client.post(f"{api}/logout", headers=headers(first_access)).status_code == 200
+            blacklist.assert_called_once()
+            assert 0 < blacklist.call_args.kwargs["ttl"] <= 900
+            for token in (first_access, pair["access_token"]):
+                assert client.get(f"{api}/me", headers=headers(token)).status_code == 401
+            response = client.post(f"{api}/refresh", json={"refresh_token": pair["refresh_token"]})
+            assert response.status_code == 401
+            assert client.get(f"{api}/me", headers=headers(other_access)).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_email_token_never_authenticates_numeric_user(db_session, seeded_user):
+    from app.services import registration_service
+
+    numeric = User(username=str(seeded_user.id), password_hash="unused", role="admin")
+    db_session.add(numeric)
+    _, link = registration_service.issue_verification_code(db_session, seeded_user)
+    db_session.commit()
+    token = link.split("?token=")[1]
+    with (
+        patch("app.api.deps.SessionLocal", sessionmaker(bind=db_session.get_bind())),
+        patch("app.api.deps.is_token_blacklisted", return_value=False),
+        TestClient(app) as client,
+    ):
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+        assert client.get("/api/v1/admin/users", headers=headers).status_code == 401

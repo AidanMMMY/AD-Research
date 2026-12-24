@@ -1,0 +1,29 @@
+# Optional separate project. See docs/dev-notes/20261223-redis-isolation.md.
+name: alloyresearch-cache
+services:
+  redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - application
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
+networks:
+  application:
+    external: true
+    name: ${ALLOYRESEARCH_NETWORK:-aliyun-ecs_alloyresearch-network}

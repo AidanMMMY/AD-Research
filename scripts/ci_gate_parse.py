@@ -15,27 +15,25 @@ import sys
 self_name = sys.argv[1].lower() if len(sys.argv) > 1 else "deploy"
 try:
     d = json.load(sys.stdin)
-    # 2026-10-25 pipeline audit P2：API 错误响应（401/404/限流）没有
-    # total_count 字段，此前被当成"无 check run"放行——门禁洞开。合法的
-    # 空响应（docs-only push）一定带 total_count（可为 0）。
-    if "total_count" not in d:
-        print("retry")
-        sys.exit(0)
-    runs = [
-        r
-        for r in d.get("check_runs", [])
-        if self_name not in r.get("name", "").lower()
-    ]
-except Exception:
+    if not isinstance(d["check_runs"], list) or d["total_count"] != len(d["check_runs"]):
+        raise ValueError("incomplete response")
+    runs = [r for r in d["check_runs"] if r["name"].lower() != self_name]
+    required = {"gitleaks", *sys.argv[2:]}
+    passed = {
+        r["name"] for r in runs
+        if r.get("status") == "completed" and r.get("conclusion") == "success"
+        and r.get("app", {}).get("slug") == "github-actions"
+    }
+except (TypeError, KeyError, ValueError, AttributeError):
     print("retry")
     sys.exit(0)
 
-BAD = ("failure", "cancelled", "timed_out", "action_required", "startup_failure")
-if not runs:
-    print("success")
-elif any(r.get("conclusion") in BAD for r in runs):
+if any(r.get("status") == "completed" and (
+    r.get("conclusion") not in {"success", "neutral", "skipped"}
+    or (r["name"] in required and r.get("conclusion") != "success")
+) for r in runs):
     print("failure")
-elif all(r.get("status") == "completed" for r in runs):
+elif required <= passed and all(r.get("status") == "completed" for r in runs):
     print("success")
 else:
     print("pending")

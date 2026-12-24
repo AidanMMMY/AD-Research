@@ -11,20 +11,21 @@ import { useEffect } from 'react';
 import { Spin, Alert, Button } from 'antd';
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated, token } = useAuthStore();
   const { data: meResponse, isError, error, isLoading, refetch } = useMe();
   const { logout } = useAuthStore();
   const location = useLocation();
 
+  const destination = { returnTo: location.pathname + location.search + location.hash };
   const isUnauthorized = axios.isAxiosError(error) && error.response?.status === 401;
 
   useEffect(() => {
     // Only a 401 means the session is truly invalid — transient failures
     // (5xx, network blips) must not kick the user out.
-    if (isError && isUnauthorized) {
+    if (isError && isUnauthorized && token && token === useAuthStore.getState().token) {
       logout();
     }
-  }, [isError, isUnauthorized, logout]);
+  }, [isError, isUnauthorized, logout, token]);
 
   // If there is a token in storage but /auth/me hasn't finished yet, wait
   // so that protected pages don't mount with a potentially stale/expired token.
@@ -53,7 +54,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={destination} replace />;
   }
 
   // Persisted user data can lag this query by one effect. Never mount a
@@ -71,7 +72,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   // flag over the persisted copy so children cannot mount in the gap before
   // useMe synchronizes the auth store.
   if (currentUser.must_change_password && location.pathname !== '/change-password') {
-    return <Navigate to="/change-password" replace />;
+    return <Navigate to="/change-password" state={destination} replace />;
   }
   return <>{children}</>;
 }

@@ -223,8 +223,8 @@ _bars_select_sql = """
             b.etf_code,
             b.trade_date,
             b.close::numeric                                        AS close,
-            b.high::numeric                                         AS high,
-            b.low::numeric                                          AS low,
+            (b.high * b.qfq_factor)::numeric                        AS high,
+            (b.low * b.qfq_factor)::numeric                         AS low,
             b.qfq_close,
             b.amount::numeric                                       AS amount,
             b.volume                                                AS volume,
@@ -237,20 +237,15 @@ _bars_select_sql = """
             b.qfq_close / NULLIF(LAG(b.qfq_close) OVER w_etf, 0) - 1 AS daily_return
         FROM (
             SELECT
-                b.etf_code,
-                b.trade_date,
-                b.close,
-                b.high,
-                b.low,
-                b.adj_factor,
-                b.amount,
-                b.volume,
-                -- 前复权 close: 以当前窗口最新 adj_factor 为基准对历史 close
-                -- 进行复权，确保技术指标与收益计算在同一可比价格空间。
-                (b.close * COALESCE(b.adj_factor, 1.0)
-                    / NULLIF(MAX(b.adj_factor) OVER (PARTITION BY b.etf_code), 0)
-                )::numeric                                            AS qfq_close
-            FROM windowed b
+                scaled.*,
+                (scaled.close * scaled.qfq_factor)::numeric AS qfq_close
+            FROM (
+                SELECT b.*,
+                       CASE WHEN b.adj_factor > 0 THEN b.adj_factor ELSE 1.0 END
+                       / FIRST_VALUE(CASE WHEN b.adj_factor > 0 THEN b.adj_factor ELSE 1.0 END)
+                         OVER (PARTITION BY b.etf_code ORDER BY b.trade_date DESC) AS qfq_factor
+                FROM windowed b
+            ) scaled
         ) b
         WINDOW w_etf AS (PARTITION BY b.etf_code ORDER BY b.trade_date)
     )
@@ -333,19 +328,13 @@ def build_indicator_query_sql(
     one_minus_rsi = rsi_window - 1
     one_minus_atr = atr_window - 1
 
-    # Wilder-smoothed ATR. Two layers:
-    #   (1) recursive walk for rn >= ATR_WINDOW, matching pandas
-    #       ewm(alpha=1/14, adjust=False, min_periods=14)
-    #   (2) SMA warmup for rn < ATR_WINDOW (pandas emits SMA for
-    #       those rows when ``min_periods`` kicks in).
-    # The seed row is the first rn in wilder_input (which is rn=2
-    # because the anchor filters out rows without prev_qfq_close).
+    # Seed ATR from the first high-low range, matching pandas adjust=False.
     wilder_atr_chain = f"""
         wilder_atr_chain AS (
             SELECT d.etf_code, d.trade_date, d.rn,
                    d.tr_value AS wilder_value
             FROM wilder_input d
-            WHERE d.rn = (SELECT MIN(rn) FROM wilder_input)
+            WHERE d.rn = 1
             UNION ALL
             SELECT d.etf_code, d.trade_date, d.rn,
                    (1.0/{atr_window}.0) * d.tr_value
@@ -361,7 +350,7 @@ def build_indicator_query_sql(
             SELECT d.etf_code, d.trade_date, d.rn,
                    d.gain_value AS wilder_value
             FROM wilder_input d
-            WHERE d.rn = (SELECT MIN(rn) FROM wilder_input)
+            WHERE d.rn = 2
             UNION ALL
             SELECT d.etf_code, d.trade_date, d.rn,
                    (1.0/{rsi_window}.0) * d.gain_value
@@ -377,7 +366,7 @@ def build_indicator_query_sql(
             SELECT d.etf_code, d.trade_date, d.rn,
                    d.loss_value AS wilder_value
             FROM wilder_input d
-            WHERE d.rn = (SELECT MIN(rn) FROM wilder_input)
+            WHERE d.rn = 2
             UNION ALL
             SELECT d.etf_code, d.trade_date, d.rn,
                    (1.0/{rsi_window}.0) * d.loss_value
@@ -486,22 +475,13 @@ def build_indicator_query_sql(
             CASE WHEN (b.qfq_close - b.prev_qfq_close) < 0
                  THEN -(b.qfq_close - b.prev_qfq_close) ELSE 0 END AS loss_value
         FROM bars b
-        WHERE b.prev_qfq_close IS NOT NULL
     ),
     {wilder_atr_chain},
     atr_out AS (
         SELECT
             b.etf_code, b.rn,
-            CASE
-              WHEN b.rn < {atr_window} THEN
-                AVG(w.tr_value) OVER (PARTITION BY b.etf_code ORDER BY b.trade_date
-                                      ROWS BETWEEN {atr_window - 1} PRECEDING AND CURRENT ROW)
-              ELSE wc.wilder_value
-            END AS atr14
-        FROM bars b
-        JOIN wilder_input w ON b.etf_code = w.etf_code AND b.rn = w.rn
-        LEFT JOIN wilder_atr_chain wc
-          ON b.etf_code = wc.etf_code AND b.rn = wc.rn
+            CASE WHEN b.rn >= {atr_window} THEN b.wilder_value END AS atr14
+        FROM wilder_atr_chain b
     ),
     {wilder_gain_chain},
     {wilder_loss_chain},

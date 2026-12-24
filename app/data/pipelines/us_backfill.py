@@ -220,6 +220,7 @@ class USHistoricalBackfillPipeline(ETLPipeline):
         batch = self._select_batch(codes, codes_with_data)
 
         if not batch:
+            self._expected_codes = []
             logger.info("USBackfill: No active US instruments to backfill")
             return pd.DataFrame()
 

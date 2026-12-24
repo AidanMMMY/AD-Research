@@ -33,12 +33,11 @@ def get_etl_status(
     status: str | None = Query(None),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    _: UserResponse = Depends(get_current_user),
+    current_user: UserResponse = Depends(get_current_user),
 ):
     """Get ETL job execution logs (authenticated users only).
 
-    Optionally filter by job_name and/or status. The response may echo
-    internal ``error_msg`` details, so the endpoint requires a login.
+    Raw provider and job error details are restricted to administrators.
     """
     query = db.query(ETLLog)
 
@@ -59,7 +58,7 @@ def get_etl_status(
                 "start_time": log.start_time.isoformat() if log.start_time else None,
                 "end_time": log.end_time.isoformat() if log.end_time else None,
                 "records_count": log.records_count,
-                "error_msg": log.error_msg,
+                "error_msg": log.error_msg if current_user.role == "admin" else None,
                 "created_at": log.created_at.isoformat() if log.created_at else None,
             }
             for log in logs
@@ -118,4 +117,3 @@ def rerun_etl_job(
         "task_id": result["task_id"],
         "queued_at": result.get("queued_at", datetime.now(UTC).isoformat()),
     }
-

@@ -8,6 +8,7 @@ import os
 import re
 from datetime import date, datetime
 from typing import Any
+from uuid import uuid4
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import func
@@ -139,14 +140,14 @@ class ReportService:
 
             # Save to file — resolved-path containment guard (defense in
             # depth on top of the allowlist above).
-            filename = f"report_{report_type}_{pool_id}_{report_date.isoformat()}.{format}"
+            filename = f"report_{report_type}_{pool_id}_{report_date.isoformat()}_{metadata.id}_{uuid4().hex}.{format}"
             file_path = os.path.join(self.reports_dir, filename)
             if os.path.commonpath(
                 [os.path.realpath(file_path), os.path.realpath(self.reports_dir)]
             ) != os.path.realpath(self.reports_dir):
                 raise ValueError("Report path escapes the reports directory")
 
-            with open(file_path, "w", encoding="utf-8") as f:
+            with open(file_path, "x", encoding="utf-8") as f:
                 f.write(content)
 
             file_size = os.path.getsize(file_path)

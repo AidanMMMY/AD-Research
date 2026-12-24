@@ -1,20 +1,7 @@
 import { menuRoutes, sidebarGroups, type SidebarGroupKey } from '@/routes';
 
-/**
- * Global search / command-palette suggestion API.
- *
- * Command Palette (⌘K, 2026-07-16) — this module is the single source of
- * suggestions rendered by <CommandPalette>. It merges three kinds of results:
- *
- *   • 'page'       — client-side page registry, derived from `menuRoutes` +
- *                    `sidebarGroups` in routes.tsx (no network round-trip, so
- *                    type-ahead stays instant).
- *   • 'instrument' — MOCK for now; wired to the backend fuzzy-search endpoint
- *                    in a later pass (placeholder returns []).
- *   • 'news'       — MOCK for now; same as above.
- *
- * The palette debounces its input by 250ms before calling `globalSearch`.
- */
+import { instrumentApi } from './instrument';
+import { newsApi } from './news';
 
 export type SuggestionType = 'page' | 'instrument' | 'news';
 
@@ -30,6 +17,7 @@ export interface Suggestion {
 
 export interface GlobalSearchResult {
   data: Suggestion[];
+  failures: string[];
 }
 
 /** A single navigable page in the app, distilled from the route menu config. */
@@ -40,6 +28,7 @@ export interface PageEntry {
   group?: SidebarGroupKey;
   groupLabel?: string;
   icon?: string;
+  admin?: boolean;
 }
 
 // group key → human label, so page subtitles read "行情与市场 · /correlation".
@@ -60,6 +49,7 @@ export const pageRegistry: PageEntry[] = menuRoutes
     group: r.menu!.group,
     groupLabel: r.menu!.group ? GROUP_LABELS[r.menu!.group] : undefined,
     icon: r.menu!.icon,
+    admin: r.admin,
   }));
 
 /**
@@ -67,15 +57,14 @@ export const pageRegistry: PageEntry[] = menuRoutes
  * path so "corr" and "/correlation" both hit 相关性分析. Empty query returns
  * the full registry (so ⌘K with no typing shows every page).
  */
-export function filterPages(query: string): PageEntry[] {
+export function filterPages(query: string, admin = false): PageEntry[] {
   const q = query.trim().toLowerCase();
-  if (!q) return pageRegistry;
   return pageRegistry.filter(
-    (p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q)
+    (p) => (admin || !p.admin) && (p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q))
   );
 }
 
-function pageToSuggestion(p: PageEntry): Suggestion {
+export function pageToSuggestion(p: PageEntry): Suggestion {
   return {
     type: 'page',
     id: p.id,
@@ -85,35 +74,28 @@ function pageToSuggestion(p: PageEntry): Suggestion {
   };
 }
 
-// ── MOCK backends — return [] until the search API lands. Kept as async
-//    functions so the call sites don't change when we swap in `client.get`.
-async function searchInstruments(_query: string): Promise<Suggestion[]> {
-  // TODO(backend): GET /search/instruments?q=... → { code, name } → Suggestion
-  return [];
-}
-
-async function searchNews(_query: string): Promise<Suggestion[]> {
-  // TODO(backend): GET /search/news?q=... → { id, title, source } → Suggestion
-  return [];
-}
-
-/**
- * Aggregate suggestions across pages + instruments + news.
- *
- * Ordering contract (relied on by the palette's section rendering):
- * pages first, then instruments, then news.
- */
-export async function globalSearch(query: string): Promise<GlobalSearchResult> {
+export async function globalSearch(query: string, admin = false): Promise<GlobalSearchResult> {
   const q = query.trim();
-
-  const pages = filterPages(q).map(pageToSuggestion);
-
-  const [instruments, news] = await Promise.all([
-    searchInstruments(q),
-    searchNews(q),
+  const data = filterPages(q, admin).map(pageToSuggestion);
+  const failures: string[] = [];
+  if (!q) return { data, failures };
+  const [quotes, articles] = await Promise.allSettled([
+    instrumentApi.list({ search: q, page: 1, page_size: 8 }),
+    newsApi.list({ q, page: 1, page_size: 6 }),
   ]);
-
-  return { data: [...pages, ...instruments, ...news] };
+  if (quotes.status === 'fulfilled') {
+    for (const row of quotes.value.data.items ?? []) {
+      data.push({ type: 'instrument', id: row.code, title: [row.code, row.name_zh || row.name].filter(Boolean).join(' · '),
+        subtitle: row.market, href: '/instruments/' + encodeURIComponent(row.code) });
+    }
+  } else failures.push('标的');
+  if (articles.status === 'fulfilled') {
+    for (const row of articles.value.data.items ?? []) {
+      data.push({ type: 'news', id: String(row.id), title: row.title_zh || row.title,
+        subtitle: row.source, href: '/news/' + row.id });
+    }
+  } else failures.push('资讯');
+  return { data, failures };
 }
 
 export default globalSearch;

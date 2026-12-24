@@ -1,3 +1,4 @@
+import QueryFailure from '@/components/QueryFailure';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Table, Button, Modal, Form, Select, DatePicker, InputNumber, Space, message, Pagination,
@@ -41,7 +42,7 @@ export default function BacktestList() {
   const strategyIdParam = Number(searchParams.get('strategy_id')) || undefined;
   const strategyTypeParam = searchParams.get('strategy_type') || undefined;
 
-  const { backtests, isLoading, create, isCreating } = useBacktests(strategyIdParam);
+  const { backtests, isLoading, isError, refetch, create, isCreating } = useBacktests(strategyIdParam);
   const { strategies, isLoading: strategiesLoading } = useStrategies();
   // 2026-08-08：改用轻量 options 端点（page_size=10000 触发后端 422）
   const { data: etfOptionsData, isLoading: etfLoading } = useEtfOptions();
@@ -191,6 +192,8 @@ export default function BacktestList() {
       width: 100,
     },
   ];
+
+  if (isError) return <PageShell><QueryFailure subject="回测列表" retry={refetch} /></PageShell>;
 
   return (
     <PageShell maxWidth="wide">

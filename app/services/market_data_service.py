@@ -100,6 +100,7 @@ class MarketDataService:
 
         items = [
             SnapshotItem(
+                trade_date=bar.trade_date,
                 etf_code=code,
                 etf_name=etf_names.get(code),
                 close=_safe_float(bar.close),

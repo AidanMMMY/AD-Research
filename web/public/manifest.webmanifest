@@ -1,0 +1,17 @@
+{
+  "name": "AlloyResearch 投研工作台",
+  "short_name": "AlloyResearch",
+  "lang": "zh-CN",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111324",
+  "theme_color": "#111324",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "shortcuts": [
+    { "name": "研究跟踪", "url": "/research-desk" },
+    { "name": "我的自选", "url": "/favorites" },
+    { "name": "每日研报", "url": "/digest" },
+    { "name": "持仓重叠体检", "url": "/holdings-overlap" }
+  ]
+}

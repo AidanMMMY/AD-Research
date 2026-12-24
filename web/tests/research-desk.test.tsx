@@ -1,0 +1,74 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import ResearchDesk from '@/pages/ResearchDesk';
+import client from '@/api/client';
+
+vi.mock('@/api/client', () => ({default: {get:vi.fn(),request:vi.fn()}}));
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+function show(url = '/research-desk') {
+  vi.mocked(client.get).mockResolvedValue({data:{cases:[],incoming:[],today:'2026-12-23',coverage:null,
+    email_available:false,email_enabled:false,smtp_configured:true}});
+  vi.mocked(client.request).mockResolvedValue({data:{ok:true}});
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MemoryRouter initialEntries={[url]} future={{v7_startTransition:true,v7_relativeSplatPath:true}}>
+      <ResearchDesk />
+    </MemoryRouter>
+  </QueryClientProvider>);
+}
+
+it('only opens an unsent private draft from a symbol link', async () => {
+  show('/research-desk?symbol=000333.SZ');
+  expect(await screen.findByDisplayValue('000333.SZ')).toBeTruthy();
+  expect(screen.getByDisplayValue('2027-01-22')).toBeTruthy();
+  expect(client.request).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('我的判断'),{target:{value:'测试判断'}});
+  fireEvent.change(screen.getByLabelText('什么会改变我的判断'),{target:{value:'测试反证'}});
+  fireEvent.submit(document.querySelector('.rd-form')!);
+  await waitFor(() => expect(client.request).toHaveBeenCalledWith({
+    method:'post',url:'/research-desk/cases',
+    data:{symbol:'000333.SZ',thesis:'测试判断',contrary:'测试反证',due_on:'2027-01-22'},
+  }));
+});
+
+it('requires deliberate email verification without auto-subscribing',async () => {
+  show();
+  fireEvent.click(await screen.findByText('邮件提醒 · 关'));
+  fireEvent.click(await screen.findByRole('button',{name:'验证提醒邮箱'}));
+  expect(client.request).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('你的提醒邮箱'),{target:{value:'reader@example.invalid'}});
+  fireEvent.submit(document.querySelector('.rd-form')!);
+  const code=await screen.findByLabelText('六位验证码');
+  fireEvent.change(code,{target:{value:'210001'}});
+  fireEvent.submit(document.querySelector('.rd-form')!);
+  await screen.findByText('接收每日核对提醒');
+  expect(vi.mocked(client.request).mock.calls.map(([config]) => config.url))
+    .toEqual(['/research-desk/mail/code','/research-desk/mail/verify']);
+});
+
+it('binds only the selected report and exact quote, clearing it on symbol changes', async () => {
+  const source = {id:4,title:'2024年年度报告',published:'2025-04-01',announcement_id:'1001',source_url:null};
+  const quote = '公司计划实现营业收入增长10%。';
+  const options = {versions:[source],groups:[{...source,has_text:true,count:1,
+    lines:[{quote,suggestion:'营业收入'}]}]};
+  vi.mocked(client.get).mockResolvedValueOnce({data:{cases:[],incoming:[],today:'2026-12-23'}})
+    .mockResolvedValueOnce({data:options}).mockResolvedValueOnce({data:options});
+  show('/research-desk?symbol=000333.SZ&track=1&report=4');
+  fireEvent.click(await screen.findByText(quote));
+  expect(screen.getByDisplayValue('营业收入')).toBeTruthy();
+  expect(client.get).toHaveBeenCalledWith('/research-desk/targets',{params:{symbol:'000333.SZ',report_id:4}});
+  fireEvent.change(screen.getByLabelText('标的代码'),{target:{value:'000001.SZ'}});
+  expect(screen.queryByDisplayValue('营业收入')).toBeNull();
+  fireEvent.submit(document.querySelector('.rd-form')!);
+  expect(client.request).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText(quote));
+  fireEvent.change(screen.getByLabelText('我的判断'),{target:{value:'判断'}});
+  fireEvent.change(screen.getByLabelText('什么会改变我的判断'),{target:{value:'反证'}});
+  fireEvent.submit(document.querySelector('.rd-form')!);
+  await waitFor(() => expect(client.request).toHaveBeenCalledWith({
+    method:'post',url:'/research-desk/cases',data:{symbol:'000001.SZ',thesis:'判断',contrary:'反证',
+      due_on:'2027-01-22',target:{report_id:4,quote,keyword:'营业收入'}},
+  }));
+});

@@ -9,7 +9,8 @@ import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import FilterToolbar from '@/components/FilterToolbar';
 import Panel from '@/components/Panel';
-import DataFreshnessHint from '@/components/DataFreshnessHint';
+import { useAuthStore } from '@/stores/auth';
+import DataFreshnessHint, { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
 import StatCard from '@/components/StatCard';
 import ThemeTag, { type ThemeTagVariant } from '@/components/ThemeTag';
 import EmptyState from '@/components/EmptyState';
@@ -17,17 +18,20 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { formatDateTime, toLocal } from '@/utils/datetime';
 
 const REFRESH_MS = 30_000;
+const NO_SOURCES: NewsSourceHealth[] = [];
+const NO_WORKERS: NewsWorkerStatus[] = [];
 
-type HealthTone = 'green' | 'yellow' | 'red';
+type HealthTone = 'green' | 'yellow' | 'red' | 'unknown';
 
 /**
  * Decide a colour for the source row.
  *
  *  green : >=5 articles in the last 24h, scheduler running
- *  yellow: 1-4 articles OR scheduler unknown
+ *  yellow: 1-4 articles
  *  red   : 0 articles OR scheduler not running OR etl log last failed
  */
-function statusColor(row: NewsSourceHealth, schedulerRunning: boolean): HealthTone {
+function statusColor(row: NewsSourceHealth, schedulerRunning?: boolean): HealthTone {
+  if (schedulerRunning == null || row.last_24h == null) return 'unknown';
   if (!schedulerRunning) return 'red';
   const etlStatus = row.latest_etl?.status?.toLowerCase();
   if (etlStatus === 'failed') return 'red';
@@ -40,6 +44,7 @@ const STATUS_LABEL: Record<HealthTone, string> = {
   green: '健康',
   yellow: '偏慢',
   red: '异常',
+  unknown: '未知',
 };
 
 /** HealthTone → ThemeTag variant (green/yellow/red → success/warning/error). */
@@ -47,6 +52,7 @@ const TONE_VARIANT: Record<HealthTone, ThemeTagVariant> = {
   green: 'success',
   yellow: 'warning',
   red: 'error',
+  unknown: 'neutral',
 };
 
 /**
@@ -68,16 +74,14 @@ function formatCountdown(iso: string | null): string {
 
 function fmtTime(iso: string | null): string {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
+  return formatDateTime(iso, 'YYYY-MM-DD HH:mm:ss', '—');
 }
 
 function ageMinutes(iso: string | null): number | null {
   if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+  const ts = toLocal(iso).valueOf();
+  if (!Number.isFinite(ts) || ts <= 0 || ts > Date.now()) return null;
+  return Math.floor((Date.now() - ts) / 60000);
 }
 
 function ageTone(minutes: number | null): string {
@@ -88,7 +92,7 @@ function ageTone(minutes: number | null): string {
 }
 
 function workerStatusProps(status: string): { variant: ThemeTagVariant; label: string } {
-  const s = status.toLowerCase();
+  const s = status?.toLowerCase();
   if (s === 'success') return { variant: 'success', label: '正常' };
   if (s === 'failed') return { variant: 'error', label: '失败' };
   if (s === 'never_run') return { variant: 'neutral', label: '未运行' };
@@ -96,20 +100,23 @@ function workerStatusProps(status: string): { variant: ThemeTagVariant; label: s
 }
 
 export default function NewsHealth() {
-  const { data, isLoading, refetch, isRefetching, dataUpdatedAt } = useQuery<NewsHealthResponse>({
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
+  const health = useQuery<NewsHealthResponse>({
     queryKey: ['news-health'],
     queryFn: () => newsApi.health().then((r) => r.data),
     refetchInterval: REFRESH_MS,
   });
+  const { isLoading, refetch, isRefetching, dataUpdatedAt } = health;
+  const data = readableData(health);
   const isMobile = useIsMobile();
 
-  const schedulerRunning = data?.scheduler_running ?? false;
+  const schedulerRunning = data?.scheduler_running;
   const jobs = data?.scheduler_jobs ?? [];
-  const sources: NewsSourceHealth[] = data?.sources ?? [];
-  const workers: NewsWorkerStatus[] = data?.workers ?? [];
+  const sources = data?.sources ?? NO_SOURCES;
+  const workers = data?.workers ?? NO_WORKERS;
   const workerTotal = workers.length;
-  const workerHealthy = workers.filter((w) => w.last_status.toLowerCase() === 'success').length;
-  const workerUnhealthy = workerTotal - workerHealthy;
+  const workerHealthy = workers.filter((w) => w.last_status?.toLowerCase() === 'success').length;
+  const workerUnhealthy = workers.filter(w => w.last_status?.toLowerCase() === 'failed').length;
 
   /* Multimodal feedback on polled refresh (Apple: causality cue).
      Track which cells changed so we can briefly highlight them after
@@ -175,7 +182,7 @@ export default function NewsHealth() {
       render: (v: string, row) => (
         <div>
           <div className="ad-font-medium">{v}</div>
-          <div className="ad-text-xs ad-text-tertiary">{row.job_id ?? '—'}</div>
+          <div className="ad-text-xs ad-text-tertiary">{isAdmin && row.job_id}</div>
         </div>
       ),
     },
@@ -193,7 +200,7 @@ export default function NewsHealth() {
       dataIndex: 'total',
       key: 'total',
       width: 90,
-      render: (v: number) => v.toLocaleString(),
+      render: (v: number) => v?.toLocaleString() ?? '—',
     },
     {
       title: '最近 24h',
@@ -201,7 +208,7 @@ export default function NewsHealth() {
       key: 'last_24h',
       width: 110,
       render: (v: number) =>
-        v > 0 ? (
+        v == null ? '—' : v > 0 ? (
           <ThemeTag variant="accent">{v.toLocaleString()} 条</ThemeTag>
         ) : (
           <ThemeTag>0</ThemeTag>
@@ -311,7 +318,7 @@ export default function NewsHealth() {
       dataIndex: 'articles_24h',
       key: 'articles_24h',
       width: 120,
-      render: (v: number) => v.toLocaleString(),
+      render: (v: number) => v?.toLocaleString() ?? '—',
     },
     {
       title: '最近错误',
@@ -331,14 +338,14 @@ export default function NewsHealth() {
   return (
     <PageShell maxWidth="wide">
       <PageHeader
-        eyebrow="运维"
+        eyebrow={isAdmin ? '运维' : '资讯'}
         title="资讯健康度"
-        description="按数据源展示最近 24h 收录量与最新发布时间，并附 scheduler 任务运行状态。自动每 30 秒刷新。"
+        description="按数据源展示最近 24 小时收录量和最新发布时间，每 30 秒刷新。"
         extra={
           <div className="ad-flex ad-items-center ad-gap-3">
             {/* 更新时间只留 DataFreshnessHint 一份——原先旁边的
                 ad-timestamp「更新于 HH:MM:SS」与它同源重复，已移除。 */}
-            <DataFreshnessHint at={dataUpdatedAt} prefix="上次更新" />
+            <DataFreshnessHint at={data ? dataUpdatedAt : undefined} prefix="上次刷新" />
             <Button size="small" onClick={() => refetch()} loading={isRefetching}>
               立即刷新
             </Button>
@@ -346,19 +353,25 @@ export default function NewsHealth() {
         }
       />
 
+      <QueryStatusAlert label="资讯健康度" query={health} />
+      {isLoading && <Spin />}
+      {data && (
+        <>
+          <p className="ad-text-small">统计截至 {data.as_of ? formatDateTime(data.as_of) : '—'}</p>
+          {isAdmin && <>
       <FilterToolbar
         extra={
           <div className="ad-flex ad-items-center ad-gap-2">
             <Badge
-              status={schedulerRunning ? 'success' : 'error'}
+              status={schedulerRunning == null ? 'default' : schedulerRunning ? 'success' : 'error'}
               text={
                 <span className="ad-font-medium">
-                  {schedulerRunning ? 'APScheduler 运行中' : 'APScheduler 未运行'}
+                  {schedulerRunning == null ? '调度状态未知' : schedulerRunning ? 'APScheduler 运行中' : 'APScheduler 未运行'}
                 </span>
               }
             />
             <span className="ad-timestamp">
-              共注册 {data?.scheduler_total_jobs ?? 0} 个任务，其中 news_* {jobs.length} 个
+              共注册 {data.scheduler_total_jobs ?? '—'} 个任务，其中 news_* {data.scheduler_jobs?.length ?? '—'} 个
             </span>
           </div>
         }
@@ -366,21 +379,21 @@ export default function NewsHealth() {
 
       <div className="ad-flex ad-flex-wrap ad-gap-4 ad-mb-4">
         <div className="news-health-stat">
-          <StatCard title="Worker 总数" value={workerTotal} loading={isLoading} />
+          <StatCard title="Worker 总数" value={data.workers ? workerTotal : '—'} loading={isLoading} />
         </div>
         <div className="news-health-stat">
-          <StatCard title="正常" value={workerHealthy} loading={isLoading} />
+          <StatCard title="正常" value={data.workers ? workerHealthy : '—'} loading={isLoading} />
         </div>
         <div className="news-health-stat">
           <StatCard
-            title="异常"
+            title="运行失败"
             value={
               <span
                 style={
                   workerUnhealthy > 0 ? { color: 'var(--color-error)' } : undefined
                 }
               >
-                {workerUnhealthy}
+                {data.workers ? workerUnhealthy : '—'}
               </span>
             }
             loading={isLoading}
@@ -409,7 +422,7 @@ export default function NewsHealth() {
             ))}
           </div>
         ) : (
-          <span className="ad-text-tertiary">暂无 news_* 任务</span>
+          <span className="ad-text-tertiary">{data.scheduler_jobs ? '暂无 news_* 任务' : '任务列表未知'}</span>
         )}
       </Panel>
 
@@ -431,11 +444,11 @@ export default function NewsHealth() {
                   <>
                     近 24h 共有{' '}
                     <strong>
-                      {data.ai_cleanup_24h.cleaned_pct.toFixed(1)}%
+                      {data.ai_cleanup_24h.cleaned_pct?.toFixed(1) ?? '—'}%
                     </strong>{' '}
                     的抓取被 AI 成功清理（阈值{' '}
-                    {data.ai_cleanup_24h.alert_threshold_pct.toFixed(1)}%）。
-                    请检查 LLM API Key（MiniMax）与配额。
+                    {data.ai_cleanup_24h.alert_threshold_pct?.toFixed(1) ?? '—'}%）。
+                    请核对清理任务的错误记录。
                   </>
                 }
               />
@@ -443,19 +456,19 @@ export default function NewsHealth() {
             <div className="ad-flex ad-flex-wrap ad-gap-4 news-health__ai-stats">
               <Statistic
                 title="已清理"
-                value={data.ai_cleanup_24h.cleaned}
+                value={data.ai_cleanup_24h.cleaned ?? '—'}
                 suffix="条"
                 valueStyle={{ color: 'var(--color-success)' }}
               />
               <Statistic
-                title="跳过 (AI 未配置)"
-                value={data.ai_cleanup_24h.skipped}
+                title="跳过"
+                value={data.ai_cleanup_24h.skipped ?? '—'}
                 suffix="条"
                 valueStyle={{ color: 'var(--text-secondary)' }}
               />
               <Statistic
                 title="失败"
-                value={data.ai_cleanup_24h.failed}
+                value={data.ai_cleanup_24h.failed ?? '—'}
                 suffix="条"
                 valueStyle={{
                   color:
@@ -466,7 +479,7 @@ export default function NewsHealth() {
               />
               <Statistic
                 title="清理成功率"
-                value={data.ai_cleanup_24h.cleaned_pct}
+                value={data.ai_cleanup_24h.cleaned_pct ?? '—'}
                 precision={1}
                 suffix="%"
                 valueStyle={{
@@ -478,13 +491,13 @@ export default function NewsHealth() {
             </div>
           </>
         ) : (
-          <span className="ad-text-tertiary">尚未抓取任何正文</span>
+          <span className="ad-text-tertiary">未提供 AI 清理统计</span>
         )}
       </Panel>
 
-      <Spin spinning={isLoading}>
+          </>}
         <Panel title="数据源健康度" padding="md" className="ad-mb-4">
-          {isMobile ? (
+          {!data.sources ? <span>数据源覆盖情况未知</span> : isMobile ? (
             /* 移动端行式降级（2026-08-03 移动端审计）：7 列宽表 → 行卡片，
                只保留 源名 + 状态 + 24h 条数 + 最近发布 四个关键信息 */
             <List
@@ -506,7 +519,7 @@ export default function NewsHealth() {
                       </div>
                       <div className="mobile-list-item__metrics">
                         <ThemeTag variant={TONE_VARIANT[color]}>{STATUS_LABEL[color]}</ThemeTag>
-                        {row.last_24h > 0 ? (
+                        {row.last_24h == null ? '—' : row.last_24h > 0 ? (
                           <ThemeTag variant="accent">{row.last_24h.toLocaleString()} 条</ThemeTag>
                         ) : (
                           <ThemeTag>0</ThemeTag>
@@ -529,7 +542,7 @@ export default function NewsHealth() {
           ) : (
           <Table
             dataSource={sources}
-            columns={columns}
+            columns={isAdmin ? columns : columns.filter(column => column.key !== 'latest_etl')}
             rowKey="source"
             pagination={false}
             size="middle"
@@ -544,7 +557,7 @@ export default function NewsHealth() {
           )}
         </Panel>
 
-        <Panel title="Worker 健康度" padding="md">
+        {isAdmin && <Panel title="Worker 健康度" padding="md">
           {workers.length > 0 ? (
             isMobile ? (
               /* 移动端行式降级：6 列宽表 → 行卡片（名称+状态+24h 条数+最近运行） */
@@ -568,7 +581,7 @@ export default function NewsHealth() {
                         <div className="mobile-list-item__metrics">
                           <ThemeTag variant={variant}>{label}</ThemeTag>
                           <span className="tabular-nums mobile-list-item__meta">
-                            24h {row.articles_24h.toLocaleString()} 条
+                            24h {row.articles_24h?.toLocaleString() ?? '—'} 条
                           </span>
                         </div>
                       </div>
@@ -600,12 +613,12 @@ export default function NewsHealth() {
             )
           ) : (
             <EmptyState
-              title="暂无 worker 数据"
-              description="等待后端接口返回…"
+              title={data.workers ? '暂无 worker 数据' : 'Worker 数据未知'}
             />
           )}
-        </Panel>
-      </Spin>
+        </Panel>}
+        </>
+      )}
     </PageShell>
   );
 }

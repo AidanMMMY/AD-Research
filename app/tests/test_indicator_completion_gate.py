@@ -487,7 +487,8 @@ def test_stuck_cleanup_kills_signal_run_beyond_threshold(gate_db):
     assert cleaned == 1
     row = gate_db.query(ETLLog).filter_by(job_name="signal_generation").one()
     assert row.status == "failed"
-    assert get_redis_client().get("lock:daily_pipeline") is None
+    # The new owner may have acquired this lease after the stuck task died.
+    assert get_redis_client().get("lock:daily_pipeline") == "alive-token"
 
 
 def test_stuck_cleanup_default_threshold_unchanged_for_ordinary_jobs(gate_db):

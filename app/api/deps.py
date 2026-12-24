@@ -3,24 +3,20 @@
 Provides database session, service instance, and auth dependencies for all API routes.
 """
 
-import contextvars
 from collections.abc import Generator
+from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 
-from app.config import auth_settings
+from app.config import auth_settings, get_settings
 from app.core.database import SessionLocal
 from app.core.redis_client import is_token_blacklisted
+from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.schemas.auth import UserResponse
-
-# Context variable to expose the current request's jti (for logout blacklist)
-_current_jti: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "_current_jti", default=None
-)
 from app.services.analysis_service import AnalysisService
 from app.services.attribution_service import AttributionService
 from app.services.backtest_service import BacktestService
@@ -47,7 +43,7 @@ from app.services.strategy_comparison_service import StrategyComparisonService
 from app.services.strategy_service import StrategyService
 
 __all__ = [
-    "_current_jti",
+    "ACCESS_AUDIENCE",
     "get_current_user",
     "get_current_user_allow_password_change",
     "get_db",
@@ -79,26 +75,158 @@ __all__ = [
 ]
 
 
+ACCESS_AUDIENCE = "alloyresearch-api"
 security = HTTPBearer(auto_error=False)
 
 
-def _authenticate_data_api_key(api_key: str) -> UserResponse:
-    """Static X-API-Key path for external read-only data consumers.
+# FastAPI route templates, relative to api_v1_prefix. New routes are closed
+# until explicitly reviewed against the external data handover contract.
+DATA_API_GET_ROUTES = frozenset(
+    {
+        "/analysis/correlation",
+        "/analysis/ranking",
+        "/analysis/screen",
+        "/analysis/sector-rotation",
+        "/analysis/sector-rotation/sectors",
+        "/analysis/sector-rotation/sectors/{sector}/constituents",
+        "/cninfo-reports",
+        "/cninfo-reports/coverage",
+        "/cninfo-reports/{report_id}",
+        "/cninfo-reports/{report_id}/download",
+        "/crypto",
+        "/crypto/markets/list",
+        "/crypto/{code}",
+        "/crypto/{code}/history",
+        "/crypto/{code}/indicators",
+        "/crypto/{code}/indicators/history",
+        "/crypto/{code}/score",
+        "/crypto/{code}/signals",
+        "/digest",
+        "/digest/by-date/{date_str}",
+        "/digest/latest",
+        "/digest/latest/summary",
+        "/digest/{digest_id}",
+        "/etf-holdings/coverage/latest",
+        "/etf-holdings/coverage/{snapshot_date}",
+        "/etf-holdings/refresh/status",
+        "/etf-holdings/stats",
+        "/etf-holdings/unavailable",
+        "/etfs",
+        "/etfs/boards/list",
+        "/etfs/categories/list",
+        "/etfs/countries/list",
+        "/etfs/currencies/list",
+        "/etfs/industries/list",
+        "/etfs/listing-markets/list",
+        "/etfs/managers/list",
+        "/etfs/markets/list",
+        "/etfs/options",
+        "/etfs/sectors/list",
+        "/etfs/sub-categories/list",
+        "/etfs/underlying-indices/list",
+        "/etfs/{code}",
+        "/etfs/{code}/holdings",
+        "/etfs/{code}/holdings/diff",
+        "/etfs/{code}/holdings/snapshots",
+        "/etfs/{code}/sparkline",
+        "/etl/status",
+        "/fund-flow/etf",
+        "/fund-flow/individual",
+        "/fund-flow/individual/{ts_code}",
+        "/fund-flow/market",
+        "/fund-flow/sector",
+        "/fund-flow/sector/{sector_name}",
+        "/fund-flow/signals",
+        "/fund-flow/signals/{ts_code}",
+        "/futures/contracts",
+        "/futures/daily",
+        "/futures/dashboard",
+        "/futures/leaderboard",
+        "/futures/stats",
+        "/indicators/batch/latest",
+        "/indicators/{code}",
+        "/indicators/{code}/history",
+        "/learning/bookmarks",
+        "/learning/feed",
+        "/learning/topics",
+        "/listing-events",
+        "/listing-events/facets",
+        "/listing-events/{event_id}",
+        "/macro/codes",
+        "/macro/indicators",
+        "/macro/indicators-list",
+        "/macro/indicators/{code}",
+        "/macro/indicators/{code}/detail",
+        "/macro/indices/global",
+        "/macro/latest",
+        "/market-data/snapshot",
+        "/market-data/{code}/history",
+        "/microstructure/facets",
+        "/microstructure/hsgt",
+        "/microstructure/lhb",
+        "/microstructure/margin",
+        "/microstructure/restricted-releases",
+        "/microstructure/summary",
+        "/news",
+        "/news/event-signals",
+        "/news/health",
+        "/news/retail-sentiment/{symbol}",
+        "/news/stats/sources",
+        "/news/watchlist",
+        "/news/{article_id}",
+        "/reports",
+        "/research-reports",
+        "/research-reports/facets",
+        "/research-reports/{report_id}",
+        "/scores",
+        "/scores/templates",
+        "/scores/{etf_code}",
+        "/screen",
+        "/screen/categories",
+        "/screen/presets",
+        "/search-trends",
+        "/search-trends/compare",
+        "/search-trends/dashboard",
+        "/sec-filings",
+        "/sec-filings/by-accession/{accession_number}",
+        "/sec-filings/coverage",
+        "/sec-filings/{filing_id}",
+        "/sector-rotation",
+        "/sector-rotation/sectors",
+        "/sector-rotation/sectors/{sector}/constituents",
+        "/signals",
+        "/signals/latest",
+        "/stock-fundamentals/{code}",
+        "/stocks",
+        "/stocks/{code}",
+        "/stocks/{code}/financials",
+    }
+)
 
-    Bypasses the JWT lifecycle entirely (no login, no refresh, no expiry).
-    Maps onto the dedicated service user with the regular ``user`` role —
-    admin and trading endpoints stay unreachable. Revocation = rotate the
-    key; an empty :setting:`DATA_API_KEY` disables the path (401).
-    """
+
+def _require_data_read(request: Request) -> None:
+    route = getattr(request.scope.get("route"), "path", "")
+    prefix = get_settings().api_v1_prefix
+    if (
+        request.method != "GET"
+        or not route.startswith(prefix)
+        or route.removeprefix(prefix) not in DATA_API_GET_ROUTES
+    ):
+        raise HTTPException(status_code=403, detail="External account is restricted to data reads")
+
+
+def _authenticate_data_api_key(api_key: str, request: Request) -> UserResponse:
+    """Accept only reviewed GET endpoints under the dedicated, non-admin identity."""
     import hmac
 
     expected = auth_settings.DATA_API_KEY
-    if not expected or not hmac.compare_digest(api_key, expected):
+    if not expected or not hmac.compare_digest(api_key.encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="Invalid API key")
+    _require_data_read(request)
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.username == auth_settings.DATA_API_USERNAME).first()
-        if not user or not user.is_active or user.must_change_password:
+        if not user or user.role != "user" or not user.is_active or user.must_change_password:
             # Same 401 for all cases: no information about the service user.
             raise HTTPException(status_code=401, detail="Invalid API key")
         return UserResponse(
@@ -112,60 +240,67 @@ def _authenticate_data_api_key(api_key: str) -> UserResponse:
 
 
 def _authenticate_current_user(
-    credentials: HTTPAuthorizationCredentials,
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None,
     *,
     allow_password_change: bool,
 ) -> UserResponse:
-    """Validate JWT, Redis revocation and the current DB user state.
-
-    ``allow_password_change`` is enabled only for the small recovery
-    endpoint set (/auth/me, /auth/change-password and /auth/logout).
-    Every normal API uses the default denying behaviour below.
-    """
+    """All JWT entry points, including SSE, require a live login session."""
     if credentials is None:
-        # auto_error=False on HTTPBearer (for the X-API-Key path): a request
-        # without any Authorization header must still fail as 401.
         raise HTTPException(status_code=401, detail="Invalid token")
-    token = credentials.credentials
-
     try:
         payload = jwt.decode(
-            token,
+            credentials.credentials,
             auth_settings.SECRET_KEY,
             algorithms=["HS256"],
+            audience=ACCESS_AUDIENCE,
+            options={"require_exp": True, "require_aud": True, "require_jti": True},
         )
-        username: str | None = payload.get("sub")
-        jti: str | None = payload.get("jti")
-
-        if not username:
-            raise HTTPException(status_code=401, detail="Invalid token")
-    except JWTError as err:
+        if payload.get("purpose") != "access" or not payload["jti"]:
+            raise ValueError("Invalid access token")
+        user_id = int(payload["sub"])
+        session_id = int(payload["sid"])
+    except (JWTError, KeyError, ValueError, TypeError) as err:
         raise HTTPException(status_code=401, detail="Invalid token") from err
 
-    # Check token revocation (Redis blacklist)
-    if jti and is_token_blacklisted(jti):
+    if is_token_blacklisted(payload["jti"]):
         raise HTTPException(status_code=401, detail="Token has been revoked")
 
-    # Expose jti for logout
-    _current_jti.set(jti)
-
-    db = SessionLocal()
-    try:
-        user = db.query(User).filter(User.username == username).first()
-        if not user or not user.is_active:
-            raise HTTPException(status_code=401, detail="Invalid or inactive user")
+    with SessionLocal() as db:
+        user = (
+            db.query(User)
+            .join(RefreshToken, RefreshToken.user_id == User.id)
+            .filter(
+                User.id == user_id,
+                User.is_active.is_(True),
+                RefreshToken.id == session_id,
+                RefreshToken.revoked.is_(False),
+                RefreshToken.expires_at > datetime.now(UTC),
+            )
+            .first()
+        )
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid or inactive session")
+        # The handover also permits this dedicated account to log in via
+        # JWT when the key is unavailable. Apply the same data contract.
+        if user.username == auth_settings.DATA_API_USERNAME:
+            if user.role != "user":
+                raise HTTPException(status_code=403, detail="Invalid service account role")
+            if not allow_password_change:
+                _require_data_read(request)
         if user.must_change_password and not allow_password_change:
-            # 403 is intentional: 401 would trigger the client's refresh
-            # flow even though the credentials themselves are valid.
             raise HTTPException(status_code=403, detail="请先修改密码后再访问")
+        # Sync dependencies run in separate worker contexts. Request.state
+        # follows the request across the handoff to the logout handler.
+        request.state.session_id = session_id
+        request.state.access_jti = payload["jti"]
+        request.state.access_exp = payload["exp"]
         return UserResponse(
             id=user.id,
             username=user.username,
             role=user.role,
             must_change_password=user.must_change_password,
         )
-    finally:
-        db.close()
 
 
 def get_current_user(
@@ -175,15 +310,16 @@ def get_current_user(
     """Authenticate for normal APIs, rejecting pending password changes."""
     api_key = request.headers.get("X-API-Key")
     if api_key:
-        return _authenticate_data_api_key(api_key)
-    return _authenticate_current_user(credentials, allow_password_change=False)
+        return _authenticate_data_api_key(api_key, request)
+    return _authenticate_current_user(request, credentials, allow_password_change=False)
 
 
 def get_current_user_allow_password_change(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> UserResponse:
     """Authenticate only the endpoints needed to recover/leave a session."""
-    return _authenticate_current_user(credentials, allow_password_change=True)
+    return _authenticate_current_user(request, credentials, allow_password_change=True)
 
 
 def require_admin(
@@ -247,35 +383,13 @@ def get_current_user_optional(request) -> UserResponse | None:
     if not auth_header.startswith("Bearer "):
         return None
 
-    token = auth_header.removeprefix("Bearer ")
+    credentials = HTTPAuthorizationCredentials(
+        scheme="Bearer", credentials=auth_header.removeprefix("Bearer ")
+    )
     try:
-        payload = jwt.decode(token, auth_settings.SECRET_KEY, algorithms=["HS256"])
-        username = payload.get("sub")
-        jti = payload.get("jti")
-        if not username:
-            return None
-        if jti and is_token_blacklisted(jti):
-            return None
-    except JWTError:
+        return _authenticate_current_user(request, credentials, allow_password_change=False)
+    except HTTPException:
         return None
-
-    db = SessionLocal()
-    try:
-        from app.models.user import User
-
-        user = db.query(User).filter(User.username == username).first()
-        if not user or not user.is_active or user.must_change_password:
-            # Optional auth must not grant user-scoped privileges while a
-            # password change is pending; the public/anonymous path remains.
-            return None
-        return UserResponse(
-            id=user.id,
-            username=user.username,
-            role=user.role,
-            must_change_password=user.must_change_password,
-        )
-    finally:
-        db.close()
 
 
 def get_db() -> Generator[Session, None, None]:

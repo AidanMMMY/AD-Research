@@ -6,7 +6,7 @@
 # 无法解析，8/6 起所有 push 部署全部 workflow-level failure，8/18 才发现）。
 #
 # 语义：
-#   - 该 SHA 除 deploy 自身外没有任何 check run（docs-only 推送）→ 放行
+#   - 必须有 gitleaks 和此次代码变动对应的检查
 #   - 任一 check run conclusion 为 failure/cancelled/timed_out 等 → 中止部署
 #   - 全部 completed 且无失败 → 放行
 #   - 其余（pending/in_progress/queued）→ 等待，15 分钟超时中止
@@ -20,15 +20,29 @@ SHA="$2"
 TOKEN="$3"
 SELF_NAME="${4:-deploy}"   # 排除 deploy 工作流自身的 check run
 
+REQUIRED=(gitleaks)
+BASE="${PUSH_BEFORE:-${DEPLOY_PREVIOUS_SHA:-}}"
+if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+  BASE=$(git rev-parse --verify "$SHA^" 2>/dev/null || git hash-object -t tree /dev/null)
+fi
+# --no-renames includes both sides of a file moving across CI path filters.
+CHANGES=$(git diff --name-only --no-renames "$BASE" "$SHA" --)
+if grep -Eq '^web/' <<< "$CHANGES"; then
+  REQUIRED+=("Web lint / typecheck / build" "Web a11y smoke (axe-core)")
+fi
+if grep -Eq '^(app/|alembic/|scripts/|pyproject\.toml$|poetry\.lock$|\.github/workflows/backend-ci\.yml$)' <<< "$CHANGES"; then
+  REQUIRED+=("Backend pytest" "Ruff lint")
+fi
+
 for i in $(seq 1 90); do
   BODY="$(curl -sS -H "Authorization: Bearer ${TOKEN}" \
     -H "Accept: application/vnd.github+json" \
     "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?per_page=100" || echo '{}')"
   STATE="$(printf '%s' "${BODY}" | python3 \
-    "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci_gate_parse.py" "${SELF_NAME}")"
+    "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci_gate_parse.py" "${SELF_NAME}" "${REQUIRED[@]}")"
   echo "[ci_gate] attempt=${i}/90 state=${STATE}"
   case "${STATE}" in
-    success) echo "[ci_gate] CI 全绿（或无 check），放行部署"; exit 0 ;;
+    success) echo "[ci_gate] 必需 CI 均已通过，放行部署"; exit 0 ;;
     failure) echo "::error::CI 存在失败 check run，中止部署以避免坏代码上线"; exit 1 ;;
     *) sleep 10 ;;
   esac

@@ -4,10 +4,8 @@ Coordinates fetching announcements from the upstream cninfo API, writing
 metadata into ``cninfo_reports``, downloading PDFs on demand, and
 extracting a text preview.
 
-The service is deliberately *fault-tolerant*: every public method logs
-and continues on individual record failures rather than aborting the
-whole batch — when scraping 800 companies, a few transient network
-errors should not be allowed to wipe out the rest of the run.
+Metadata scans propagate upstream and write failures to the caller.
+PDF extraction is best-effort and separate from metadata ingestion.
 """
 
 import logging
@@ -15,7 +13,9 @@ import os
 import re
 from datetime import UTC, date, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import requests
 from sqlalchemy import and_, distinct, func, select
@@ -236,23 +236,21 @@ def get_all_org_id_universe() -> list[str]:
 
     Reads ``app/data/static/cninfo_org_ids.json`` and returns every
     ts_code that maps to a valid cninfo orgId.  This is the universe
-    used by the daily pipeline (post-backfill) — ~3,200 stocks.
+    used by the daily pipeline and offline metadata validation.
     """
     import json
     from pathlib import Path
 
     path = Path(__file__).parent.parent / "data" / "static" / "cninfo_org_ids.json"
-    if not path.exists():
-        logger.warning("cninfo org-id table not found at %s — falling back to HS300+CS500", path)
-        return get_hs300_cs500_universe()
-
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning("Failed to read cninfo org-id table: %s", exc)
-        return get_hs300_cs500_universe()
-
-    codes = sorted(k for k in data if not k.startswith("_"))
+    except (OSError, json.JSONDecodeError):
+        raise RuntimeError("cninfo: unavailable static stock universe") from None
+    if not isinstance(data, dict):
+        raise RuntimeError("cninfo: invalid static stock universe")
+    codes = sorted(k for k in data if re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", k))
+    if not codes or len({key[:6] for key in codes}) != len(codes):
+        raise RuntimeError("cninfo: missing or ambiguous stock universe")
     logger.info("cninfo full universe: %d stocks from org-id lookup", len(codes))
     return codes
 
@@ -262,12 +260,103 @@ def get_all_org_id_universe() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def parse_announcement_time(value: Any) -> datetime:
+    """Interpret date-only and naive values as local exchange time."""
+    try:
+        if isinstance(value, str):
+            value = int(value) if value.isdigit() else datetime.fromisoformat(value)
+        if isinstance(value, int | float) and value > 0:
+            value = datetime.fromtimestamp(value / 1000 if value > 1e11 else value, tz=UTC)
+        if not isinstance(value, datetime):
+            raise ValueError
+        local = (
+            value.replace(tzinfo=_SHANGHAI) if value.tzinfo is None else value.astimezone(_SHANGHAI)
+        )
+        if local.year < 1990:
+            raise ValueError
+        return local
+    except (ValueError, OverflowError, OSError):
+        raise ValueError("cninfo: invalid announcement time") from None
+
+
+def cninfo_values(
+    record: dict[str, Any], ts_code: str, stock_code: str, org_id: str
+) -> dict[str, Any]:
+    if str(record.get("sec_code")) != stock_code or ts_code.split(".")[0] != stock_code:
+        raise RuntimeError("cninfo: security code mismatch")
+    if record.get("source", "cninfo") != "cninfo":
+        raise ValueError("cninfo: unexpected source")
+    announcement_time = parse_announcement_time(record.get("announcement_time"))
+    # Revisions often appear years later. The title outranks the publication date.
+    title = re.sub(r"\s|<[^>]*>", "", record["announcement_title"])
+    match = re.search(
+        r"((?:19|20)[0-9]{2})(?=年(?:年度|度)?报告|年报|年?(?:半年度?|第?[一三13]季度?)报)",
+        title,
+    )
+    fiscal_year = (
+        int(match[1])
+        if match
+        else announcement_time.year - int(record.get("adjunct_type") == "annual")
+    )
+
+    import json as _json
+
+    raw_payload_json = _json.dumps(record.get("raw_payload") or {}, ensure_ascii=False)
+
+    return {
+        "ts_code": ts_code,
+        "stock_code": stock_code,
+        "org_id": org_id,
+        "sec_code": record.get("sec_code"),
+        "announcement_id": record["announcement_id"],
+        "announcement_title": record["announcement_title"],
+        "adjunct_url": record["adjunct_url"],
+        "announcement_time": announcement_time,
+        "adjunct_type": record.get("adjunct_type") or "other",
+        "is_periodic": bool(record.get("is_periodic", True)),
+        "fiscal_year": fiscal_year,
+        "fiscal_quarter": record.get("fiscal_quarter"),
+        "source": "cninfo",
+        "raw_payload": raw_payload_json,
+    }
+
+
+def _store_pdf(response: requests.Response, target: Path) -> int:
+    """Validate the complete stream before replacing any existing file."""
+    limit = 64 * 1024 * 1024
+    size = 0
+    partial = None
+    try:
+        with NamedTemporaryFile(dir=target.parent, delete=False) as fh:
+            partial = Path(fh.name)
+            for block in response.iter_content(chunk_size=65536):
+                size += len(block)
+                if size > limit:
+                    raise ValueError("PDF exceeds 64 MiB")
+                fh.write(block)
+            fh.seek(0)
+            if fh.read(5) != b"%PDF-":
+                raise ValueError("missing PDF header")
+            fh.seek(max(0, size - 1024))
+            if b"%%EOF" not in fh.read():
+                raise ValueError("missing PDF trailer")
+        partial.replace(target)
+    finally:
+        if partial:
+            partial.unlink(missing_ok=True)
+    return size
+
+
 class CninfoReportService:
     """High-level orchestration around the cninfo provider + ORM."""
 
     def __init__(self, db: Session, provider: CninfoProvider | None = None) -> None:
         self.db = db
         self.provider = provider or CninfoProvider()
+        self.market_scan_counts: dict[str, int] = {}
 
     # ------------------------------------------------------------------
     # Fetch + upsert
@@ -292,39 +381,27 @@ class CninfoReportService:
 
         stock_code = ts_code.split(".")[0]
 
-        try:
-            raw_records = self.provider.fetch_periodic_reports(
-                org_id=org_id,
-                start_date=start_date,
-                end_date=end_date,
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("cninfo fetch failed for %s: %s", ts_code, exc)
-            return 0
-
-        if not raw_records:
-            return 0
-
-        written = 0
-        for record in raw_records:
-            try:
-                written += self._upsert(record, ts_code, stock_code, org_id)
-            except Exception as exc:
-                logger.warning(
-                    "cninfo upsert failed for %s ann=%s: %s",
-                    ts_code,
-                    record.get("announcement_id"),
-                    exc,
-                )
-        return written
+        raw_records = self.provider.fetch_periodic_reports(
+            org_id=org_id, start_date=start_date, end_date=end_date, strict=True
+        )
+        return sum(self._upsert(record, ts_code, stock_code, org_id) for record in raw_records)
 
     def refresh_market_reports(self, start: date, end: date) -> int:
         """Join a category scan to the configured A-share universe by security code."""
+        self.market_scan_counts = {}
         codes = {code.split(".")[0]: code for code in get_all_org_id_universe()}
         if not codes:
             raise RuntimeError("cninfo: missing stock universe")
+        rows = self.provider.fetch_market_reports(start, end)
+        self.market_scan_counts = {
+            "scanned": len(rows),
+            "expected": sum(str(r["sec_code"]) in codes for r in rows),
+            "actual": 0,
+        }
+        if rows and not self.market_scan_counts["expected"]:
+            raise RuntimeError("cninfo: no security matched the stock universe")
         written = 0
-        for row in self.provider.fetch_market_reports(start, end):
+        for row in rows:
             stock = str(row["sec_code"])
             code = codes.get(stock)
             if code:
@@ -332,6 +409,7 @@ class CninfoReportService:
                 if not org:
                     raise RuntimeError(f"cninfo: missing org id for {code}")
                 written += self._upsert(row, code, stock, org)
+                self.market_scan_counts["actual"] = written
         return written
 
     def fetch_hs300_cs500_reports(
@@ -348,9 +426,7 @@ class CninfoReportService:
         avoid holding a single giant response.  Returns the total number
         of rows upserted.
         """
-        codes = universe if universe is not None else get_hs300_cs500_universe(
-            batch_size=800
-        )
+        codes = universe if universe is not None else get_hs300_cs500_universe(batch_size=800)
         if not codes:
             logger.warning("cninfo: empty universe — nothing to fetch")
             return 0
@@ -380,16 +456,21 @@ class CninfoReportService:
         if report is None:
             return None
 
-        if not report.adjunct_url:
-            logger.warning("cninfo: report %s has no adjunct_url", report_id)
+        if report.source != "cninfo":
             return None
-
-        # cninfo URLs are relative paths under ``static.cninfo.com.cn``.
-        url = report.adjunct_url
-        if url.startswith("/"):
-            url = "http://static.cninfo.com.cn" + url
-        elif not url.startswith("http"):
-            url = "http://static.cninfo.com.cn/" + url.lstrip("/")
+        match = re.fullmatch(
+            r"(?:https?://static\.cninfo\.com\.cn/|/)?(finalpage/[0-9-]+/[0-9]+\.pdf)",
+            report.adjunct_url or "",
+            re.I,
+        )
+        if (
+            not match
+            or not report.announcement_id.isdigit()
+            or Path(match[1]).stem != report.announcement_id
+            or not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", report.ts_code)
+        ):
+            return None
+        url = f"https://static.cninfo.com.cn/{match[1]}"
 
         target_dir = _DEFAULT_PDF_DIR / report.ts_code
         try:
@@ -401,7 +482,7 @@ class CninfoReportService:
         target = target_dir / f"{report.announcement_id}.pdf"
 
         try:
-            with requests.get(url, timeout=30, stream=True) as resp:
+            with requests.get(url, timeout=30, stream=True, allow_redirects=False) as resp:
                 if resp.status_code != 200:
                     logger.warning(
                         "cninfo download HTTP %s for %s",
@@ -409,15 +490,10 @@ class CninfoReportService:
                         url,
                     )
                     return None
-                with open(target, "wb") as fh:
-                    for chunk in resp.iter_content(chunk_size=64 * 1024):
-                        if chunk:
-                            fh.write(chunk)
-        except requests.RequestException as exc:
+                size = _store_pdf(resp, target)
+        except (requests.RequestException, OSError, ValueError) as exc:
             logger.warning("cninfo download error for %s: %s", url, exc)
             return None
-
-        size = target.stat().st_size if target.exists() else None
 
         report.file_path = str(target)
         report.file_size = size
@@ -458,8 +534,24 @@ class CninfoReportService:
         """
         report = self.db.get(CninfoReport, report_id)
         if report is None:
-            return {"path": None, "source": None, "fallback_used": False,
-                    "error": "report not found"}
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": "report not found",
+            }
+
+        if (
+            report.source != "cninfo"
+            or not report.announcement_id.isdigit()
+            or not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", report.ts_code)
+        ):
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": "not a cninfo announcement",
+            }
 
         # Step 1: try the original cninfo URL via the existing
         # helper.  Its return value already walks the path-writing +
@@ -497,7 +589,7 @@ class CninfoReportService:
         target = target_dir / f"{report.announcement_id}.pdf"
 
         ann_dt = report.announcement_time
-        ann_date = ann_dt.date() if hasattr(ann_dt, "date") else None
+        ann_date = parse_announcement_time(ann_dt).date() if ann_dt else None
         if ann_date is None:
             return {"path": None, "source": None, "fallback_used": False,
                     "error": "no announcement_time"}
@@ -507,7 +599,7 @@ class CninfoReportService:
             url = provider.find_report_pdf(
                 report.ts_code,
                 ann_date,
-                title_hint=report.announcement_title,
+                title_hint=report.announcement_title, tolerance_days=0,
             )
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("ExchangeProvider error for %s: %s", report.ts_code, exc)
@@ -533,18 +625,8 @@ class CninfoReportService:
             return {"path": None, "source": None, "fallback_used": False,
                     "error": f"exchange download failed: {err}"}
 
-        # The exchange source depends on the URL host (covers
-        # SSE / SZSE / BSE uniformly) — fall back to SZSE when the
-        # host is unknown so we still record *something*.
-        if "sse.com.cn" in url:
-            source_label = "sse"
-        elif "szse.cn" in url:
-            source_label = "szse"
-        elif "bse.cn" in url:
-            source_label = "bse"
-        else:
-            source_label = "szse"
-
+        source_label = "sse" if report.ts_code.endswith(".SH") else "szse"
+        report.adjunct_url = url
         report.file_path = str(target)
         report.file_size = size
         report.source = source_label
@@ -681,6 +763,7 @@ class CninfoReportService:
         stmt = select(CninfoReport).where(
             and_(
                 CninfoReport.ts_code == ts_code,
+                CninfoReport.source == "cninfo",
                 CninfoReport.announcement_time >= start_date,
                 CninfoReport.adjunct_url.isnot(None),
             )
@@ -842,67 +925,7 @@ class CninfoReportService:
         Idempotent on the unique ``announcement_id`` constraint.  Returns
         1 on success, 0 on failure.
         """
-        announcement_time = record.get("announcement_time")
-        if isinstance(announcement_time, str):
-            try:
-                announcement_time = datetime.fromisoformat(
-                    announcement_time.replace("Z", "+00:00")
-                )
-            except ValueError:
-                announcement_time = datetime.utcnow()
-        elif isinstance(announcement_time, int | float):
-            # cninfo returns epoch MILLISECONDS as a number.  0 / very
-            # small values are treated as missing — fall back to now().
-            try:
-                ts = float(announcement_time)
-                if ts > 0:
-                    # Heuristic: > 1e12 implies milliseconds; otherwise
-                    # treat as seconds.
-                    if ts > 1e12:
-                        ts = ts / 1000.0
-                    announcement_time = datetime.fromtimestamp(ts, tz=UTC)
-                else:
-                    announcement_time = datetime.utcnow()
-            except (OverflowError, OSError, ValueError):
-                announcement_time = datetime.utcnow()
-        # Naive datetimes are tagged UTC for the column's tz-aware type.
-        if (
-            isinstance(announcement_time, datetime)
-            and announcement_time.tzinfo is None
-        ):
-            announcement_time = announcement_time.replace(tzinfo=None)
-
-        fiscal_year = None
-        try:
-            if announcement_time is not None:
-                # Periodic reports are published in the year AFTER the
-                # fiscal year ends — an annual report published in
-                # March 2026 is for fiscal year 2025.
-                fiscal_year = announcement_time.year - int(record.get("adjunct_type") == "annual")
-        except Exception:
-            fiscal_year = None
-
-        import json as _json
-
-        raw_payload_json = _json.dumps(record.get("raw_payload") or {}, ensure_ascii=False)
-
-        values = {
-            "ts_code": ts_code,
-            "stock_code": stock_code,
-            "org_id": org_id,
-            "sec_code": record.get("sec_code"),
-            "announcement_id": record["announcement_id"],
-            "announcement_title": record["announcement_title"],
-            "adjunct_url": record["adjunct_url"],
-            "announcement_time": announcement_time,
-            "adjunct_type": record.get("adjunct_type") or "other",
-            "is_periodic": bool(record.get("is_periodic", True)),
-            "fiscal_year": fiscal_year,
-            "fiscal_quarter": record.get("fiscal_quarter"),
-            "source": "cninfo",
-            "raw_payload": raw_payload_json,
-        }
-
+        values = cninfo_values(record, ts_code, stock_code, org_id)
         stmt = pg_insert(CninfoReport).values(**values)
         excluded = stmt.excluded
         stmt = stmt.on_conflict_do_update(
@@ -910,11 +933,18 @@ class CninfoReportService:
             set_={
                 "announcement_title": excluded.announcement_title,
                 "adjunct_url": excluded.adjunct_url,
+                "fiscal_year": excluded.fiscal_year,
                 "updated_at": func.now(),
             },
+            where=and_(
+                CninfoReport.ts_code == excluded.ts_code,
+                CninfoReport.source == "cninfo",
+                CninfoReport.adjunct_type == excluded.adjunct_type,
+            ),
         )
         try:
-            self.db.execute(stmt)
+            if self.db.execute(stmt.returning(CninfoReport.id)).scalar_one_or_none() is None:
+                raise RuntimeError("cninfo: announcement identity conflict")
             self.db.commit()
             return 1
         except Exception:
@@ -947,9 +977,7 @@ def _to_out(report: CninfoReport, name_map: dict[str, str | None] | None = None)
         "file_path": report.file_path,
         "file_size": report.file_size,
         "announcement_time": (
-            report.announcement_time.isoformat()
-            if report.announcement_time
-            else None
+            report.announcement_time.isoformat() if report.announcement_time else None
         ),
         "adjunct_type": report.adjunct_type,
         "is_periodic": bool(report.is_periodic),

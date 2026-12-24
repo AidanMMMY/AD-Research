@@ -3,6 +3,7 @@ import {
   Table, Input, Select, DatePicker, Button, Space, Tag, message, Pagination,
 } from 'antd';
 import { SearchOutlined, ReloadOutlined, CalendarOutlined, FileTextOutlined } from '@ant-design/icons';
+import { Link } from 'react-router-dom';
 import { type Dayjs } from 'dayjs';
 import PageShell from '@/components/PageShell';
 import Panel from '@/components/Panel';
@@ -348,7 +349,10 @@ export default function CninfoReportsPage() {
         title="巨潮定期报告"
         description="沪深 300 + 中证 500 成分股 (B 档) 定期报告库"
         extra={
-          <Space size="middle">
+          <Space size="middle" wrap>
+            <Link to={/^[0-9]{6}\.(SH|SZ|BJ)$/.test(search.trim().toUpperCase())
+              ? '/filing-changes?symbol=' + search.trim().toUpperCase() + '&type=' + (adjunctType && adjunctType !== 'other' ? adjunctType : 'annual')
+              : '/filing-changes'}>对比报告</Link>
             <LastUpdated at={dataUpdatedAt} loading={isFetching && !data} />
             <HelpTrigger tooltip="AI 解读巨潮报告数据" />
             <Button
@@ -608,6 +612,11 @@ function CninfoReportDetailDrawer({
               </Tag>
               <InstrumentCodeTag code={report.ts_code} name={report.stock_name} />
               <span>{formatDate(report.announcement_time)}</span>
+              {['annual', 'semi', 'q1', 'q3'].includes(report.adjunct_type) && (
+                <Link to={'/filing-changes?symbol=' + encodeURIComponent(report.ts_code) + '&type=' + report.adjunct_type}>
+                  对比同类报告
+                </Link>
+              )}
             </Space>
 
             <Panel variant="minimal" title="元数据" className="ad-mt-4">

@@ -75,6 +75,7 @@ class AStockDailyPipeline(ETLPipeline):
             else:
                 target_date = min(yesterday, latest + timedelta(days=1))
 
+        self._effective_date = target_date
         # 3. Fetch daily bars — use bulk endpoint for single-date fetches
         #    (1 API call for ~5000 stocks vs 5000 per-stock calls)
         df = self.provider.fetch_daily_all_market(trade_date=target_date)
@@ -89,7 +90,10 @@ class AStockDailyPipeline(ETLPipeline):
         # 4. Keep only our registered A-share stocks (filter out B-shares, etc.)
         known_codes = set(codes)
         before = len(df)
-        df = df[df["etf_code"].isin(known_codes)].copy()
+        df = df[
+            df["etf_code"].isin(known_codes)
+            & (pd.to_datetime(df["trade_date"]).dt.date == target_date)
+        ].copy()
         logger.info(
             "AStockDailyPipeline: Bulk fetch %d rows → %d after filtering for %s",
             before, len(df), target_date,

@@ -1,5 +1,6 @@
+import { returnPath } from '@/utils/returnPath';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Form, Input, message } from 'antd';
 import { AxiosError } from 'axios';
@@ -20,8 +21,9 @@ interface FormValues {
 
 export default function ChangePassword() {
   const navigate = useNavigate();
+  const destination = returnPath(useLocation().state);
   const queryClient = useQueryClient();
-  const { user, setTokens, setUser } = useAuthStore();
+  const { user, session, setTokens, setUser } = useAuthStore();
   const [form] = Form.useForm<FormValues>();
   const [submitting, setSubmitting] = useState(false);
 
@@ -37,7 +39,9 @@ export default function ChangePassword() {
       // The backend revoked every old refresh token and returned a fresh
       // pair. Persist it first so this session does not go offline when
       // the previous access token expires, then clear the forced flag.
+      if (session !== useAuthStore.getState().session) return;
       await setTokens(data.access_token, data.refresh_token);
+      if (data.access_token !== useAuthStore.getState().token) return;
       const currentUser = useAuthStore.getState().user;
       if (currentUser) {
         const updatedUser = { ...currentUser, must_change_password: false };
@@ -49,7 +53,7 @@ export default function ChangePassword() {
         });
       }
       message.success('密码修改成功，当前会话已保持登录');
-      navigate('/dashboard', { replace: true });
+      navigate(destination, { replace: true });
     } catch (err) {
       const status = (err as AxiosError)?.response?.status;
       const detail = (err as AxiosError<{ detail?: string }>)?.response?.data?.detail;

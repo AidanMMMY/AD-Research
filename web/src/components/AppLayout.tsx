@@ -72,7 +72,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 
 const railLabels: Record<SidebarGroupKey, string> = {
   home: '首页', market: '行情', screen: '选股', research: '研究', macro: '宏观',
-  quant: '量化', trade: '交易', learn: '助手', ops: '运维', admin: '管理',
+  quant: '量化', trade: '组合', learn: '助手', ops: '运维', admin: '管理',
 };
 
 const DYNAMIC_SEGMENTS: Record<string, string> = {
@@ -625,6 +625,12 @@ export default function AppLayout() {
     return items;
   }, [location.pathname]);
 
+  useEffect(() => {
+    const title = breadcrumb?.slice(1).reverse().map(item => item.label).join(' · ')
+      || (location.pathname === '/dashboard' ? '今日工作台' : '投研平台');
+    document.title = title + ' · AlloyResearch';
+  }, [breadcrumb, location.pathname]);
+
   // The AI chat page manages its own full-height layout (sticky input bar);
   // the global footer would shove the composer below the fold.
   const hideFooter = location.pathname === '/chat';
@@ -954,7 +960,10 @@ export default function AppLayout() {
                     key: 'logout',
                     icon: <LogoutOutlined />,
                     label: '退出登录',
-                    onClick: logout,
+                    onClick: () => {
+                      navigate('/login', { replace: true, state: null });
+                      void logout();
+                    },
                   },
                 ],
               }}

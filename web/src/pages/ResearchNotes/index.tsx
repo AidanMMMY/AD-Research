@@ -1,7 +1,8 @@
+import QueryFailure from '@/components/QueryFailure';
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Select, Button, Modal, message, Popconfirm, Tag } from 'antd';
 import { RobotOutlined, SearchOutlined, DeleteOutlined } from '@ant-design/icons';
 import './styles.css';
@@ -114,20 +115,13 @@ export default function ResearchNotes() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const { data: notes, isLoading } = useQuery({
-    queryKey: ['research-notes', 'history', noteType],
-    queryFn: () => researchApi.getMyNotes(noteType).then((r) => r.data),
+  const history = useInfiniteQuery({
+    queryKey: ['research-notes', 'history', noteType, symbolFilter],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => researchApi.getMyNotes(noteType, 50, symbolFilter || undefined, pageParam).then(r => r.data),
+    getNextPageParam: (last, pages) => last.length === 50 ? pages.length * 50 : undefined,
   });
-
-  // ?symbol= 过滤：code 可能带/不带交易所后缀（510300 vs 510300.SH），
-  // 统一剥后缀后大小写不敏感比较
-  const normalizeCode = (c: string) =>
-    c.trim().toUpperCase().replace(/\.(SH|SZ|BJ|SS)$/i, '');
-  const filteredNotes = useMemo(() => {
-    if (!symbolFilter) return notes;
-    const target = normalizeCode(symbolFilter);
-    return notes?.filter((n) => normalizeCode(n.instrument_code) === target);
-  }, [notes, symbolFilter]);
+  const filteredNotes = history.data?.pages.flat() ?? [];
 
   const clearSymbolFilter = () => {
     const next = new URLSearchParams(searchParams);
@@ -251,7 +245,9 @@ export default function ResearchNotes() {
             </Tag>
           </div>
         )}
-        {isLoading ? (
+        {history.isError && !filteredNotes.length ? (
+          <QueryFailure subject="研究笔记" retry={history.refetch} />
+        ) : history.isLoading ? (
           <LoadingBlock size="lg" />
         ) : !filteredNotes?.length ? (
           <div className="ad-empty">
@@ -372,6 +368,9 @@ export default function ResearchNotes() {
             </Panel>
           ))
         )}
+        {history.hasNextPage && <Button loading={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
+          {history.isFetchNextPageError ? '加载失败，重试' : '加载更多笔记'}
+        </Button>}
       </div>
 
       <Modal

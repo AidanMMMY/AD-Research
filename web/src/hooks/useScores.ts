@@ -22,8 +22,15 @@ export function useScoreTemplates() {
 export function useInstrumentScore(code: string, templateId?: number) {
   return useQuery({
     queryKey: ['instrument-score', code, templateId],
-    queryFn: () => scoreApi.get(code, { template_id: templateId }).then((r) => r.data),
-    enabled: !!code,
+    queryFn: async () => {
+      try {
+        return (await scoreApi.get(code, { template_id: templateId })).data;
+      } catch (error) {
+        if ((error as { response?: { status?: number } }).response?.status === 404) return null;
+        throw error;
+      }
+    },
+    enabled: !!code && !!templateId,
   });
 }
 

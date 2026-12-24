@@ -14,6 +14,8 @@ import FilterToolbar from '@/components/FilterToolbar';
 import EmptyState from '@/components/EmptyState';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
 import StatCard from '@/components/StatCard';
+import { useAuthStore } from '@/stores/auth';
+import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
 import LastUpdated from '@/components/LastUpdated';
 import ReturnTagPct from '@/components/ReturnTagPct';
 import InstrumentCodeTag from '@/components/InstrumentCodeTag';
@@ -115,6 +117,7 @@ function formatRatioPct(v: number | null | undefined): string {
 }
 
 export default function MicrostructurePage() {
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const [tab, setTab] = useState('lhb');
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -144,11 +147,16 @@ export default function MicrostructurePage() {
     [releasePage, debouncedTicker],
   );
 
-  const { data: summary, dataUpdatedAt } = useMicrostructureSummary();
-  const { data: lhbData, isLoading: lhbLoading } = useMicrostructureLhb(lhbParams);
-  const { data: hsgtData, isLoading: hsgtLoading } = useMicrostructureHsgt({ days: 30 });
-  const { data: marginData, isLoading: marginLoading } = useMicrostructureMargin(marginParams);
-  const { data: releaseData, isLoading: releaseLoading } = useMicrostructureReleases(releaseParams);
+  const overview = useMicrostructureSummary();
+  const summary = readableData(overview);
+  const lhb = useMicrostructureLhb(lhbParams);
+  const lhbData = readableData(lhb);
+  const hsgt = useMicrostructureHsgt({ days: 30 });
+  const hsgtData = readableData(hsgt);
+  const margin = useMicrostructureMargin(marginParams);
+  const marginData = readableData(margin);
+  const release = useMicrostructureReleases(releaseParams);
+  const releaseData = readableData(release);
   const refreshMutation = useRefreshMicrostructure();
 
   const handleRefresh = async () => {
@@ -198,14 +206,12 @@ export default function MicrostructurePage() {
     { title: '占比 %', dataIndex: 'lift_ratio', key: 'lift_ratio', width: 90, className: 'tabular-nums', render: formatRatioPct },
   ];
 
-  const totalCount = useMemo(
-    () =>
-      (lhbData?.total ?? 0) +
-      (hsgtData?.items.length ?? 0) +
-      (marginData?.items.length ?? 0) +
-      (releaseData?.total ?? 0),
-    [lhbData, hsgtData, marginData, releaseData],
-  );
+  const activeQuery = {
+    lhb: { label: '龙虎榜', query: lhb, total: lhbData?.total },
+    hsgt: { label: '沪深港通', query: hsgt, total: hsgtData?.total },
+    margin: { label: '融资融券', query: margin, total: marginData?.total },
+    releases: { label: '限售解禁', query: release, total: releaseData?.total },
+  }[tab];
 
   /* ============================================================
    * 移动端行式降级（2026-08-03 移动端审计）：4 个 tab 的宽表在 375px
@@ -321,57 +327,66 @@ export default function MicrostructurePage() {
         description="A 股龙虎榜 / 沪深港通 / 融资融券 / 限售解禁 4 类微结构信号。每交易日 18:30 Asia/Shanghai 自动刷新。"
         extra={
           <Space>
-            <LastUpdated at={dataUpdatedAt} />
-            <Button
+            <LastUpdated prefix="概览刷新于" at={summary ? overview.dataUpdatedAt : undefined} />
+            {isAdmin && <Button
               type="primary"
               icon={<ReloadOutlined />}
               loading={refreshMutation.isPending}
               onClick={handleRefresh}
             >
               全量刷新
-            </Button>
+            </Button>}
           </Space>
         }
       />
 
+      <QueryStatusAlert label="微结构概览" query={overview} />
+      {summary && <p className="ad-text-small">汇总基准日 {summary.as_of ?? '—'} · 未提供的数据以「—」标示</p>}
       <ResponsiveGrid cols={4} gap="md" className="ad-mb-5">
         {/* KPI 统一走共享 StatCard（原裸 antd Statistic 套 Panel） */}
         <StatCard
+          loading={overview.isPending}
           title="最新龙虎榜条数"
-          value={summary?.lhb?.count ?? 0}
+          value={summary?.lhb?.count ?? NULL_PLACEHOLDER}
           icon={<FundOutlined />}
           suffix={summary?.lhb?.trade_date ? `(${summary.lhb.trade_date})` : undefined}
         />
         <StatCard
+          loading={overview.isPending}
           title="北向净流入"
           value={
             <span style={{ color: getReturnColor(summary?.hsgt?.north_net) }}>
-              {(summary?.hsgt?.north_net ?? 0).toFixed(2)}
+              {summary?.hsgt?.north_net == null ? NULL_PLACEHOLDER : (summary.hsgt.north_net / 1e8).toFixed(2)}
             </span>
           }
-          suffix="亿元"
+          suffix={summary?.hsgt?.north_net == null ? undefined : `亿元 ${summary.hsgt.trade_date ?? ''}`}
         />
         <StatCard
+          loading={overview.isPending}
           title="融资余额合计"
           value={formatMoney(summary?.margin?.total_financing_balance)}
+          suffix={summary?.margin?.trade_date ?? undefined}
         />
         <StatCard
+          loading={overview.isPending}
           title="30 日内解禁"
-          value={summary?.release?.upcoming_30d_count ?? 0}
-          suffix="次"
+          value={summary?.release?.upcoming_30d_count ?? NULL_PLACEHOLDER}
+          suffix={summary?.release?.upcoming_30d_count == null ? undefined : '次'}
         />
       </ResponsiveGrid>
 
-      <FilterToolbar total={`共 ${totalCount} 条`} className="ad-mb-5">
+      <FilterToolbar total={activeQuery?.total} className="ad-mb-5">
         <Input
+          aria-label="证券代码"
           placeholder="证券代码 (000001.SZ)"
           value={ticker ?? ''}
-          onChange={(e) => setTicker(e.target.value.toUpperCase() || undefined)}
+          onChange={(e) => { setTicker(e.target.value.toUpperCase() || undefined); setLhbPage(1); setReleasePage(1); }}
           className="microstructure__filter-input"
           prefix={<SearchOutlined />}
           allowClear
         />
         <Select
+          aria-label="交易所"
           placeholder="交易所"
           value={marginExchange}
           onChange={(v) => setMarginExchange(v)}
@@ -386,6 +401,7 @@ export default function MicrostructurePage() {
       </FilterToolbar>
 
       <Panel title="明细列表">
+        {activeQuery && <QueryStatusAlert {...activeQuery} />}
         <Tabs
           activeKey={tab}
           onChange={setTab}
@@ -395,12 +411,14 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   龙虎榜
-                  <span className="microstructure__tab-badge">{lhbData?.total ?? 0}</span>
+                  <span className="microstructure__tab-badge">{lhbData?.total ?? NULL_PLACEHOLDER}</span>
                 </span>
               ),
-              children: lhbLoading ? (
+              children: lhb.isLoading ? (
                 <LoadingBlock size="md" />
-              ) : !lhbData || lhbData.items.length === 0 ? (
+              ) : !lhbData?.items ? (
+                lhb.isError ? null : <span>明细数据未知</span>
+              ) : lhbData.items.length === 0 ? (
                 <EmptyState title="暂无龙虎榜数据" />
               ) : isMobile ? (
                 /* 移动端：行式列表，整行可点进详情；分页走服务端 */
@@ -441,12 +459,14 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   沪深港通
-                  <span className="microstructure__tab-badge">{hsgtData?.items.length ?? 0}</span>
+                  <span className="microstructure__tab-badge">{hsgtData?.total ?? NULL_PLACEHOLDER}</span>
                 </span>
               ),
-              children: hsgtLoading ? (
+              children: hsgt.isLoading ? (
                 <LoadingBlock size="md" />
-              ) : !hsgtData || hsgtData.items.length === 0 ? (
+              ) : !hsgtData?.items ? (
+                hsgt.isError ? null : <span>明细数据未知</span>
+              ) : hsgtData.items.length === 0 ? (
                 <EmptyState title="暂无沪深港通数据" />
               ) : isMobile ? (
                 /* 移动端：行式列表（大盘聚合数据，无标的详情，静态行） */
@@ -473,12 +493,14 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   融资融券
-                  <span className="microstructure__tab-badge">{marginData?.items.length ?? 0}</span>
+                  <span className="microstructure__tab-badge">{marginData?.total ?? NULL_PLACEHOLDER}</span>
                 </span>
               ),
-              children: marginLoading ? (
+              children: margin.isLoading ? (
                 <LoadingBlock size="md" />
-              ) : !marginData || marginData.items.length === 0 ? (
+              ) : !marginData?.items ? (
+                margin.isError ? null : <span>明细数据未知</span>
+              ) : marginData.items.length === 0 ? (
                 <EmptyState title="暂无融资融券数据" />
               ) : isMobile ? (
                 /* 移动端：行式列表，整行可点进详情 */
@@ -506,12 +528,14 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   限售解禁
-                  <span className="microstructure__tab-badge">{releaseData?.total ?? 0}</span>
+                  <span className="microstructure__tab-badge">{releaseData?.total ?? NULL_PLACEHOLDER}</span>
                 </span>
               ),
-              children: releaseLoading ? (
+              children: release.isLoading ? (
                 <LoadingBlock size="md" />
-              ) : !releaseData || releaseData.items.length === 0 ? (
+              ) : !releaseData?.items ? (
+                release.isError ? null : <span>明细数据未知</span>
+              ) : releaseData.items.length === 0 ? (
                 <EmptyState title="暂无限售解禁数据" />
               ) : isMobile ? (
                 /* 移动端：行式列表，整行可点进详情；分页走服务端 */
