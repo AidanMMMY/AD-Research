@@ -292,6 +292,12 @@ class SentimentPipeline:
             result.error = "failed recently; debounced"
             return result
 
+        # A provider-wide cooldown is temporary. Do not mark an article failed
+        # or log a traceback for every item while the whole chain is unavailable.
+        if getattr(self.llm.provider, "is_available", True) is False:
+            result.error = "LLM provider unavailable"
+            return result
+
         self.monitor.record_cache_miss()
 
         try:

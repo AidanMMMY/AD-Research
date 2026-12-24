@@ -475,6 +475,25 @@ def run_close_reconciliation():
         )
     for kind, job in (("ETF", run_a_share_etl), ("STOCK", run_a_share_stock_etl)):
         if by_kind.get(kind, 0) < active.get(kind, 0) * INDICATOR_MIN_COVERAGE:
+            if kind == "ETF":
+                from app.data.pipelines.etf_close import ETFClosingRepair
+
+                try:
+                    with redis_lock(
+                        _LOCK_DAILY_PIPELINE, expire_seconds=3600, wait_timeout=300
+                    ) as acquired:
+                        if acquired:
+                            with SessionLocal() as db:
+                                result = ETFClosingRepair(db, day).run()
+                                if (
+                                    by_kind.get(kind, 0) + result.records
+                                    >= active[kind] * INDICATOR_MIN_COVERAGE
+                                ):
+                                    continue
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "ETF repair unavailable (%s)", type(exc).__name__
+                    )
             job(target_date=day)
 
 
