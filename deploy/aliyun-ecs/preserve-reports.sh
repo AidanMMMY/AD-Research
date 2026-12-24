@@ -4,7 +4,9 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
-container=$(docker compose ps -aq backend)
+# Compose ps -a includes one-off jobs (e.g. an indicator backfill). Only
+# the long-lived backend in this project owns the legacy reports directory.
+container=$(docker compose ps -a --format '{{.Name}}' backend | awk '$0 == "alloyresearch-backend" {print $0}')
 if [ -z "$container" ]; then
     exit 0
 fi

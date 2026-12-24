@@ -108,6 +108,16 @@ fi
 log_info "当前 HEAD: ${PREV:0:7}"
 log_info "目标 commit: ${TARGET_SHA}"
 
+# Check the target before changing the checkout, tags or live services.
+bash "$COMPOSE_DIR/check-jobs.sh"
+if ! docker image inspect "ad-research:$TARGET_SHA" >/dev/null 2>&1; then
+    log_info "本地没有目标镜像，先隔离构建目标版本"
+    git -C "$PROJECT_ROOT" archive "$TARGET_FULL" Dockerfile .dockerignore web app alembic alembic.ini pyproject.toml poetry.lock scripts |
+        docker build --build-arg "GIT_SHA=$TARGET_SHA" -t "ad-research:$TARGET_SHA" -
+fi
+bash "$COMPOSE_DIR/check-rollback.sh" "ad-research:$TARGET_SHA"
+git -C "$PROJECT_ROOT" diff --quiet HEAD -- || { log_error "存在未提交变更，保留现场"; exit 1; }
+
 # ── 1. 备份当前 HEAD / 准备回滚日志 ──
 log_step "1/5 备份当前 HEAD"
 
@@ -153,27 +163,14 @@ fi
 # ── 3. 切换镜像 tag 并重启服务 ──
 log_step "3/5 切换镜像并重启服务"
 
-# 优先复用已存在的版本 tag；如果不存在则回退到构建。
-if docker image inspect "ad-research:${TARGET_SHA}" >/dev/null 2>&1; then
-    log_info "复用现有镜像 tag: ad-research:${TARGET_SHA}"
-    docker tag "ad-research:${TARGET_SHA}" ad-research:latest
-else
-    log_warn "未找到 ad-research:${TARGET_SHA}，将基于目标 commit 重新构建"
-    if ! (cd "$COMPOSE_DIR" && docker compose build backend) 2>&1 | tee -a "$ROLLBACK_LOG"; then
-        log_error "镜像构建失败，回滚失败"
-        log_error "请人工检查后跑 update.sh 重新同步到 main"
-        exit 1
-    fi
-fi
-
+docker tag "ad-research:${TARGET_SHA}" ad-research:latest
 export GIT_SHA="${TARGET_SHA}"
 
 # Worker 已在 2026-07 拆分为 indicator / cninfo 两个服务（rollback 曾引用
 # 不存在的 celery-worker 导致自动回滚永远失败——deploy audit 2026-08-06）。
 _WORKERS="celery-worker-indicator celery-worker-cninfo"
-if ! (cd "$COMPOSE_DIR" && docker compose stop backend $_WORKERS nginx && \
-      docker compose rm -f backend $_WORKERS nginx && \
-      docker compose up -d --force-recreate backend $_WORKERS nginx) 2>&1 | tee -a "$ROLLBACK_LOG"; then
+if ! (cd "$COMPOSE_DIR" && docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 backend && \
+      docker compose up -d --no-deps --force-recreate $_WORKERS nginx) 2>&1 | tee -a "$ROLLBACK_LOG"; then
     log_error "docker compose 重启失败"
     log_error "回滚失败：请人工检查后跑 update.sh 重新同步到 main"
     exit 1
@@ -188,7 +185,7 @@ for i in $(seq 1 30); do
 import urllib.request, json
 try:
     r = json.loads(urllib.request.urlopen('http://localhost:8000/health', timeout=5).read())
-    print(r.get('status', 'unknown'))
+    print(r.get('status', 'unknown') if r.get('git_sha') == '$TARGET_SHA' else 'unexpected_version')
 except Exception:
     print('err')
 " 2>/dev/null || echo "err")

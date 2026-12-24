@@ -153,8 +153,6 @@ else
         sleep 5
         docker compose build backend ${_BUILD_ARGS}
     fi
-    # 给镜像打 latest tag，便于 compose 默认引用；版本 tag 已由 compose 构建时生成
-    docker tag "ad-research:${GIT_SHA}" ad-research:latest || log_warn "latest tag 打标失败"
     BUILD_END=$(date +%s)
     BUILD_ELAPSED=$((BUILD_END - BUILD_START))
     if [ "$BUILD_ELAPSED" -lt 30 ]; then
@@ -164,6 +162,11 @@ else
         log_info "构建耗时 ${BUILD_ELAPSED}s"
     fi
 fi
+
+# A temporary data job can hold locks and partially written batches. Never
+# stop it or delete it as an orphan during a deployment.
+bash "$SCRIPT_DIR/check-jobs.sh"
+docker tag "ad-research:${GIT_SHA}" ad-research:latest
 
 # ── 2. 停止旧容器 ──
 log_step "2/4 停止旧容器"
@@ -176,34 +179,11 @@ if ! bash "$SCRIPT_DIR/preserve-reports.sh"; then
     exit 1
 fi
 
-# ── 2.5 清理可能残留的孤儿容器（防止上一次 deploy 失败留下同名容器导致 Conflict）
-log_step "2.5/4 清理残留容器"
-# 用子 shell + set +e 显式关闭 errexit/pipefail，避免 `docker compose rm` 返回 5
-# 或 `docker compose ls | jq` 管道失败时让整段脚本中断（set -euo pipefail 会）。
-# 只清理本 compose project 的容器，绝不影响其他项目或手动容器。
-#
-# 2026-07-19 教训：必须 --remove-orphans，否则 compose 不识别的旧容器（如历史的
-# `alloyresearch-celery-worker` / `alloyresearch-temp-indicator-worker`）会继续向
-# `etf_indicator` 表 INSERT，阻塞 alembic 的 ALTER COLUMN ... TYPE 拿 AccessExclusiveLock，
-# 直到 backend healthcheck 超时。`docker compose up --remove-orphans` 会删掉这些
-# 孤儿，避免下次 deploy 重蹈覆辙。
-(
-    set +e
-    docker compose rm -f -s backend celery-worker-indicator celery-worker-cninfo nginx >/dev/null 2>&1
-    # orphan 容器手动 docker rm，避免影响下次 --force-recreate。
-    # 限定 compose project 名确保不影响其他项目容器。注意：项目名来自
-    # compose 文件所在目录名 = aliyun-ecs（容器名前缀 alloyresearch- 是
-    # container_name，不是 project label；2026-10-25 pipeline audit 实证）。
-    docker ps -a --filter "label=com.docker.compose.project=aliyun-ecs" \
-        --format '{{.ID}} {{.Names}}' | awk '$2 !~ /^(alloyresearch-backend|alloyresearch-celery-worker-indicator|alloyresearch-celery-worker-cninfo|alloyresearch-nginx|alloyresearch-postgres|alloyresearch-redis)$/ {print $1}' \
-        | xargs -r docker rm -f >/dev/null 2>&1
-    true
-)
-
-# ── 3. 启动新容器 ──
+# Only recreate application services. Database, Redis, RSS and independent
+# maintenance jobs must survive the rollout.
 log_step "3/4 启动新容器"
-docker compose up -d postgres redis 2>/dev/null || true
-docker compose up -d --force-recreate backend celery-worker-indicator celery-worker-cninfo
+docker compose up -d --no-recreate postgres redis
+docker compose up -d --no-deps --force-recreate backend
 
 # 等待 backend 健康
 # ── ops P1-13 ──
@@ -251,8 +231,9 @@ if [ "$_backend_ready" = false ]; then
     exit 1
 fi
 
-# 启动 nginx
-docker compose up -d nginx
+# Workers must wait for the migration. Recreate nginx to pick up a new bind
+# mount inode after git replaces nginx.conf.
+docker compose up -d --no-deps --force-recreate celery-worker-indicator celery-worker-cninfo nginx
 
 # ── 4. 数据库迁移状态校验 ──
 # backend 容器入口是唯一的 alembic upgrade head 执行点。这里只做只读校验，
