@@ -514,7 +514,6 @@ export default function ResearchReports() {
               {items.map((it) => (
                 <div
                   key={it.id}
-                  className="hairline-row hairline-row--clickable research-reports-mrow"
                   {...clickableRow(
                     (e) =>
                       handleOpenDetail(
@@ -523,6 +522,7 @@ export default function ResearchReports() {
                       ),
                     { role: 'button' },
                   )}
+                  className="hairline-row hairline-row--clickable research-reports-mrow"
                 >
                   <div className="research-reports-mrow__main">
                     <div className="research-reports-mrow__title">{it.title}</div>

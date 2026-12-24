@@ -101,7 +101,7 @@ export default function AIChatConversation({
                 className="phase5c-chat-empty__prompt-card"
                 // 与输入栏快捷 Tag 行为统一：点击仅填充输入框，不直接发送
                 onClick={() => setInput(s.prompt)}
-                disabled={sending}
+                disabled={controller.offline || sending}
               >
                 <span className="phase5c-chat-empty__prompt-label">{s.label}</span>
                 <span className="phase5c-chat-empty__prompt-text">{s.prompt}</span>
@@ -186,14 +186,14 @@ export default function AIChatConversation({
           }}
           placeholder="输入问题... (Shift+Enter换行，Enter发送)"
           autoSize={{ minRows: 1, maxRows: 4 }}
-          disabled={sending}
+          disabled={controller.offline || sending}
         />
         <Button
           type="primary"
           icon={<SendOutlined />}
           onClick={() => handleSend()}
           loading={sending}
-          disabled={sending || !input.trim()}
+          disabled={controller.offline || sending || !input.trim()}
         />
       </div>
     </div>

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { adjustOHLC, validBars } from '@/utils/priceBars';
+import { Component, useEffect, useRef, useState } from 'react';
 import { createChart, IChartApi, ISeriesApi, CandlestickData, HistogramData, LineData, Time, ColorType, LineStyle } from 'lightweight-charts';
 import type { OHLCV } from '@/types/instrument';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { useSettingsStore } from '@/stores/settings';
-import { resolveChartColor } from '@/utils/chartColors';
+import { resolveChartColor, subscribeChartThemeCache } from '@/utils/chartColors';
 import { chartA11yProps } from '@/utils/a11y';
 
 interface IndicatorOverlay {
@@ -114,26 +114,6 @@ function calcMACD(data: { close: number }[], fast: number = 12, slow: number = 2
   return { dif, dea, hist };
 }
 
-function adjustOHLC(data: OHLCV[]): OHLCV[] {
-  // Forward adjustment (前复权): scale historical bars so that the
-  // latest bar's close equals its raw market price.
-  if (data.length === 0) return data;
-  const latestFactor = data[data.length - 1].adj_factor ?? 1;
-  if (!latestFactor || latestFactor === 1) return data;
-  return data.map((item) => {
-    const factor = item.adj_factor ?? 1;
-    const scale = factor / latestFactor;
-    if (scale === 1) return item;
-    return {
-      ...item,
-      open: item.open * scale,
-      high: item.high * scale,
-      low: item.low * scale,
-      close: item.close * scale,
-    };
-  });
-}
-
 export const DEFAULT_OVERLAYS: IndicatorOverlay = {
   ma5: true,
   ma10: false,
@@ -144,7 +124,19 @@ export const DEFAULT_OVERLAYS: IndicatorOverlay = {
   macd: false,
 };
 
-export default function KLineChart({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KLineChartProps) {
+// Keep an invalid series or an unsupported canvas local to the chart.
+export default class KLineChart extends Component<KLineChartProps, {failed:boolean}> {
+  state = {failed:false};
+  static getDerivedStateFromError() { return {failed:true}; }
+  render() {
+    if (this.state.failed) return <div className="kline-chart__error" role="alert">
+      暂时无法显示图表。<button onClick={() => this.setState({failed:false})}>重新加载</button>
+    </div>;
+    return <ChartCanvas {...this.props} />;
+  }
+}
+
+function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KLineChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candlestickRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -161,248 +153,205 @@ export default function KLineChart({ data, overlays = DEFAULT_OVERLAYS, adjusted
   const macdDeaRef = useRef<ISeriesApi<'Line'> | null>(null);
 
   const isMobile = useIsMobile();
-  const colorConvention = useSettingsStore((s) => s.colorConvention);
-  // 涨跌色直接读 token：getUpColor/getDownColor 恒返回 var(--color-rise/fall)
-  // （约定切换由 CSS 层 data-color-convention 完成），这里经统一解析器
-  // resolveChartColor 取计算值；colorConvention 入 deps 以便切换约定时重取。
-  const resolvedUpColor = useMemo(
-    () => resolveChartColor('--color-rise'),
-    [colorConvention]
-  );
-  const resolvedDownColor = useMemo(
-    () => resolveChartColor('--color-fall'),
-    [colorConvention]
-  );
   const containerHeight = isMobile ? 350 : 500;
-  const [initError, setInitError] = useState<string | null>(null);
-  const [dataError, setDataError] = useState<string | null>(null);
+  const [themeTick, setThemeTick] = useState(0);
+  useEffect(() => subscribeChartThemeCache(() => setThemeTick(t => t + 1)), []);
 
-  // Initialize chart
   useEffect(() => {
-    if (!chartContainerRef.current) return;
+    const container = chartContainerRef.current;
+    if (!container) return;
+    const resolvedUpColor = resolveChartColor('--color-rise');
+    const resolvedDownColor = resolveChartColor('--color-fall');
+    // 统一解析器（chartColors.ts）；显式 fallback 为浅色默认值，
+    // 仅在 SSR / no-DOM 时生效，浏览器内总是读到当前主题计算值。
+    const c = {
+      bgBase: resolveChartColor('--bg-base', '#FAFBFC'),
+      textSecondary: resolveChartColor('--text-secondary', '#5B6778'),
+      textTertiary: resolveChartColor('--text-tertiary', '#8894A4'),
+      borderDefault: resolveChartColor('--border-default', '#e5e7eb'),
+      accent: resolveChartColor('--accent', '#2563EB'),
+      accentDim: resolveChartColor('--accent-dim', 'rgba(37, 99, 235, 0.08)'),
+    };
 
-    try {
-      // 统一解析器（chartColors.ts）；显式 fallback 为浅色默认值，
-      // 仅在 SSR / no-DOM 时生效，浏览器内总是读到当前主题计算值。
-      const c = {
-        bgBase: resolveChartColor('--bg-base', '#FAFBFC'),
-        textSecondary: resolveChartColor('--text-secondary', '#5B6778'),
-        textTertiary: resolveChartColor('--text-tertiary', '#8894A4'),
-        borderDefault: resolveChartColor('--border-default', '#e5e7eb'),
-        accent: resolveChartColor('--accent', '#2563EB'),
-        accentDim: resolveChartColor('--accent-dim', 'rgba(37, 99, 235, 0.08)'),
-      };
+    const chart = createChart(container, {
+      layout: {
+        background: { type: ColorType.Solid, color: c.bgBase },
+        textColor: c.textSecondary,
+      },
+      grid: {
+        vertLines: { color: c.borderDefault },
+        horzLines: { color: c.borderDefault },
+      },
+      crosshair: { mode: 1 as any },
+      rightPriceScale: { borderColor: c.borderDefault },
+      timeScale: { borderColor: c.borderDefault },
+      height: containerHeight,
+    });
 
-      const chart = createChart(chartContainerRef.current, {
-        layout: {
-          background: { type: ColorType.Solid, color: c.bgBase },
-          textColor: c.textSecondary,
-        },
-        grid: {
-          vertLines: { color: c.borderDefault },
-          horzLines: { color: c.borderDefault },
-        },
-        crosshair: { mode: 1 as any },
-        rightPriceScale: { borderColor: c.borderDefault },
-        timeScale: { borderColor: c.borderDefault },
-        height: containerHeight,
-      });
+    chartRef.current = chart;
 
-      chartRef.current = chart;
+    const candlestick = chart.addCandlestickSeries({
+      upColor: resolvedUpColor,
+      downColor: resolvedDownColor,
+      borderUpColor: resolvedUpColor,
+      borderDownColor: resolvedDownColor,
+      wickUpColor: resolvedUpColor,
+      wickDownColor: resolvedDownColor,
+    });
+    candlestickRef.current = candlestick;
 
-      const candlestick = chart.addCandlestickSeries({
-        upColor: resolvedUpColor,
-        downColor: resolvedDownColor,
-        borderUpColor: resolvedUpColor,
-        borderDownColor: resolvedDownColor,
-        wickUpColor: resolvedUpColor,
-        wickDownColor: resolvedDownColor,
-      });
-      candlestickRef.current = candlestick;
+    const volume = chart.addHistogramSeries({
+      color: c.accentDim,
+      priceFormat: { type: 'volume' },
+      priceScaleId: '',
+    });
+    volume.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+    volumeRef.current = volume;
 
-      const volume = chart.addHistogramSeries({
-        color: c.accentDim,
-        priceFormat: { type: 'volume' },
-        priceScaleId: '',
-      });
-      volume.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
-      volumeRef.current = volume;
+    const maOptions = { lastValueVisible: false, priceLineVisible: false, priceScaleId: 'right' };
+    ma5Ref.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, ...maOptions });
+    ma10Ref.current = chart.addLineSeries({ color: c.textSecondary, lineWidth: 1, ...maOptions });
+    ma20Ref.current = chart.addLineSeries({ color: c.accentDim, lineWidth: 1, ...maOptions });
+    ma60Ref.current = chart.addLineSeries({ color: c.textTertiary, lineWidth: 1, ...maOptions });
 
-      const maOptions = { lastValueVisible: false, priceLineVisible: false, priceScaleId: 'right' };
-      ma5Ref.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, ...maOptions });
-      ma10Ref.current = chart.addLineSeries({ color: c.textSecondary, lineWidth: 1, ...maOptions });
-      ma20Ref.current = chart.addLineSeries({ color: c.accentDim, lineWidth: 1, ...maOptions });
-      ma60Ref.current = chart.addLineSeries({ color: c.textTertiary, lineWidth: 1, ...maOptions });
+    bbUpperRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
+    bbLowerRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
 
-      bbUpperRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
-      bbLowerRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
+    rsiRef.current = chart.addLineSeries({
+      color: c.textTertiary,
+      lineWidth: 1,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      priceScaleId: 'rsi',
+    });
 
-      rsiRef.current = chart.addLineSeries({
-        color: c.textTertiary,
-        lineWidth: 1,
-        lastValueVisible: false,
-        priceLineVisible: false,
-        priceScaleId: 'rsi',
-      });
+    macdHistRef.current = chart.addHistogramSeries({
+      priceScaleId: 'macd',
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    macdDifRef.current = chart.addLineSeries({ color: c.textTertiary, lineWidth: 1, priceScaleId: 'macd', lastValueVisible: false, priceLineVisible: false });
+    macdDeaRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, priceScaleId: 'macd', lastValueVisible: false, priceLineVisible: false });
 
-      macdHistRef.current = chart.addHistogramSeries({
-        priceScaleId: 'macd',
-        lastValueVisible: false,
-        priceLineVisible: false,
-      });
-      macdDifRef.current = chart.addLineSeries({ color: c.textTertiary, lineWidth: 1, priceScaleId: 'macd', lastValueVisible: false, priceLineVisible: false });
-      macdDeaRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, priceScaleId: 'macd', lastValueVisible: false, priceLineVisible: false });
+    const handleResize = () => {
+      if (chartContainerRef.current) {
+        chart.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight || containerHeight });
+      }
+    };
 
-      const handleResize = () => {
-        if (chartContainerRef.current) {
-          chart.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight || containerHeight });
-        }
-      };
+    // Use ResizeObserver for container-driven resize (works for drawer open/close, orientation change etc.)
+    const ro = new ResizeObserver(handleResize);
+    ro.observe(container);
 
-      // Use ResizeObserver for container-driven resize (works for drawer open/close, orientation change etc.)
-      const ro = new ResizeObserver(handleResize);
-      ro.observe(chartContainerRef.current);
+    const handleDoubleClick = () => {
+      chart.timeScale().fitContent();
+    };
+    container.addEventListener('dblclick', handleDoubleClick);
 
-      const handleDoubleClick = () => {
-        chart.timeScale().fitContent();
-      };
-      chartContainerRef.current?.addEventListener('dblclick', handleDoubleClick);
+    return () => {
+      ro.disconnect();
+      container.removeEventListener('dblclick', handleDoubleClick);
+      chart.remove();
+    };
+  }, [containerHeight, themeTick]);
 
-      return () => {
-        ro.disconnect();
-        chartContainerRef.current?.removeEventListener('dblclick', handleDoubleClick);
-        chart.remove();
-      };
-    } catch (e: any) {
-      setInitError(e?.message || String(e));
+  // Refill the series on a theme or breakpoint change, even with the same data.
+  useEffect(() => {
+    if (!candlestickRef.current || !volumeRef.current) return;
+    const resolvedUpColor = resolveChartColor('--color-rise');
+    const resolvedDownColor = resolveChartColor('--color-fall');
+    const validData = validBars(data);
+    // An empty update must clear the prior candle and indicator series.
+    if (!validData.length) {
+      for (const series of [candlestickRef, volumeRef, ma5Ref, ma10Ref, ma20Ref, ma60Ref,
+        bbUpperRef, bbLowerRef, rsiRef, macdHistRef, macdDifRef, macdDeaRef]) {
+        series.current?.setData([]);
+      }
+      return;
     }
-  }, [containerHeight, resolvedUpColor, resolvedDownColor]);
 
-  // Update data
-  useEffect(() => {
-    if (!data.length || !candlestickRef.current || !volumeRef.current) return;
+    const adjustedData = adjusted ? adjustOHLC(validData) : validData;
 
-    try {
-      const validData = data.filter(
-        (d) => d.trade_date && d.open != null && d.high != null && d.low != null && d.close != null
-      );
-      if (!validData.length) return;
+    const toTime = (d: { trade_date: string }) => d.trade_date as Time;
+    const times = adjustedData.map(toTime);
 
-      const adjustedData = adjusted ? adjustOHLC(validData) : validData;
+    const candleData: CandlestickData[] = adjustedData.map((d) => ({
+      time: toTime(d),
+      open: d.open,
+      high: d.high,
+      low: d.low,
+      close: d.close,
+    }));
 
-      const toTime = (d: { trade_date: string }) => d.trade_date as Time;
-      const times = adjustedData.map(toTime);
+    const volumeData: HistogramData[] = adjustedData.map((d) => ({
+      time: toTime(d),
+      value: d.volume ?? 0,
+      color: d.close >= d.open ? resolvedUpColor : resolvedDownColor,
+    }));
 
-      const candleData: CandlestickData[] = adjustedData.map((d) => ({
-        time: toTime(d),
-        open: d.open,
-        high: d.high,
-        low: d.low,
-        close: d.close,
+    candlestickRef.current.setData(candleData);
+    volumeRef.current.setData(volumeData);
+
+    const ma5Data = calcSMA(adjustedData, 5);
+    const ma10Data = calcSMA(adjustedData, 10);
+    const ma20Data = calcSMA(adjustedData, 20);
+    const ma60Data = calcSMA(adjustedData, 60);
+
+    const toLineData = (values: (number | null)[]): LineData[] =>
+      values
+        .map((v, i) => (v !== null ? { time: times[i], value: v } : null))
+        .filter((d): d is LineData => d !== null);
+
+    if (overlays.ma5) ma5Ref.current?.setData(toLineData(ma5Data));
+    else ma5Ref.current?.setData([]);
+
+    if (overlays.ma10) ma10Ref.current?.setData(toLineData(ma10Data));
+    else ma10Ref.current?.setData([]);
+
+    if (overlays.ma20) ma20Ref.current?.setData(toLineData(ma20Data));
+    else ma20Ref.current?.setData([]);
+
+    if (overlays.ma60) ma60Ref.current?.setData(toLineData(ma60Data));
+    else ma60Ref.current?.setData([]);
+
+    if (overlays.bb) {
+      const bb = calcBB(adjustedData, 20, 2);
+      bbUpperRef.current?.setData(toLineData(bb.upper));
+      bbLowerRef.current?.setData(toLineData(bb.lower));
+    } else {
+      bbUpperRef.current?.setData([]);
+      bbLowerRef.current?.setData([]);
+    }
+
+    if (overlays.rsi) {
+      const rsiData = calcRSI(adjustedData, 14);
+      rsiRef.current?.setData(toLineData(rsiData));
+      chartRef.current?.priceScale('rsi').applyOptions({ visible: true });
+    } else {
+      rsiRef.current?.setData([]);
+      chartRef.current?.priceScale('rsi').applyOptions({ visible: false });
+    }
+
+    if (overlays.macd) {
+      const macd = calcMACD(adjustedData, 12, 26, 9);
+      const histData: HistogramData[] = macd.hist.map((v, i) => ({
+        time: times[i],
+        value: v,
+        color: v >= 0 ? resolvedUpColor : resolvedDownColor,
       }));
-
-      const volumeData: HistogramData[] = adjustedData.map((d) => ({
-        time: toTime(d),
-        value: d.volume ?? 0,
-        color: d.close >= d.open ? resolvedUpColor : resolvedDownColor,
-      }));
-
-      candlestickRef.current.setData(candleData);
-      volumeRef.current.setData(volumeData);
-
-      const ma5Data = calcSMA(adjustedData, 5);
-      const ma10Data = calcSMA(adjustedData, 10);
-      const ma20Data = calcSMA(adjustedData, 20);
-      const ma60Data = calcSMA(adjustedData, 60);
-
-      const toLineData = (values: (number | null)[]): LineData[] =>
-        values
-          .map((v, i) => (v !== null ? { time: times[i], value: v } : null))
-          .filter((d): d is LineData => d !== null);
-
-      if (overlays.ma5) ma5Ref.current?.setData(toLineData(ma5Data));
-      else ma5Ref.current?.setData([]);
-
-      if (overlays.ma10) ma10Ref.current?.setData(toLineData(ma10Data));
-      else ma10Ref.current?.setData([]);
-
-      if (overlays.ma20) ma20Ref.current?.setData(toLineData(ma20Data));
-      else ma20Ref.current?.setData([]);
-
-      if (overlays.ma60) ma60Ref.current?.setData(toLineData(ma60Data));
-      else ma60Ref.current?.setData([]);
-
-      if (overlays.bb) {
-        const bb = calcBB(adjustedData, 20, 2);
-        bbUpperRef.current?.setData(toLineData(bb.upper));
-        bbLowerRef.current?.setData(toLineData(bb.lower));
-      } else {
-        bbUpperRef.current?.setData([]);
-        bbLowerRef.current?.setData([]);
-      }
-
-      if (overlays.rsi) {
-        const rsiData = calcRSI(adjustedData, 14);
-        rsiRef.current?.setData(toLineData(rsiData));
-        chartRef.current?.priceScale('rsi').applyOptions({ visible: true });
-      } else {
-        rsiRef.current?.setData([]);
-        chartRef.current?.priceScale('rsi').applyOptions({ visible: false });
-      }
-
-      if (overlays.macd) {
-        const macd = calcMACD(adjustedData, 12, 26, 9);
-        const histData: HistogramData[] = macd.hist.map((v, i) => ({
-          time: times[i],
-          value: v,
-          color: v >= 0 ? resolvedUpColor : resolvedDownColor,
-        }));
-        macdHistRef.current?.setData(histData);
-        macdDifRef.current?.setData(toLineData(macd.dif));
-        macdDeaRef.current?.setData(toLineData(macd.dea));
-        chartRef.current?.priceScale('macd').applyOptions({ visible: true });
-      } else {
-        macdHistRef.current?.setData([]);
-        macdDifRef.current?.setData([]);
-        macdDeaRef.current?.setData([]);
-        chartRef.current?.priceScale('macd').applyOptions({ visible: false });
-      }
-
-      chartRef.current?.timeScale().fitContent();
-    } catch (e: any) {
-      setDataError(e?.message || String(e));
+      macdHistRef.current?.setData(histData);
+      macdDifRef.current?.setData(toLineData(macd.dif));
+      macdDeaRef.current?.setData(toLineData(macd.dea));
+      chartRef.current?.priceScale('macd').applyOptions({ visible: true });
+    } else {
+      macdHistRef.current?.setData([]);
+      macdDifRef.current?.setData([]);
+      macdDeaRef.current?.setData([]);
+      chartRef.current?.priceScale('macd').applyOptions({ visible: false });
     }
-  }, [data, overlays, resolvedUpColor, resolvedDownColor, adjusted]);
 
-  // Update candlestick colors when convention changes
-  useEffect(() => {
-    if (candlestickRef.current) {
-      candlestickRef.current.applyOptions({
-        upColor: resolvedUpColor,
-        downColor: resolvedDownColor,
-        borderUpColor: resolvedUpColor,
-        borderDownColor: resolvedDownColor,
-        wickUpColor: resolvedUpColor,
-        wickDownColor: resolvedDownColor,
-      });
-    }
-  }, [resolvedUpColor, resolvedDownColor]);
-
-  if (initError) {
-    return (
-      <div className="kline-chart__error">
-        <strong>图表初始化错误:</strong> {initError}
-      </div>
-    );
-  }
-
-  if (dataError) {
-    return (
-      <div className="kline-chart__error">
-        <strong>数据渲染错误:</strong> {dataError}
-      </div>
-    );
-  }
+    chartRef.current?.timeScale().fitContent();
+  }, [data, overlays, adjusted, containerHeight, themeTick]);
 
   return <div ref={chartContainerRef} className="kline-chart" style={{ height: containerHeight }} {...chartA11yProps('K 线图')} />;
 }

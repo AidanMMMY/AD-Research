@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
-import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { closingQuote } from '@/utils/priceBars';
+import { useState, useEffect } from 'react';
+import { Link, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import './styles.css';
-import { Row, Col, Statistic, Descriptions, Radio, Checkbox, Space, Alert, Button, message, Tabs } from 'antd';
+import { Row, Col, Statistic, Descriptions, Radio, Checkbox, Popover, Alert, Button, message, Tabs } from 'antd';
 import { StarOutlined, StarFilled, RobotOutlined, ReadOutlined, SmileOutlined, ArrowLeftOutlined, SearchOutlined } from '@ant-design/icons';
 import { useInstrumentDetail } from '@/hooks/useInstrumentList';
 import LastUpdated from '@/components/LastUpdated';
@@ -15,10 +16,10 @@ import KLineChart, { DEFAULT_OVERLAYS } from '@/components/KLineChart';
 import ScoreRadar from '@/components/ScoreRadar';
 import Panel from '@/components/Panel';
 import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
 import StatCard from '@/components/StatCard';
-import InstrumentCodeTag from '@/components/InstrumentCodeTag';
+import Evidence from './Evidence';
+import AISetupBanner, { useAIStatus } from '@/components/AISetupBanner';
 import ReturnTag from '@/components/ReturnTag';
 import EmptyState from '@/components/EmptyState';
 import NewsListPanel from '@/components/NewsListPanel';
@@ -27,7 +28,6 @@ import HelpPopover from '@/components/HelpPopover';
 import ThemeTag from '@/components/ThemeTag';
 import LoadingBlock from '@/components/LoadingBlock';
 import TypeAwareModules from '@/components/TypeAwareModules';
-import { formatNumber } from '@/utils/format';
 import { useSettingsStore } from '@/stores/settings';
 import { getReturnColor } from '@/utils/color';
 import { buildInstrumentDetailContext } from '@/utils/helpContext';
@@ -77,7 +77,8 @@ const INSTRUMENT_TYPE_LABELS: Record<string, string> = {
 const DETAIL_TABS = [
   { key: 'market', label: '行情与指标' },
   { key: 'score', label: '评分' },
-  { key: 'ai', label: 'AI 与情绪' },
+  { key: 'evidence', label: '研究与披露' },
+  { key: 'ai', label: 'AI 情绪' },
   { key: 'news', label: '新闻' },
 ] as const;
 type DetailTabKey = (typeof DETAIL_TABS)[number]['key'];
@@ -115,9 +116,9 @@ export default function InstrumentDetail() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const fromList = location.state?.fromList;
-  const listName = fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : null;
+  const listName = fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : fromList === '/favorites' ? '我的自选' : fromList === '/research-desk' ? '研究跟踪' : null;
   const backButton = (
-    <Button type="text" icon={<ArrowLeftOutlined />} className="ad-mb-3"
+    <Button type="text" icon={<ArrowLeftOutlined />} className="symbol-back"
       onClick={() => listName ? navigate(-1) : navigate('/instruments')}>
       返回{listName ?? '标的列表'}
     </Button>
@@ -144,7 +145,7 @@ export default function InstrumentDetail() {
   const templateName = readableData(templates)?.find(t => t.id === templateId)?.name ?? (templateId ? `#${templateId}` : '未知');
   const scoreQuery = useInstrumentScore(code || '', templateId);
   const score = readableData(scoreQuery);
-  const { isFavorite: serverIsFavorite, toggle } = useFavoriteStatus(code || '');
+  const { isFavorite: serverIsFavorite, toggle, isToggling } = useFavoriteStatus(code || '');
   /* Response: optimistic favorite flip — the UI reflects the new state on
      pointer-down instead of waiting for the network round-trip. We roll
      back on error and re-sync with the server result when it arrives. */
@@ -197,12 +198,13 @@ export default function InstrumentDetail() {
       setOptimisticFav(null);
     } catch {
       /* Rollback the optimistic flip — server's value remains authoritative. */
-      setOptimisticFav(previous);
+      setOptimisticFav(null);
       message.error('操作失败');
     }
   };
 
-  const { data: historyData, isLoading: historyLoading } = useQuery({
+  const ai = useAIStatus(activeTab === 'ai');
+  const { data: historyData, isLoading: historyLoading, isError: historyError, refetch: retryHistory } = useQuery({
     queryKey: ['instrument-history', code, timeRange, adjusted],
     queryFn: () => marketApi.history(code || '', { limit: timeRange, adjusted }).then((r) => r.data),
     enabled: !!code,
@@ -216,16 +218,16 @@ export default function InstrumentDetail() {
     retry: 1,
   });
 
-  const { data: researchNotes, isLoading: notesLoading } = useQuery({
+  const { data: researchNotes, isLoading: notesLoading, isError: notesError } = useQuery({
     queryKey: ['research-notes', code],
     queryFn: () => researchApi.getNotes(code || '').then((r) => r.data),
-    enabled: !!code,
+    enabled: !!code && activeTab === 'ai', retry: false,
   });
 
-  const { data: sentiment, isLoading: sentimentLoading } = useQuery({
+  const { data: sentiment, isLoading: sentimentLoading, isError: sentimentError } = useQuery({
     queryKey: ['sentiment', code],
     queryFn: () => researchApi.getSentiment(code || '').then((r) => r.data),
-    enabled: !!code,
+    enabled: !!code && activeTab === 'ai', retry: false,
   });
 
   const generateMutation = useMutation({
@@ -252,30 +254,6 @@ export default function InstrumentDetail() {
      renders (otherwise error #310 fires when the early-return paths give
      way to the success path). */
   const safeHistoryItems = historyData?.items || [];
-
-  /* Spatial consistency: when the user switches time range or复权 mode,
-     keep the previous chart rendered underneath and cross-fade so the
-     transition feels like the same panel turning over, not a hard cut. */
-  const [prevHistoryItems, setPrevHistoryItems] = useState<typeof safeHistoryItems>([]);
-  const [prevAdjusted, setPrevAdjusted] = useState(adjusted);
-  const [fading, setFading] = useState(false);
-  const isFirstRenderRef = useRef(true);
-  useEffect(() => {
-    if (isFirstRenderRef.current) {
-      isFirstRenderRef.current = false;
-      return;
-    }
-    /* When new data arrives, hold the previous snapshot for one frame, then
-       cross-fade by overlaying old on top of new. */
-    setPrevHistoryItems(safeHistoryItems);
-    setPrevAdjusted(adjusted);
-    setFading(true);
-    const t = window.setTimeout(() => setFading(false), 320);
-    return () => window.clearTimeout(t);
-    /* We deliberately only re-run when the data or adjusted mode changes,
-       not on every safeHistoryItems reference identity. */
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyData, adjusted]);
 
   if (instrumentLoading) {
     return (
@@ -322,14 +300,8 @@ export default function InstrumentDetail() {
 
   const latestNote: ResearchNote | null = researchNotes?.[0] || null;
 
-  /* Primary hero KPI: latest close + day-over-day change derived from the
-     history series (decimal semantics, matching ReturnTag). */
-  const latestBar = safeHistoryItems[safeHistoryItems.length - 1];
-  const prevBar = safeHistoryItems[safeHistoryItems.length - 2];
-  const dayChange =
-    latestBar && prevBar && prevBar.close !== 0
-      ? (latestBar.close - prevBar.close) / prevBar.close
-      : null;
+  const { latestBar, dayChange } = closingQuote(safeHistoryItems, adjusted);
+  const precision = instrument.instrument_type === 'ETF' ? 3 : 2;
 
   const metaParts = [
     instrument.category,
@@ -363,52 +335,37 @@ export default function InstrumentDetail() {
 
   return (
     <PageShell maxWidth="wide" className="instrument-detail">
-      {backButton}
-      <PageHeader
-        eyebrow="标的详情"
-        title={instrument.name}
-        description={metaParts.join(' · ') || '—'}
-        extra={
-          <div className="detail-hero__actions">
-            <Button onClick={() => navigate('/research-desk?symbol=' + encodeURIComponent(instrument.code))}>跟踪判断</Button>
-            <Button
-              type={isFavorite ? 'primary' : 'default'}
-              icon={isFavorite ? <StarFilled /> : <StarOutlined />}
-              onClick={handleToggleFavorite}
-            >
-              {isFavorite ? '已自选' : '加入自选'}
-            </Button>
-            <Button
-              icon={<SearchOutlined />}
-              onClick={() => navigate(`/screen?market=${encodeURIComponent(instrument.market || '')}&category=${encodeURIComponent(instrument.category || '')}`)}
-            >
-              查找类似标的
-            </Button>
-            {latestBar && (
-              <div className="detail-hero__kpi">
-                <div className="detail-hero__kpi-value tabular-nums">
-                  {formatNumber(latestBar.close)}
-                </div>
-                <div className="detail-hero__kpi-label">最新价（{latestBar.trade_date}）</div>
-                <div className="detail-hero__kpi-tag">
-                  <ReturnTag value={dayChange} />
-                </div>
-              </div>
-            )}
-          </div>
-        }
-      />
-
-      <div className="detail-hero">
-        {/* hero 区 chip 是纯展示（当前页即该标的详情），用 static 中性变体，
-            避免 accent 可点外观误导。 */}
-        <InstrumentCodeTag code={instrument.code} name_zh={instrument.name_zh} variant="static" />
+      <div className="symbol-nav">
+        {backButton}
+        <Link to={'/comparison?codes=' + encodeURIComponent(instrument.code)}>收益对比</Link>
+        <Link to={'/scenarios?symbol=' + encodeURIComponent(instrument.code)}>情景推演</Link>
+      </div>
+      <div className="symbol-header">
+        <div className="symbol-title">
+          <h1>{instrument.name_zh || instrument.name}</h1>
+          <span>{instrument.code} · {instrument.market}{instrument.currency && ' · ' + instrument.currency}</span>
+        </div>
+        <div className="symbol-price">
+          <strong>{latestBar ? latestBar.close.toLocaleString('zh-CN', {minimumFractionDigits: precision, maximumFractionDigits: latestBar.close < 1 ? 8 : instrument.market === 'A股' ? precision : 4}) : '—'}</strong>
+          <ReturnTag value={dayChange} />
+          <small>{latestBar ? latestBar.trade_date + (adjusted ? ' · 前复权收盘' : ' · 收盘') : historyLoading ? '正在读取行情' : historyError ? '行情读取失败' : '暂无收盘数据'}</small>
+        </div>
+        <div className="symbol-actions">
+          <Button icon={isFavorite ? <StarFilled /> : <StarOutlined />} loading={isToggling}
+            aria-pressed={isFavorite} onClick={handleToggleFavorite}>{isFavorite ? '已自选' : '加入自选'}</Button>
+          <Button icon={<SearchOutlined />} onClick={() => navigate('/screen?' + new URLSearchParams({
+            market:instrument.market || '',category:instrument.category || '',
+          }))}>找相似</Button>
+          <Button type="primary" onClick={() => navigate('/research-desk?symbol=' + encodeURIComponent(instrument.code))}>跟踪判断</Button>
+        </div>
+      </div>
+      <div className="symbol-meta">
         {instrument.instrument_type && (
           <ThemeTag variant={instrument.instrument_type === 'ETF' ? 'default' : 'accent'}>
             {INSTRUMENT_TYPE_LABELS[instrument.instrument_type] || instrument.instrument_type}
           </ThemeTag>
         )}
-        {instrument.market && <ThemeTag>{instrument.market}</ThemeTag>}
+        {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
         {instrument.listing_market && (
           <ThemeTag title={`上市市场: ${instrument.listing_market}`}>
             {instrument.listing_market}
@@ -444,8 +401,7 @@ export default function InstrumentDetail() {
         )}
       </div>
 
-      {/* 2026-08-02 IA 调整（审计 P1-6）：纵向堆叠改为 tab 容器——
-          行情与指标 / 评分 / AI 与情绪 / 新闻，tab 状态入 ?tab= 深链。 */}
+
       <Tabs
         className="instrument-detail__tabs"
         activeKey={activeTab}
@@ -453,7 +409,7 @@ export default function InstrumentDetail() {
         items={[
           {
             key: 'market',
-            label: '行情与指标',
+            label: '行情',
             children: (
               <>
       {/* ─── 1) 行情核心区：K线 + 关键数据右栏（桌面双列，窄屏回落单列） ───
@@ -468,11 +424,9 @@ export default function InstrumentDetail() {
           padding="md"
           extra={<HelpTrigger tooltip="AI 解释K线" onClick={handleOpenHelp} />}
         >
-        <div className="detail-toolbar">
-          <Space size="large" wrap>
-            <Space>
-              <HelpPopover termKey="time_range" mode={mode}>时间范围</HelpPopover>：
-              <Radio.Group
+        <div className="symbol-tools">
+          <span><HelpPopover termKey="time_range" mode={mode}>周期</HelpPopover></span>
+              <Radio.Group aria-label="行情周期"
                 value={timeRange}
                 onChange={(e) => setTimeRange(e.target.value)}
                 optionType="button"
@@ -485,9 +439,9 @@ export default function InstrumentDetail() {
                   </Radio.Button>
                 ))}
               </Radio.Group>
-            </Space>
-            <Space>
-              <span>技术指标：</span>
+          <Popover trigger="click" placement="bottomRight" title="图表设置" content={
+            <div className="symbol-settings">
+              <strong>技术指标</strong>
               <Checkbox.Group
                 value={Object.entries(overlays)
                   .filter(([, v]) => v)
@@ -506,9 +460,7 @@ export default function InstrumentDetail() {
                   </Checkbox>
                 ))}
               </Checkbox.Group>
-            </Space>
-            <Space>
-              <span>复权：</span>
+              <strong>价格口径</strong>
               <Radio.Group
                 value={adjusted}
                 onChange={(e) => setAdjusted(e.target.value)}
@@ -519,24 +471,15 @@ export default function InstrumentDetail() {
                 <Radio.Button value={false}>不复权</Radio.Button>
                 <Radio.Button value={true}>前复权</Radio.Button>
               </Radio.Group>
-            </Space>
-          </Space>
+            </div>}>
+            <Button>指标 · {adjusted ? '前复权' : '不复权'} ▾</Button>
+          </Popover>
         </div>
         {historyLoading && safeHistoryItems.length === 0 ? <LoadingBlock size="sm" /> : (
-          safeHistoryItems.length ? (
+          historyError ? <Alert type="warning" message="行情读取失败" action={<Button onClick={() => retryHistory()}>重试</Button>} /> :
+          latestBar ? (
             <div className="detail-chart-stack">
               <KLineChart data={safeHistoryItems} overlays={overlays} adjusted={adjusted} />
-              {/* Cross-fade overlay: previous chart sits on top and fades out
-                  while the new chart underneath is fully painted (Spatial
-                  consistency: enter/exit same path). */}
-              {fading && prevHistoryItems.length > 0 && (
-                <div
-                  className="detail-chart-fade"
-                  aria-hidden
-                >
-                  <KLineChart data={prevHistoryItems} overlays={overlays} adjusted={prevAdjusted} />
-                </div>
-              )}
             </div>
           ) : (
             <Alert className="detail-chart__empty" message="暂无历史行情数据" type="info" showIcon />
@@ -653,11 +596,18 @@ export default function InstrumentDetail() {
             ),
           },
           {
+            key: 'evidence',
+            label: '研究与披露',
+            children: <Evidence code={instrument.code} isStock={instrument.instrument_type === 'STOCK'} />,
+          },
+          {
             key: 'ai',
-            label: 'AI 与情绪',
+            label: 'AI 情绪',
             // ─── 原 4) AI 分析（研报 / 情绪 / AI 助手 CTA） ───
             children: (
       <div className="detail-tab-panel detail-section">
+        <AISetupBanner />
+        {notesError && <Alert type="warning" message="研究笔记读取失败" />}
         {notesLoading || sentimentLoading ? (
           <Panel title="AI分析" padding="md">
             <LoadingBlock size="lg" />
@@ -680,7 +630,7 @@ export default function InstrumentDetail() {
                     type="primary"
                     icon={<RobotOutlined />}
                     loading={generateMutation.isPending}
-                    disabled={generateMutation.isPending}
+                    disabled={generateMutation.isPending || !ai.data?.available}
                     onClick={() => generateMutation.mutate()}
                   >
                     生成研报
@@ -728,8 +678,9 @@ export default function InstrumentDetail() {
                 ) : (
                   <div className="ai-empty">
                     <RobotOutlined className="ai-empty__icon" />
-                    <p>暂无AI研报</p>
-                    <p className="ai-empty__hint">点击上方"生成研报"按钮开始分析</p>
+                    <p>{notesError ? '未能获取历史研报' : '暂无 AI 研报'}</p>
+                    {ai.data?.available ? <p className="ai-empty__hint">可点击上方「生成研报」开始分析</p>
+                      : <Button onClick={() => handleTabChange('evidence')}>查看研究与披露</Button>}
                   </div>
                 )}
               </Panel>
@@ -747,7 +698,7 @@ export default function InstrumentDetail() {
                 }
                 padding="md"
               >
-                {sentiment ? (
+                {sentiment && sentiment.total_articles > 0 ? (
                   /* 有数据态用紧凑容器（padding 与相邻 AI 笔记面板对齐），
                      .ai-empty 仅保留给空态。 */
                   <div className="sentiment-panel-body">
@@ -803,10 +754,9 @@ export default function InstrumentDetail() {
                 ) : (
                   <div className="ai-empty">
                     <SmileOutlined className="ai-empty__icon" />
-                    <p>暂无情绪数据</p>
-                    <p className="ai-empty__hint">尚未采集该标的的情绪数据，可前往情绪页分析</p>
-                    {/* 审计 P1-5：空态不再踢用户去找页面，直接带 code 跳单标情绪 Tab */}
-                    <Button
+                    <p>{sentimentError ? '情绪数据读取失败' : '暂无情绪数据'}</p>
+                    <p className="ai-empty__hint">缺失数据不代表情绪中性。</p>
+                    {ai.data?.available ? <Button
                       type="primary"
                       size="small"
                       icon={<SmileOutlined />}
@@ -815,7 +765,7 @@ export default function InstrumentDetail() {
                       }
                     >
                       前往分析
-                    </Button>
+                    </Button> : <Button onClick={() => handleTabChange('news')}>查看相关新闻</Button>}
                   </div>
                 )}
               </Panel>
@@ -823,7 +773,7 @@ export default function InstrumentDetail() {
           </Row>
         )}
 
-        <Panel variant="default" className="ai-assistant-cta" padding="md">
+        {ai.data?.available && <Panel variant="default" className="ai-assistant-cta" padding="md">
           <RobotOutlined className="ai-assistant-cta__icon" />
           <span className="ai-assistant-cta__text">想问AI关于 {code} 的分析？</span>
           <Button
@@ -833,7 +783,7 @@ export default function InstrumentDetail() {
           >
             打开AI助手
           </Button>
-        </Panel>
+        </Panel>}
       </div>
             ),
           },

@@ -34,7 +34,7 @@ export default function AIChatSheet() {
   const navigate = useNavigate();
   const sheetOpen = useAIChatSheetStore((s) => s.sheetOpen);
   const closeSheet = useAIChatSheetStore((s) => s.closeSheet);
-  const controller = useAIChatController();
+  const controller = useAIChatController(isMobile && sheetOpen);
   const { sessions, activeSession, createMutation } = controller;
 
   if (!isMobile) return null;
@@ -66,7 +66,7 @@ export default function AIChatSheet() {
         <Button
           size="small"
           icon={<PlusOutlined />}
-          loading={createMutation.isPending}
+          disabled={controller.offline} loading={createMutation.isPending}
           onClick={() => createMutation.mutate()}
         >
           新对话

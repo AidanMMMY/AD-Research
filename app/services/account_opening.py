@@ -25,7 +25,10 @@ def render_notice(username: str, password: str, link: str) -> tuple[str, str]:
         _TEMPLATE.read_text(encoding="utf-8"),
     )
     text = (
-        f"你的 AlloyResearch 账号已开通。\n用户名：{username}\n临时密码：{password}\n"
+        "你的 AlloyResearch 账号已开通。\n\n"
+        "很高兴你也来了。下次遇到一家有意思的公司，我们先各自写下判断，再聊聊彼此看到了什么。\n"
+        "From your friend, Aidan\n\n"
+        f"用户名：{username}\n临时密码：{password}\n"
         f"登录并设置新密码：{link}\n新密码至少 8 位，同时包含英文字母和数字。"
         "请勿转发此邮件，改密后请删除。\n"
         "从自选和研究跟踪开始，核对公告变化、检验估值假设，复盘组合风险与投资判断。"

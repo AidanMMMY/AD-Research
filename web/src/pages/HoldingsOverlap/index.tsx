@@ -1,3 +1,4 @@
+import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useMemo, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { Alert, Button, InputNumber, Select } from 'antd';
@@ -16,12 +17,12 @@ const pct = (v: number) => (v * 100).toFixed(2) + '%';
 
 export default function HoldingsOverlap() {
   const options = useEtfOptions();
-  const [codes, setCodes] = useState<string[]>([]);
   const [period, setPeriod] = useState<string>();
   const [parts, setParts] = useState<Record<string, number | null>>({});
   const [sharedOnly, setSharedOnly] = useState(false);
   const choices = useMemo(() => (options.data ?? []).filter(item => item.instrument_type === 'ETF' && item.market === 'A股')
     .map(item => ({ value: item.code, label: item.code + ' · ' + (item.name_zh || item.name) })), [options.data]);
+  const {codes, setCodes, excluded} = useAnalysisCodes(5, new Set(choices.map(item => item.value)));
   const periods = useQueries({ queries: codes.map(code => ({
     queryKey: ['overlap-periods', code],
     queryFn: async () => (await instrumentApi.holdingsSnapshots(code)).data.items.map(i => i.holdings_as_of_date),
@@ -44,6 +45,7 @@ export default function HoldingsOverlap() {
     fund, allocation: parts[fund] === undefined ? 1 : parts[fund] || 0,
     holdings: snapshots[i].data ?? [],
   })));
+  const incomplete = analysis?.funds.some(f => f.skipped > 0 || f.coverage < 1 - 1e-8);
   const update = (next: string[]) => {
     setCodes(next);
     setPeriod(undefined);
@@ -56,7 +58,10 @@ export default function HoldingsOverlap() {
   return <PageShell maxWidth="wide" className="overlap">
     <PageHeader eyebrow="ETF 研究" title="持仓重叠体检"
       description="不同基金里，哪些股票被重复持有？按共同披露日期核对持仓和组合敞口。"
-      extra={<Link to="/comparison">收益对比 →</Link>} />
+      extra={<Link to={'/comparison?' + new URLSearchParams({ codes: codes.join(',') })}>对比已选基金 →</Link>} />
+    {options.data && excluded.length > 0 && <Alert type="info" showIcon
+      message="仅支持最多 5 只境内上市 ETF"
+      description={'未纳入本次计算（不在可选基金中或超出数量限制）· ' + excluded.join('、')} />}
     <Panel title="选择 2 至 5 只境内上市 ETF" variant="default">
       {options.isError ? <QueryFailure subject="基金列表" retry={options.refetch} /> : <>
         <Select mode="multiple" showSearch allowClear aria-label="选择 ETF" optionFilterProp="label"
@@ -89,15 +94,18 @@ export default function HoldingsOverlap() {
         <Select aria-label="共同披露日期" value={date} onChange={setPeriod} options={dates.map(value => ({value, label: value}))} />
         <span>历史持仓可能已变化。权重按基金净资产计算，未将前十大放大到 100%。</span>
       </div>
+      {incomplete && <Alert type="info" showIcon message="持仓披露不完整，仅能计算已知部分的重叠下限。未发现共同持仓不能排除重叠。" />}
       <div className="overlap-summary" aria-live="polite">
         <div><span>组合可确认权重</span><strong>{pct(analysis.coverage)}</strong>其余 {pct(1 - analysis.coverage)} 未穿透</div>
-        <div><span>已知持仓中重叠最多的一对</span><strong>{pct(analysis.pairs[0].overlap)}</strong>{analysis.pairs[0].a} × {analysis.pairs[0].b}</div>
+        <div><span>{incomplete ? '已披露部分 · 最大重叠下限' : '重叠最多的一对'}</span>
+          {analysis.pairs[0].overlap > 0 ? <><strong>{pct(analysis.pairs[0].overlap)}</strong>
+            {analysis.pairs[0].a} × {analysis.pairs[0].b}</> : <strong>{incomplete ? '暂未发现' : '无共同证券'}</strong>}</div>
         <div><span>最大已知单一证券敞口</span><strong>{pct(analysis.stocks[0].exposure)}</strong>{analysis.stocks[0].name || analysis.stocks[0].code}</div>
       </div>
       <Panel title="两两重叠下限" variant="default">
         <p>将两只基金中同一证券的较小权重相加。只计算已披露部分，零重叠也可能来自披露不足。</p>
         {analysis.pairs.map(pair => <div className="overlap-row" key={pair.a + ':' + pair.b}>
-          <b>{pair.a} × {pair.b}</b><span>{pair.count} 只共同证券</span><strong>{pct(pair.overlap)}</strong>
+          <b>{pair.a} × {pair.b}</b><span>{pair.count} 只共同证券</span><strong>{incomplete && !pair.overlap ? '未确认' : pct(pair.overlap)}</strong>
         </div>)}
         <div className="overlap-controls">{analysis.funds.map(f => <span key={f.fund}>{f.fund} · {f.weights.size} 只 · 覆盖 {pct(f.coverage)}{f.skipped > 0 && ` · 去重或跳过 ${f.skipped} 条`}</span>)}</div>
       </Panel>

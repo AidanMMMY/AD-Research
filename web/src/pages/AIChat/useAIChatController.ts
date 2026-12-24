@@ -1,3 +1,4 @@
+import { useAIStatus } from '@/components/AISetupBanner';
 import { useAuthStore } from '@/stores/auth';
 import { message } from 'antd';
 import { useRef, useState } from 'react';
@@ -27,7 +28,9 @@ const STEP_DEFS = [
  *    the trailing ``invalidateQueries`` still lands, so the finished
  *    reply is there when the sheet reopens.
  */
-export function useAIChatController() {
+export function useAIChatController(visible = true) {
+  const readiness = useAIStatus(visible);
+  const offline = readiness.isError || !readiness.data?.available;
   const queryClient = useQueryClient();
   const activeSession = useAIChatSheetStore((s) => s.activeSession);
   const setActiveSession = useAIChatSheetStore((s) => s.setActiveSession);
@@ -40,7 +43,7 @@ export function useAIChatController() {
     useStepStream(STEP_DEFS);
 
   const { data: sessions, isLoading: sessionsLoading } = useQuery({
-    queryKey: ['chat-sessions'],
+    queryKey: ['chat-sessions'], enabled:visible,
     queryFn: () => chatApi.listSessions().then((r) => r.data),
   });
 
@@ -50,7 +53,7 @@ export function useAIChatController() {
       activeSession
         ? chatApi.getMessages(activeSession).then((r) => r.data)
         : Promise.resolve([]),
-    enabled: !!activeSession,
+    enabled: visible && !!activeSession,
   });
 
   const createMutation = useMutation({
@@ -63,15 +66,16 @@ export function useAIChatController() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => chatApi.deleteSession(id),
-    onSuccess: () => {
+    onSuccess: (_, deleted) => {
       queryClient.invalidateQueries({ queryKey: ['chat-sessions'] });
-      if (activeSession) {
+      if (activeSession === deleted) {
         setActiveSession(null);
       }
     },
   });
 
   const handleSend = async (override?: string) => {
+    if (offline) return;
     const session = useAuthStore.getState().session;
     const content = override ?? input;
     if (!content.trim() || sending) return;
@@ -123,7 +127,7 @@ export function useAIChatController() {
   };
 
   return {
-    sessions,
+    offline, sessions,
     sessionsLoading,
     activeSession,
     setActiveSession,

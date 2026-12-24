@@ -9,7 +9,7 @@ import './styles.css';
 import { researchApi, ResearchNote } from '@/api/research';
 import { useInstrumentList } from '@/hooks/useInstrumentList';
 import type { InstrumentInfo } from '@/types/instrument';
-import AISetupBanner from '@/components/AISetupBanner';
+import AISetupBanner, { useAIStatus } from '@/components/AISetupBanner';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
@@ -93,6 +93,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_PAGE_SIZE = 50;
 
 export default function ResearchNotes() {
+  const ai = useAIStatus();
   const mode = useSettingsStore((s) => s.mode);
   const [code, setCode] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -171,7 +172,7 @@ export default function ResearchNotes() {
     const normalized = targetCode.trim().toUpperCase();
     if (!normalized) return;
     setCode(normalized);
-    generateMutation.mutate(normalized);
+    if (ai.data?.available) generateMutation.mutate(normalized);
   };
 
   const handleGenerate = () => {
@@ -221,7 +222,7 @@ export default function ResearchNotes() {
           <Button
             type="primary"
             icon={<RobotOutlined />}
-            loading={generateMutation.isPending}
+            disabled={!ai.data?.available} loading={generateMutation.isPending}
             onClick={handleGenerate}
           >
             生成研报
@@ -254,8 +255,8 @@ export default function ResearchNotes() {
             <EmptyState
               title={
                 symbolFilter
-                  ? `暂无 ${symbolFilter} 的研报，点击上方「生成研报」开始 AI 分析`
-                  : '暂无研报历史，输入或选择标的代码后点击「生成研报」开始 AI 分析'
+                  ? `暂无 ${symbolFilter} 的研报`
+                  : '暂无研报历史'
               }
               action={
                 symbolFilter ? (

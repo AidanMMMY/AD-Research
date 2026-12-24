@@ -127,18 +127,17 @@ def create(body: NewCase, db: Session = Depends(get_db), user=Depends(get_curren
         raise HTTPException(422, "六位代码请带交易所后缀，例如 000333.SZ")
     target = verified_source(db, symbol, body.target) if body.target else None
     latest = target or service.latest_report(evidence.versions(db, symbol))
-    db.add(
-        ResearchCase(
-            owner_id=user.id,
-            symbol=symbol,
-            due_on=body.due_on,
-            thesis=body.thesis,
-            target=target,
-            contrary=body.contrary,
-            report_cursor=latest["id"] if latest else 0,
-        )
+    case = ResearchCase(
+        owner_id=user.id,
+        symbol=symbol,
+        due_on=body.due_on,
+        thesis=body.thesis,
+        target=target,
+        contrary=body.contrary,
+        report_cursor=latest["id"] if latest else 0,
     )
-    return commit(db)
+    db.add(case)
+    return {**commit(db), "id": case.id}
 
 
 @router.post("/cases/{case_id}/reviews")

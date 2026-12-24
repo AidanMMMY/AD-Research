@@ -1,5 +1,5 @@
 import QueryFailure from '@/components/QueryFailure';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Table, Button, Modal, Form, Select, DatePicker, InputNumber, Space, message, Pagination,
 } from 'antd';
@@ -25,8 +25,8 @@ import type { EtfOptionItem } from '@/api/instrument';
 export default function BacktestList() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const [searchParams] = useSearchParams();
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [manualOpen, setManualOpen] = useState(false);
   const [btPage, setBtPage] = useState(1);
   const [form] = Form.useForm();
   // Apple Design #14: under reduced motion, suppress antd's default zoom
@@ -102,41 +102,35 @@ export default function BacktestList() {
         position_size: values.position_size ?? 1.0,
       });
       message.success('回测完成');
-      setIsModalOpen(false);
-      form.resetFields();
+      closeCreateModal();
     } catch {
       message.error('回测失败');
     }
   };
 
-  // Open the create modal, preselecting the strategy carried by deep-link params.
-  const openCreateModal = () => {
-    const presetStrategyId =
-      strategyIdParam ??
-      (strategies || []).find((s: any) => s.strategy_type === strategyTypeParam)?.id;
-    if (presetStrategyId) form.setFieldsValue({ strategy_id: presetStrategyId });
-    setIsModalOpen(true);
-  };
+  // A strategy link opens a draft. Submitting a backtest always requires confirmation.
+  const requested = searchParams.get('create') === '1';
+  const matched = strategyTypeParam ? strategies?.find(s => s.strategy_type === strategyTypeParam) : undefined;
+  const presetId = strategyIdParam ?? matched?.id;
+  const missing = !!strategyTypeParam && !matched;
+  const isModalOpen = manualOpen || (requested && !strategiesLoading && !missing);
 
-  // 策略库「回测」按钮带 ?strategy_type=xxx&create=1 跳入：等策略列表加载
-  // 完成后自动打开新建弹窗并预填匹配配置；该策略类型尚无配置时退回空态
-  // 提示（见下方 EmptyState 的引导文案），弹窗不再无预填强开。
-  const autoCreateHandled = useRef(false);
   useEffect(() => {
-    if (autoCreateHandled.current) return;
-    if (searchParams.get('create') !== '1') return;
-    if (strategiesLoading) return;
-    autoCreateHandled.current = true;
-    const hasConfig = (strategies || []).some(
-      (s: any) => s.strategy_type === strategyTypeParam,
-    );
-    if (strategyTypeParam && !hasConfig) {
+    if (requested && !strategiesLoading && missing) {
       message.warning('该策略类型还没有已保存的配置，请先在策略库创建配置后再回测');
-      return;
     }
-    openCreateModal();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, strategies, strategiesLoading, strategyTypeParam]);
+  }, [requested, strategiesLoading, missing]);
+
+  const openCreateModal = () => setManualOpen(true);
+  function closeCreateModal() {
+    setManualOpen(false);
+    form.resetFields();
+    if (requested) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('create');
+      setSearchParams(next, {replace:true});
+    }
+  }
 
   const rowSize = 'small';
   const tableWrapClass = 'ad-table-scroll ad-table-sticky';
@@ -272,8 +266,8 @@ export default function BacktestList() {
                   return (
                     <div
                       key={record.id}
-                      className="hairline-row hairline-row--clickable backtest-mrow"
                       {...clickableRow(() => navigate(`/backtests/${record.id}`), { role: 'link' })}
+                      className="hairline-row hairline-row--clickable backtest-mrow"
                     >
                       <div className="backtest-mrow__main">
                         <div className="backtest-mrow__title">
@@ -327,12 +321,12 @@ export default function BacktestList() {
       <Modal
         title="新建回测"
         open={isModalOpen}
-        onCancel={() => { setIsModalOpen(false); form.resetFields(); }}
+        onCancel={closeCreateModal}
         onOk={() => form.submit()}
         confirmLoading={isCreating}
         {...modalMotionProps}
       >
-        <Form form={form} layout="vertical" onFinish={handleCreate}>
+        <Form key={presetId ?? 'new'} form={form} layout="vertical" initialValues={{strategy_id:presetId}} onFinish={handleCreate}>
           <Form.Item name="strategy_id" label="选择策略" rules={[{ required: true }]}>
             <Select
               placeholder="选择策略"

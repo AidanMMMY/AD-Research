@@ -206,6 +206,9 @@ export default function MicrostructurePage() {
     { title: '占比 %', dataIndex: 'lift_ratio', key: 'lift_ratio', width: 90, className: 'tabular-nums', render: formatRatioPct },
   ];
 
+  // A filtered empty result must not remove the active view or its filters.
+  const hideMargin = tab !== 'margin' && !debouncedTicker && !marginExchange
+    && marginData?.total === 0 && !summary?.margin?.trade_date && !margin.isError;
   const activeQuery = {
     lhb: { label: '龙虎榜', query: lhb, total: lhbData?.total },
     hsgt: { label: '沪深港通', query: hsgt, total: hsgtData?.total },
@@ -324,7 +327,7 @@ export default function MicrostructurePage() {
       <PageShell maxWidth="wide" className="microstructure">
         <PageHeader
           title="微结构数据"
-        description="A 股龙虎榜 / 沪深港通 / 融资融券 / 限售解禁 4 类微结构信号。每交易日 18:30 Asia/Shanghai 自动刷新。"
+        description={hideMargin ? "龙虎榜、沪深港通与限售解禁 · 融资融券暂缺披露，未纳入概览" : "龙虎榜、沪深港通、融资融券与限售解禁"}
         extra={
           <Space>
             <LastUpdated prefix="概览刷新于" at={summary ? overview.dataUpdatedAt : undefined} />
@@ -342,7 +345,7 @@ export default function MicrostructurePage() {
 
       <QueryStatusAlert label="微结构概览" query={overview} />
       {summary && <p className="ad-text-small">汇总基准日 {summary.as_of ?? '—'} · 未提供的数据以「—」标示</p>}
-      <ResponsiveGrid cols={4} gap="md" className="ad-mb-5">
+      <ResponsiveGrid cols={hideMargin ? 3 : 4} gap="md" className="ad-mb-5">
         {/* KPI 统一走共享 StatCard（原裸 antd Statistic 套 Panel） */}
         <StatCard
           loading={overview.isPending}
@@ -361,12 +364,12 @@ export default function MicrostructurePage() {
           }
           suffix={summary?.hsgt?.north_net == null ? undefined : `亿元 ${summary.hsgt.trade_date ?? ''}`}
         />
-        <StatCard
+        {!hideMargin && <StatCard
           loading={overview.isPending}
-          title={marginData?.total === 0 && !summary?.margin?.trade_date && !debouncedTicker && !marginExchange ? '融资余额 · 待接入' : '融资余额合计'}
+          title="融资余额合计"
           value={formatMoney(summary?.margin?.total_financing_balance)}
           suffix={summary?.margin?.trade_date ?? undefined}
-        />
+        />}
         <StatCard
           loading={overview.isPending}
           title="30 日内解禁"
@@ -385,19 +388,18 @@ export default function MicrostructurePage() {
           prefix={<SearchOutlined />}
           allowClear
         />
-        <Select
+        {tab === 'margin' && <Select
           aria-label="交易所"
           placeholder="交易所"
           value={marginExchange}
           onChange={(v) => setMarginExchange(v)}
           allowClear
-          disabled={tab !== 'margin'}
           className="microstructure__filter-select"
           options={[
             { value: 'SSE', label: 'SSE 上交所' },
             { value: 'SZSE', label: 'SZSE 深交所' },
           ]}
-        />
+        />}
       </FilterToolbar>
 
       <Panel title="明细列表">
@@ -571,7 +573,7 @@ export default function MicrostructurePage() {
                 </div>
               ),
             },
-          ]}
+          ].filter(item => !hideMargin || item.key !== 'margin')}
         />
       </Panel>
       </PageShell>

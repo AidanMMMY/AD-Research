@@ -41,3 +41,6 @@
     transition: none;
   }
 }
+
+.quote-watch .ant-btn[aria-pressed] { padding: 0; font-size: 19px; }
+.quote-watch .ant-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }

@@ -577,8 +577,8 @@ export default function SignalDashboard() {
                 {pagedSignals.map((record) => (
                   <div
                     key={record.id}
-                    className="hairline-row hairline-row--clickable signal-dashboard-mrow"
                     {...clickableRow(() => setSelectedSignal(record), { role: 'button' })}
+                    className="hairline-row hairline-row--clickable signal-dashboard-mrow"
                   >
                     <div className="signal-dashboard-mrow__main">
                       <div className="signal-dashboard-mrow__title">

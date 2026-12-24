@@ -1,5 +1,6 @@
 import { menuRoutes, sidebarGroups, type SidebarGroupKey } from '@/routes';
 
+import { taskFor, sectionTitles } from '@/navigation';
 import { instrumentApi } from './instrument';
 import { newsApi } from './news';
 
@@ -47,7 +48,7 @@ export const pageRegistry: PageEntry[] = menuRoutes
     name: r.menu!.label || r.menu!.name,
     path: r.path,
     group: r.menu!.group,
-    groupLabel: r.menu!.group ? GROUP_LABELS[r.menu!.group] : undefined,
+    groupLabel: taskFor(r.path)?.task.label ?? (r.menu!.group ? GROUP_LABELS[r.menu!.group] : undefined),
     icon: r.menu!.icon,
     admin: r.admin,
   }));
@@ -60,7 +61,7 @@ export const pageRegistry: PageEntry[] = menuRoutes
 export function filterPages(query: string, admin = false): PageEntry[] {
   const q = query.trim().toLowerCase();
   return pageRegistry.filter(
-    (p) => (admin || !p.admin) && (p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q))
+    (p) => (admin || !p.admin) && [p.name,p.groupLabel,p.path,sectionTitles[p.path]].some(value => value?.toLowerCase().includes(q))
   );
 }
 

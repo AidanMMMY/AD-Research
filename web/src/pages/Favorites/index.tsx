@@ -1,6 +1,8 @@
 import QueryFailure from '@/components/QueryFailure';
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useAuthStore } from '@/stores/auth';
+import { useInstrumentLink } from '@/hooks/useInstrumentLink';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Table,
   message,
@@ -60,17 +62,20 @@ export default function Favorites() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
-  const [market, setMarket] = useState('');
-  const [direction, setDirection] = useState('全部');
-  const [sort, setSort] = useState('最近加入');
+  const location = useLocation();
+  const defaults = {search:'', category:'', market:'', direction:'全部', sort:'最近加入', page:1};
+  const userId = useAuthStore(s => s.user?.id);
+  const filters: typeof defaults = {...defaults, ...(location.state?.watchUser === userId ? location.state?.watch : {})};
+  const {search, category, market, direction, sort, page} = filters;
+  const [picking, setPicking] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [bulkRemoving, setBulkRemoving] = useState(false);
 
   // 拉全量自选股（按加入时间倒序），上限 200 条
   const { favorites, count, isLoading, isError, refetch } = useFavorites(200);
+
+  const detail = useInstrumentLink(!isLoading && !isError);
 
   // 实时价：复用全应用唯一的 SSE 连接
   const codes = useMemo(
@@ -155,11 +160,17 @@ export default function Favorites() {
   }));
   const leaders = visible.filter(f => move(f.etf_code) != null)
     .sort((a,b) => Math.abs(move(b.etf_code)!) - Math.abs(move(a.etf_code)!)).slice(0,4);
-  function narrow(action: () => void) {
-    setSelectedRowKeys([]);
-    setDirection('全部');
-    action();
+  function updateWatch(changes: Partial<typeof defaults>) {
+    navigate({search:location.search}, {replace:true, state:{...location.state, watchUser:userId, watch:{...filters,...changes}}});
   }
+  function narrow(changes: Partial<typeof defaults>) {
+    setSelectedRowKeys([]);
+    updateWatch({page:1, direction:'全部', ...changes});
+  }
+  const compare = selectedRowKeys.map(String);
+  const compareLink = compare.length > 0 && compare.length <= 10
+    ? <Link to={'/comparison?' + new URLSearchParams({codes:compare.join(',')})}>收益对比 ({compare.length})</Link>
+    : compare.length > 10 ? <span>对比限 10 只</span> : null;
 
   /** 表格列定义（每行一个自选股） */
   const columns = [
@@ -249,7 +260,7 @@ export default function Favorites() {
             <Button
               size="small"
               type="link"
-              onClick={() => navigate(`/instruments/${record.etf_code}`)}
+              onClick={() => detail.openInstrument(record.etf_code)}
             >
               详情
             </Button>
@@ -283,14 +294,20 @@ export default function Favorites() {
     const name = record.etf_name || record.etf_code;
     return (
       <div className="quote-watch" key={record.etf_code}>
-        <Link className="quote-line" to={'/instruments/' + code}>
+        <Link className="quote-line" to={detail.href(record.etf_code)} state={detail.state}
+          data-row-key={record.etf_code} onClick={() => detail.remember(record.etf_code)}>
           <span className="quote-name">{name}<small>{[record.etf_code, record.market].filter(Boolean).join(' · ')}</small></span>
           <span>{tick ? tick.price.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : '—'}
             <small>{tick?.ts ? formatDateTime(tick.ts, 'MM/DD') : tick ? '日期未知' : '待更新'}</small>
           </span>
           <QuoteMove value={tick?.change_pct} />
         </Link>
-        <Popover trigger="click" placement="bottomRight" title={name} content={<Space direction="vertical">
+        {picking ? <Button type="text" aria-pressed={compare.includes(record.etf_code)} aria-label={'选择对比 ' + name}
+          disabled={!compare.includes(record.etf_code) && compare.length >= 10}
+          onClick={() => setSelectedRowKeys(compare.includes(record.etf_code)
+            ? compare.filter(c => c !== record.etf_code) : [...compare,record.etf_code])}>
+          {compare.includes(record.etf_code) ? '✓' : '＋'}
+        </Button> : <Popover trigger="click" placement="bottomRight" title={name} content={<Space direction="vertical">
           <span>{record.category || '未分类'}{record.created_at && ' · 加入于 ' + formatDateTimeCompact(record.created_at)}</span>
           <Link className="quote-track" to={'/research-desk?symbol=' + code}>建立跟踪 ↗</Link>
           <Popconfirm title={'确认移除 ' + name + '？'} okText="移除" cancelText="取消"
@@ -299,7 +316,7 @@ export default function Favorites() {
           </Popconfirm>
         </Space>}>
           <Button type="text" aria-label={name + ' 更多操作'} icon={<MoreOutlined />} />
-        </Popover>
+        </Popover>}
       </div>
     );
   };
@@ -374,7 +391,7 @@ export default function Favorites() {
         description={`共 ${count} 只 · ${isConnected ? '行情已连接' : '日线快照'} · 价格以各标的最近交易日为准`}
         extra={
           <Space>
-            {selectedRowKeys.length > 0 && (
+            {!isMobile && selectedRowKeys.length > 0 && (
               <Popconfirm
                 title={`确认移除选中的 ${selectedRowKeys.length} 只标的？`}
                 okText="批量移除"
@@ -416,32 +433,38 @@ export default function Favorites() {
         </div>
         <div className="lens-bar">{counts.slice(1).map(({ label,value }) => <i key={label} style={{flex: value}} />)}</div>
         <div className="lens-switch lens-counts">{counts.map(({label,value}) =>
-          <button key={label} aria-pressed={direction === label} onClick={() => narrow(() => setDirection(label))}>{label} {value}</button>)}</div>
+          <button key={label} aria-pressed={direction === label} onClick={() => narrow({direction:label})}>{label} {value}</button>)}</div>
         {!isMobile && !!leaders.length && <><p>当前筛选 · 按变动幅度</p><div className="lens-heat lens-leaders">{leaders.map(f => {
           const tick = getLiveTick(f.etf_code)!;
           const change = tick.change_pct!;
-          return <Link key={f.etf_code} to={'/instruments/' + encodeURIComponent(f.etf_code)}
+          return <Link key={f.etf_code} to={detail.href(f.etf_code)} state={detail.state} onClick={() => detail.remember(f.etf_code)}
             className={change > 0 ? 'advance' : change < 0 ? 'decline' : ''}>
             <b>{f.etf_name || f.etf_code}</b><strong>{change > 0 ? '+' : ''}{change.toFixed(2)}%</strong>
             <small>{f.etf_code} · {tick.ts ? formatDateTime(tick.ts, 'MM/DD') : '日期未知'}</small></Link>;
         })}</div></>}
       </section>
       <div className="lens-filter quote-search">
-        <input aria-label="搜索自选股" type="search" placeholder="名称或代码" value={search} onChange={e => narrow(() => setSearch(e.target.value))} />
-        <select aria-label="市场筛选" value={market} onChange={e => narrow(() => setMarket(e.target.value))}>
+        <input aria-label="搜索自选股" type="search" placeholder="名称或代码" value={search} onChange={e => narrow({search:e.target.value})} />
+        <select aria-label="市场筛选" value={market} onChange={e => narrow({market:e.target.value})}>
           <option value="">全部市场</option>
           {[...new Set(favorites.map(f => f.market).filter(Boolean))].map(m => <option key={m}>{m}</option>)}
         </select>
-        <select aria-label="分类筛选" value={category} onChange={e => narrow(() => setCategory(e.target.value))}>
+        <select aria-label="分类筛选" value={category} onChange={e => narrow({category:e.target.value})}>
           <option value="">全部分类</option>
           {[...new Set(favorites.map(f => f.category || '未分类'))].map(c => <option key={c}>{c}</option>)}
         </select>
-        <select aria-label="排序方式" value={sort} onChange={e => setSort(e.target.value)}>
+        <select aria-label="排序方式" value={sort} onChange={e => updateWatch({page:1,sort:e.target.value})}>
           {['最近加入','涨幅优先','跌幅优先','变动幅度'].map(s => <option key={s}>{s}</option>)}
         </select>
-        <button onClick={() => narrow(() => { setSearch(''); setCategory(''); setMarket(''); setSort('最近加入'); })}>重置</button>
+        <button onClick={() => narrow(defaults)}>重置</button>
       </div>
-      <SectionHeading title={'跟踪清单 · ' + visible.length} action={<Link to="/pools">管理标的池 ↗</Link>} />
+      <SectionHeading title={'跟踪清单 · ' + visible.length} action={<Space size="middle">
+        {compareLink}
+        {isMobile && <Button type="text" onClick={() => {setPicking(!picking); setSelectedRowKeys([]);}}>
+          {picking ? '取消' : '选股对比'}
+        </Button>}
+        {!picking && <Link to="/pools">标的池 ↗</Link>}
+      </Space>} />
       {isMobile ? (
         <div className="quote-list">
           <div className="quote-watch">
@@ -454,7 +477,7 @@ export default function Favorites() {
             dataSource={visible}
             renderItem={renderMobileRow}
             pagination={{
-              pageSize: 20,
+              pageSize: 20, current:page, onChange:p => updateWatch({page:p}),
               hideOnSinglePage: true,
               showSizeChanger: false,
               className: 'mobile-list-pagination',
@@ -468,7 +491,7 @@ export default function Favorites() {
             columns={columns}
             rowKey="etf_code"
             size="middle"
-            pagination={{ pageSize: 20, showSizeChanger: false }}
+            pagination={{ pageSize: 20, current:page, onChange:p => updateWatch({page:p}), showSizeChanger: false }}
             scroll={{ x: 720 }}
             rowSelection={{
               selectedRowKeys,
@@ -486,7 +509,7 @@ export default function Favorites() {
                 ) {
                   return;
                 }
-                navigate(`/instruments/${record.etf_code}`);
+                detail.openInstrument(record.etf_code);
               }),
               style: { cursor: 'pointer' },
             })}

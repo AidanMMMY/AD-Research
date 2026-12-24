@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, List, Popconfirm } from 'antd';
 import {
@@ -29,9 +29,9 @@ import { useAIChatSheetStore } from './aiChatSheetStore';
  */
 export default function AIChat() {
   const isMobile = useIsMobile();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const symbolFromUrl = searchParams.get('symbol');
-  const [showDraft, setShowDraft] = useState(Boolean(symbolFromUrl));
+  const showDraft = Boolean(symbolFromUrl);
   const openSheet = useAIChatSheetStore((s) => s.openSheet);
   const controller = useAIChatController();
   const {
@@ -48,7 +48,6 @@ export default function AIChat() {
   useEffect(() => {
     if (!symbolFromUrl) return;
     if (!useAIChatSheetStore.getState().draft) setInput(`帮我看看 ${symbolFromUrl.slice(0, 40)}`);
-    setShowDraft(true);
   }, [symbolFromUrl, setInput]);
 
   const showSidebar = !isMobile || (!activeSession && !showDraft);
@@ -80,7 +79,7 @@ export default function AIChat() {
       <Button
         type="primary"
         icon={<PlusOutlined />}
-        loading={createMutation.isPending}
+        disabled={controller.offline} loading={createMutation.isPending}
         onClick={() => createMutation.mutate()}
         block
       >
@@ -91,7 +90,7 @@ export default function AIChat() {
         {sessionsLoading ? (
           <LoadingBlock size="md" />
         ) : !sessions?.length ? (
-          <EmptyState title="暂无对话" description="点击「新建对话」开始你的第一次 AI 投研对话" />
+          <EmptyState title="暂无对话" description={controller.offline ? '生成服务暂不可用' : '点击「新建对话」开始你的第一次 AI 投研对话'} />
         ) : (
           <List
             className="ad-list-compact"
@@ -141,7 +140,7 @@ export default function AIChat() {
       {isMobile && (
         <div className="phase5c-sheet-entry">
           <span className="phase5c-sheet-entry__hint">
-            AI 助手已支持全局浮层 — 任意页面右下角一键唤起，不打断当前浏览
+            在其他页面点顶部助手图标，即可边读边问
           </span>
           <Button
             size="small"
@@ -161,7 +160,10 @@ export default function AIChat() {
             controller={controller}
             variant="page"
             showBack={isMobile}
-            onBack={() => { setActiveSession(null); setShowDraft(false); }}
+            onBack={() => { setActiveSession(null);
+              const next = new URLSearchParams(searchParams);
+              next.delete('symbol');
+              setSearchParams(next, {replace:true}); }}
           />
         )}
       </div>

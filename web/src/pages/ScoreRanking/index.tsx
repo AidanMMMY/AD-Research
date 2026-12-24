@@ -189,15 +189,16 @@ export default function ScoreRanking() {
       <PageHeader
         eyebrow="评分"
         title="评分排名"
-        description="按市场、标的类型和评分模板查看排名"
-        extra={<LastUpdated at={scoresData ? scoresUpdatedAt : undefined} prefix="榜单刷新于" loading={isFetching && !scoresData} />}
+        description={isMobile ? undefined : "按市场、标的类型和评分模板查看排名"}
+        extra={isMobile ? <div className="rank-actions">
+          <button onClick={() => update({tab: topTab === 'ranking' ? 'templates' : undefined})}>
+            {topTab === 'ranking' ? '管理模板' : '返回排名'}
+          </button>
+          <HelpTrigger tooltip="AI 解释评分逻辑" onClick={handleOpenHelp} />
+        </div> : <LastUpdated at={scoresData ? scoresUpdatedAt : undefined} prefix="榜单刷新于" loading={isFetching && !scoresData} />}
       />
-      {/* P1-2 互跳引导（2026-08-02 IA 调整）：评分排名 ↔ 全市场筛选器 */}
-      <div className="ad-mb-3" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-        想自定义区间？<Link to="/screen">全市场筛选器 →</Link>
-      </div>
 
-      <Tabs
+      {!isMobile && <Tabs
         activeKey={topTab}
         onChange={(k) => update({ tab: k === 'ranking' ? undefined : k })}
         className="ad-mb-5"
@@ -205,11 +206,14 @@ export default function ScoreRanking() {
           { key: 'ranking', label: '排名' },
           { key: 'templates', label: '模板管理' },
         ]}
-      />
+      />}
 
       {topTab === 'ranking' && (
         <>
-          {scoresData?.items && scoresData.items.length > 0 && (
+          {isMobile && !!items.length && <div className="score-inline-summary">
+            <span>{templateName}</span><span>前 {items.length} 名</span><span>均分 <b>{avgScore?.toFixed(1) ?? '—'}</b></span>
+          </div>}
+          {!isMobile && scoresData?.items && scoresData.items.length > 0 && (
             <section className="dashboard-section">
               <SectionHeading title="评分总览" />
               <ResponsiveGrid cols={4} gap="md">
@@ -337,10 +341,11 @@ export default function ScoreRanking() {
             }
           />
 
-          <p className="ad-text-small">
+          <details className="ad-text-small score-method">
+            <summary>各市场最新评分 · 前 50 项 · 排名口径</summary>
             当前范围排名不含加密资产。原始排名取自同模板的评分批次，可能包含加密资产。
             各市场分别取最新评分交易日，排序仅作用于本榜展示的前 50 项。
-          </p>
+          </details>
           <QueryStatusAlert label="评分模板" query={templatesQuery} />
           <QueryStatusAlert label="评分榜单" query={scoresQuery} />
           {isMobile && (
@@ -358,7 +363,7 @@ export default function ScoreRanking() {
           {!scoresData && scoresQuery.isError ? null : <Panel
             variant="default"
             padding="md"
-            extra={
+            extra={!isMobile &&
               <HelpTrigger
                 tooltip="AI 解释评分逻辑"
                 onClick={handleOpenHelp}
@@ -366,83 +371,26 @@ export default function ScoreRanking() {
             }
           >
             {isMobile ? (
-              /* 移动端：hairline 行式列表（density token 几何）。
-                 主信息 = 排名 + 代码/名称，右侧 = 近7日 sparkline +
-                 综合评分；次行 = 收益/风险/夏普 次级分。整行可点进详情。 */
               <List
-                className="ad-list-compact mobile-list"
+                className="score-mobile-list"
                 dataSource={items}
                 loading={scoresQuery.isPending}
                 renderItem={(record: InstrumentScore) => (
-                  <div
-                    data-row-key={record.etf_code}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`查看 ${record.etf_name || record.etf_code} 详情`}
-                    className="mobile-list-item"
-                    onClick={() => link.openInstrument(record.etf_code)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        link.openInstrument(record.etf_code);
-                      }
-                    }}
-                  >
-                    <div className="mobile-list-item__row">
-                      <div className="mobile-list-item__main ad-flex ad-items-center ad-gap-2">
-                        <span
-                          className={`tabular-nums score-rank-cell ${
-                            record.rank_overall <= 3
-                              ? 'score-rank-cell--top3'
-                              : 'score-rank-cell--normal'
-                          }`}
-                        >
-                          #{record.rank_overall ?? '—'}
-                        </span>
-                        <InstrumentCodeTag
-                          code={record.etf_code}
-                          name={record.etf_name}
-                          name_zh={record.name_zh}
-                        />
-                      </div>
-                      <div className="mobile-list-item__metrics">
-                        <SparklineCell code={record.etf_code} days={7} />
-                        <span className="tabular-nums mobile-list-item__value ad-text-accent">
-                          {record.composite_score?.toFixed(1) ?? '—'}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="mobile-list-item__tags">
-                      <span className="mobile-list-item__meta">
-                        当前范围排名 {record.rank_overall ?? '—'} · {record.market ?? '—'} · 评分交易日 {record.trade_date ?? '—'} · 原始排名 {record.rank_overall_original ?? '—'}
-                      </span>
-                      {record.score_return != null && (
-                        <span className="tabular-nums mobile-list-item__meta">
-                          收益 {record.score_return.toFixed(1)}
-                        </span>
-                      )}
-                      {record.score_risk != null && (
-                        <span className="tabular-nums mobile-list-item__meta">
-                          风险 {record.score_risk.toFixed(1)}
-                        </span>
-                      )}
-                      {record.score_sharpe != null && (
-                        <span className="tabular-nums mobile-list-item__meta">
-                          夏普 {record.score_sharpe.toFixed(1)}
-                        </span>
-                      )}
-                      {record.score_liquidity != null && (
-                        <span className="tabular-nums mobile-list-item__meta">
-                          流动性 {record.score_liquidity.toFixed(1)}
-                        </span>
-                      )}
-                      {record.score_trend != null && (
-                        <span className="tabular-nums mobile-list-item__meta">
-                          趋势 {record.score_trend.toFixed(1)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <Link className="score-line" data-row-key={record.etf_code} to={link.href(record.etf_code)}
+                    state={link.state} onClick={() => link.remember(record.etf_code)}>
+                    <b>#{record.rank_overall ?? '—'}</b>
+                    <span className="score-line-identity">
+                      <strong>{record.name_zh || record.etf_name || record.etf_code}</strong>
+                      <small>{record.etf_code} · {record.market ?? '—'}</small>
+                    </span>
+                    <span className="score-line-context">
+                      <span>{record.trade_date ?? '日期未知'}</span>
+                      <small>原始排名 {record.rank_overall_original ?? '—'}</small>
+                    </span>
+                    <strong>{record.composite_score?.toFixed(1) ?? '—'}</strong>
+                    {sortBy && !['composite_score','rank_overall','rank_overall_original'].includes(sortBy) &&
+                      <small className="score-line-factor">{SORTS[sortBy]} {record[sortBy]?.toFixed(sortBy === 'rank_category' ? 0 : 1) ?? '—'}</small>}
+                  </Link>
                 )}
                 pagination={{
                   ...pagination,

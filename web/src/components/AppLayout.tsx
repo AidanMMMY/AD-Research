@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useLocation, Outlet } from 'react-router-dom';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { useNavigate, useLocation, Link, Outlet } from 'react-router-dom';
 import { Dropdown, Drawer, Segmented, Switch, Tooltip, message } from 'antd';
 import {
   LogoutOutlined,
@@ -56,7 +56,8 @@ import {
 } from '@ant-design/icons';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
-import { menuRoutes, sidebarGroups, type SidebarGroupKey } from '@/routes';
+import { menuRoutes } from '@/routes';
+import { workspaceGroups, taskFor, relatedPath, sectionTitles } from '@/navigation';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useTheme, type Theme } from '@/hooks/useTheme';
 import { useFocusRestore } from '@/hooks/useFocusRestore';
@@ -69,11 +70,6 @@ import AlloyMark from './AlloyMark';
 import './AppLayout.css';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-
-const railLabels: Record<SidebarGroupKey, string> = {
-  home: '首页', market: '行情', screen: '选股', research: '研究', macro: '宏观',
-  quant: '量化', trade: '组合', learn: '助手', ops: '运维', admin: '管理',
-};
 
 const DYNAMIC_SEGMENTS: Record<string, string> = {
   instruments: '标的详情',
@@ -128,7 +124,7 @@ const iconMap: Record<string, React.ComponentType> = {
   SmileOutlined,
 };
 
-const SIDEBAR_EXPANDED_KEY = 'ad-research:sidebar:expanded';
+
 
 /**
  * Notify chart-color cache subscribers (chartColors.ts) and the antd theme
@@ -143,191 +139,98 @@ function dispatchThemeChange() {
   document.dispatchEvent(new CustomEvent('themechange', { detail: resolved }));
 }
 
-function loadExpandedGroups(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(SIDEBAR_EXPANDED_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+const routesByPath = new Map(menuRoutes.map(route => [route.path, route]));
+const labelFor = (path: string) => sectionTitles[path] || routesByPath.get(path)?.menu?.label || routesByPath.get(path)?.menu?.name || path;
+function canOpen(path: string, admin: boolean) {
+  const route = routesByPath.get(path);
+  return !!route && (!route.admin || admin);
 }
 
-function persistExpandedGroups(state: Record<string, boolean>) {
-  try {
-    localStorage.setItem(SIDEBAR_EXPANDED_KEY, JSON.stringify(state));
-  } catch {
-    /* swallow storage errors (e.g. SSR / quota) */
-  }
+function SectionLinks({ admin }: { admin: boolean }) {
+  const location = useLocation();
+  const section = taskFor(location.pathname);
+  const selected = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const node = selected.current;
+    if (node?.parentElement) {
+      const parent = node.parentElement;
+      parent.scrollLeft = node.offsetLeft - (parent.clientWidth - node.clientWidth) / 2;
+    }
+  }, [location.pathname]);
+  if (!section || section.path !== location.pathname) return null;
+  const paths = section.task.paths.filter(path => canOpen(path, admin));
+  if (paths.length < 2) return null;
+  return <nav className="ws-sections" aria-label={section.task.label + '相关页面'}>
+    {paths.map(path => <Link key={path} aria-current={path === section.path ? 'page' : undefined}
+      ref={path === section.path ? selected : undefined}
+      to={path === section.path ? location : relatedPath(path, location.pathname, new URLSearchParams(location.search))}>
+      {labelFor(path)}
+    </Link>)}
+  </nav>;
 }
 
-interface SidebarContentProps {
-  collapsed: boolean;
-  onItemClick?: () => void;
+const shortcuts = [
+  ['/dashboard','今日',DashboardOutlined], ['/global','市场',CompassOutlined],
+  ['/favorites','自选',StarOutlined], ['/research-desk','跟踪',ExperimentOutlined],
+] as const;
+function MobileDock({ onOpen }: { onOpen: () => void }) {
+  const section = taskFor(useLocation().pathname);
+  return <nav aria-label="常用导航" className="ws-dock">
+    {shortcuts.map(([path,label,Icon]) =>
+      <Link key={path} to={path} aria-current={(path === '/global' ? section?.group.short === '市场' : section?.task.paths[0] === path) ? 'location' : undefined}>
+        <Icon />{label}
+      </Link>)}
+    <button type="button" onClick={onOpen} aria-haspopup="dialog"><MenuOutlined />更多</button>
+  </nav>;
 }
 
-/* ------------------------------------------------------------
- * SidebarContent — the 1-level group + 2-level collapsible nav.
- * Both desktop modes and the mobile drawer use the same filtered routes.
- * ------------------------------------------------------------ */
-function SidebarContent({ collapsed, onItemClick }: SidebarContentProps) {
+function SidebarContent({ collapsed, onItemClick }: { collapsed: boolean; onItemClick?: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuthStore();
-  const isAdmin = user?.role === 'admin';
-
-  // Group menu items by their `group` field, preserving sidebarGroups ordering.
-  const groupedItems = useMemo(() => {
-    const map = new Map<SidebarGroupKey, typeof menuRoutes>();
-    for (const route of menuRoutes) {
-      const group = route.menu?.group;
-      if (!group) continue;
-      if ((group === 'admin' || group === 'ops') && !isAdmin) continue;
-      // Admin-flagged routes outside the admin group (e.g. ETL 运维看板
-      // under ops) are hidden from non-admin users as well.
-      if (route.admin && !isAdmin) continue;
-      if (!map.has(group)) map.set(group, []);
-      map.get(group)!.push(route);
-    }
-    return sidebarGroups
-      .filter((g) => map.has(g.key))
-      .map((g) => ({ group: g, items: map.get(g.key)! }));
-  }, [isAdmin]);
-
-  const activePath = useMemo(() => groupedItems
-    .flatMap(({ items }) => items)
-    .filter(r => location.pathname === r.path || location.pathname.startsWith(r.path + '/'))
-    .sort((a, b) => b.path.length - a.path.length)[0]?.path, [location.pathname, groupedItems]);
-
-  const [expanded, setExpanded] = useState(loadExpandedGroups);
-  // Auto-open the active group on navigation, but respect a manual close
-  // for this visit. Other groups follow the saved user preferences.
-  const [closedAt, setClosedAt] = useState<string>();
-  useEffect(() => {
-    persistExpandedGroups(expanded);
-  }, [expanded]);
-
-  return (
-    <>
-      {/* Logo */}
-      <button type="button" className="app-layout__logo" aria-label="AlloyResearch 首页"
-        onClick={() => { navigate('/dashboard'); onItemClick?.(); }}>
-        <AlloyMark />
-        {!collapsed && <span className="app-layout__logo-text">AlloyResearch</span>}
-      </button>
-
-      {/* Menu Items — grouped 1-level + 2-level collapsible */}
-      <nav className="app-layout__nav" aria-label="主导航">
-        {groupedItems.map(({ group, items }) => {
-          const GroupIcon = iconMap[group.icon];
-          const groupHasActive = items.some(r => r.path === activePath);
-          const isOpen = groupHasActive ? closedAt !== location.key : !!expanded[group.key];
-          const toggleGroup = () => {
-            if (groupHasActive) setClosedAt(isOpen ? location.key : undefined);
-            setExpanded(prev => ({ ...prev, [group.key]: !isOpen }));
-          };
-          const groupHeaderId = `sidebar-group-${group.key}`;
-
-          return (
-            <div
-              key={group.key}
-              className={`app-layout__nav-group ${isOpen ? 'is-open' : 'is-collapsed'} ${
-                groupHasActive ? 'has-active' : ''
-              }`}
-            >
-              {!collapsed && (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={isOpen}
-                  aria-controls={groupHeaderId}
-                  className="app-layout__nav-group-header"
-                  onClick={toggleGroup}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleGroup();
-                    }
-                  }}
-                >
-                  {GroupIcon && (
-                    <span className="app-layout__nav-group-icon" aria-hidden="true">
-                      <GroupIcon />
-                    </span>
-                  )}
-                  <span className="app-layout__nav-group-label">{group.label}</span>
-                  <span
-                    className={`app-layout__nav-group-chevron ${isOpen ? 'is-open' : ''}`}
-                    aria-hidden="true"
-                  >
-                    <DownOutlined />
-                  </span>
-                </div>
-              )}
-              {collapsed ? (
-                <Dropdown placement="bottomLeft" trigger={['click']} menu={{
-                  items: items.map(route => {
-                    const Icon = route.menu?.icon ? iconMap[route.menu.icon] : null;
-                    return { key: route.path, label: route.menu?.label || route.menu?.name, icon: Icon && <Icon /> };
-                  }),
-                  selectedKeys: activePath ? [activePath] : [],
-                  onClick: ({ key }) => { navigate(key); onItemClick?.(); },
-                }}>
-                  <button type="button" className="workspace-rail" aria-label={group.label} aria-haspopup="menu">
-                    {GroupIcon && <GroupIcon aria-hidden="true" />}
-                    <span>{railLabels[group.key]}</span>
-                  </button>
-                </Dropdown>
-              ) : (
-                <div
-                  id={groupHeaderId}
-                  className="app-layout__nav-group-items"
-                  role="region"
-                  aria-label={`${group.label} 子菜单`}
-                  hidden={!isOpen}
-                >
-                  {items.map((route) => {
-                    const isActive = route.path === activePath;
-                    const Icon = route.menu?.icon ? iconMap[route.menu.icon] : null;
-                    const label = route.menu?.label || route.menu?.name || '';
-                    return (
-                      <div
-                        key={route.path}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={label}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`app-layout__nav-item ${isActive ? 'app-layout__nav-item--active' : ''}`}
-                        onClick={() => {
-                          navigate(route.path);
-                          onItemClick?.();
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            navigate(route.path);
-                            onItemClick?.();
-                          }
-                        }}
-                      >
-                        {Icon && (
-                          <span className="app-layout__nav-icon" aria-hidden="true">
-                            <Icon />
-                          </span>
-                        )}
-                        <span className="app-layout__nav-label">{label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </nav>
-    </>
-  );
+  const admin = useAuthStore(s => s.user?.role === 'admin');
+  const current = taskFor(location.pathname);
+  return <>
+    <Link className="app-layout__logo" aria-label="AlloyResearch 首页" to="/dashboard" onClick={onItemClick}>
+      <AlloyMark />
+      {!collapsed && <span className="app-layout__logo-text">AlloyResearch</span>}
+    </Link>
+    <nav className="ws-nav" aria-label="主导航">
+      {workspaceGroups.map(group => {
+        const inGroup = group === current?.group;
+        const paths = group.tasks.flatMap(task => task.paths).filter(path => canOpen(path, admin));
+        if (!paths.length || (!admin && group.label === '运维')) return null;
+        const Icon = iconMap[group.icon];
+        if (collapsed) return <div key={group.label} className={inGroup ? 'has-active' : ''}>
+          <Dropdown trigger={['click']} placement="bottomLeft" menu={{
+            items: paths.map(path => ({key:path, label:labelFor(path)})),
+            selectedKeys: current ? [current.path] : [],
+            onClick: ({key}) => { navigate(key); onItemClick?.(); },
+          }}>
+            <button type="button" className="workspace-rail" aria-label={group.label} aria-haspopup="menu">
+              <Icon /><span>{group.short}</span>
+            </button>
+          </Dropdown>
+        </div>;
+        if (group.auxiliary) return <details className="ws-extra" key={group.label} open={inGroup}>
+          <summary><Icon />{group.label}<DownOutlined /></summary>
+          {paths.map(path => <Link key={path} to={path} onClick={onItemClick}
+            aria-current={current?.path === path ? 'page' : undefined}>{labelFor(path)}</Link>)}
+        </details>;
+        return <div className="ws-group" key={group.label}>
+          <span>{group.label}</span>
+          {group.tasks.map(task => {
+            const path = task.paths[0];
+            if (!canOpen(path, admin)) return null;
+            const EntryIcon = iconMap[routesByPath.get(path)?.menu?.icon || ''] ?? Icon;
+            return <Link key={path} to={path} onClick={onItemClick}
+              aria-current={current?.task === task ? 'location' : undefined}>
+              <EntryIcon />{task.label}
+            </Link>;
+          })}
+        </div>;
+      })}
+    </nav>
+  </>;
 }
 
 /* ------------------------------------------------------------
@@ -485,7 +388,7 @@ export default function AppLayout() {
   } = useSettingsStore();
   const { theme, setTheme, effectiveTheme, systemPreference } = useTheme();
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem('alloy:nav') !== 'expanded'; }
+    try { return localStorage.getItem('alloy:nav') === 'rail' || (!localStorage.getItem('alloy:nav') && window.innerWidth < 1100); }
     catch { return true; }
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -592,36 +495,17 @@ export default function AppLayout() {
     const path = location.pathname;
     if (path === '/' || path === '/dashboard') return null;
 
-    const segments = path.split('/').filter(Boolean);
-    let matchedPath = '';
-    let matchedRoute: typeof menuRoutes[number] | undefined;
-    for (const seg of segments) {
-      const candidate = `/${segments.slice(0, segments.indexOf(seg) + 1).join('/')}`;
-      const found = menuRoutes.find((r) => r.path === candidate);
-      if (found) {
-        matchedPath = candidate;
-        matchedRoute = found;
-      }
+    const current = taskFor(path);
+    if (!current) return null;
+    const base = current.path;
+    const tail = path.slice(base.length + 1);
+    const items: { label: string; path?: string }[] = [{ label: '今日', path: '/dashboard' }];
+    const task = current.task;
+    if (task.label !== labelFor(base) && task.paths.length > 1) {
+      items.push({ label: task.label, path: task.paths[0] });
     }
-    if (!matchedRoute || !matchedRoute.menu) return null;
-
-    const tail = path.slice(matchedPath.length).replace(/^\/+/, '');
-
-    // When the URL has a trailing dynamic segment (e.g. /instruments/510300),
-    // use DYNAMIC_SEGMENTS to show a friendlier label like "标的详情" instead
-    // of the list route's name.
-    const lastSegment = matchedPath.split('/').filter(Boolean).pop() || '';
-    const dynamicLabel = tail ? DYNAMIC_SEGMENTS[lastSegment] : undefined;
-
-    const items: { label: string; path?: string }[] = [
-      { label: '首页', path: '/dashboard' },
-    ];
-    if (matchedPath !== '/dashboard') {
-      items.push({ label: dynamicLabel || matchedRoute.menu.name, path: matchedPath });
-    }
-    if (tail) {
-      items.push({ label: tail });
-    }
+    items.push({ label: tail ? DYNAMIC_SEGMENTS[base.slice(1)] || labelFor(base) : labelFor(base), path: base });
+    if (tail) items.push({ label: tail });
     return items;
   }, [location.pathname]);
 
@@ -636,7 +520,7 @@ export default function AppLayout() {
   const hideFooter = location.pathname === '/chat';
 
   return (
-    <div className="app-layout">
+    <div className={isMobile && !hideFooter ? "app-layout ws-with-dock" : "app-layout"}>
       {/* a11y: keyboard/screen-reader users can skip the nav straight to
           the main content. Visually hidden until :focus-visible (styles
           in components-cleanup.css, token-based). */}
@@ -705,8 +589,8 @@ export default function AppLayout() {
               try { localStorage.setItem('alloy:nav', value ? 'rail' : 'expanded'); }
               catch { /* Preferences can be unavailable in private browsing. */ }
             }} />}
-            {!breadcrumb && <span className="workspace-brand">AlloyResearch</span>}
-            {breadcrumb && breadcrumb.length > 0 && (
+            {(!breadcrumb || isMobile) && <span className="workspace-brand">AlloyResearch</span>}
+            {!isMobile && breadcrumb && breadcrumb.length > 0 && (
               <nav aria-label="页面路径" className="app-layout__breadcrumb">
                 {breadcrumb.map((item, idx) => {
                   const isLast = idx === breadcrumb.length - 1;
@@ -983,6 +867,7 @@ export default function AppLayout() {
         {/* Page Content — padding per Phase 3 spec (32px desktop, 16px mobile) */}
         <div className="app-layout__content">
           <div className="app-layout__content-wrap">
+            <SectionLinks admin={user?.role === 'admin'} />
             <Outlet />
             {!hideFooter && (
               <footer className="app-layout__footer">
@@ -992,6 +877,7 @@ export default function AppLayout() {
           </div>
         </div>
       </main>
+      {isMobile && !hideFooter && <MobileDock onOpen={() => setDrawerOpen(true)} />}
 
       {/* K14: global onboarding tour, mounts only when not completed. */}
       <OnboardingTour />

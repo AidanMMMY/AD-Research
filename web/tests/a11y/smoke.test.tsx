@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 /**
  * A11y smoke tests — Phase 7c (2026-07-16).
  *
@@ -140,7 +141,7 @@ async function runAxe(container: Element): Promise<AxeResult> {
 describe('AppLayout a11y smoke', () => {
   it('renders the app shell landmarks without violations', async () => {
     const AppLayout = (await import('@/components/AppLayout')).default;
-    const { container } = render(<AppLayout />);
+    const { container } = render(<MemoryRouter future={{v7_startTransition:true,v7_relativeSplatPath:true}}><AppLayout /></MemoryRouter>);
     // Sanity-check the shell rendered — sidebar nav + main landmark.
     expect(container.querySelector('nav[aria-label="主导航"]')).not.toBeNull();
     expect(container.querySelector('main')).not.toBeNull();

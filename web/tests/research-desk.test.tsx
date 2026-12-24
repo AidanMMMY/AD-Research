@@ -72,3 +72,39 @@ it('binds only the selected report and exact quote, clearing it on symbol change
       due_on:'2027-01-22',target:{report_id:4,quote,keyword:'营业收入'}},
   }));
 });
+
+function populated(path = '/research-desk') {
+  const sample = {due_on:'2027-01-22',created_on:'2026-12-23',reviews:[],shared:[],contrary:'反证',version:1};
+  vi.mocked(client.get).mockResolvedValueOnce({data:{today:'2026-12-23',incoming:[],cases:[
+    {...sample,id:1,symbol:'AAA',thesis:'长期预期'},
+    {...sample,id:2,symbol:'BBB',thesis:'新披露预期',changed:true},
+    {...sample,id:3,symbol:'AAA',thesis:'旧预期',archived:true},
+  ]}});
+  show(path);
+}
+
+it('puts changes first and preserves an explicit selection when filtering', async () => {
+  populated();
+  await screen.findByRole('heading',{name:'新披露预期'});
+  fireEvent.click(screen.getByRole('button',{name:/长期预期/}));
+  await screen.findByRole('heading',{name:'长期预期'});
+  fireEvent.change(screen.getByLabelText('搜索研究记录'),{target:{value:'bbb'}});
+  expect(screen.getByRole('heading',{name:'新披露预期'})).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('搜索研究记录'),{target:{value:''}});
+  expect(screen.getByRole('heading',{name:'长期预期'})).toBeTruthy();
+  expect(client.request).not.toHaveBeenCalled();
+});
+
+it('resolves archived links by case id without reactivating a record', async () => {
+  populated('/research-desk?case=3');
+  await screen.findByRole('heading',{name:'旧预期'});
+  expect(screen.queryByRole('button',{name:'核对证据'})).toBeNull();
+  expect(client.request).not.toHaveBeenCalled();
+});
+
+it('offers calendar-day review presets without saving the draft', async () => {
+  show('/research-desk?symbol=AAA');
+  fireEvent.click(await screen.findByRole('button',{name:'7 天后'}));
+  expect(screen.getByDisplayValue('2026-12-30')).toBeTruthy();
+  expect(client.request).not.toHaveBeenCalled();
+});

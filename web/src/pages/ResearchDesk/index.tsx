@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Checkbox, Input, Modal, Segmented, Tag, message } from 'antd';
 import { PlusOutlined, CalendarOutlined, LockOutlined, ArrowRightOutlined } from '@ant-design/icons';
@@ -32,7 +32,7 @@ function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => voi
   const latest = item.reviews[0];
   return <article className="rd-card">
     <header>
-      <Link to={'/instruments/' + symbol}>{item.symbol}</Link>
+      <Link state={{fromList:'/research-desk'}} to={'/instruments/' + symbol + '?tab=evidence'}>{item.symbol}</Link>
       {item.changed && <Tag color="blue">报告更新</Tag>}
       {item.due && <Tag color="gold">到期核对</Tag>}
       <span><CalendarOutlined /> {item.archived ? '已归档' : item.due_on + ' 核对'}</span>
@@ -78,11 +78,35 @@ function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => voi
   </article>;
 }
 
+function DuePicker({today, review = false}: {today: string; review?: boolean}) {
+  const [due, setDue] = useState(plusDays(today, 30));
+  return <div className="rd-picker">
+    <label htmlFor="rd-due_on">{review ? '下次核对日期' : '核对日期 · 上海时间'}
+      <Input type="date" required id="rd-due_on" name="due_on" min={review ? plusDays(today, 1) : today}
+        value={due} onChange={e => setDue(e.target.value)} />
+    </label>
+    <div className="rd-actions">{[7, 30, 90].map(n =>
+      <Button key={n} size="small" aria-pressed={due === plusDays(today, n)}
+        onClick={() => setDue(plusDays(today, n))}>{n} 天后</Button>)}</div>
+  </div>;
+}
+
 export default function ResearchDesk() {
+  const [params] = useSearchParams();
+  return <DeskWorkspace key={[params.get('symbol'), params.get('report'), params.get('track')].join(':')} />;
+}
+
+function DeskWorkspace() {
   const [params, setParams] = useSearchParams();
   const symbol = params.get('symbol')?.trim().toUpperCase() ?? '';
   const focused = params.get('case');
-  const [tab,setTab] = useState('跟踪中');
+  const [search, setSearch] = useState('');
+  const detail = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const setTab = (value: string) => {
+    setSearch('');
+    setParams(value === 'active' ? {} : {view:value}, {replace:true});
+  };
   const [dialog, setDialog] = useState<Dialog | null>(() => symbol ? {kind:'new'} : null);
   const [ticker, setTicker] = useState(symbol);
   const [tracking, setTracking] = useState(params.get('track') === '1');
@@ -92,11 +116,19 @@ export default function ResearchDesk() {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey:[...deskKey,'all'], queryFn:fetchDesk, staleTime:0, gcTime:0,
     retry:false, refetchInterval: dialog ? false : 45_000, refetchOnWindowFocus:'always' });
+  // Reveal a deep-linked item inside the queue, without scrolling the outer page.
+  useLayoutEffect(() => {
+    const root = list.current;
+    const row = root?.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (!root || !row) return;
+    const top = row.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    if (top < 0 || top + row.offsetHeight > root.clientHeight) root.scrollTop += top;
+  }, [focused, query.data, search]);
   const close = () => {
     setDialog(null);
     if (symbol) setParams({}, {replace:true});
   };
-  const mutation = useMutation({mutationFn:saveDesk, onSuccess: async (_, action) => {
+  const mutation = useMutation({mutationFn:saveDesk, onSuccess: async (result, action) => {
     if (action.path === '/mail/code') {
       setDialog({kind:'verify',address:String(action.body?.email)});
       return;
@@ -107,9 +139,14 @@ export default function ResearchDesk() {
       message.success('验证完成，请勾选并保存以开启提醒');
       return;
     }
-    close();
-    if (action.path === '/cases') setTab('跟踪中');
     await queryClient.invalidateQueries({queryKey:deskKey});
+    if (action.path === '/cases') {
+      setDialog(null);
+      setSearch('');
+      setParams(result.data?.id ? {case:String(result.data.id)} : {}, {replace:true});
+    } else {
+      close();
+    }
     message.success(action.method === 'delete' ? '已结束讨论' : '已保存');
   }});
   const open = (next:Dialog, withTarget = false) => {
@@ -126,8 +163,28 @@ export default function ResearchDesk() {
   if (!data) return <LoadingBlock label="正在读取研究记录" />;
   const active = data.cases.filter(c => !c.archived);
   const pending = active.filter(c => c.changed || c.due);
-  const cards = (tab === '待核对' ? pending : tab === '已归档' ? data.cases.filter(c => c.archived) : active)
-    .slice().sort((a,b) => Number(String(b.id)===focused) - Number(String(a.id)===focused));
+  const archived = data.cases.filter(c => c.archived);
+  const target = data.cases.find(c => String(c.id) === focused);
+  const view = params.get('view');
+  const tab = view === 'inbox' || view === 'archived' || view === 'pending'
+    ? view : target?.archived ? 'archived' : 'active';
+  const cards = tab === 'pending' ? pending : tab === 'archived' ? archived : active;
+  const needle = search.trim().toLowerCase();
+  const matches = cards.filter(c => [c.symbol, c.thesis, c.contrary].some(t => t.toLowerCase().includes(needle)));
+  if (tab !== 'archived') {
+    matches.sort((a,b) => Number(b.changed || b.due) - Number(a.changed || a.due)
+      || a.due_on.localeCompare(b.due_on) || b.id - a.id);
+  }
+  const selected = matches.find(c => String(c.id) === focused) ?? matches[0];
+  const choose = (id: number) => {
+    setParams({view:tab, case:String(id)}, {replace:true});
+    if (window.innerWidth <= 900) {
+      requestAnimationFrame(() => {
+        detail.current?.focus({preventScroll:true});
+        detail.current?.scrollIntoView?.({block:'start'});
+      });
+    }
+  };
   const unanswered = data.incoming.filter(i => !i.answer).length;
   const current = dialog && 'item' in dialog ? dialog.item : null;
   const serverError = axios.isAxiosError(mutation.error) ? mutation.error.response?.data?.detail : null;
@@ -156,26 +213,24 @@ export default function ResearchDesk() {
   };
   const emailAllowed = data.email_available || data.email_enabled;
   return <PageShell className="rd-page" maxWidth="wide">
-    <PageHeader eyebrow="私人研究" title="研究跟踪" description="留下当时的判断，约好下一次核对证据的时间。"
+    <PageHeader title="研究跟踪"
       extra={<div className="rd-actions">
         <Button onClick={() => open({kind:'mail'})}>邮件提醒 · {data.email_enabled ? '开' : '关'}</Button>
         <Button onClick={() => open({kind:'new'}, true)}>跟踪经营目标</Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => open({kind:'new'})}>记录判断</Button>
       </div>} />
-    <div className="rd-lead">
-      <div><small>今日 · {data.today}</small><strong>{pending.length} 项待核对</strong>
-        <p>{pending.length ? '优先查看新披露和已到期的判断。' : '今天没有到期事项或新入库的匹配报告。'}</p>
-      </div>
-      <div className="rd-context"><small>报告库最近披露 · {data.coverage || '未知'}</small>
-        <p>定期报告可能延迟或缺失。未出现更新时，请同时核对公司公告。</p>
-        <Link to="/filing-changes">报告变化对比 →</Link>
-      </div>
-    </div>
     <nav className="rd-tabs" aria-label="研究记录">
-      <Segmented options={['跟踪中','待核对','已归档','好友讨论']} value={tab} onChange={setTab} />
-      {unanswered > 0 && <Button type="link" onClick={() => setTab('好友讨论')}>{unanswered} 个邀请待回答</Button>}
+      <Segmented options={[
+        {label:'跟踪中 ' + active.length, value:'active'},
+        {label:'待核对 ' + pending.length, value:'pending'},
+        {label:'已归档 ' + archived.length, value:'archived'},
+        {label:'好友讨论' + (unanswered ? ' · ' + unanswered : ''), value:'inbox'},
+      ]} value={tab} onChange={setTab} />
+      {tab !== 'inbox' && <Input placeholder="搜索代码、判断或反证" aria-label="搜索研究记录" allowClear
+        value={search} onChange={e => setSearch(e.target.value)} />}
     </nav>
-    {tab === '好友讨论' ? (data.incoming.length ? data.incoming.map(invite => <article key={invite.id} className="rd-card">
+    {focused && !target && <Alert type="info" message="该记录不存在或无权查看，当前展示你的研究清单。" />}
+    {tab === 'inbox' ? (data.incoming.length ? data.incoming.map(invite => <article key={invite.id} className="rd-card">
       <small>{invite.sender} 邀请你 · {invite.symbol}</small><h2>{invite.question}</h2>
       {invite.answer ? <div className="rd-body"><div><small>你的独立判断</small><p>{invite.answer}</p></div>
         <aside><small>对方的原始判断</small><p>{invite.thesis}</p></aside></div>
@@ -183,14 +238,33 @@ export default function ResearchDesk() {
       <footer>{!invite.answer && <Button type="primary" onClick={() => open({kind:'reply',invite})}>独立回答</Button>}
         <Button onClick={() => open({kind:'revoke',id:invite.id})}>退出讨论</Button></footer>
     </article>) : <p>暂无收到的邀请。你可以在自己的跟踪卡片上请一位好友独立判断。</p>)
-    : cards.length ? cards.map(item => <CaseCard key={item.id} item={item} open={open} />)
+    : selected ? <div className="rd-layout">
+      <div className="rd-list" ref={list} role="group" aria-label="判断清单">
+        {matches.map(c => <button type="button" key={c.id} aria-pressed={c.id === selected.id}
+          onClick={() => choose(c.id)}>
+          <strong>{c.symbol}</strong>
+          <em data-alert={c.changed || c.due}>{c.archived ? '已归档' :
+            [c.changed && '新披露', c.due && '已到期'].filter(Boolean).join(' · ') || c.due_on}</em>
+          <span>{c.thesis}</span>
+        </button>)}
+      </div>
+      <div className="rd-detail" ref={detail} tabIndex={-1}>
+        <CaseCard key={selected.id} item={selected} open={open} />
+        <Button type="link" className="rd-back" onClick={() => {
+          list.current?.scrollIntoView?.({block:'start'});
+          list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+        }}>↑ 返回判断清单</Button>
+      </div>
+    </div> : needle ? <p>没有匹配的记录。<Button type="link" onClick={() => setSearch('')}>清空搜索</Button></p>
       : <article className="rd-card">
-        {tab === '跟踪中' ? <><small>从一个可以验证的问题开始</small><h2>如果收入增长，经营现金流也在改善吗？</h2>
+        {tab === 'active' ? <><small>从一个可以验证的问题开始</small><h2>如果收入增长，经营现金流也在改善吗？</h2>
           <p>写下你关注的标的、判断和一条能推翻判断的证据。默认只有你能看到。</p>
           <footer><Button type="primary" onClick={() => open({kind:'new'})}>记录第一条判断</Button>
             <Link to="/scenarios">先试试情景分析 →</Link></footer></>
-          : <p>{tab === '待核对' ? '暂无待核对的事项。' : '结束跟踪的判断和核对记录会保留在此。'}</p>}
+          : <p>{tab === 'pending' ? '暂无待核对的事项。' : '结束跟踪的判断和核对记录会保留在此。'}</p>}
       </article>}
+    {tab !== 'inbox' && <small className="rd-coverage">今日 {data.today} · 库内最近披露 {data.coverage || '未知'}。
+      报告可能延迟或缺失，请核对公司公告。 <Link to="/cninfo-reports">查阅披露 →</Link></small>}
     {dialog && <Modal open width={tracking || current?.target ? 680 : 520}
       title={dialog.kind === 'new' && tracking ? '跟踪经营目标' : title[dialog.kind]} footer={null} onCancel={close} maskClosable={false}
       closable={!mutation.isPending} keyboard={!mutation.isPending}>
@@ -203,7 +277,7 @@ export default function ResearchDesk() {
           {tracking && <Targets key={ticker} symbol={ticker} initialReport={initialReport} selection={selection} onSelect={select} />}
           <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" name="thesis" rows={3} maxLength={1200} placeholder="我预期什么变化？为什么？" /></label>
           <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" name="contrary" rows={2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
-          <label htmlFor="rd-due_on">核对日期 · 上海时间<Input type="date" required id="rd-due_on" name="due_on" min={data.today} defaultValue={plusDays(data.today,30)} /></label>
+          <DuePicker today={data.today} />
           <small>仅自己可见。原始记录保留，后续可以追加修正或结束跟踪。</small>
         </>}
         {dialog.kind === 'review' && current && <>
@@ -228,7 +302,7 @@ export default function ResearchDesk() {
           <label htmlFor="rd-evidence">依据与新判断<Input.TextArea required id="rd-evidence" name="evidence" rows={4} maxLength={1500} placeholder="原文、数字、来源和你的结论" /></label>
           {!current.target && current.filing && <Checkbox name="checked">已核对并引用 {current.filing.title}（{current.filing.date}）</Checkbox>}
           {verdict === 'close' ? <Alert type="warning" message="归档后保留个人记录，删除这条判断的所有好友讨论。" /> :
-            <label htmlFor="rd-due_on">下次核对日期<Input id="rd-due_on" name="due_on" type="date" required min={plusDays(data.today,1)} defaultValue={plusDays(data.today,30)} /></label>}
+            <DuePicker today={data.today} review />}
         </>}
         {dialog.kind === 'invite' && current && <>
           <label htmlFor="rd-username">好友的完整平台用户名<Input id="rd-username" name="username" required maxLength={50} autoComplete="off" /></label>

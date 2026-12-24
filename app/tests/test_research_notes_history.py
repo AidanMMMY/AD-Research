@@ -31,7 +31,7 @@ def history():
         )
         try:
             with (
-                patch("app.api.v1.research._AI_AVAILABLE", False),
+                patch("app.api.v1.research._ai_is_available", return_value=False),
                 patch("app.services.research_service.get_llm_provider", side_effect=AssertionError),
                 TestClient(app) as client,
             ):
@@ -90,3 +90,35 @@ def test_crypto_detail_does_not_expose_another_users_notes_or_signals(history):
     url = "/api/v1/crypto/BTCUSDT"
     assert [n["content"] for n in client.get(f"{url}/research").json()] == ["mine"]
     assert {s["strategy_id"] for s in client.get(f"{url}/signals").json()} == {1, 2}
+
+
+def test_offline_research_readers_keep_owner_scope(history):
+    from app.models.research import AIChatSession
+
+    db, client = history
+    db.add_all([AIChatSession(user_id=1, title="owner"), AIChatSession(user_id=2, title="other")])
+    db.commit()
+    with (
+        patch("app.services.chat_service.get_llm_provider", side_effect=AssertionError),
+        patch("app.services.sentiment_service.get_llm_provider", side_effect=AssertionError),
+        patch("app.services.sentiment_service.FinnhubProvider", side_effect=AssertionError),
+    ):
+        base = "/api/v1/research"
+        response = client.get(base + "/sentiment/000333.SZ")
+        assert response.status_code == 200 and response.json() is None
+        sessions = client.get(base + "/chat/sessions").json()
+        assert [session["title"] for session in sessions] == ["owner"]
+        assert client.get(base + "/chat/sessions/2/messages").json() == []
+        assert client.post(base + "/chat/sessions", json={"title":"new"}).status_code == 503
+
+
+def test_transient_cooldown_does_not_stick():
+    from types import SimpleNamespace
+
+    from app.api.v1 import research
+
+    provider = SimpleNamespace(is_available=False)
+    with patch.object(research, "_active_llm_provider", return_value=provider):
+        assert not research._ai_is_available()
+        provider.is_available = True
+        assert research._ai_is_available()

@@ -1,10 +1,11 @@
+import QueryFailure from '@/components/QueryFailure';
 import { useAuthStore } from '@/stores/auth';
 import { useMemo, useState } from 'react';
 import {
   Table, Drawer, Input, Select, DatePicker, Button, Space, Tag, message, Pagination,
 } from 'antd';
 import { SearchOutlined, ReloadOutlined, CalendarOutlined, FileTextOutlined } from '@ant-design/icons';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { type Dayjs } from 'dayjs';
 import PageShell from '@/components/PageShell';
 import Panel from '@/components/Panel';
@@ -68,22 +69,32 @@ const CNINFO_PAGE_STYLE = `
 }
 /* ---- Mobile (≤767px): table → hairline row-list (direction A) ---- */
 @media (max-width: 767px) {
-  .cninfo-reports__filters .filter-toolbar__filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+  .app-layout .cninfo-reports__filters .filter-toolbar__filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    gap: 7px;
     width: 100%;
+    overflow: visible;
   }
-  .cninfo-reports__filters .filter-toolbar__filters::-webkit-scrollbar {
-    display: none;
+  .app-layout .cninfo-reports__filters .filter-toolbar__filters > * {
+    width: 100% !important;
+    min-width: 0 !important;
   }
-  .cninfo-reports__filters .filter-toolbar__filters > * {
-    flex: 0 0 auto;
+  .app-layout .cninfo-reports__filters .ant-picker { grid-column: 1 / 3; }
+  .app-layout .cninfo-reports__filters .ant-input-affix-wrapper { grid-column: 1 / -1; }
+  .app-layout .cninfo-reports__filters .ant-picker-input > input { font-size: 13px; }
+  .cninfo-mrow {
+    display: flex;
+    padding: 11px 0;
+    align-items: center;
+    gap: 6px;
+    border-bottom: 1px solid var(--border-default);
+    cursor: pointer;
   }
-  .cninfo-reports__filters .ant-select { min-width: 130px; }
-  .cninfo-reports__filters .ant-picker { min-width: 230px; }
-  .cninfo-reports__filters .ant-input-affix-wrapper { min-width: 200px; }
+  .cninfo-mrow .ant-tag { margin: 0; font-size: 12px; }
+  .cninfo-mrow__side { display: grid; justify-items: end; gap: 4px; text-align: right; color: var(--text-secondary); font-size: 13px; }
+  .cninfo-reports__coverage { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); padding-block: 6px 10px; }
+  .cninfo-reports__coverage b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
 
   .cninfo-mrow:active {
     background: var(--bg-active);
@@ -150,8 +161,15 @@ const sourceName = (key: string) => ({
 export default function CninfoReportsPage() {
   const isAdmin = useAuthStore(state => state.user?.role === 'admin');
   const isMobile = useIsMobile();
-  const [search, setSearch] = useState('');
-  const [adjunctType, setAdjunctType] = useState<CninfoAdjunctType | undefined>();
+  const [params, setParams] = useSearchParams();
+  const search = params.get('symbol') ?? '';
+  const adjunctType = ADJUNCT_OPTIONS.find(option => option.value === params.get('type'))?.value;
+  function changeFilter(symbol: string, type?: CninfoAdjunctType) {
+    const next = new URLSearchParams();
+    if (symbol) next.set('symbol', symbol);
+    if (type) next.set('type', type);
+    setParams(next, { replace:true });
+  }
   const [fiscalYear, setFiscalYear] = useState<number | undefined>();
   const [hasText, setHasText] = useState<boolean | undefined>();
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
@@ -175,14 +193,13 @@ export default function CninfoReportsPage() {
     [debouncedSearch, fiscalYear, adjunctType, hasText, dateRange, page, pageSize],
   );
 
-  const { data, isLoading, refetch, dataUpdatedAt, isFetching } = useCninfoReportList(listParams);
+  const { data, isLoading, isError, refetch, dataUpdatedAt, isFetching } = useCninfoReportList(listParams);
   const { data: coverage } = useCninfoReportCoverage();
   const { data: detail, isLoading: detailLoading } = useCninfoReportDetail(detailId);
   const refreshMutation = useRefreshCninfoReports();
 
   const handleReset = () => {
-    setSearch('');
-    setAdjunctType(undefined);
+    changeFilter('');
     setFiscalYear(undefined);
     setHasText(undefined);
     setDateRange(null);
@@ -293,12 +310,9 @@ export default function CninfoReportsPage() {
       <PageHeader
         eyebrow="研究"
         title="A 股定期报告"
-        description="按披露日期收录公告，优先补全持仓、研究跟踪、自选与标的池的正文。可筛选已有文本的报告进行对比。"
+        description={isMobile ? undefined : "按披露日期收录公告，优先补全持仓、研究跟踪、自选与标的池的正文。可筛选已有文本的报告进行对比。"}
         extra={
           <Space size="middle" wrap>
-            <Link to={/^[0-9]{6}\.(SH|SZ|BJ)$/.test(search.trim().toUpperCase())
-              ? '/filing-changes?symbol=' + search.trim().toUpperCase() + '&type=' + (adjunctType && adjunctType !== 'other' ? adjunctType : 'annual')
-              : '/filing-changes'}>对比报告</Link>
             <LastUpdated at={dataUpdatedAt} loading={isFetching && !data} />
             <HelpTrigger tooltip="AI 解读定期报告数据" />
             {isAdmin && <Button
@@ -312,7 +326,12 @@ export default function CninfoReportsPage() {
         }
       />
 
-      {coverage ? (
+      {coverage && isMobile && <div className="cninfo-reports__coverage">
+        <span>报告 <b>{coverage.total_reports?.toLocaleString() ?? '—'}</b></span>
+        <span>覆盖 <b>{coverage.stocks_covered?.toLocaleString() ?? '—'}</b> 家</span>
+        <span>有正文 <b>{coverage.stocks_with_text?.toLocaleString() ?? '—'}</b> 家</span>
+      </div>}
+      {coverage && !isMobile ? (
         <Panel variant="default" title="覆盖度" className="cninfo-coverage">
           <div className="ad-metric-strip">
             <div className="ad-metric-item">
@@ -324,21 +343,21 @@ export default function CninfoReportsPage() {
               <div className="ad-metric-item__value">{coverage.stocks_covered}</div>
             </div>
             <div className="ad-metric-item">
-              <div className="ad-metric-item__label">已提取文本</div>
+              <div className="ad-metric-item__label">已有正文的公司</div>
               <div className="ad-metric-item__value">{coverage.stocks_with_text}</div>
             </div>
           </div>
         </Panel>
       ) : null}
 
-      <FilterToolbar total={total} className="cninfo-reports__filters">
+      <FilterToolbar total={data ? total : undefined} className="cninfo-reports__filters">
         <Input
-          placeholder="搜索 ts_code (如 600519.SH)"
+          aria-label="证券代码" placeholder="证券代码，例如 600519.SH"
           allowClear
           prefix={<SearchOutlined />}
           value={search}
           onChange={(e) => {
-            setSearch(e.target.value);
+            changeFilter(e.target.value.toUpperCase().trim(), adjunctType);
             setPage(1);
           }}
           style={{ width: 240 }}
@@ -348,7 +367,7 @@ export default function CninfoReportsPage() {
           allowClear
           value={adjunctType}
           onChange={(v) => {
-            setAdjunctType(v);
+            changeFilter(search, v);
             setPage(1);
           }}
           options={ADJUNCT_OPTIONS}
@@ -391,7 +410,7 @@ export default function CninfoReportsPage() {
       <Panel variant="default" padding="none">
         {isLoading ? (
           <LoadingBlock size="lg" />
-        ) : items.length === 0 ? (
+        ) : isError ? <QueryFailure subject="定期报告" retry={refetch} /> : items.length === 0 ? (
           <EmptyState
             icon={<FileTextOutlined />}
             title="暂无符合条件的定期报告"
@@ -405,8 +424,8 @@ export default function CninfoReportsPage() {
               {items.map((r) => (
                 <div
                   key={r.id}
-                  className="hairline-row hairline-row--clickable cninfo-mrow"
                   {...clickableRow(() => handleOpenDetail(r.id), { role: 'button' })}
+                  className="hairline-row hairline-row--clickable cninfo-mrow"
                 >
                   <div className="cninfo-mrow__main">
                     <div className="cninfo-mrow__title">{r.announcement_title}</div>
@@ -416,10 +435,11 @@ export default function CninfoReportsPage() {
                         {ADJUNCT_LABEL[r.adjunct_type] ?? r.adjunct_type}
                       </Tag>
                       {r.fiscal_year != null && <span className="tabular-nums">{r.fiscal_year}</span>}
-                      <span>{sourceName(r.source)} · {formatDate(r.announcement_time)}</span>
+                      <span>{sourceName(r.source)}</span>
                     </div>
                   </div>
                   <div className="cninfo-mrow__side">
+                    <span>{formatDateTime(r.announcement_time, 'YYYY-MM-DD')}</span>
                     <Tag color={extractionColor(r.extraction_status)}>
                       {EXTRACTION_LABEL[r.extraction_status] ?? r.extraction_status}
                     </Tag>
@@ -494,15 +514,20 @@ function CninfoReportDetailDrawer({
                 {ADJUNCT_LABEL[report.adjunct_type] ?? report.adjunct_type}
               </Tag>
               <InstrumentCodeTag code={report.ts_code} name={report.stock_name} />
+              <Link to={'/instruments/' + encodeURIComponent(report.ts_code)}>标的详情</Link>
               <span>{sourceName(report.source)} · {formatDate(report.announcement_time)}</span>
               {['annual', 'semi', 'q1', 'q3'].includes(report.adjunct_type) && (
-                <Link to={'/filing-changes?symbol=' + encodeURIComponent(report.ts_code) + '&type=' + report.adjunct_type}>
+                <Link to={'/filing-changes?symbol=' + encodeURIComponent(report.ts_code) + '&type=' + report.adjunct_type + '&current=' + report.id}>
                   对比同类报告
                 </Link>
               )}
             </Space>
 
-            <Panel variant="minimal" title="正文预览" className="ad-mt-4">
+            <p><Link to={'/research-desk?symbol=' + encodeURIComponent(report.ts_code)
+              + (report.extracted_text_preview ? '&track=1&report=' + report.id : '')}>
+              {report.extracted_text_preview ? '引用原文跟踪经营目标' : '记录研究判断'} →
+            </Link></p>
+            <Panel variant="minimal" title="正文预览"  className="ad-mt-4">
               {report.extracted_text_preview ? (
                 <div className="ad-pre-wrap">{report.extracted_text_preview}</div>
               ) : (

@@ -18,3 +18,25 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+.rank-actions { display: flex; align-items: center; gap: 12px; }
+.rank-actions button { border: none; background: transparent; min-height: 38px; padding: 0; color: var(--accent); cursor: pointer; }
+.score-mobile-list .score-line {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 35px minmax(0,1fr) auto 52px;
+  gap: 4px 6px;
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 14px;
+  text-decoration: none;
+  padding: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-line > b { color: var(--text-secondary); font-size: 14px; }
+.score-line small { display: block; font-size: 13px; color: var(--text-secondary); margin-top: 3px; }
+.score-line-identity > * { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.score-line-context { font-size: 13px; text-align: right; }
+.score-line > strong { font-size: 17px; text-align: right; }
+.score-line .score-line-factor { grid-column: 2 / -1; color: var(--accent); margin: 0; }

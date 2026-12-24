@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Table, List, Space, Select, InputNumber, Button, Row, Col } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import type { ColumnsType, TableProps } from 'antd/es/table';
@@ -457,7 +457,7 @@ export default function Screen() {
       <PageHeader
         eyebrow="全市场"
         title="全市场筛选器"
-        description="按评分、风险、收益、夏普等多维条件筛选全市场标的"
+        description={isMobile ? undefined : "按评分、风险、收益、夏普等多维条件筛选全市场标的"}
         extra={
           <Space size="middle">
             <LastUpdated prefix="结果刷新于" at={results ? resultsUpdatedAt : undefined} loading={resultsFetching && !results} />
@@ -465,10 +465,6 @@ export default function Screen() {
           </Space>
         }
       />
-      {/* P1-2 互跳引导（2026-08-02 IA 调整）：筛选器 ↔ 评分排名 */}
-      <div className="ad-mb-3" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-        想看现成榜单？<Link to="/scores">评分排名 →</Link>
-      </div>
       <Space wrap className="ad-mb-3">
         <span className="ad-text-small">
           {linked ? location.state?.origin ?? '链接条件' : saved ? '上次条件' : '默认条件'} · {preset

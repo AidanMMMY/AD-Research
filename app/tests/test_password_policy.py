@@ -629,6 +629,16 @@ def test_account_email_delivery(db_session, seeded_users, monkeypatch, outcome):
             .split("用户名</td>")[1]
             .split("</tr>")[0]
         )
-        assert "image/png" in [
-            part.get_content_type() for part in _build_message(notice.get_settings(), *args).walk()
-        ]
+        mail = _build_message(notice.get_settings(), *args)
+        assert "image/png" in [part.get_content_type() for part in mail.walk()]
+        signature = "From your friend, Aidan"
+        assert signature not in str(mail["Subject"]) and mail["From"] == "test"
+        bodies = {
+            part.get_content_type(): part.get_payload(decode=True).decode("utf-8")
+            for part in mail.walk()
+            if part.get_content_maintype() == "text"
+        }
+        for kind in ("text/plain", "text/html"):
+            body = bodies[kind]
+            assert body.count(signature) == 1
+            assert body.index("很高兴你也来了") < body.index(signature) < body.index("临时密码")

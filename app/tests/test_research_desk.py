@@ -51,10 +51,12 @@ def new(client):
         "contrary": "private-risk",
         "due_on": service.today().isoformat(),
     }
-    assert client.post("/desk/cases", json=body).status_code == 201
+    created = client.post("/desk/cases", json=body)
+    assert created.status_code == 201
     view = client.get("/desk")
     assert "no-store" in view.headers["cache-control"]
     case = view.json()["cases"][0]
+    assert created.json()["id"] == case["id"]
     assert case["due"] and not case["changed"]
     return case
 

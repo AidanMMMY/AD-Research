@@ -79,7 +79,7 @@ const symbolPattern = /^[0-9]{6}\.(SH|SZ|BJ)$/;
 
 export default function FilingChanges() {
   const [search, setSearch] = useSearchParams();
-  const symbol = (search.get('symbol') ?? '000333.SZ').trim().toUpperCase();
+  const symbol = (search.get('symbol') ?? '').trim().toUpperCase();
   const period = search.get('type') || 'annual';
   const topic = search.get('topic') || 'all';
   const keyword = search.get('keyword') || '';
@@ -108,7 +108,7 @@ export default function FilingChanges() {
       <PageHeader eyebrow="A 股定期报告" title="报告变化对比"
         description="核对同一家公司两份同类报告中的数字与措辞。默认选择最近两个有记录财年的最新版本。"
         extra={<Space wrap>
-          <Link to="/cninfo-reports">报告库</Link>
+          <Link to={valid ? '/cninfo-reports?' + new URLSearchParams({symbol,type:period}) : '/cninfo-reports'}>报告库</Link>
           {valid && <Link to={'/research-desk?symbol=' + symbol}>跟踪 {symbol} →</Link>}
         </Space>} />
       <Panel>
@@ -131,7 +131,7 @@ export default function FilingChanges() {
           {data && <span>匹配 {years.size} 个财年 · {data.versions.length} 个版本{latest && ' · 最近披露 ' + latest}</span>}
         </Space>
       </Panel>
-      {!valid && <Alert type="warning" message="请输入六位代码和交易所后缀，例如 600519.SH" />}
+      {symbol && !valid && <Alert type="warning" message="请输入六位代码和交易所后缀，例如 600519.SH" />}
       {isLoading && <LoadingBlock label="正在比对已提取的正文" />}
       {isError && <Alert type="error" message="对比失败，请检查版本选择或稍后重试"
         action={<Space><Button onClick={() => setSearch({ symbol })}>重置版本</Button>

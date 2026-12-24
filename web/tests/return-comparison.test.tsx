@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -36,7 +37,7 @@ function compare(a: number[], b: number[] | Error) {
     return { data: { items } } as Awaited<ReturnType<typeof marketApi.history>>;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ReturnComparison /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter future={{v7_startTransition:true,v7_relativeSplatPath:true}}><ReturnComparison /></MemoryRouter></QueryClientProvider>);
   fireEvent.click(screen.getByText('比较'));
 }
 

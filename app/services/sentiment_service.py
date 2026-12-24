@@ -10,6 +10,7 @@ GDELT: completely free, unlimited, pre-computed "tone" scores.
 import json
 import logging
 from datetime import date, datetime, timedelta
+from functools import cached_property
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -38,9 +39,14 @@ class SentimentService:
 
     def __init__(self, db: Session) -> None:
         self.db = db
-        provider = get_llm_provider()
-        self.llm = LLMService(provider)
-        self.finnhub = FinnhubProvider()
+
+    @cached_property
+    def llm(self) -> LLMService:
+        return LLMService(get_llm_provider())
+
+    @cached_property
+    def finnhub(self) -> FinnhubProvider:
+        return FinnhubProvider()
 
     # ------------------------------------------------------------------
     # Finnhub News Ingestion

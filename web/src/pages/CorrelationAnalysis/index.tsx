@@ -1,3 +1,4 @@
+import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useState } from 'react';
 import './styles.css';
 import { Row, Col, Select } from 'antd';
@@ -27,7 +28,7 @@ const METHOD_OPTIONS = [
 
 export default function CorrelationAnalysis() {
   const mode = useSettingsStore((s) => s.mode);
-  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const {codes: selectedCodes, setCodes: setSelectedCodes} = useAnalysisCodes(20);
   const [window, setWindow] = useState<number>(60);
   const [method, setMethod] = useState<'pearson' | 'spearman'>('pearson');
 

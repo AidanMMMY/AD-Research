@@ -1,3 +1,4 @@
+import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Radio, Space } from 'antd';
 import { toLocal } from '@/utils/datetime';
@@ -26,7 +27,7 @@ const TIME_RANGE_OPTIONS = [
 
 export default function ReturnComparison() {
   const settingsMode = useSettingsStore((s) => s.mode);
-  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const {codes: selectedCodes, setCodes: setSelectedCodes, excluded} = useAnalysisCodes(10);
   const [timeRange, setTimeRange] = useState<number>(12);
   const [mode, setMode] = useState<'normalized' | 'percentage'>('normalized');
   // Apple Design #14: when the user prefers reduced motion, drop the
@@ -86,6 +87,7 @@ export default function ReturnComparison() {
         title="收益对比"
         description="对比多只标的的历史收益曲线，支持归一化和日收益率两种模式"
       />
+      {excluded.length > 0 && <p role="status">收益对比限 10 项，未纳入计算 · {excluded.join('、')}</p>}
       <Panel title="收益曲线对比配置" variant="default">
         {/* No FilterToolbar wrapper: the grid owns its own layout, and the
             toolbar's border-bottom would dangle at the panel bottom. */}

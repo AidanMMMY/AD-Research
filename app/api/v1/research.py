@@ -32,8 +32,6 @@ router = APIRouter()
 # Helpers
 # ------------------------------------------------------------------
 
-_AI_AVAILABLE: bool | None = None
-
 # Provider display metadata for /ai/status. Keyed by lowercase provider
 # class name (sans "Provider"). Keep in sync with app.services.llm.
 _PROVIDER_META = {
@@ -50,37 +48,18 @@ def _active_llm_provider():
 
 
 def _ai_is_available() -> bool:
-    """Check if AI features are available (cached per process).
-
-    Must mirror ``get_llm_provider()`` selection: the platform's primary
-    chain is MiniMax (``LLM_PROVIDER=minimax``), so checking only
-    ``DEEPSEEK_API_KEY`` would report "not configured" while MiniMax is
-    actually serving (and vice versa).
-    """
-    global _AI_AVAILABLE
-    if _AI_AVAILABLE is None:
-        try:
-            _AI_AVAILABLE = _active_llm_provider().is_available
-        except Exception:
-            logger.exception("LLM provider availability check failed")
-            _AI_AVAILABLE = False
-    return _AI_AVAILABLE
+    """Cooldown is transient. Never cache a failed readiness check indefinitely."""
+    try:
+        return bool(_active_llm_provider().is_available)
+    except Exception:
+        logger.exception("LLM provider availability check failed")
+        return False
 
 
 def _require_ai():
-    """Raise 503 if AI is not configured."""
     if not _ai_is_available():
-        raise HTTPException(
-            status_code=503,
-            detail="AI 功能未配置。请在 .env 中设置当前 LLM_PROVIDER 对应的 API Key"
-                   "（MiniMax: MINIMAX_API_KEY / MINIMAX_CN_API_KEY；"
-                   "DeepSeek: DEEPSEEK_API_KEY）后重启服务。",
-        )
+        raise HTTPException(status_code=503, detail="AI 生成暂不可用，稍后再试。历史资料仍可查阅。")
 
-
-# ------------------------------------------------------------------
-# Schemas
-# ------------------------------------------------------------------
 
 class AIStatusResponse(BaseModel):
     available: bool
@@ -326,7 +305,6 @@ def get_sentiment(
     current_user: User = Depends(get_current_user),
 ):
     """Get aggregate sentiment for an instrument."""
-    _require_ai()
     service = SentimentService(db)
     result = service.get_aggregate_sentiment(instrument_code, lookback_days=days)
     if not result:
@@ -519,7 +497,6 @@ def list_chat_sessions(
     current_user: User = Depends(get_current_user),
 ):
     """List all AI chat sessions for the current user."""
-    _require_ai()
     service = ChatService(db)
     sessions = service.get_sessions(current_user.id)
     return [_session_to_response(s) for s in sessions]
@@ -532,7 +509,6 @@ def delete_chat_session(
     current_user: User = Depends(get_current_user),
 ):
     """Delete a chat session."""
-    _require_ai()
     service = ChatService(db)
     ok = service.delete_session(session_id, user_id=current_user.id)
     if not ok:
@@ -564,7 +540,6 @@ def get_chat_messages(
     current_user: User = Depends(get_current_user),
 ):
     """Get all messages in a chat session."""
-    _require_ai()
     service = ChatService(db)
     messages = service.get_messages(session_id, user_id=current_user.id)
     return [_message_to_response(m) for m in messages]

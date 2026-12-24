@@ -9,6 +9,7 @@ Uses AnthropicProvider with data pre-loading for grounded responses.
 
 import logging
 from datetime import datetime
+from functools import cached_property
 from typing import Any
 
 from sqlalchemy import func
@@ -39,8 +40,10 @@ class ChatService:
 
     def __init__(self, db: Session) -> None:
         self.db = db
-        provider = get_llm_provider()
-        self.llm = LLMService(provider)
+
+    @cached_property
+    def llm(self) -> LLMService:
+        return LLMService(get_llm_provider())
 
     # ------------------------------------------------------------------
     # Session Management
