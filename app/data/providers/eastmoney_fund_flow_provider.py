@@ -110,6 +110,9 @@ class EastMoneyFundFlowProvider:
     """东方财富 push2 直连 — 个股资金流历史 K 线 / 实时。"""
 
     name = "eastmoney"
+    # stock/get currently has neither a confirmed trade date nor a verified
+    # flow mapping. Its dated history adapter is independent of this contract.
+    supports_dated_realtime_flow = False
 
     def __init__(self, session: requests.Session | None = None) -> None:
         self._session = session or requests.Session()

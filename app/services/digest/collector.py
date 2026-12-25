@@ -245,10 +245,15 @@ class DigestDataCollector:
         if m:
             total = m.get("total_main_net_inflow")
             total_txt = _fmt_yi(total) if total is not None else "—"
+            regions = []
+            for key, label in (("sh", "沪"), ("sz", "深")):
+                count = m.get(f"{key}_sample_count")
+                scope = f"样本 {count} 只" if count is not None else "样本量未知"
+                regions.append(f"{label}（{scope}）{_fmt_yi(m.get(f'{key}_main_net_inflow'))}")
             lines.append(
                 f"大盘资金流（{m.get('trade_date')}）：沪深主力净流入 {total_txt}，"
-                f"沪 {_fmt_yi(m.get('sh_main_net_inflow'))} / "
-                f"深 {_fmt_yi(m.get('sz_main_net_inflow'))}"
+                + " / ".join(regions)
+                + "。分市场样本不可外推或相加替代整体。"
             )
         if data["sector"]:
             lines.append(

@@ -199,9 +199,7 @@ class _FakeChatProvider:
 
 
 def _patch_provider(monkeypatch, provider):
-    monkeypatch.setattr(
-        "app.services.llm.get_llm_provider", lambda *a, **k: provider
-    )
+    monkeypatch.setattr("app.services.llm.get_llm_provider", lambda *a, **k: provider)
 
 
 def test_summarize_slow_call_result_kept(db_session, monkeypatch):
@@ -259,3 +257,52 @@ def test_pending_reports_excludes_capped_rows(db_session, monkeypatch):
     assert capped.summary is None  # never picked up
     assert capped.summary_attempts == 3  # untouched
     assert fresh.summary is not None
+
+
+def test_report_window_covers_full_universe_over_year_boundary():
+    from datetime import timedelta
+
+    from app.services.research_report_service import _report_window
+
+    codes = [str(n) for n in range(5603)]
+    day = date(2026, 12, 31)
+    windows = [_report_window(codes, day + timedelta(days=n), 200) for n in range(29)]
+    assert all(len(set(items)) == len(items) == 200 for items in windows)
+    assert all(set(a).isdisjoint(b) for a, b in zip(windows, windows[1:], strict=False))
+    assert set().union(*windows) == set(codes)
+    assert _report_window(codes, day, 200) == windows[0]
+    assert _report_window(codes, day, 0) == []
+    assert _report_window([], day, 200) == []
+    assert _report_window(codes[:3], day, 200) == codes[:3]
+
+
+def test_report_batch_distinguishes_empty_and_refused_without_retry(db_session):
+    from types import SimpleNamespace
+
+    _seed_active_ashare_stocks(db_session, ("600519.SH", "000001.SZ", "600002.SH"))
+    job = ResearchReportsPipeline(db_session)
+    upstream = MagicMock()
+    job.provider._ak = upstream
+    refused = RuntimeError()
+    refused.response = SimpleNamespace(status_code=429)
+    upstream.stock_research_report_em.side_effect = [None, refused]
+    result = job.run_with_retry(max_attempts=2)
+    assert result.success and result.warnings and job._log.status == "partial"
+    assert upstream.stock_research_report_em.call_count == 2
+    assert job._log.extra_data["symbols"] == {
+        "attempted": 2,
+        "failed": 1,
+        "with_reports": 0,
+        "empty": 1,
+        "stopped_http": 429,
+    }
+    refused.response.status_code = 403
+    upstream.stock_research_report_em.side_effect = refused
+    result = job.run_with_retry(max_attempts=2)
+    assert not result.success and result.defer_retry and job._log.status == "failed"
+    assert upstream.stock_research_report_em.call_count == 3
+    assert job._log.extra_data["symbols"]["stopped_http"] == 403
+    upstream.stock_research_report_em.side_effect = [None, None, None]
+    assert job.run().success and job._log.status == "success"
+    assert job._log.extra_data["symbols"]["empty"] == 3
+    assert "stopped_http" not in job._log.extra_data["symbols"]

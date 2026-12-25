@@ -170,9 +170,12 @@ class FlowSignalListResponse(BaseModel):
 
 
 class MarketFundFlowOut(BaseModel):
-    """大盘整体资金流 (ak.stock_market_fund_flow 一次返回两行)。"""
+    """大盘汇总与同日分市场样本。无可用日期时不得冒用当日。"""
 
-    trade_date: date = Field(..., description="交易日期 (akshare 上证/深证 同步)")
+    trade_date: date | None = None
+    excluded_count: int = Field(0, ge=0, description="当日未计入样本的待核个股数")
+    sh_sample_count: int | None = Field(None, ge=0, description="沪市主力净流入非空的个股数")
+    sz_sample_count: int | None = Field(None, ge=0, description="深市主力净流入非空的个股数")
     sh_main_net_inflow: float | None = None
     sz_main_net_inflow: float | None = None
     sh_main_net_pct: float | None = None

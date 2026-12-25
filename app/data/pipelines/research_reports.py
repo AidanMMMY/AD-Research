@@ -52,12 +52,23 @@ class ResearchReportsPipeline(ETLPipeline):
         result = ETLResult()
         self._create_log()
         try:
+            self.provider.last_batch = {}
             records = self.extract()
             upserts = self.transform(records)
             written = self.load(upserts)
             result.records = written
+            stats = self.provider.last_batch
+            if self._log is not None:
+                self._log.extra_data = {"symbols": stats, "raw_rows": len(records)}
+            # Do not retry an entire batch of up to 200 source lookups.
+            if stats.get("failed") and stats["failed"] == stats["attempted"]:
+                result.error = result.defer_retry = "all_attempted_symbols_failed"
+                self._update_log(status="failed", records=written, error=result.error)
+                return result
             result.success = True
-            self._update_log(status="success", records=written)
+            if stats.get("failed"):
+                result.warnings.append("incomplete research report collection")
+            self._update_log(status="partial" if result.warnings else "success", records=written)
             logger.info(
                 "ResearchReportsPipeline: Upserted %d research reports (raw=%d)",
                 written,

@@ -203,9 +203,7 @@ function Flow() {
   const signals = useFundFlowSignals({ sort: sortField('composite_score'), page_size: 20 });
   const etf = useFundFlowEtf({ sort: sortField('premium_rate'), page_size: 1 });
   const premium = etf.data?.[0];
-  const sh = market.data?.sh_main_net_inflow;
-  const sz = market.data?.sz_main_net_inflow;
-  const total = market.data?.total_main_net_inflow ?? (sh != null && sz != null ? sh + sz : null);
+  const total = market.data?.total_main_net_inflow;
   return (
     <section className="desk-panel desk-flow" aria-label="资金流向">
       <div className="desk-head">

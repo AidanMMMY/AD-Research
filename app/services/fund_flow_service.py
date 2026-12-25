@@ -59,8 +59,9 @@ def list_individual(
     if not trade_date and not start_date and not end_date and not ts_code:
         trade_date = _latest_trade_date(db, IndividualFundFlow)
 
-    stmt = select(IndividualFundFlow)
-    count_stmt = select(func.count(IndividualFundFlow.id))
+    usable = ~IndividualFundFlow.unverified_snapshot()
+    stmt = select(IndividualFundFlow).where(usable)
+    count_stmt = select(func.count(IndividualFundFlow.id)).where(usable)
 
     if ts_code:
         stmt = stmt.where(IndividualFundFlow.ts_code == ts_code)
@@ -81,7 +82,9 @@ def list_individual(
         count_stmt = count_stmt.where(IndividualFundFlow.trade_date <= end_date)
 
     stmt = stmt.order_by(
-        sort_col.desc() if sort_dir == "desc" else sort_col.asc()
+        (sort_col.desc() if sort_dir == "desc" else sort_col.asc()).nulls_last(),
+        IndividualFundFlow.ts_code,
+        IndividualFundFlow.trade_date.desc(),
     )
 
     if limit is not None:
@@ -196,101 +199,40 @@ def list_market(
     )
     by_market: dict[str, MarketFundFlow] = {r.market: r for r in rows}
 
-    # 若 SH/SZ 行缺失，兜底从 individual_fund_flow 聚合（幂等，不写入）
-    for suffix, market in ((".SH", "SH"), (".SZ", "SZ")):
-        if market not in by_market:
-            agg = _aggregate_individual_fund_flow(db, trade_date, suffix)
-            if agg:
-                by_market[market] = _market_row_from_dict(agg, market, trade_date)
-
-    all_row = by_market.get("ALL")
-    sh_row = by_market.get("SH")
-    sz_row = by_market.get("SZ")
-
-    return {
-        "items": [
-            {
-                "trade_date": trade_date.isoformat(),
-                "sh_main_net_inflow": _to_float(
-                    sh_row.main_net_inflow if sh_row else None
-                ),
-                "sz_main_net_inflow": _to_float(
-                    sz_row.main_net_inflow if sz_row else None
-                ),
-                "sh_main_net_pct": _to_float(
-                    sh_row.main_net_pct if sh_row else None
-                ),
-                "sz_main_net_pct": _to_float(
-                    sz_row.main_net_pct if sz_row else None
-                ),
-                "total_main_net_inflow": _to_float(
-                    all_row.main_net_inflow if all_row else None
-                ),
-                "total_main_net_pct": _to_float(
-                    all_row.main_net_pct if all_row else None
-                ),
-            }
-        ],
-        "total": 1,
-    }
-
-
-def _aggregate_individual_fund_flow(
-    db: Session, trade_date: date, suffix: str
-) -> dict[str, Any] | None:
-    """按 ts_code 后缀聚合 individual_fund_flow（用于 SH/SZ 兜底）。"""
-    stmt = (
+    # Recalculate derived amounts and counts from the same set of observations.
+    # Reading a stored subtotal plus a later row count can imply false coverage.
+    flow = IndividualFundFlow
+    suspect = flow.unverified_snapshot()
+    sample = db.execute(
         select(
-            func.coalesce(func.sum(IndividualFundFlow.main_net_inflow), 0).label(
-                "main_net_inflow"
-            ),
-            func.coalesce(func.sum(IndividualFundFlow.super_large_net), 0).label(
-                "super_large_net"
-            ),
-            func.coalesce(func.sum(IndividualFundFlow.large_net), 0).label(
-                "large_net"
-            ),
-            func.coalesce(func.sum(IndividualFundFlow.medium_net), 0).label(
-                "medium_net"
-            ),
-            func.coalesce(func.sum(IndividualFundFlow.small_net), 0).label(
-                "small_net"
-            ),
-        )
-        .where(IndividualFundFlow.trade_date == trade_date)
-        .where(IndividualFundFlow.ts_code.endswith(suffix))
-    )
-    row = db.execute(stmt).one_or_none()
-    if row is None:
-        return None
-    out: dict[str, Any] = {}
-    for col in (
-        "main_net_inflow",
-        "super_large_net",
-        "large_net",
-        "medium_net",
-        "small_net",
-    ):
-        value = getattr(row, col)
-        out[col] = float(value) if value is not None else None
-    if all(v is None or v == 0 for v in out.values()):
-        return None
-    return out
-
-
-def _market_row_from_dict(
-    data: dict[str, Any], market: str, trade_date: date
-) -> MarketFundFlow:
-    """从聚合字典构造一个只读 ``MarketFundFlow`` 实例（不写入 DB）。"""
-    return MarketFundFlow(
-        trade_date=trade_date,
-        market=market,
-        main_net_inflow=data.get("main_net_inflow"),
-        super_large_net=data.get("super_large_net"),
-        large_net=data.get("large_net"),
-        medium_net=data.get("medium_net"),
-        small_net=data.get("small_net"),
-    )
+            func.count(flow.id).filter(suspect).label("excluded"),
+            *(
+                fn(flow.main_net_inflow)
+                .filter(~suspect, flow.ts_code.endswith("." + exchange.upper()))
+                .label(f"{exchange}_{name}")
+                for exchange in ("sh", "sz")
+                for name, fn in (("count", func.count), ("amount", func.sum))
+            )
+        ).where(flow.trade_date == trade_date)
+    ).one()
+    total = by_market.get("ALL")
+    item = {
+        "trade_date": trade_date.isoformat(),
+        "excluded_count": sample.excluded,
+        "total_main_net_inflow": _to_float(total.main_net_inflow if total else None),
+        "total_main_net_pct": _to_float(total.main_net_pct if total else None),
+    }
+    for key in ("sh", "sz"):
+        direct = by_market.get(key.upper())
+        if direct is not None and direct.source != "derived":
+            item[f"{key}_sample_count"] = None
+            item[f"{key}_main_net_inflow"] = _to_float(direct.main_net_inflow)
+            item[f"{key}_main_net_pct"] = _to_float(direct.main_net_pct)
+        else:
+            item[f"{key}_sample_count"] = getattr(sample, f"{key}_count")
+            item[f"{key}_main_net_inflow"] = _to_float(getattr(sample, f"{key}_amount"))
+            item[f"{key}_main_net_pct"] = None
+    return {"items": [item], "total": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +314,20 @@ def list_signals(
     stmt = select(FlowSignal, ETFInfo.name_zh, ETFInfo.name).outerjoin(
         ETFInfo, ETFInfo.code == FlowSignal.ts_code
     )
-    count_stmt = select(func.count(FlowSignal.id))
+    # A score that consumed the same unverified value cannot be ranked
+    # alongside reliable scores. Match key, date *and* value before exclusion.
+    suspect = (
+        select(IndividualFundFlow.id)
+        .where(
+            IndividualFundFlow.trade_date == FlowSignal.trade_date,
+            IndividualFundFlow.ts_code == FlowSignal.ts_code,
+            IndividualFundFlow.main_net_inflow == FlowSignal.main_net_inflow,
+            IndividualFundFlow.unverified_snapshot(),
+        )
+        .exists()
+    )
+    stmt = stmt.where(~suspect)
+    count_stmt = select(func.count(FlowSignal.id)).where(~suspect)
 
     if ts_code:
         stmt = stmt.where(FlowSignal.ts_code == ts_code)

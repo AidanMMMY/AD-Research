@@ -38,6 +38,7 @@ class MarketFundFlowPipeline(ETLPipeline):
         self.target_date = target_date or date.today()
         self.lookback_days = lookback_days
         self.dry_run = dry_run
+        self._sample_counts: dict[str, dict[str, int]] = {}
         self._ff_provider = FundFlowProvider()
 
     def extract(self) -> pd.DataFrame:  # pragma: no cover - unused
@@ -79,6 +80,7 @@ class MarketFundFlowPipeline(ETLPipeline):
                 return result
 
             all_records, market_meta = self._build_all_records(raw_rows, target_dates)
+            self._sample_counts.clear()
             derived_records = self._derive_sh_sz_records(target_dates, market_meta)
 
             written_all = self._upsert_market(all_records)
@@ -92,7 +94,20 @@ class MarketFundFlowPipeline(ETLPipeline):
 
             result.records = total
             result.success = True
-            self._update_log(status="success", records=total)
+            # Preserve useful rows, but never count missing components as a full market.
+            missing = len(target_dates) * 2 - len(derived_records)
+            missing_total = sum(r.get("main_net_inflow") is None for r in all_records)
+            if self._log is not None:
+                self._log.extra_data = {
+                    "sample_counts": self._sample_counts,
+                    "missing_subtotals": missing,
+                    "missing_totals": missing_total,
+                }
+            if missing or missing_total:
+                result.warnings.append("incomplete market flow observations")
+            self._update_log(
+                status="partial" if missing or missing_total else "success", records=total
+            )
             logger.info(
                 "MarketFundFlowPipeline: upserted %d rows (all=%d, derived=%d)",
                 total,
@@ -182,43 +197,25 @@ class MarketFundFlowPipeline(ETLPipeline):
         self, trade_date: date, suffix: str
     ) -> dict[str, Any] | None:
         """Aggregate individual_fund_flow by ts_code suffix for a single date."""
+        fields = ("main_net_inflow", "super_large_net", "large_net", "medium_net", "small_net")
         stmt = (
             select(
-                func.coalesce(
-                    func.sum(IndividualFundFlow.main_net_inflow), 0
-                ).label("main_net_inflow"),
-                func.coalesce(
-                    func.sum(IndividualFundFlow.super_large_net), 0
-                ).label("super_large_net"),
-                func.coalesce(
-                    func.sum(IndividualFundFlow.large_net), 0
-                ).label("large_net"),
-                func.coalesce(
-                    func.sum(IndividualFundFlow.medium_net), 0
-                ).label("medium_net"),
-                func.coalesce(
-                    func.sum(IndividualFundFlow.small_net), 0
-                ).label("small_net"),
+                func.count(IndividualFundFlow.main_net_inflow).label("observed"),
+                *(func.sum(getattr(IndividualFundFlow, name)).label(name) for name in fields),
             )
             .where(IndividualFundFlow.trade_date == trade_date)
             .where(IndividualFundFlow.ts_code.endswith(suffix))
+            .where(~IndividualFundFlow.unverified_snapshot())
         )
-        row = self.db.execute(stmt).one_or_none()
-        if row is None:
+        row = self.db.execute(stmt).one()
+        self._sample_counts.setdefault(trade_date.isoformat(), {})[suffix[1:]] = row.observed
+        # NULL means that no value was observed. A balanced net flow of 0 is valid.
+        if row.main_net_inflow is None:
             return None
-        out: dict[str, Any] = {}
-        for col in (
-            "main_net_inflow",
-            "super_large_net",
-            "large_net",
-            "medium_net",
-            "small_net",
-        ):
-            value = getattr(row, col)
-            out[col] = float(value) if value is not None else None
-        if all(v is None or v == 0 for v in out.values()):
-            return None
-        return out
+        return {
+            name: float(value) if (value := getattr(row, name)) is not None else None
+            for name in fields
+        }
 
     def _upsert_market(self, records: list[dict[str, Any]]) -> int:
         """幂等 upsert ``market_fund_flow`` (唯一键 ``trade_date + market``)。"""

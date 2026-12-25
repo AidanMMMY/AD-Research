@@ -109,6 +109,8 @@ class EastMoneyResearchProvider:
 
     def __init__(self) -> None:
         self._ak = None  # populated on first use
+        self.last_batch: dict[str, int] = {}
+        self._failure: int | None = None
 
     def _get_ak(self):
         if self._ak is None:
@@ -125,12 +127,15 @@ class EastMoneyResearchProvider:
         pipeline's ``transform`` step. Returns ``[]`` on any error so
         the pipeline can keep running for other stocks.
         """
+        self._failure = None
         try:
             ak = self._get_ak()
             df = ak.stock_research_report_em(symbol=symbol)
-        except Exception as exc:  # pragma: no cover - network/upstream
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            self._failure = status if isinstance(status, int) else 0
             logger.warning(
-                "EastMoneyResearchProvider: fetch failed for %s: %s", symbol, exc
+                "Research report fetch failed (%s, http=%d)", type(exc).__name__, self._failure
             )
             return []
         if df is None or df.empty:
@@ -140,13 +145,24 @@ class EastMoneyResearchProvider:
     def fetch_for_codes(self, codes: Iterable[str]) -> list[dict[str, Any]]:
         """Batch fetch research reports for multiple A-share codes.
 
-        Failures for individual symbols are logged and skipped so a
-        single bad symbol does not abort the whole batch.
+        Keep completed rows. Stop at explicit refusal or throttling.
         """
         results: list[dict[str, Any]] = []
+        stats = {"attempted": 0, "with_reports": 0, "empty": 0, "failed": 0}
+        self.last_batch = stats
         for code in codes:
-            for record in self.fetch_for_stock(code):
-                results.append(record)
+            stats["attempted"] += 1
+            records = self.fetch_for_stock(code)
+            if self._failure is not None:
+                stats["failed"] += 1
+                if self._failure in (401, 403, 429):
+                    stats["stopped_http"] = self._failure
+                    break
+            elif records:
+                stats["with_reports"] += 1
+                results.extend(records)
+            else:
+                stats["empty"] += 1
         return results
 
 

@@ -161,6 +161,12 @@ function ScoreBreakdown({ breakdown }: { breakdown: Record<string, number> }) {
   );
 }
 
+function sampleTitle(market: string, count?: number | null) {
+  if (count == null) return market + '市净流入 · 样本量未知';
+  if (count === 0) return market + '市净流入 · 无有效样本';
+  return market + '市样本净流入 · ' + count.toLocaleString('zh-CN') + ' 只';
+}
+
 /** Pct chip next to a money value (used inside a StatCard's `suffix` slot). */
 function PctChip({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined || Number.isNaN(value)) {
@@ -898,7 +904,9 @@ export default function FundFlowPage() {
           {label:'信号样本',value:signalQuery.data?.total,hint:signalDate},
           {label:'当前明细',value:active.data?.total,hint:detailDate},
           {label:'分市场可用',value:market ? [market.sh_main_net_inflow,market.sz_main_net_inflow].filter(v => v != null).length + ' / 2' : null},
-        ]} note="默认各表取最近交易日。分市场金额可能只覆盖部分个股，沪深整体直接取汇总源，不用样本相加估算。"/>
+        ]} note={market?.excluded_count
+          ? `大盘交易日 ${market.trade_date} 有 ${market.excluded_count} 只个股的备用源金额待核，已从分市场样本和相关排名中排除。沪深整体取独立汇总源。`
+          : '默认各表取最近交易日。分市场仅统计净流入有值的个股。沪深整体金额和占比取独立汇总源。'}/>
         <div className="market-tools">
           <Button href="#flow-detail">查看个股、板块与 ETF ↓</Button>
           <Button onClick={() => navigate('/microstructure?tab=lhb')}>核对龙虎榜</Button>
@@ -917,7 +925,7 @@ export default function FundFlowPage() {
         <Panel padding="md">
           {marketLoading ? (
             <LoadingBlock size="md" />
-          ) : marketQuery.isError ? <ErrorState title="大盘资金读取失败" onRetry={() => void marketQuery.refetch()}/> : !market ? (
+          ) : marketQuery.isError ? <ErrorState title="大盘资金读取失败" onRetry={() => void marketQuery.refetch()}/> : !market || !market.trade_date ? (
             <EmptyState
               title="暂无大盘资金流数据"
               description={dateParam ? `日期：${dateParam}` : '请等待后台刷新'}
@@ -925,7 +933,7 @@ export default function FundFlowPage() {
           ) : (
             <div className="fund-flow__kpi-grid responsive-grid responsive-grid--gap-md">
               <StatCard
-                title="沪市样本净流入"
+                title={sampleTitle("沪", market.sh_sample_count)}
                 value={
                   <>
                     <span className="tabular-nums">{formatMoney(market.sh_main_net_inflow)}</span>
@@ -934,7 +942,7 @@ export default function FundFlowPage() {
                 }
               />
               <StatCard
-                title="深市样本净流入"
+                title={sampleTitle("深", market.sz_sample_count)}
                 value={
                   <>
                     <span className="tabular-nums">{formatMoney(market.sz_main_net_inflow)}</span>
@@ -951,14 +959,7 @@ export default function FundFlowPage() {
                         market.total_main_net_inflow,
                       )}
                     </span>
-                    <PctChip
-                      value={
-                        market.total_main_net_pct ??
-                          (market.sh_main_net_pct != null && market.sz_main_net_pct != null
-                            ? market.sh_main_net_pct + market.sz_main_net_pct
-                            : null)
-                      }
-                    />
+                    <PctChip value={market.total_main_net_pct} />
                   </>
                 }
               />

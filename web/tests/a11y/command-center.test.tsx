@@ -38,7 +38,7 @@ function renderDashboard() {
   client.setQueryData(['digest', 'latest-summary'], {
     report_date: '2026-12-15', status: 'partial', title: '每日研报摘要',
   });
-  client.setQueryData(['fund-flow', 'market', 'today'], { sh_main_net_inflow: 120000000 });
+  client.setQueryData(['fund-flow', 'market', 'today'], { sh_main_net_inflow: 120000000, sz_main_net_inflow: 30000000 });
   client.setQueryData(['scores', { limit: 25 }], {
     trade_date: '2026-12-14', items: [{ etf_code: 'AAPL.US', return_1m: 0.035, composite_score: 0 }],
   });
