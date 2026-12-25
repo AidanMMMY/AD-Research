@@ -44,6 +44,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
+from app.services.llm import trial
 from app.services.llm.base import LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,8 @@ class FallbackProvider(LLMProvider):
         return {"available": False, "state": "unconfigured", "provider": "unknown", "model": ""}
 
     def _call(self, method: str, *args, **kwargs) -> str:
+        if trial.enabled() and (not trial.permitted() or not self._providers):
+            raise trial.TrialPaused("M3 restricted")
         if not self._providers:
             return _NO_PROVIDER_MSG
 

@@ -14,6 +14,7 @@ import re
 import httpx
 from openai import OpenAI
 
+from app.services.llm import trial
 from app.services.llm.base import LLMProvider
 
 # MiniMax 推理模型（minimax-m3 等）会把思维链以 <think>...</think> 形式
@@ -59,7 +60,10 @@ class MiniMaxProvider(LLMProvider):
     def __init__(self, model: str | None = None) -> None:
         # Prioritize China endpoint key, then global key
         api_key = os.getenv("MINIMAX_CN_API_KEY", "") or os.getenv("MINIMAX_API_KEY", "")
-        self._available = bool(api_key)
+        if trial.enabled():
+            api_key = os.getenv("MINIMAX_CN_API_KEY", "")
+            model = _DEFAULT_MODEL
+        self._available = bool(api_key) and trial.permitted()
 
         # Use China endpoint if:
         #   1. MINIMAX_CN_API_KEY is explicitly set, OR
@@ -86,7 +90,7 @@ class MiniMaxProvider(LLMProvider):
 
     @property
     def is_available(self) -> bool:
-        return self._available
+        return self._available and trial.permitted()
 
     def complete(
         self,
@@ -135,6 +139,12 @@ class MiniMaxProvider(LLMProvider):
     def _request(self, messages: list[dict], max_tokens: int, temperature: float) -> str:
         if self._client is None:
             raise RuntimeError("MiniMax unavailable")
+        if trial.enabled() and (len(str(messages)) > 24000 or max_tokens > 4096):
+            raise trial.TrialPaused("M3 prompt exceeds trial limit")
+        with trial.reservation() as event:
+            return self._generate(messages, max_tokens, temperature, event)
+
+    def _generate(self, messages, max_tokens, temperature, event):
         # M3 counts reasoning tokens towards the completion limit. Keep a bounded
         # allowance even for the short JSON classification calls.
         is_m3 = self.model == _DEFAULT_MODEL
@@ -146,6 +156,20 @@ class MiniMaxProvider(LLMProvider):
         )
         choice = response.choices[0] if response.choices else None
         usage = response.usage
+        if trial.enabled():
+            if response.model != _DEFAULT_MODEL or not usage:
+                raise trial.TrialPaused("Unexpected M3 response")
+            event.update(
+                model=response.model,
+                input=usage.prompt_tokens or 0,
+                output=usage.completion_tokens or 0,
+            )
+            if (
+                not choice
+                or choice.finish_reason != "stop"
+                or not _strip_think(choice.message.content or "").strip()
+            ):
+                raise trial.TrialPaused("Invalid M3 output")
         logger.info(
             "MiniMax requested=%s returned=%s finish=%s input_tokens=%s output_tokens=%s",
             self.model,

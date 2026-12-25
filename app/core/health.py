@@ -184,6 +184,15 @@ def _check_llm_keys() -> dict[str, Any]:
             "cooling_down": info.get("cooling_down", []),
             "last_used_provider": info.get("last_used_provider"),
         }
+        if info.get("personal_trial"):
+            return {
+                **chain_fields,
+                "status": "ok" if minimax_ok else "warn",
+                "detail": "personal_trial_configured" if minimax_ok else "personal_trial_unavailable",
+                "minimax_configured": minimax_ok,
+                "deepseek_configured": deepseek_ok,
+                "active_chain": ["minimax"] if minimax_ok else [],
+            }
         active = set(chain_fields["active_chain"])
         usable = active.difference(chain_fields["cooling_down"])
         return {

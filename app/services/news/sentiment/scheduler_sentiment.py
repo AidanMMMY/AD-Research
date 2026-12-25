@@ -30,6 +30,7 @@ from sqlalchemy.orm import aliased
 from app.core.database import SessionLocal
 from app.core.redis_client import redis_lock
 from app.models.research import SentimentData
+from app.services.llm import trial
 from app.services.news.sentiment import LLMPipelineMonitor, SentimentPipeline
 from app.services.news.sentiment.cache import SentimentCache
 
@@ -61,6 +62,8 @@ def _run_async(coro):
 
 def run_sentiment_batch(limit: int = 100) -> int:
     """Process unprocessed articles in batch mode."""
+    if trial.enabled():
+        return 0
     with redis_lock(_LOCK_BATCH, expire_seconds=600) as acquired:
         if not acquired:
             logger.info("[SentimentBatch] Skipped: lock in use")
@@ -129,6 +132,8 @@ def run_sentiment_batch(limit: int = 100) -> int:
 
 def run_sentiment_low_latency(window_minutes: int = 5) -> int:
     """Re-process anything ingested in the last ``window_minutes``."""
+    if trial.enabled():
+        return 0
     with redis_lock(f"{_LOCK_BATCH}_lowlat", expire_seconds=300) as acquired:
         if not acquired:
             return 0
@@ -198,6 +203,8 @@ def run_news_article_categorization(limit: int = 60) -> int:
     re-selected forever. Rows stranded by the old writeback bug heal
     via the pipeline's cache-hit backfill without re-burning tokens.
     """
+    if trial.enabled():
+        return 0
     with redis_lock(f"{_LOCK_BATCH}_news", expire_seconds=600) as acquired:
         if not acquired:
             logger.info("[NewsArticleCategorization] Skipped: lock in use")
@@ -261,6 +268,8 @@ def run_source_sentiment_backfill(sources: list[str], limit: int = 500) -> int:
     if not sources:
         return 0
     source_list = list(sources)
+    if trial.enabled():
+        return 0
     with redis_lock(f"{_LOCK_BATCH}_news_backfill", expire_seconds=600) as acquired:
         if not acquired:
             logger.info("[NewsSentimentBackfill] Skipped: lock in use")
@@ -398,6 +407,16 @@ def run_nightly_flush() -> dict:
 
 def init_sentiment_jobs(scheduler: BackgroundScheduler) -> None:
     """Register all sentiment-pipeline jobs on the given scheduler."""
+    if trial.enabled():
+        scheduler.add_job(
+            trial.observe,
+            trigger=IntervalTrigger(minutes=15),
+            id="m3_usage_observer",
+            name="M3 订阅水位（只读）",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
     scheduler.add_job(
         run_sentiment_batch,
         trigger=IntervalTrigger(seconds=30),

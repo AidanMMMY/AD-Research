@@ -9,6 +9,12 @@ export const labels = {
   min_fund_size: '最小规模', max_fund_size: '最大规模',
 };
 export type Key = keyof typeof labels;
+
+// A dropdown portal can bubble through its React row without belonging to the row's DOM.
+export function isRowClick(row: HTMLElement, target: EventTarget) {
+  return target instanceof Element && row.contains(target)
+    && !target.closest('button,a,.lib-actions,.lib-flag');
+}
 export const advanced = Object.keys(labels) as Key[];
 export const sortLabels: Record<string, string> = {
   date: '交易日', close: '收盘价', change: '涨跌幅', size: '规模 / 市值', code: '代码',

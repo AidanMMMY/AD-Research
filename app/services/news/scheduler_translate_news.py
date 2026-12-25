@@ -27,6 +27,8 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select
 
+from app.services.llm import trial
+
 logger = logging.getLogger(__name__)
 
 
@@ -71,7 +73,7 @@ def auto_translate_for_ids(
     bound and unlucky rows (pushed out of the newest-first window)
     starved for days. 4 workers quadruple throughput on the same budget.
     """
-    if not article_ids:
+    if not article_ids or trial.enabled():
         return {"attempted": 0, "translated": 0, "skipped": 0, "budget_exhausted": 0}
 
     from app.config import get_settings
@@ -218,6 +220,8 @@ def run_translate_pending(batch_size: int | None = None) -> dict[str, Any]:
     from app.core.database import SessionLocal
 
     settings = get_settings()
+    if trial.enabled():
+        return {"fetched": 0, "written": 0, "skipped": "personal_trial"}
     limit = batch_size or settings.news_translation_batch_size
 
     db = SessionLocal()

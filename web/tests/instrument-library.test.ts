@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { parseLibrary, peerOf, percent, price, sizeLabel } from '@/pages/InstrumentList/library';
+import { isRowClick, parseLibrary, peerOf, percent, price, sizeLabel } from '@/pages/InstrumentList/library';
 
 const read = (query:string) => parseLibrary(new URLSearchParams(query));
 const stock = {code:'AAPL.US',name:'Apple',market:'US',instrument_type:'STOCK',industry:'Consumer electronics',sector:'Tech'};
 
 describe('标的库', () => {
+  it('更多菜单、内嵌链接和自选操作不会再次触发行导航', () => {
+    const row = document.createElement('tr');
+    row.innerHTML = '<td><a><b>研究</b></a></td><td><button>自选</button></td><td>报价</td>';
+    expect(isRowClick(row, document.createElement('span'))).toBe(false);
+    expect(isRowClick(row, row.querySelector('b')!)).toBe(false);
+    expect(isRowClick(row, row.querySelector('button')!)).toBe(false);
+    expect(isRowClick(row, row.cells[2])).toBe(true);
+  });
   it('旧链接与跨页排序能恢复', () => {
     expect(read('q=苹果&type=stock&page=3&limit=25&sort=-change')).toMatchObject({
       search:'苹果',instrument_type:'STOCK',page:3,page_size:25,sort:'-change',with_quotes:true,

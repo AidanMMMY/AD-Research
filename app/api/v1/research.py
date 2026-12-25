@@ -21,6 +21,7 @@ from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.models.user import User
 from app.services.chat_service import ChatGenerationError, ChatService
+from app.services.llm import trial
 from app.services.research_service import ResearchService
 from app.services.sentiment_service import SentimentFetchError, SentimentService
 
@@ -58,7 +59,7 @@ def _ai_is_available() -> bool:
 
 
 def _require_ai():
-    if not _ai_is_available():
+    if not _ai_is_available() or (trial.enabled() and trial.state()):
         raise HTTPException(status_code=503, detail="AI 生成暂不可用，稍后再试。历史资料仍可查阅。")
 
 
@@ -173,11 +174,13 @@ def get_ai_status(
     """Describe the actual chain without spending tokens or exposing upstream errors."""
     from app.services.llm import FallbackProvider
 
+    if trial.enabled() and not trial.owner(current_user):
+        return AIStatusResponse(available=False, state="restricted")
     try:
-        provider = _active_llm_provider()
-        if isinstance(provider, FallbackProvider):
-            info = provider.describe()
-        else:
+        with trial.scope(current_user, "research"):
+            provider = _active_llm_provider()
+            info = provider.describe() if isinstance(provider, FallbackProvider) else None
+        if info is None:
             info = {
                 "available": bool(provider.is_available),
                 "provider": type(provider).__name__.removesuffix("Provider").lower(),
@@ -192,6 +195,9 @@ def get_ai_status(
     else:
         _, url, cost = _PROVIDER_META.get(info["provider"], ("", "", ""))
         info.update(setup_url=url, monthly_cost_estimate=cost)
+    if trial.enabled():
+        info.update(trial.state())
+        info["monthly_cost_estimate"] = "个人订阅试用"
     return AIStatusResponse(**info)
 
 
@@ -206,9 +212,10 @@ def generate_research_note(
     current_user: User = Depends(get_current_user),
 ):
     """Generate an AI research note for an instrument."""
-    _require_ai()
-    service = ResearchService(db)
-    result = service.generate_daily_note(req.instrument_code, user_id=current_user.id)
+    with trial.scope(current_user, "research"):
+        _require_ai()
+        service = ResearchService(db)
+        result = service.generate_daily_note(req.instrument_code, user_id=current_user.id)
     if result.is_error:
         # LLM provider failure -> 503 so caller can retry
         if result.error_code == "LLM_UNAVAILABLE":
@@ -491,7 +498,8 @@ def create_chat_session(
     current_user: User = Depends(get_current_user),
 ):
     """Create a new AI chat session."""
-    _require_ai()
+    with trial.scope(current_user, "chat"):
+        _require_ai()
     service = ChatService(db)
     session = service.create_session(current_user.id, title=req.title if req else None)
     return _session_to_response(session)
@@ -530,10 +538,11 @@ def send_chat_message(
     current_user: User = Depends(get_current_user),
 ):
     """Send a message in an AI chat session. Returns the AI response."""
-    _require_ai()
-    service = ChatService(db)
     try:
-        msg = service.send_message(session_id, req.content, user_id=current_user.id)
+        with trial.scope(current_user, "chat"):
+            _require_ai()
+            service = ChatService(db)
+            msg = service.send_message(session_id, req.content, user_id=current_user.id)
     except ChatGenerationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as e:
@@ -574,6 +583,7 @@ async def _chat_stream(
     content: str,
     db: Session,
     user_id: int,
+    actor: User | None = None,
 ) -> AsyncGenerator[str, None]:
     """Yield SSE frames carrying the assistant reply in chunks.
 
@@ -594,8 +604,9 @@ async def _chat_stream(
         # Run synchronous LLM call + persistence in a worker thread so it
         # doesn't block the event loop while we stream chunks out.
         def _call() -> Any:
-            svc = ChatService(db)
-            return svc.send_message(session_id, content, user_id=user_id)
+            with trial.scope(actor, "chat"):
+                svc = ChatService(db)
+                return svc.send_message(session_id, content, user_id=user_id)
 
         msg = await asyncio.get_running_loop().run_in_executor(None, _call)
         text = msg.content or ""
@@ -662,10 +673,11 @@ async def stream_chat_message(
         const decoder = new TextDecoder();
         // Parse ``event: xxx\\ndata: {json}\\n\\n`` frames...
     """
-    _require_ai()
+    with trial.scope(current_user, "chat"):
+        _require_ai()
 
     return StreamingResponse(
-        _chat_stream(session_id, req.content, db, current_user.id),
+        _chat_stream(session_id, req.content, db, current_user.id, current_user),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -10,6 +10,7 @@ import logging
 
 from app.core.cache import cache_get, cache_set
 from app.core.exceptions import DataProviderError
+from app.services.llm import trial
 from app.services.llm.base import LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,10 @@ class LLMService:
         ttl: int = CACHE_TTL_VOLATILE,
     ) -> str:
         """Complete with Redis caching layer."""
-        key = self._cache_key("complete", prompt, system or "", str(max_tokens))
+        if not trial.permitted():
+            raise DataProviderError("AI generation unavailable")
+        namespace = "complete:m3:trial" if trial.enabled() else "complete"
+        key = self._cache_key(namespace, prompt, system or "", str(max_tokens))
         cached = cache_get(key)
         if cached is not None:
             logger.debug("LLM cache hit for key=%s", key)

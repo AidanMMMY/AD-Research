@@ -43,6 +43,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.services.llm import trial
 from app.services.news._model_loader import NewsArticle
 
 logger = logging.getLogger(__name__)
@@ -291,7 +292,7 @@ class NewsTranslationService:
         # renders ``title_zh`` as the headline, so a manual translate of
         # an older article should upgrade the title in the same click.
         # Failures here must not block the body translation.
-        if not article.title_zh:
+        if not article.title_zh and not trial.enabled():
             try:
                 self.translate_title_if_needed(article)
             except Exception as exc:  # pragma: no cover - defensive
@@ -550,7 +551,7 @@ class NewsTranslationService:
         the provider does not currently expose a usage field on its
         ``chat()`` shortcut, so we report ``None`` rather than guess.
         """
-        for attempt in range(2):
+        for attempt in range(1 if trial.enabled() else 2):
             try:
                 start = time.monotonic()
                 content = provider.chat(
@@ -597,7 +598,7 @@ class NewsTranslationService:
                     )
                     raise TranslationSensitiveError(str(exc)) from exc
                 is_429 = "429" in msg or "rate" in msg
-                if is_429 and attempt == 0:
+                if is_429 and not trial.enabled() and attempt == 0:
                     logger.warning(
                         "News translation LLM 429; retrying in 2s (article call)"
                     )

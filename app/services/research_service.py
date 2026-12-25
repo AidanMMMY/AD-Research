@@ -17,7 +17,7 @@ from app.core.exceptions import DataProviderError
 from app.models.etf import ETFIndicator, ETFInfo, InstrumentDailyBar
 from app.models.research import ResearchNote
 from app.models.scoring import ETFScore
-from app.services.llm import LLMService, get_llm_provider
+from app.services.llm import LLMService, get_llm_provider, trial
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,8 @@ def _call_llm_with_retry(llm: LLMService, prompt: str, system: str,
     Raises ``DataProviderError`` if both attempts fail.
     """
     last_exc: Exception | None = None
-    for attempt in range(1, _LLM_MAX_ATTEMPTS + 1):
+    limit = 1 if trial.enabled() else _LLM_MAX_ATTEMPTS
+    for attempt in range(1, limit + 1):
         try:
             return llm.complete_with_cache(
                 prompt=prompt,
@@ -82,12 +83,12 @@ def _call_llm_with_retry(llm: LLMService, prompt: str, system: str,
             last_exc = exc
             logger.warning(
                 "LLM call attempt %d/%d failed: %s",
-                attempt, _LLM_MAX_ATTEMPTS, exc,
+                attempt, limit, exc,
             )
-            if attempt >= _LLM_MAX_ATTEMPTS:
+            if attempt >= limit:
                 break
     raise DataProviderError(
-        f"LLM call failed after {_LLM_MAX_ATTEMPTS} attempts: {last_exc}"
+        f"LLM call failed after {limit} attempts: {last_exc}"
     ) from last_exc
 
 

@@ -314,6 +314,12 @@ class ResearchReportService:
         if report is None:
             raise ValueError(f"ResearchReport {report_id} not found")
 
+        from app.services.llm import trial
+
+        if trial.enabled():
+            if report.summary or not trial.permitted() or trial.state():
+                return report.summary or ""
+
         # Attempt bookkeeping: count every LLM-bound try up front and
         # commit it independently, so a row that keeps failing (quota
         # windows, unparseable output) still accrues attempts and
@@ -354,7 +360,9 @@ class ResearchReportService:
         30-160s, and throwing away a paid-for result because it crossed
         an arbitrary wall-clock line burns 100% of the spend.
         """
-        for attempt in range(2):
+        from app.services.llm import trial
+
+        for attempt in range(1 if trial.enabled() else 2):
             try:
                 content = provider.chat(
                     messages=[{"role": "user", "content": user}],
@@ -375,7 +383,7 @@ class ResearchReportService:
             except Exception as exc:
                 msg = str(exc).lower()
                 is_429 = "429" in msg or "rate" in msg
-                if is_429 and attempt == 0:
+                if is_429 and not trial.enabled() and attempt == 0:
                     logger.warning("ResearchReport LLM 429; retrying in 2s")
                     time.sleep(2.0)
                     continue

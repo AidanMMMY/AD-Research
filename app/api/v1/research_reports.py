@@ -31,6 +31,7 @@ from app.schemas.research_report import (
     ResearchReportFacetsResponse,
     ResearchReportListResponse,
 )
+from app.services.llm import trial
 from app.services.research_report_service import ResearchReportService
 
 logger = logging.getLogger(__name__)
@@ -139,6 +140,8 @@ def summarize_research_report(
     """
     # Per-user daily counter. Fail-open if Redis is unavailable so the
     # feature stays usable during a Redis outage.
+    if trial.enabled() and not trial.owner(current_user):
+        raise HTTPException(status_code=503, detail="摘要生成暂未开放。")
     daily_limit = get_settings().research_report_summarize_daily_limit
     today = date.today().isoformat()
     counter_key = (
@@ -178,7 +181,10 @@ def summarize_research_report(
         try:
             service = ResearchReportService(db)
             try:
-                summary = service.summarize_with_deepseek(report_id)
+                with trial.scope(current_user, "summary"):
+                    summary = service.summarize_with_deepseek(report_id)
+                if trial.enabled() and not (summary or "").strip():
+                    raise HTTPException(status_code=503, detail="未生成有效摘要，请稍后再试。")
             except ValueError:
                 raise HTTPException(
                     status_code=404, detail="Research report not found"

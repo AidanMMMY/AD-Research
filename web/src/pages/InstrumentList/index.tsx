@@ -16,7 +16,7 @@ import ExportButton from '@/components/ExportButton';
 import Sparkline from '@/components/Sparkline';
 import type { InstrumentInfo } from '@/types/instrument';
 import Filters from './Filters';
-import { advanced, labels, markets, parseLibrary, peerOf, percent, price, sizeLabel, sortLabels, types } from './library';
+import { advanced, isRowClick, labels, markets, parseLibrary, peerOf, percent, price, sizeLabel, sortLabels, types } from './library';
 
 const from = { fromList: '/instruments' };
 const title = (i: InstrumentInfo) => i.name_zh?.trim() || i.name || i.code;
@@ -187,7 +187,7 @@ export default function InstrumentList() {
     }
     return <tr key={code} id={'lib-' + code} className={checked ? 'lib-picked' : undefined}
       onClick={event => {
-        if ((event.target as Element).closest('button,a,.lib-actions,.lib-flag') || window.getSelection()?.toString()) return;
+        if (!isRowClick(event.currentTarget, event.target) || window.getSelection()?.toString()) return;
         if (picking) { pick(code); return; }
         if (mobile) { remember(code); setQuick(item); }
         else act('detail');

@@ -37,6 +37,7 @@ from app.models.etf import ETFInfo
 from app.models.etl import ETLLog
 from app.models.favorite import UserFavorite
 from app.schemas.auth import UserResponse
+from app.services.llm import trial
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
@@ -1466,6 +1467,8 @@ def translate_article(
     """
     # Per-user daily counter. Keyed by user + ISO date so it rolls
     # over at midnight UTC. Redis-down → fail-open (logged + skip).
+    if trial.enabled() and not trial.owner(current_user):
+        raise HTTPException(status_code=503, detail="翻译暂未开放，仍可阅读原文。")
     daily_limit = get_settings().news_translate_daily_limit
     today = date.today().isoformat()
     counter_key = f"news_translate_user:{current_user.id}:{today}"
@@ -1495,7 +1498,8 @@ def translate_article(
             )
         service = NewsTranslationService(db)
         try:
-            result = service.translate(article_id, target_language=target_language)
+            with trial.scope(current_user, "translate"):
+                result = service.translate(article_id, target_language=target_language)
         except ValueError as exc:
             msg = str(exc)
             if "not found" in msg:
@@ -1503,7 +1507,9 @@ def translate_article(
             # Language / empty-body / unsupported target — all client errors.
             raise HTTPException(status_code=400, detail=msg)
         except RuntimeError as exc:
-            # Provider unavailable / LLM call failed.
+            # Never relay upstream details in the personal trial.
+            if trial.enabled():
+                raise HTTPException(status_code=503, detail="暂时无法生成译文，请稍后再试。") from exc
             raise HTTPException(status_code=502, detail=str(exc))
         return result
 

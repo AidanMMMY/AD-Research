@@ -7,7 +7,7 @@ export interface AIStatus {
   model: string;
   setup_url: string;
   monthly_cost_estimate: string;
-  state?: 'available' | 'retry' | 'cooldown' | 'auth' | 'quota' | 'unconfigured' | 'unknown';
+  state?: 'available' | 'retry' | 'cooldown' | 'auth' | 'quota' | 'unconfigured' | 'restricted' | 'unknown';
   retry_after?: number | null;
 }
 

@@ -20,6 +20,7 @@ Env:
 
 import os
 
+from app.services.llm import trial
 from app.services.llm.anthropic_provider import AnthropicProvider
 from app.services.llm.base import LLMProvider
 from app.services.llm.deepseek_provider import DeepSeekProvider
@@ -47,6 +48,8 @@ _PROVIDER_CLASSES: dict[str, type[LLMProvider]] = {
 def _chain_order() -> list[str]:
     """Ordered provider names from env, with the legacy LLM_PROVIDER
     override hoisted to the front."""
+    if trial.enabled():
+        return ["minimax"]
     raw = os.getenv("LLM_PROVIDER_CHAIN", "")
     order = [s.strip().lower() for s in raw.split(",") if s.strip()] or list(_DEFAULT_CHAIN)
     legacy = os.getenv("LLM_PROVIDER", "").strip().lower()
@@ -73,7 +76,7 @@ def get_llm_provider(model: str | None = None) -> LLMProvider:
         if provider.is_available:
             providers.append((name, provider))
 
-    if not providers and not os.getenv("LLM_PROVIDER_CHAIN", "").strip():
+    if not trial.enabled() and not providers and not os.getenv("LLM_PROVIDER_CHAIN", "").strip():
         # Legacy autodetect: the pre-chain factory fell back to DeepSeek
         # whenever MiniMax had no key. Keep that working for setups that
         # never set LLM_PROVIDER_CHAIN (e.g. a dev box with only a
@@ -96,7 +99,10 @@ def check_llm_health() -> dict:
             keyed[f"{name}_available"] = cls().is_available
         except Exception:  # pragma: no cover - defensive
             keyed[f"{name}_available"] = False
+    if trial.enabled():
+        keyed["minimax_available"] = bool(os.getenv("MINIMAX_CN_API_KEY"))
     return {
+        "personal_trial": trial.enabled(),
         **keyed,
         "chain_order": _chain_order(),
         "active_chain": (chain.provider_names if isinstance(chain, FallbackProvider) else []),
