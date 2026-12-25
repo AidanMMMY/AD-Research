@@ -1,0 +1,102 @@
+"""News job outcomes must survive the scheduler's zero-count fallback."""
+
+import httpx
+import pytest
+from sqlalchemy.orm import sessionmaker
+
+from app.api.v1 import news
+from app.core import database
+from app.models.etl import ETLLog
+from app.services.news import scheduler_jobs as jobs
+
+
+@pytest.fixture(autouse=True)
+def local_sessions(monkeypatch, db_session):
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+
+
+def stub_fetch(monkeypatch, result):
+    def run(coro):
+        coro.close()
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(jobs, "_run_async", run)
+
+
+def test_http_refusal_is_visible_without_request_url(monkeypatch, db_session, caplog):
+    request = httpx.Request("GET", "https://example.invalid/feed?key=private-example")
+    response = httpx.Response(403, request=request)
+    with pytest.raises(httpx.HTTPStatusError) as failure:
+        response.raise_for_status()
+    stub_fetch(monkeypatch, failure.value)
+    assert jobs.run_coindesk_crawl() == {"fetched": 0, "written": 0}
+    status = news._worker_status_row(db_session, "news_coindesk_5m", "")
+    assert status["last_status"] == "failed"
+    assert status["last_error"] == "HTTP 403"
+    assert status["last_records"] == 0
+    assert "private-example" not in caplog.text
+
+
+def test_connection_error_is_visible_in_both_health_tables(monkeypatch, db_session):
+    stub_fetch(monkeypatch, httpx.ConnectError("private-example"))
+    jobs.run_wallstreetcn_crawl()
+    job = "news_wallstreetcn_5m"
+    assert any(k in job for k in news._WORKER_KEYWORDS)
+    assert "wallstreetcn" in news._NEWS_SOURCES
+    assert news._WORKER_JOB_TO_SOURCE[job] == "wallstreetcn"
+    status = news._worker_status_row(db_session, job, "")
+    assert status["last_status"] == "failed"
+    assert status["last_error"] == "ConnectError"
+    source = news._source_health_row(db_session, "wallstreetcn")
+    assert source["job_id"] == job
+    assert source["latest_etl"]["status"] == "failed"
+    assert source["latest_etl"]["error_msg"] == "ConnectError"
+
+
+@pytest.mark.parametrize("articles", [[], [object()]])
+def test_successful_empty_or_duplicate_poll_is_not_failure(monkeypatch, db_session, articles):
+    stub_fetch(monkeypatch, articles)
+    monkeypatch.setattr(jobs, "_write_to_db", lambda _: 0)
+    assert jobs.run_coindesk_crawl() == {"fetched": len(articles), "written": 0}
+    row = db_session.query(ETLLog).one()
+    assert (row.status, row.records_count, row.error_msg) == ("success", 0, None)
+
+
+@pytest.mark.parametrize("result,expected", [([], "skipped"), (httpx.ReadTimeout("x"), "failed")])
+def test_batch_distinguishes_empty_from_failed(monkeypatch, db_session, result, expected):
+    stub_fetch(monkeypatch, result)
+    jobs._global_rss_batch_job("news_global_rss_a_60m", "a")()
+    row = db_session.query(ETLLog).one()
+    assert row.status == expected
+    if expected == "failed":
+        assert row.error_msg == "ReadTimeout"
+    else:
+        assert row.extra_data["reason"] == "no_articles"
+
+
+def test_strict_job_still_propagates_after_recording(monkeypatch, db_session):
+    stub_fetch(monkeypatch, ValueError("private-example"))
+    with pytest.raises(ValueError):
+        jobs.run_huxiu_crawl()
+    row = db_session.query(ETLLog).one()
+    assert (row.status, row.error_msg) == ("failed", "ValueError")
+
+
+def test_failed_article_commit_is_not_a_successful_empty_poll(monkeypatch, db_session):
+    from app.services.news.normalizer import NewsNormalizer
+
+    stub_fetch(monkeypatch, [object()])
+    monkeypatch.setattr(NewsNormalizer, "normalize", lambda self, raw: None)
+    writer = database.SessionLocal()
+    sessions = iter([database.SessionLocal(), writer])
+    monkeypatch.setattr(database, "SessionLocal", lambda: next(sessions))
+
+    def fail_commit():
+        raise RuntimeError("private-example")
+
+    monkeypatch.setattr(writer, "commit", fail_commit)
+    assert jobs.run_coindesk_crawl() == {"fetched": 0, "written": 0}
+    row = db_session.query(ETLLog).one()
+    assert (row.status, row.error_msg) == ("failed", "RuntimeError")

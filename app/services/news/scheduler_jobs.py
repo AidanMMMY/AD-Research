@@ -23,6 +23,8 @@ from datetime import UTC, datetime
 from functools import wraps
 from typing import Any
 
+import httpx
+
 from app.core.etl_log_helper import record_etl
 from app.models.etl import ETLLog
 
@@ -41,15 +43,17 @@ def _run_async(coro: Any) -> Any:
     return loop.run_until_complete(coro)
 
 
-def _record_etl(job_id: str) -> Callable[[Callable[..., dict[str, Any]]], Callable[..., dict[str, Any]]]:
-    """Decorator that persists a start/finish ``ETLLog`` row.
+def _record_etl(
+    job_id: str, *, fail_soft: bool = False
+) -> Callable[[Callable[..., dict[str, Any]]], Callable[..., dict[str, Any]]]:
+    """Persist the actual outcome before applying the caller's failure policy.
 
-    The wrapper's return value must be a dict; we use ``written`` (or
-    the smaller of ``fetched``/``written``) as the record count and
-    treat a missing/zero result as success. If the wrapped function
-    raises we record ``status="failed"`` with the exception message,
-    swallowing any DB error so the scheduler does not crash.
+    A successful poll can legitimately write zero articles. Legacy jobs return
+    zero counts on errors too, but only after recording the failure. Expose
+    only the HTTP code or exception class to health endpoints, never a URL,
+    response body or SQL parameters.
     """
+
     def decorator(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -66,29 +70,36 @@ def _record_etl(job_id: str) -> Callable[[Callable[..., dict[str, Any]]], Callab
                 )
                 db.add(log_row)
                 db.commit()
-                db.refresh(log_row)
+                # Do not reopen a transaction during the network request.
             except Exception as exc:  # pragma: no cover - best effort
                 logger.debug("etl_log start insert failed for %s: %s", job_id, exc)
-                # Continue without a log row — never block the tick.
+                log_row = None
+                with contextlib.suppress(Exception):
+                    db.rollback()
 
             try:
                 result = fn(*args, **kwargs)
             except Exception as exc:
-                # Update the log row we created (if any), then re-raise
-                # so the existing scheduler behaviour (logged + empty
-                # return) is preserved.
+                reason = (
+                    f"HTTP {exc.response.status_code}"
+                    if isinstance(exc, httpx.HTTPStatusError)
+                    else type(exc).__name__
+                )
+                logger.warning("News job %s failed (%s)", job_id, reason)
                 try:
                     if log_row is not None:
                         log_row.status = "failed"
                         log_row.end_time = datetime.now(UTC)
                         log_row.records_count = 0
-                        log_row.error_msg = str(exc)[:1000]
+                        log_row.error_msg = reason
                         db.commit()
                 except Exception:  # pragma: no cover - defensive
                     with contextlib.suppress(Exception):
                         db.rollback()
                 finally:
                     db.close()
+                if fail_soft:
+                    return {"fetched": 0, "written": 0}
                 raise
 
             # Successful return path.
@@ -102,10 +113,7 @@ def _record_etl(job_id: str) -> Callable[[Callable[..., dict[str, Any]]], Callab
                         else (result.get("fetched") if isinstance(result, dict) else 0)
                         or 0
                     )
-                    # ``skipped`` ticks (e.g. reddit without
-                    # credentials) record as success with 0 records +
-                    # a note in ``extra_data`` so the health page can
-                    # distinguish "not configured" from "running fine".
+                    # Missing credentials and deliberate skips are distinct from failures.
                     if isinstance(result, dict) and result.get("skipped"):
                         log_row.status = "skipped"
                         log_row.records_count = 0
@@ -158,6 +166,12 @@ _SEC_EDGAR_TICKER_TO_CIK: dict[str, str | int] = {
 }
 
 
+def _crawl_and_store(coro: Any) -> dict[str, int]:
+    """Let _record_etl see fetch and commit errors before returning zero counts."""
+    articles = _run_async(coro)
+    return {"fetched": len(articles), "written": _write_to_db(articles)}
+
+
 def _write_to_db(articles: list) -> int:
     """Persist RawArticles into NewsArticle via the normalizer."""
     if not articles:
@@ -179,10 +193,9 @@ def _write_to_db(articles: list) -> int:
             except Exception as exc:  # pragma: no cover
                 logger.warning("normalizer failed for %s: %s", raw.url, exc)
         db.commit()
-    except Exception as exc:
+    except Exception:
         db.rollback()
-        logger.exception("DB commit failed: %s", exc)
-        return 0
+        raise
     finally:
         db.close()
 
@@ -288,7 +301,7 @@ def run_cninfo_crawl() -> dict[str, Any]:
         return {"written": written, "fetched": len(rows)}
 
 
-@_record_etl("news_sina_5m")
+@_record_etl("news_sina_5m", fail_soft=True)
 def run_sina_crawl() -> dict[str, int]:
     from app.services.news.sources.sina import SinaCrawler
 
@@ -296,13 +309,7 @@ def run_sina_crawl() -> dict[str, int]:
         async with SinaCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("sina crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
 # ── WeChat (wewe-rss) ──
@@ -357,12 +364,12 @@ def _apply_marketing_filter(articles: list, marketing_filter: Any | None) -> tup
     return kept, rejected
 
 
-@_record_etl("news_wechat_zeping_15m")
+@_record_etl("news_wechat_zeping_15m", fail_soft=True)
 def run_wechat_zeping_crawl() -> dict[str, int]:
     """Poll wewe-rss for the configured WeChat accounts.
 
-    Always silent when wewe-rss is unreachable (returns
-    ``fetched=0, written=0``); the ``_record_etl`` wrapper still
+    When the crawler raises, the scheduler still receives
+    ``fetched=0, written=0``. The ``_record_etl`` wrapper still
     records the run so the health page shows the failure mode. The
     marketing filter runs synchronously inside this tick — it caches
     LLM verdicts for 24h so a 15-minute poll doesn't repeatedly bill
@@ -377,16 +384,7 @@ def run_wechat_zeping_crawl() -> dict[str, int]:
         crawler = WechatZepingCrawler()
         return await crawler.fetch_recent(limit=30)
 
-    try:
-        articles = _run_async(_go())
-    except Exception as exc:
-        logger.exception("wechat crawl failed: %s", exc)
-        return {
-            "fetched": 0,
-            "written": 0,
-            "skipped": True,
-            "skip_reason": f"crawl_error: {exc}",
-        }
+    articles = _run_async(_go())
 
     if not articles:
         # Empty list either means wewe-rss is down or no feed ids are
@@ -421,7 +419,7 @@ def run_wechat_zeping_crawl() -> dict[str, int]:
 def _wechat2rss_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one wechat2rss batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.filters import WechatMarketingFilter
         from app.services.news.sources.wechat2rss_batch import (
@@ -432,16 +430,7 @@ def _wechat2rss_batch_job(job_id: str, batch_key: str):
             crawler = Wechat2RssBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("wechat2rss batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -496,7 +485,7 @@ for _job_id, _label, _batch in WECHAT2RSS_BATCH_JOBS:
 def _wechat2b_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one second-wave wechat2rss batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.filters import WechatMarketingFilter
         from app.services.news.sources.wechat2rss_batch2 import (
@@ -507,16 +496,7 @@ def _wechat2b_batch_job(job_id: str, batch_key: str):
             crawler = Wechat2RssBatch2Crawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("wechat2rss batch2 %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -573,7 +553,7 @@ for _job_id, _label, _batch in WECHAT2B_BATCH_JOBS:
 def _wechat3_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one third-wave wechat2rss batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.filters import WechatMarketingFilter
         from app.services.news.sources.wechat2rss_batch3 import (
@@ -584,16 +564,7 @@ def _wechat3_batch_job(job_id: str, batch_key: str):
             crawler = Wechat2RssBatch3Crawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("wechat2rss batch3 %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -638,7 +609,7 @@ for _job_id, _label, _batch in WECHAT3_BATCH_JOBS:
 def _global_rss_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one global-RSS batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.global_rss_batch import (
             GlobalRssBatchCrawler,
@@ -648,16 +619,7 @@ def _global_rss_batch_job(job_id: str, batch_key: str):
             crawler = GlobalRssBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("global rss batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -712,7 +674,7 @@ from app.services.news.sources.asia_en_batch import (  # noqa: E402
 def _asia_en_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one Asia-EN batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.asia_en_batch import (
             AsiaEnBatchCrawler,
@@ -722,16 +684,7 @@ def _asia_en_batch_job(job_id: str, batch_key: str):
             crawler = AsiaEnBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("asia-en batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -762,7 +715,7 @@ for _job_id, _label, _batch in ASIA_EN_BATCH_JOBS:
 def _independent_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one independent-source batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.independent_batch import (
             IndependentBatchCrawler,
@@ -772,16 +725,7 @@ def _independent_batch_job(job_id: str, batch_key: str):
             crawler = IndependentBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("independent batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -826,7 +770,7 @@ for _job_id, _label, _batch in INDEPENDENT_BATCH_JOBS:
 def _global_indie_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one global-indie batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.global_indie_batch import (
             GlobalIndieBatchCrawler,
@@ -836,16 +780,7 @@ def _global_indie_batch_job(job_id: str, batch_key: str):
             crawler = GlobalIndieBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("global indie batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -880,7 +815,7 @@ for _job_id, _label, _batch in GLOBAL_INDIE_BATCH_JOBS:
 def _zhx_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one Chinese podcast batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.zh_multi_batch import (
             ZhMultiBatchCrawler,
@@ -890,16 +825,7 @@ def _zhx_batch_job(job_id: str, batch_key: str):
             crawler = ZhMultiBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("zh podcast batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -932,7 +858,7 @@ for _job_id, _label, _batch in ZH_MULTI_BATCH_JOBS:
 def _zhb_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one Chinese blog batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.zh_blog_batch import (
             ZhBlogBatchCrawler,
@@ -942,16 +868,7 @@ def _zhb_batch_job(job_id: str, batch_key: str):
             crawler = ZhBlogBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("zh blog batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -993,7 +910,7 @@ from app.services.news.sources.en_fin_batch import (  # noqa: E402
 def _enf_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one English finance batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.en_fin_batch import (
             EnFinBatchCrawler,
@@ -1003,16 +920,7 @@ def _enf_batch_job(job_id: str, batch_key: str):
             crawler = EnFinBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("en fin batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -1048,7 +956,7 @@ from app.services.news.sources.official_batch import (  # noqa: E402
 def _ofc_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one official/industry batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.official_batch import (
             OfficialBatchCrawler,
@@ -1058,16 +966,7 @@ def _ofc_batch_job(job_id: str, batch_key: str):
             crawler = OfficialBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("official batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -1101,7 +1000,7 @@ from app.services.news.sources.zh_media_batch import (  # noqa: E402
 def _zhm_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one zh-media batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.zh_media_batch import (
             ZhMediaBatchCrawler,
@@ -1111,16 +1010,7 @@ def _zhm_batch_job(job_id: str, batch_key: str):
             crawler = ZhMediaBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("zh media batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -1153,7 +1043,7 @@ from app.services.news.sources.edu_batch import (  # noqa: E402
 def _edu_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one education batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.edu_batch import (
             EduBatchCrawler,
@@ -1163,16 +1053,7 @@ def _edu_batch_job(job_id: str, batch_key: str):
             crawler = EduBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("edu batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -1190,7 +1071,7 @@ for _job_id, _label, _batch in EDU_BATCH_JOBS:
 
 # ── New Chinese news sources (added 2026-07-18) ──
 
-@_record_etl("news_wallstreetcn_5m")
+@_record_etl("news_wallstreetcn_5m", fail_soft=True)
 def run_wallstreetcn_crawl() -> dict[str, int]:
     from app.services.news.sources.wallstreetcn import WallstreetcnCrawler
 
@@ -1198,16 +1079,10 @@ def run_wallstreetcn_crawl() -> dict[str, int]:
         async with WallstreetcnCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("wallstreetcn crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_36kr_10m")
+@_record_etl("news_36kr_10m", fail_soft=True)
 def run_kr36_crawl() -> dict[str, int]:
     from app.services.news.sources.kr36 import Kr36Crawler
 
@@ -1215,13 +1090,7 @@ def run_kr36_crawl() -> dict[str, int]:
         async with Kr36Crawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("36kr crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
 @_record_etl("news_huxiu_10m")
@@ -1232,15 +1101,7 @@ def run_huxiu_crawl() -> dict[str, int]:
         async with HuxiuCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception:
-        # Re-raise so _record_etl marks the run "failed"; returning zeros
-        # here recorded a fake success and hid source outages.
-        logger.exception("huxiu crawl failed")
-        raise
+    return _crawl_and_store(_go())
 
 
 @_record_etl("news_jiemian_10m")
@@ -1251,15 +1112,7 @@ def run_jiemian_crawl() -> dict[str, int]:
         async with JiemianCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception:
-        # Re-raise so _record_etl marks the run "failed"; returning zeros
-        # here recorded a fake success and hid source outages.
-        logger.exception("jiemian crawl failed")
-        raise
+    return _crawl_and_store(_go())
 
 
 @_record_etl("news_caixin_10m")
@@ -1270,18 +1123,10 @@ def run_caixin_crawl() -> dict[str, int]:
         async with CaixinCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception:
-        # Re-raise so _record_etl marks the run "failed"; returning zeros
-        # here recorded a fake success and hid source outages.
-        logger.exception("caixin crawl failed")
-        raise
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_chinanews_finance_15m")
+@_record_etl("news_chinanews_finance_15m", fail_soft=True)
 def run_chinanews_finance_crawl() -> dict[str, int]:
     from app.services.news.sources.chinanews_finance import ChinanewsFinanceCrawler
 
@@ -1289,13 +1134,7 @@ def run_chinanews_finance_crawl() -> dict[str, int]:
         async with ChinanewsFinanceCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("chinanews_finance crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
 @_record_etl("news_stats_gov_30m")
@@ -1306,20 +1145,12 @@ def run_stats_gov_crawl() -> dict[str, int]:
         async with StatsGovCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception:
-        # Re-raise so _record_etl marks the run "failed"; returning zeros
-        # here recorded a fake success and hid source outages.
-        logger.exception("stats_gov crawl failed")
-        raise
+    return _crawl_and_store(_go())
 
 
 # ── International & official sources (added 2026-07-21) ──
 
-@_record_etl("news_cls_5m")
+@_record_etl("news_cls_5m", fail_soft=True)
 def run_cls_crawl() -> dict[str, int]:
     from app.services.news.sources.cls import ClsCrawler
 
@@ -1327,16 +1158,10 @@ def run_cls_crawl() -> dict[str, int]:
         async with ClsCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("cls crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_marketwatch_10m")
+@_record_etl("news_marketwatch_10m", fail_soft=True)
 def run_marketwatch_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import MarketWatchCrawler
 
@@ -1344,16 +1169,10 @@ def run_marketwatch_crawl() -> dict[str, int]:
         async with MarketWatchCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("marketwatch crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_zerohedge_15m")
+@_record_etl("news_zerohedge_15m", fail_soft=True)
 def run_zerohedge_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import ZeroHedgeCrawler
 
@@ -1361,11 +1180,7 @@ def run_zerohedge_crawl() -> dict[str, int]:
         async with ZeroHedgeCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-    except Exception as exc:
-        logger.exception("zerohedge crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    articles = _run_async(_go())
 
     # ZeroHedge is blog-style self-media — run the same marketing
     # filter as the WeChat job, with the English prompt variant.
@@ -1379,7 +1194,7 @@ def run_zerohedge_crawl() -> dict[str, int]:
     }
 
 
-@_record_etl("news_seekingalpha_10m")
+@_record_etl("news_seekingalpha_10m", fail_soft=True)
 def run_seekingalpha_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import SeekingAlphaCrawler
 
@@ -1387,16 +1202,10 @@ def run_seekingalpha_crawl() -> dict[str, int]:
         async with SeekingAlphaCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("seekingalpha crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_ft_15m")
+@_record_etl("news_ft_15m", fail_soft=True)
 def run_ft_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import FtCrawler
 
@@ -1404,16 +1213,10 @@ def run_ft_crawl() -> dict[str, int]:
         async with FtCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("ft crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_investing_15m")
+@_record_etl("news_investing_15m", fail_soft=True)
 def run_investing_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import InvestingCrawler
 
@@ -1421,16 +1224,10 @@ def run_investing_crawl() -> dict[str, int]:
         async with InvestingCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("investing crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_decrypt_15m")
+@_record_etl("news_decrypt_15m", fail_soft=True)
 def run_decrypt_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import DecryptCrawler
 
@@ -1438,11 +1235,7 @@ def run_decrypt_crawl() -> dict[str, int]:
         async with DecryptCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-    except Exception as exc:
-        logger.exception("decrypt crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    articles = _run_async(_go())
 
     # Decrypt is blog-style crypto media — run the same marketing
     # filter as the WeChat job, with the English prompt variant.
@@ -1456,7 +1249,7 @@ def run_decrypt_crawl() -> dict[str, int]:
     }
 
 
-@_record_etl("news_federal_reserve_60m")
+@_record_etl("news_federal_reserve_60m", fail_soft=True)
 def run_federal_reserve_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import FederalReserveCrawler
 
@@ -1464,16 +1257,10 @@ def run_federal_reserve_crawl() -> dict[str, int]:
         async with FederalReserveCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("federal_reserve crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_ecb_60m")
+@_record_etl("news_ecb_60m", fail_soft=True)
 def run_ecb_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import EcbCrawler
 
@@ -1481,16 +1268,10 @@ def run_ecb_crawl() -> dict[str, int]:
         async with EcbCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("ecb crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_bankofengland_60m")
+@_record_etl("news_bankofengland_60m", fail_soft=True)
 def run_bankofengland_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import BankOfEnglandCrawler
 
@@ -1498,16 +1279,10 @@ def run_bankofengland_crawl() -> dict[str, int]:
         async with BankOfEnglandCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("bankofengland crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_bbc_business_15m")
+@_record_etl("news_bbc_business_15m", fail_soft=True)
 def run_bbc_business_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import BbcBusinessCrawler
 
@@ -1515,16 +1290,10 @@ def run_bbc_business_crawl() -> dict[str, int]:
         async with BbcBusinessCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("bbc_business crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_arxiv_qfin_360m")
+@_record_etl("news_arxiv_qfin_360m", fail_soft=True)
 def run_arxiv_qfin_crawl() -> dict[str, int]:
     from app.services.news.sources.rss_simple import ArxivQfinCrawler
 
@@ -1532,18 +1301,12 @@ def run_arxiv_qfin_crawl() -> dict[str, int]:
         async with ArxivQfinCrawler() as c:
             return await c.crawl()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("arxiv_qfin crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
 # ── US ──
 
-@_record_etl("news_yahoo_5m")
+@_record_etl("news_yahoo_5m", fail_soft=True)
 def run_yahoo_crawl() -> dict[str, int]:
     from app.services.news.sources.yahoo_rss import YahooFinanceCrawler
 
@@ -1551,16 +1314,10 @@ def run_yahoo_crawl() -> dict[str, int]:
         async with YahooFinanceCrawler() as c:
             return await c.fetch(_DEFAULT_US_TICKERS)
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("yahoo crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_cnbc_5m")
+@_record_etl("news_cnbc_5m", fail_soft=True)
 def run_cnbc_crawl() -> dict[str, int]:
     from app.services.news.sources.cnbc import CNBCCrawler
 
@@ -1568,16 +1325,10 @@ def run_cnbc_crawl() -> dict[str, int]:
         async with CNBCCrawler() as c:
             return await c.fetch()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("cnbc crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_sec_edgar_30m")
+@_record_etl("news_sec_edgar_30m", fail_soft=True)
 def run_sec_edgar_crawl() -> dict[str, int]:
     from datetime import datetime, timedelta
 
@@ -1588,16 +1339,10 @@ def run_sec_edgar_crawl() -> dict[str, int]:
             since = datetime.now(UTC) - timedelta(days=7)
             return await c.fetch(_SEC_EDGAR_TICKER_TO_CIK, since=since)
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("sec_edgar crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_reddit_5m")
+@_record_etl("news_reddit_5m", fail_soft=True)
 def run_reddit_crawl() -> dict[str, int]:
     from app.services.news.sources.reddit import RedditCrawler
 
@@ -1624,18 +1369,12 @@ def run_reddit_crawl() -> dict[str, int]:
         async with crawler as c:
             return await c.fetch_universe()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("reddit crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
 # ── Crypto ──
 
-@_record_etl("news_coindesk_5m")
+@_record_etl("news_coindesk_5m", fail_soft=True)
 def run_coindesk_crawl() -> dict[str, int]:
     from app.services.news.sources.coindesk import CoinDeskCrawler
 
@@ -1643,16 +1382,10 @@ def run_coindesk_crawl() -> dict[str, int]:
         async with CoinDeskCrawler() as c:
             return await c.fetch()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("coindesk crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
-@_record_etl("news_cointelegraph_5m")
+@_record_etl("news_cointelegraph_5m", fail_soft=True)
 def run_cointelegraph_crawl() -> dict[str, int]:
     from app.services.news.sources.cointelegraph import CointelegraphCrawler
 
@@ -1660,13 +1393,7 @@ def run_cointelegraph_crawl() -> dict[str, int]:
         async with CointelegraphCrawler() as c:
             return await c.fetch()
 
-    try:
-        articles = _run_async(_go())
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
-    except Exception as exc:
-        logger.exception("cointelegraph crawl failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return _crawl_and_store(_go())
 
 
 # ── Independent blog / Substack sources (added 2026-07-27) ──
@@ -1679,7 +1406,7 @@ def _simple_rss_job(job_id: str, crawler_class_path: str) -> Callable[[], dict[s
     fetch→persist→log skeleton. Failure semantics match the hand-written
     wrappers: log + return zeros, never crash the scheduler.
     """
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         import importlib
 
@@ -1690,13 +1417,7 @@ def _simple_rss_job(job_id: str, crawler_class_path: str) -> Callable[[], dict[s
             async with crawler_cls() as c:
                 return await c.crawl()
 
-        try:
-            articles = _run_async(_go())
-            written = _write_to_db(articles)
-            return {"fetched": len(articles), "written": written}
-        except Exception as exc:
-            logger.exception("%s crawl failed: %s", job_id, exc)
-            return {"fetched": 0, "written": 0}
+        return _crawl_and_store(_go())
 
     return _run
 
@@ -1733,7 +1454,7 @@ for _job_id, _label, _minutes, _path in INDEPENDENT_RSS_JOBS:
 
 # ── Translation drain (added 2026-07-26) ──
 
-@_record_etl("news_translate_10m")
+@_record_etl("news_translate_10m", fail_soft=True)
 def run_translate_pending_job() -> dict[str, int]:
     """Drain non-Chinese articles that still lack a Chinese translation.
 
@@ -1743,16 +1464,12 @@ def run_translate_pending_job() -> dict[str, int]:
     """
     from app.services.news.scheduler_translate_news import run_translate_pending
 
-    try:
-        return run_translate_pending()
-    except Exception as exc:
-        logger.exception("translate pending failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return run_translate_pending()
 
 
 # ── AI summary drain (added 2026-07-29, 方向 D) ──
 
-@_record_etl("news_summarize_10m")
+@_record_etl("news_summarize_10m", fail_soft=True)
 def run_summarize_pending_job() -> dict[str, int]:
     """Drain articles at/above ``news_summary_min_importance`` (default 3)
     that still lack a Chinese AI summary.
@@ -1762,16 +1479,12 @@ def run_summarize_pending_job() -> dict[str, int]:
     """
     from app.services.news.scheduler_summarize_news import run_summarize_pending
 
-    try:
-        return run_summarize_pending()
-    except Exception as exc:
-        logger.exception("summarize pending failed: %s", exc)
-        return {"fetched": 0, "written": 0}
+    return run_summarize_pending()
 
 
 # ── Retry-counter self-heal (added 2026-08-17) ──
 
-@_record_etl("news_attempts_daily_reset")
+@_record_etl("news_attempts_daily_reset", fail_soft=True)
 def run_news_attempts_reset_job() -> dict[str, int]:
     """Zero capped ``fulltext_attempts`` / ``summary_attempts`` once a day.
 
@@ -1829,10 +1542,9 @@ def run_news_attempts_reset_job() -> dict[str, int]:
                 fulltext_reset, summary_reset, report_reset,
             )
         return {"fetched": total, "written": total}
-    except Exception as exc:
-        logger.exception("news attempts reset failed: %s", exc)
+    except Exception:
         db.rollback()
-        return {"fetched": 0, "written": 0}
+        raise
     finally:
         db.close()
 
@@ -1886,7 +1598,7 @@ from app.services.news.sources.ai_us_batch import (  # noqa: E402
 def _aicn_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one AI-chain CN batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.ai_cn_batch import (
             AiCnBatchCrawler,
@@ -1896,16 +1608,7 @@ def _aicn_batch_job(job_id: str, batch_key: str):
             crawler = AiCnBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("ai cn batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
@@ -1924,7 +1627,7 @@ for _job_id, _label, _batch in AI_CN_BATCH_JOBS:
 def _aius_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one AI-chain US batch."""
 
-    @_record_etl(job_id)
+    @_record_etl(job_id, fail_soft=True)
     def _run() -> dict[str, int]:
         from app.services.news.sources.ai_us_batch import (
             AiUsBatchCrawler,
@@ -1934,16 +1637,7 @@ def _aius_batch_job(job_id: str, batch_key: str):
             crawler = AiUsBatchCrawler(batch_key)
             return await crawler.fetch_recent()
 
-        try:
-            articles = _run_async(_go())
-        except Exception as exc:
-            logger.exception("ai us batch %s crawl failed: %s", batch_key, exc)
-            return {
-                "fetched": 0,
-                "written": 0,
-                "skipped": True,
-                "skip_reason": f"crawl_error: {exc}",
-            }
+        articles = _run_async(_go())
 
         if not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}

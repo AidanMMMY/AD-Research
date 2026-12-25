@@ -579,6 +579,7 @@ class NewsWorkerStatus(BaseModel):
 _WORKER_KEYWORDS: tuple[str, ...] = (
     "reddit",
     "coindesk",
+    "wallstreetcn",
     "cointelegraph",
     "xueqiu",
     "sentiment",
@@ -633,6 +634,7 @@ _WORKER_KEYWORDS: tuple[str, ...] = (
 
 _WORKER_META: dict[str, dict[str, str]] = {
     "news_reddit_5m": {"label": "Reddit 散户讨论", "schedule": "每 5 分钟"},
+    "news_wallstreetcn_5m": {"label": "华尔街见闻 7x24", "schedule": "每 5 分钟"},
     "news_coindesk_5m": {"label": "CoinDesk RSS", "schedule": "每 5 分钟"},
     "news_cointelegraph_5m": {"label": "Cointelegraph RSS", "schedule": "每 5 分钟"},
     "news_xueqiu_5m": {"label": "雪球 散户讨论", "schedule": "每 5 分钟"},
@@ -808,6 +810,7 @@ _WORKER_META: dict[str, dict[str, str]] = {
 _WORKER_JOB_TO_SOURCE: dict[str, str] = {
     "news_reddit_5m": "reddit",
     "news_coindesk_5m": "coindesk",
+    "news_wallstreetcn_5m": "wallstreetcn",
     "news_cointelegraph_5m": "cointelegraph",
     "news_xueqiu_5m": "xueqiu",
     "news_cls_5m": "cls",
@@ -914,6 +917,7 @@ _NEWS_SOURCES: list[str] = [
     "reddit",
     "xueqiu",
     "coindesk",
+    "wallstreetcn",
     "cointelegraph",
     "cls",
     "marketwatch",
@@ -942,6 +946,7 @@ _SOURCE_TO_JOB: dict[str, str] = {
     "reddit": "news_reddit_5m",
     "xueqiu": "news_xueqiu_5m",
     "coindesk": "news_coindesk_5m",
+    "wallstreetcn": "news_wallstreetcn_5m",
     "cointelegraph": "news_cointelegraph_5m",
     "cls": "news_cls_5m",
     "marketwatch": "news_marketwatch_10m",

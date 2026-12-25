@@ -557,6 +557,7 @@ class TestNewsApi:
             "reddit",
             "xueqiu",
             "coindesk",
+            "wallstreetcn",
             "cointelegraph",
             "cls",
             "marketwatch",
