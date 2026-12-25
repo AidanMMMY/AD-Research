@@ -1,3 +1,4 @@
+import { CandidateBar } from '@/components/workflow/ResearchTools';
 import './styles.css';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -487,11 +488,11 @@ export default function SignalDashboard() {
   ];
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="交易"
         title="信号看板"
-        description="查看最新交易信号汇总，监控买入、卖出、持有信号分布"
+        description="按策略类别和方向缩小范围，再核对信号日期及标的行情。"
         extra={<DataFreshnessHint at={signals ? dataUpdatedAt : undefined} prefix="上次刷新" />}
       />
 
@@ -566,6 +567,8 @@ export default function SignalDashboard() {
             </FilterToolbar>
           </ContextHint>
 
+          <CandidateBar rows={filteredItems.map(s=>({code:s.etf_code,name:s.etf_name}))} />
+          {filteredItems.length>0 && <p className="rf-note">当前筛选 · {new Set(filteredItems.map(s=>s.etf_code)).size} 只标的 · 信号日 {filteredItems.map(s=>s.trade_date).filter(Boolean).sort()[0]} 至 {filteredItems.map(s=>s.trade_date).filter(Boolean).sort().pop()}。信号日期与刷新时间分别记录。</p>}
           <QueryStatusAlert label="交易信号" query={signalsQuery} />
           {!signals?.items ? (
             signalsQuery.isPending ? <LoadingBlock size="md" /> : signalsQuery.isError ? null : <span>信号数据未知</span>

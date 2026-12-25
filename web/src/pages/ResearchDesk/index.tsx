@@ -32,7 +32,7 @@ function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => voi
   const latest = item.reviews[0];
   return <article className="rd-card">
     <header>
-      <Link state={{fromList:'/research-desk'}} to={'/instruments/' + symbol + '?tab=evidence'}>{item.symbol}</Link>
+      <Link state={{fromList:'/research-desk?case='+item.id}} to={'/instruments/' + symbol + '?tab=evidence'}>{item.symbol}</Link>
       {item.changed && <Tag color="blue">报告更新</Tag>}
       {item.due && <Tag color="gold">到期核对</Tag>}
       <span><CalendarOutlined /> {item.archived ? '已归档' : item.due_on + ' 核对'}</span>
@@ -55,6 +55,7 @@ function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => voi
             核对两期原文 <ArrowRightOutlined />
           </Link>
         </> : <p>暂无匹配的定期报告，可按自定日期核对。</p>}
+        <Link to={'/research?symbol=' + symbol}>查研究笔记 <ArrowRightOutlined /></Link>
         <Link to={'/scenarios?symbol=' + symbol}>推算隐含预期 <ArrowRightOutlined /></Link>
       </aside>}
     </div>
@@ -158,7 +159,7 @@ function DeskWorkspace() {
     setVerdict('keep');
     setDialog(next);
   };
-  if (query.isError) return <PageShell><QueryFailure subject="研究跟踪" retry={query.refetch} /></PageShell>;
+  if (query.isError) return <PageShell className="rf-work"><QueryFailure subject="研究跟踪" retry={query.refetch} /></PageShell>;
   const data = query.data;
   if (!data) return <LoadingBlock label="正在读取研究记录" />;
   const active = data.cases.filter(c => !c.archived);
@@ -212,13 +213,19 @@ function DeskWorkspace() {
     }
   };
   const emailAllowed = data.email_available || data.email_enabled;
-  return <PageShell className="rd-page" maxWidth="wide">
+  return <PageShell className="rf-work rd-page" maxWidth="wide">
     <PageHeader title="研究跟踪"
       extra={<div className="rd-actions">
         <Button onClick={() => open({kind:'mail'})}>邮件提醒 · {data.email_enabled ? '开' : '关'}</Button>
         <Button onClick={() => open({kind:'new'}, true)}>跟踪经营目标</Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => open({kind:'new'})}>记录判断</Button>
       </div>} />
+    {tab !== 'inbox' && active.length > 0 && <div className="rf-strip" aria-label="复核优先级">
+      <span>报告更新 <b>{active.filter(c=>c.changed).length}</b></span>
+      <span>到期核对 <b>{active.filter(c=>c.due).length}</b></span>
+      <span>待处理判断去重 <b>{pending.length}</b></span>
+      {pending.length > 0 && <Button size="small" onClick={()=>setTab('pending')}>优先核对</Button>}
+    </div>}
     <nav className="rd-tabs" aria-label="研究记录">
       <Segmented options={[
         {label:'跟踪中 ' + active.length, value:'active'},

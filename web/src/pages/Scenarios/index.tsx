@@ -1,3 +1,4 @@
+import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Input } from 'antd';
@@ -158,12 +159,13 @@ export default function Scenarios() {
   const [data, setData] = useState(sample);
   const [rows, setRows] = useState(positions);
   const demo = stress ? rows === positions : data === sample;
-  return <PageShell className="scenarios">
+  return <PageShell className="rf-work scenarios">
     <PageHeader eyebrow="私人研究" title="情景分析"
-      description="所有假设只在本页计算，不上传、不保存。离开页面后输入会清空。"
+      description="本地试算 · 不上传假设。打开外部资料前请保留本页，离开会清空输入。"
       extra={<Link target="_blank" rel="noopener" to={'/research-desk' + (symbol ? '?symbol=' + encodeURIComponent(symbol) : '')}>
         去记录{symbol ? ' ' + symbol + ' ' : ''}判断 ↗
       </Link>} />
+    <ResearchLinks symbol={symbol} omit="情景分析" separate />
     <div className="scenario-pair">
       <div className="scenario-modes">
         <Button type={!stress ? 'primary' : 'default'} aria-pressed={!stress} onClick={() => setStress(false)}>反向 DCF</Button>

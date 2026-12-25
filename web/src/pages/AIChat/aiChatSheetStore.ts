@@ -19,6 +19,7 @@ import { create } from 'zustand';
  * days would be more surprising than helpful.
  */
 interface AIChatSheetState {
+  sendingSession?:number|null;
   /** Whether the global mobile chat sheet is open. */
   sheetOpen: boolean;
   openSheet: () => void;

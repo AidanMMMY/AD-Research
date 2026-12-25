@@ -1,13 +1,15 @@
+import { DraftIdeas, Retry } from '@/components/workflow/ResearchTools';
+import { Link } from 'react-router-dom';
 import { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Input, Button, Tag } from 'antd';
+import { useLocation } from 'react-router-dom';
+import { Input, Button } from 'antd';
 // The phase5c-* styles live here (not in the page module) because this
 // component also renders inside the global mobile BottomSheet on pages
 // where the /chat chunk — and its CSS — is never loaded.
 import './styles.css';
 import {
   SendOutlined,
-  HeartOutlined,
+
 } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -62,7 +64,7 @@ export default function AIChatConversation({
     handleSend,
     messagesEndRef,
   } = controller;
-  const navigate = useNavigate();
+  const location = useLocation();
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
@@ -91,7 +93,7 @@ export default function AIChatConversation({
           <AlloyOrbit />
           <div className="phase5c-chat-empty__title">今天想研究什么？</div>
           <div className="phase5c-chat-empty__desc">
-            选择一个问题开始，或在下方输入你的研究主题。
+            选择问题只会填入草稿。也可先看 <Link to="/sentiment">情绪看板</Link>。
           </div>
           <div className="phase5c-chat-empty__prompts">
             {QUICK_PROMPTS.map((s) => (
@@ -100,7 +102,7 @@ export default function AIChatConversation({
                 type="button"
                 className="phase5c-chat-empty__prompt-card"
                 // 与输入栏快捷 Tag 行为统一：点击仅填充输入框，不直接发送
-                onClick={() => setInput(s.prompt)}
+                onClick={() => setInput(input.trim() ? input.trimEnd()+'\n'+s.prompt : s.prompt)}
                 disabled={controller.offline || sending}
               >
                 <span className="phase5c-chat-empty__prompt-label">{s.label}</span>
@@ -109,7 +111,7 @@ export default function AIChatConversation({
             ))}
           </div>
         </div>
-      ) : messagesLoading ? (
+      ) : controller.messagesFailed ? <Retry label="对话消息" onRetry={controller.reloadMessages} /> : messagesLoading ? (
         <LoadingBlock size="md" />
       ) : (
         messages?.map((msg: ChatMessage) => (
@@ -149,37 +151,13 @@ export default function AIChatConversation({
 
   const inputEl = (
     <div className={`phase5c-input-bar ${isSheet ? 'phase5c-input-bar--sheet' : ''}`}>
-      {/* Sentiment quick-prompt hint. Tells the user the assistant has
-          access to news/sentiment data and surfaces a clickable tag to
-          jump to the sentiment dashboard. */}
-      <div className="phase5c-quick-prompts">
-        <HeartOutlined className="phase5c-icon-rise" />
-        <span>AI 可访问资讯与情绪数据：</span>
-        {QUICK_PROMPTS.map((s) => (
-          <Tag
-            key={s.label}
-            className="phase5c-quick-tag"
-            onClick={() => setInput(s.prompt)}
-          >
-            {s.label}
-          </Tag>
-        ))}
-        <span className="phase5c-quick-prompts__spacer" />
-        <Tag
-          icon={<HeartOutlined />}
-          color="default"
-          className="phase5c-quick-tag"
-          onClick={() => navigate('/sentiment')}
-        >
-          打开情绪看板
-        </Tag>
-      </div>
+      {!input && !sending && <DraftIdeas symbol={new URLSearchParams(location.search).get('symbol')} select={setInput} />}
       <div className="phase5c-input-row">
         <Input.TextArea
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPressEnter={(e) => {
-            if (!e.shiftKey) {
+            if (!e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               handleSend();
             }

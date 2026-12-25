@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { LocalFilter, Retry, safeSymbol } from '@/components/workflow/ResearchTools';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, List, Popconfirm } from 'antd';
 import {
@@ -30,7 +31,8 @@ import { useAIChatSheetStore } from './aiChatSheetStore';
 export default function AIChat() {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
-  const symbolFromUrl = searchParams.get('symbol');
+  const symbolFromUrl = safeSymbol(searchParams.get('symbol'));
+  const [term,setTerm] = useState('');
   const showDraft = Boolean(symbolFromUrl);
   const openSheet = useAIChatSheetStore((s) => s.openSheet);
   const controller = useAIChatController();
@@ -86,15 +88,17 @@ export default function AIChat() {
         新对话
       </Button>
 
+      {!!sessions?.length && <LocalFilter value={term} onChange={setTerm} label="搜索历史会话" />}
       <div className="phase5c-chat-sidebar__list">
-        {sessionsLoading ? (
+        {controller.sessionsFailed ? <Retry label="会话列表" onRetry={controller.reloadSessions} /> : sessionsLoading ? (
           <LoadingBlock size="md" />
         ) : !sessions?.length ? (
           <EmptyState title="暂无对话" description={controller.offline ? '生成服务暂不可用' : '点击「新建对话」开始你的第一次 AI 投研对话'} />
         ) : (
           <List
             className="ad-list-compact"
-            dataSource={sessions}
+            dataSource={sessions.filter(s=>(s.title||'新对话').toLowerCase().includes(term.trim().toLowerCase()))}
+            locale={{emptyText:'未找到匹配会话'}}
             renderItem={(s: ChatSession) => (
               <button
                 type="button"
@@ -126,12 +130,12 @@ export default function AIChat() {
   );
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <AISetupBanner />
       <PageHeader
         eyebrow="AI"
         title="AI 助手"
-        description="多会话 AI 对话，支持 Markdown 与代码高亮"
+        description="先整理问题，手动发送才调用模型。核实重要数字时请附原文和日期。"
       />
       {/* 方向 D: on mobile the assistant primarily lives in the global
           BottomSheet (reachable from any page via the floating button).

@@ -1,3 +1,5 @@
+import { PairSummary } from '@/components/workflow/Analysis';
+import { CandidateBar, Retry } from '@/components/workflow/ResearchTools';
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import './styles.css';
@@ -47,7 +49,7 @@ export default function PoolDetail() {
   const [selectedCodeForAdd, setSelectedCodeForAdd] = useState<string | undefined>();
   const queryClient = useQueryClient();
 
-  const { data: pool } = usePoolDetail(poolId);
+  const { data: pool, isError: poolFailed, refetch: reloadPool } = usePoolDetail(poolId);
   const { data: analytics } = usePoolAnalytics(poolId);
   const { data: correlation } = usePoolCorrelation(poolId);
   // 2026-08-08：改用轻量 options 端点
@@ -254,7 +256,8 @@ export default function PoolDetail() {
           </div>
           {/* 标题与 tab 标签重复，不再挂 Panel title */}
           <Panel padding="md">
-            <CorrelationHeatmap codes={correlation.codes} matrix={correlation.matrix} />
+            <PairSummary {...correlation} />
+            <div className="rf-heat"><CorrelationHeatmap codes={correlation.codes} matrix={correlation.matrix} /></div>
           </Panel>
         </div>
       ) : (
@@ -270,7 +273,7 @@ export default function PoolDetail() {
 
   if (!isValidPoolId) {
     return (
-      <PageShell maxWidth="wide">
+      <PageShell className="rf-work" maxWidth="wide">
         <Button
           type="text"
           icon={<ArrowLeftOutlined />}
@@ -290,7 +293,7 @@ export default function PoolDetail() {
   }
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       {/* Apple Design #1/#10: clickable instrument tags get a spring-press on
           pointer-down (direct-manipulation feel). #14: reduced motion keeps the
           global background feedback but drops the scale transform.
@@ -322,6 +325,8 @@ export default function PoolDetail() {
         }
       />
 
+      {poolFailed ? <Retry label="标的池成员" onRetry={reloadPool} /> : <CandidateBar rows={(pool?.members||[]).map(m=>({code:m.etf_code,name:m.name_zh||m.etf_name}))} />}
+      {pool && <div className="rf-links"><button type="button" className="ant-btn" onClick={()=>navigate('/reports?pool='+poolId)}>用此池准备报告</button></div>}
       {editingMeta && (
         <Panel className="detail-section">
           <Space direction="vertical" className="pool-meta-editor" size="middle">

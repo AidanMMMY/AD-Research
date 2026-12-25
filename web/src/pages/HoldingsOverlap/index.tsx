@@ -1,3 +1,4 @@
+import { CandidateBar } from '@/components/workflow/ResearchTools';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useMemo, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
@@ -55,7 +56,7 @@ export default function HoldingsOverlap() {
   const failed = [...periods, ...snapshots].find(item => item.isError);
   const rows = analysis?.stocks.filter(s => !sharedOnly || s.contributions.length > 1) ?? [];
   const missing = codes.filter((_, i) => periods[i].data?.length === 0);
-  return <PageShell maxWidth="wide" className="overlap">
+  return <PageShell maxWidth="wide" className="rf-work overlap">
     <PageHeader eyebrow="ETF 研究" title="持仓重叠体检"
       description="不同基金里，哪些股票被重复持有？按共同披露日期核对持仓和组合敞口。"
       extra={<Link to={'/comparison?' + new URLSearchParams({ codes: codes.join(',') })}>对比已选基金 →</Link>} />
@@ -102,6 +103,7 @@ export default function HoldingsOverlap() {
             {analysis.pairs[0].a} × {analysis.pairs[0].b}</> : <strong>{incomplete ? '暂未发现' : '无共同证券'}</strong>}</div>
         <div><span>最大已知单一证券敞口</span><strong>{pct(analysis.stocks[0].exposure)}</strong>{analysis.stocks[0].name || analysis.stocks[0].code}</div>
       </div>
+      <CandidateBar rows={codes.map(code=>({code}))} />
       <Panel title="两两重叠下限" variant="default">
         <p>将两只基金中同一证券的较小权重相加。只计算已披露部分，零重叠也可能来自披露不足。</p>
         {analysis.pairs.map(pair => <div className="overlap-row" key={pair.a + ':' + pair.b}>

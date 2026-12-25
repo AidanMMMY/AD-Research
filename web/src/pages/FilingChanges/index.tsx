@@ -1,3 +1,4 @@
+import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Input, Space, Tag } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -104,13 +105,14 @@ export default function FilingChanges() {
   const latest = data?.versions.map(v => v.published).sort().pop();
   const years = new Set(data?.versions.map(v => v.fiscal_year));
   return (
-    <PageShell className="filing-changes">
+    <PageShell className="rf-work filing-changes">
       <PageHeader eyebrow="A 股定期报告" title="报告变化对比"
         description="核对同一家公司两份同类报告中的数字与措辞。默认选择最近两个有记录财年的最新版本。"
         extra={<Space wrap>
           <Link to={valid ? '/cninfo-reports?' + new URLSearchParams({symbol,type:period}) : '/cninfo-reports'}>报告库</Link>
-          {valid && <Link to={'/research-desk?symbol=' + symbol}>跟踪 {symbol} →</Link>}
+
         </Space>} />
+      {valid && <ResearchLinks symbol={symbol} omit="变化对比" />}
       <Panel>
         <form className="filing-controls" onSubmit={event => {
           event.preventDefault();

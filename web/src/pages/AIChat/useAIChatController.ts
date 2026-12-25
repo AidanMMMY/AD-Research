@@ -1,7 +1,7 @@
 import { useAIStatus } from '@/components/AISetupBanner';
 import { useAuthStore } from '@/stores/auth';
 import { message } from 'antd';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { chatApi } from '@/api/chat';
 import { useStepStream } from '@/hooks/useStepStream';
@@ -22,7 +22,7 @@ const STEP_DEFS = [
  *    they survive the sheet unmounting on close.
  *  - ``sessions`` / ``messages`` come from react-query — closing the
  *    sheet keeps the cache, so reopening is instant.
- *  - ``sending`` / ``steps`` / ``streamedText`` are per-instance: if the
+ *  - ``sending`` is shared, while ``steps`` / ``streamedText`` are per-instance: if the
  *    sheet closes mid-stream the visual typewriter state is dropped, but
  *    the underlying stream promise keeps running (nobody aborts it) and
  *    the trailing ``invalidateQueries`` still lands, so the finished
@@ -36,18 +36,19 @@ export function useAIChatController(visible = true) {
   const setActiveSession = useAIChatSheetStore((s) => s.setActiveSession);
   const input = useAIChatSheetStore((s) => s.draft);
   const setInput = useAIChatSheetStore((s) => s.setDraft);
-  const [sending, setSending] = useState(false);
+  const generation = useAuthStore(s=>s.session);
+  const sending = useAIChatSheetStore(s=>s.sendingSession===generation);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const { steps, streamedText, start, finish, reset, appendStreamed } =
     useStepStream(STEP_DEFS);
 
-  const { data: sessions, isLoading: sessionsLoading } = useQuery({
+  const { data: sessions, isLoading: sessionsLoading, isError:sessionsFailed, refetch:reloadSessions } = useQuery({
     queryKey: ['chat-sessions'], enabled:visible,
     queryFn: () => chatApi.listSessions().then((r) => r.data),
   });
 
-  const { data: messages, isLoading: messagesLoading } = useQuery({
+  const { data: messages, isLoading: messagesLoading, isError:messagesFailed, refetch:reloadMessages } = useQuery({
     queryKey: ['chat-messages', activeSession],
     queryFn: () =>
       activeSession
@@ -59,6 +60,7 @@ export function useAIChatController(visible = true) {
   const createMutation = useMutation({
     mutationFn: () => chatApi.createSession('新对话'),
     onSuccess: (resp) => {
+      if(generation !== useAuthStore.getState().session) return;
       queryClient.invalidateQueries({ queryKey: ['chat-sessions'] });
       setActiveSession(resp.data.id);
     },
@@ -78,11 +80,11 @@ export function useAIChatController(visible = true) {
     if (offline) return;
     const session = useAuthStore.getState().session;
     const content = override ?? input;
-    if (!content.trim() || sending) return;
+    if (!content.trim() || generation !== session || useAIChatSheetStore.getState().sendingSession===session) return;
     if (override === undefined) {
       setInput('');
     }
-    setSending(true);
+    useAIChatSheetStore.setState({sendingSession:session});
     reset(STEP_DEFS);
     try {
       // Empty-state first message: no session yet — create one on the fly
@@ -96,6 +98,7 @@ export function useAIChatController(visible = true) {
       await new Promise((r) => setTimeout(r, 120));
       finish('fetch', 'done');
       start('llm');
+      if(session !== useAuthStore.getState().session) return;
       // Real SSE stream — parses meta/delta/done frames server-side.
 
       await new Promise<void>((resolve, reject) => {
@@ -127,12 +130,14 @@ export function useAIChatController(visible = true) {
         message.warning('发送未完成，请核对会话后手动重试');
       }
       finish('llm', 'error');
+    } finally {
+      if (useAIChatSheetStore.getState().sendingSession===session)
+        useAIChatSheetStore.setState({sendingSession:null});
     }
-    setSending(false);
   };
 
   return {
-    offline, sessions,
+    offline, sessions, sessionsFailed, reloadSessions, messagesFailed, reloadMessages,
     sessionsLoading,
     activeSession,
     setActiveSession,

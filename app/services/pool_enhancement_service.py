@@ -569,72 +569,9 @@ class PoolEnhancementService:
             return None
 
         codes = [m.etf_code for m in members]
-        if len(codes) < 2:
-            return {
-                "codes": codes,
-                "matrix": [[1.0]] if codes else [],
-            }
+        from app.services.analysis_service import AnalysisService
 
-        # Get daily returns for the last 60 trading days.
-        # Batched (perf audit 2026-08-07): one IN query for all codes, then
-        # take the latest 60 bars per code in Python — previously one SELECT
-        # per code (N queries).
-        from app.models.etf import InstrumentDailyBar
-
-        all_bars = (
-            self.db.query(InstrumentDailyBar)
-            .filter(
-                InstrumentDailyBar.etf_code.in_(codes),
-                InstrumentDailyBar.change_pct.isnot(None),
-            )
-            .order_by(
-                InstrumentDailyBar.etf_code,
-                InstrumentDailyBar.trade_date.desc(),
-            )
-            .all()
-        )
-        returns_data: dict[str, list[float]] = {}
-        for code in codes:
-            code_bars = [b for b in all_bars if b.etf_code == code][:60]
-            if code_bars:
-                returns_data[code] = [
-                    float(b.change_pct) for b in reversed(code_bars)
-                ]
-
-        # Only include codes with sufficient data
-        valid_codes = [c for c in codes if c in returns_data and len(returns_data[c]) >= 20]
-
-        if len(valid_codes) < 2:
-            return {
-                "codes": valid_codes,
-                "matrix": [[1.0]] if valid_codes else [],
-            }
-
-        # Align data lengths
-        min_len = min(len(returns_data[c]) for c in valid_codes)
-        aligned = {c: returns_data[c][-min_len:] for c in valid_codes}
-
-        # Compute correlation matrix
-        n = len(valid_codes)
-        matrix = [[1.0] * n for _ in range(n)]
-
-        for i in range(n):
-            for j in range(i + 1, n):
-                x = np.array(aligned[valid_codes[i]])
-                y = np.array(aligned[valid_codes[j]])
-                if len(x) > 1 and len(y) > 1:
-                    corr = np.corrcoef(x, y)[0, 1]
-                    if np.isnan(corr):
-                        corr = 0.0
-                else:
-                    corr = 0.0
-                matrix[i][j] = round(float(corr), 4)
-                matrix[j][i] = round(float(corr), 4)
-
-        return {
-            "codes": valid_codes,
-            "matrix": matrix,
-        }
+        return AnalysisService(self.db).correlation_matrix(codes, window=60)
 
     # ------------------------------------------------------------------
     # Snapshots

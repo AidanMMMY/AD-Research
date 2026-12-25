@@ -1,3 +1,4 @@
+import { Retry, LocalFilter } from '@/components/workflow/ResearchTools';
 import { useMemo, useState } from 'react';
 import {
   Table, Button, Modal, Form, Input, InputNumber, Select, Switch, Space, message, Popconfirm,
@@ -5,7 +6,7 @@ import {
 import './styles.css';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
-import FilterToolbar from '@/components/FilterToolbar';
+
 import Panel from '@/components/Panel';
 import SectionHeading from '@/components/SectionHeading';
 import ThemeTag from '@/components/ThemeTag';
@@ -60,7 +61,7 @@ export default function StrategyList() {
     ? { transitionName: '', maskTransitionName: '' }
     : {};
 
-  const { strategies, templates, isLoading, create, delete: deleteStrategy } = useStrategies();
+  const { strategies, templates, isLoading, isError, refetch, create, delete: deleteStrategy } = useStrategies();
   const { data: catalog } = useStrategyCatalog();
 
   // Build a type -> catalog entry map for label lookup
@@ -138,6 +139,9 @@ export default function StrategyList() {
     }
   };
 
+  const [term,setTerm]=useState('');
+  const visible=(strategies||[]).filter(s=>[s.name,s.strategy_type].some(v=>v?.toLowerCase().includes(term.trim().toLowerCase())));
+  if(isError) return <Retry label="策略配置" onRetry={refetch} />;
   const rowSize = 'small';
   const tableWrapClass = 'ad-table-scroll ad-table-sticky';
 
@@ -198,7 +202,7 @@ export default function StrategyList() {
   ];
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="策略"
         title="策略管理"
@@ -215,7 +219,9 @@ export default function StrategyList() {
         }
       />
 
-      <FilterToolbar total={`共 ${(strategies || []).length} 个`} />
+      <div className="rf-strip"><LocalFilter label="搜索策略配置" value={term} onChange={setTerm} />
+        <span>匹配 {visible.length} / {strategies.length} 个配置</span></div>
+      {!visible.length && term && <Button onClick={()=>setTerm('')}>清空搜索</Button>}
 
       <SectionHeading
         title="策略列表"
@@ -239,7 +245,7 @@ export default function StrategyList() {
             </div>
           ) : (
             <div className="row-list">
-              {(strategies || []).map((record: any) => {
+              {visible.map((record: any) => {
                 const catalogEntry = catalogByType[record.strategy_type];
                 const label = catalogEntry?.name || record.strategy_type;
                 const family = catalogEntry?.family;
@@ -286,7 +292,7 @@ export default function StrategyList() {
         ) : (
         <div className={tableWrapClass}>
           <Table
-            dataSource={strategies}
+            dataSource={visible}
             columns={columns}
             rowKey="id"
             size={rowSize as any}

@@ -122,4 +122,5 @@ class PoolCorrelationResponse(BaseModel):
     """Response model for pool correlation matrix."""
 
     codes: list[str]
-    matrix: list[list[float]]
+    matrix: list[list[float | None]]
+    observations: list[list[int]] | None = None

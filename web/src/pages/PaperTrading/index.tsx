@@ -1,5 +1,6 @@
+import { Retry } from '@/components/workflow/ResearchTools';
 import './styles.css';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -49,6 +50,8 @@ import type { PaperOrder, PaperPosition } from '@/types/trading';
 /** Format a number as USDT with appropriate precision. */
 function fmtUSDT(v: number | null | undefined): string {
   if (v == null) return '-';
+  v = Number(v);
+  if (!Number.isFinite(v)) return '-';
   if (Math.abs(v) >= 1000) return `$${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
   if (Math.abs(v) >= 1) return `$${v.toFixed(2)}`;
   if (v === 0) return '$0.00';
@@ -68,7 +71,7 @@ function fmtPercent(v: number | null | undefined): { text: string; color: string
   if (v == null) return { text: '-', color: 'var(--text-tertiary)' };
   const sign = v >= 0 ? '+' : '';
   return {
-    text: `${sign}${v.toFixed(2)}%`,
+    text: `${sign}${Number(v).toFixed(2)}%`,
     color: v > 0 ? 'var(--color-rise)' : v < 0 ? 'var(--color-fall)' : 'var(--text-tertiary)',
   };
 }
@@ -95,33 +98,29 @@ export default function PaperTrading() {
   const mode = useSettingsStore((s) => s.mode);
   const isMobile = useIsMobile();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const { data: accountsData, isLoading: accountsLoading } = usePaperAccounts();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { data: accountsData, isLoading: accountsLoading, isError: accountsFailed, refetch: reloadAccounts } = usePaperAccounts();
   const accounts = accountsData?.items || [];
 
-  const [selectedAccountId, setSelectedAccountId] = useState<number | undefined>(
-    accounts.length > 0 ? accounts[0].id : undefined,
-  );
-
-  useEffect(() => {
-    if (!selectedAccountId && accounts.length > 0) {
-      // Portfolio 持仓列「查看」带 ?account={id} 直达本页：URL 参数优先，
-      // 无效 id 回退第一个账户（修复此前参数被完全忽略的真 bug）。
-      const fromUrl = Number(searchParams.get('account'));
-      const valid = Number.isInteger(fromUrl) && accounts.some((a) => a.id === fromUrl);
-      setSelectedAccountId(valid ? fromUrl : accounts[0].id);
-    }
-  }, [accounts, selectedAccountId, searchParams]);
+  const requestedAccount = searchParams.get('account');
+  const selectedAccountId = requestedAccount == null ? accounts[0]?.id
+    : accounts.find(row => row.id === Number(requestedAccount))?.id;
+  const setSelectedAccountId = (id?: number) => {
+    const params = new URLSearchParams(searchParams);
+    if (id == null) params.delete('account');
+    else params.set('account', String(id));
+    setSearchParams(params, { replace: true });
+  };
 
   const {
     data: account,
-    isLoading: accountLoading,
+    isLoading: accountLoading, isError: accountFailed, refetch: reloadAccount,
   } = usePaperAccount(selectedAccountId);
-  const { data: positions, isLoading: positionsLoading } =
+  const { data: positions, isLoading: positionsLoading, isError: positionsFailed, refetch: reloadPositions } =
     usePaperPositions(selectedAccountId);
-  const { data: orders, isLoading: ordersLoading } =
+  const { data: orders, isLoading: ordersLoading, isError: ordersFailed, refetch: reloadOrders } =
     usePaperOrders(selectedAccountId, 50);
-  const { data: pnl, isLoading: pnlLoading } = usePaperPnL(selectedAccountId);
+  const { data: pnl, isLoading: pnlLoading, isError: pnlFailed, refetch: reloadPnl } = usePaperPnL(selectedAccountId);
 
   const createAccount = useCreateAccount();
   const deleteAccount = useDeleteAccount();
@@ -345,11 +344,11 @@ export default function PaperTrading() {
 
   // --- Render ---
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="交易"
         title="模拟交易"
-        description="使用虚拟资金测试交易策略，零风险验证信号执行效果"
+        description="模拟资金 · 成交与盈亏仅用于复盘，不代表实际交易结果。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
             创建账户
@@ -360,11 +359,11 @@ export default function PaperTrading() {
       {/* Skip the ContextHint when there are no accounts yet — the empty
           state already tells the user to create one, and the hint's
           inline-flex anchor would shrink-wrap the empty card to the left. */}
-      {!accountsLoading && accounts.length === 0 ? (
+      {accountsFailed ? <Retry label="模拟账户" onRetry={reloadAccounts} /> : accountsLoading ? <p role="status">读取账户中…</p> : accounts.length === 0 ? (
         <div className="phase5c-account-selector" data-onboard="paper-account">
           <EmptyState
             title="还没有模拟账户"
-            description="创建第一个模拟账户，开始零风险交易验证"
+            description="创建模拟账户后可查看持仓、委托和收益。"
             action={
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
                 创建第一个账户
@@ -392,6 +391,7 @@ export default function PaperTrading() {
               <>
                 <Select
                   value={selectedAccountId}
+                  placeholder={requestedAccount ? '原账户不可用，请重新选择' : '选择账户'}
                   onChange={setSelectedAccountId}
                   className="phase5c-select--lg"
                   style={isMobile ? { width: '100%' } : undefined}
@@ -401,7 +401,7 @@ export default function PaperTrading() {
                       <span>
                         {a.name}
                         <span className="font-mono ad-ml-2 ad-text-tertiary">
-                          {fmtUSDT(a.total_value || a.cash)}
+                          {fmtUSDT(a.total_value)}
                         </span>
                       </span>
                     ),
@@ -513,13 +513,15 @@ export default function PaperTrading() {
               卡片容器退场。Panel 间距统一走 .ad-panel+.ad-panel 兄弟规则，
               不再叠加 phase5c-section 的 margin-bottom。 */}
           <Panel title="账户概览">
+            {accountFailed && <Retry label="账户" onRetry={reloadAccount} />}
+            {pnlFailed && <Retry label="盈亏" onRetry={reloadPnl} />}
             <div className="kpi-strip paper-kpi-strip">
               <div className="kpi-cell">
                 <Statistic
                   title="总权益"
-                  value={pnl?.total_equity ?? account?.total_value ?? account?.cash}
+                  value={pnl?.total_equity ?? account?.total_value ?? '—'}
                   precision={2}
-                  prefix="$"
+                  prefix={(pnl?.total_equity ?? account?.total_value) != null ? '$' : undefined}
                   loading={pnlLoading && accountLoading}
                 />
               </div>
@@ -545,23 +547,23 @@ export default function PaperTrading() {
                 <div className={pnl && pnl.total_pnl > 0 ? 'phase5c-pnl-stat--rise' : pnl && pnl.total_pnl < 0 ? 'phase5c-pnl-stat--fall' : 'phase5c-pnl-stat--neutral'}>
                   <Statistic
                     title="总盈亏"
-                    value={pnl ? Math.abs(pnl.total_pnl) : 0}
+                    value={pnl?.total_pnl != null ? Math.abs(pnl.total_pnl) : '—'}
                     precision={2}
-                    prefix={pnl && pnl.total_pnl >= 0 ? '+$' : '-$'}
+                    prefix={pnl?.total_pnl == null ? '' : pnl.total_pnl >= 0 ? '+$' : '-$'}
                     loading={pnlLoading}
                   />
                 </div>
                 {pnl?.pnl_pct != null && (
                   <div className={pnl.pnl_pct > 0 ? 'phase5c-pnl-pct--rise' : pnl.pnl_pct < 0 ? 'phase5c-pnl-pct--fall' : 'phase5c-pnl-pct--neutral'}>
                     {pnl.pnl_pct >= 0 ? '+' : ''}
-                    {pnl.pnl_pct.toFixed(2)}%
+                    {Number(pnl.pnl_pct).toFixed(2)}%
                   </div>
                 )}
               </div>
               <div className="kpi-cell">
                 <Statistic
                   title="交易次数"
-                  value={pnl?.trade_count ?? 0}
+                  value={pnl?.trade_count ?? '—'}
                   loading={pnlLoading}
                 />
                 {pnl?.win_rate != null && (
@@ -575,7 +577,7 @@ export default function PaperTrading() {
 
           <Panel title="当前持仓" variant="default" className="phase5c-section">
             <div className="phase5c-table-wrap">
-              {positionsLoading ? (
+              {positionsFailed ? <Retry label="持仓" onRetry={reloadPositions} /> : positionsLoading ? (
                 <LoadingBlock size="md" className="phase5c-skeleton-pad" />
               ) : positions && positions.length > 0 ? (
                 <Table
@@ -598,7 +600,7 @@ export default function PaperTrading() {
 
           <Panel title="最近订单" variant="default">
             <div className="phase5c-table-wrap">
-              {ordersLoading ? (
+              {ordersFailed ? <Retry label="订单" onRetry={reloadOrders} /> : ordersLoading ? (
                 <LoadingBlock size="md" className="phase5c-skeleton-pad" />
               ) : orders && orders.items.length > 0 ? (
                 <Table

@@ -1,3 +1,4 @@
+import { Retry, LocalFilter } from '@/components/workflow/ResearchTools';
 import { useMemo, useState } from 'react';
 import {
   Button, Form, Input, Modal, Tabs, message, Space,
@@ -40,13 +41,14 @@ export default function StrategyLibrary() {
   const [runForm] = Form.useForm();
   const [runCodes, setRunCodes] = useState<string[]>([]);
 
-  const { data: catalog } = useStrategyCatalog(
+  const [term,setTerm]=useState('');
+  const { data: catalog,isError,isLoading,refetch } = useStrategyCatalog(
     activeFamily === 'all' ? undefined : activeFamily,
   );
   const { create } = useStrategies();
   const runStrategy = useRunStrategy();
 
-  const strategies = useMemo(() => catalog || [], [catalog]);
+  const strategies = useMemo(() => (catalog || []).filter(s=>[s.strategy_type,s.name,s.family].some(v=>v?.toLowerCase().includes(term.trim().toLowerCase()))), [catalog,term]);
 
   const handleCreateConfig = (strategy: StrategyCatalogItem) => {
     setSelectedStrategy(strategy);
@@ -116,11 +118,11 @@ export default function StrategyLibrary() {
   };
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="策略"
         title="策略库"
-        description="浏览系统内置策略，按家族快速筛选，一键创建配置或运行回测"
+        description="先按策略类型选择模板，保存参数后再选择回测区间。"
         tutorial={
           <span>
             顶部选择"策略家族"快速定位相似策略；展开卡片可看到默认参数与适用市场环境。
@@ -146,10 +148,11 @@ export default function StrategyLibrary() {
       />
 
       <div className="strategy-library__section">
-        <div className="strategy-library__count">
+        <div className="rf-strip"><LocalFilter label="搜索策略名、类别或标识" value={term} onChange={setTerm} />
           共 {strategies.length} 个策略
         </div>
-        {strategies.length === 0 ? (
+        {isError ? <Retry label="策略库" onRetry={refetch} /> : isLoading ? <p role="status">加载策略中…</p> :
+        !strategies.length && term ? <Button onClick={()=>setTerm('')}>未匹配，清空搜索</Button> : strategies.length === 0 ? (
           <EmptyState
             title="暂无策略模板"
             description="策略模板由后端初始化，请稍后刷新页面或检查网络连接"

@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { LocalFilter } from '@/components/workflow/ResearchTools';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -25,7 +26,7 @@ interface PaperAccountRow {
   id: number;
   name: string;
   status: string;
-  equity: number;
+  equity: number | null;
   pnlPct: number | null;
 }
 
@@ -75,10 +76,15 @@ export default function Portfolio() {
       id: a.id,
       name: a.name,
       status: a.status,
-      equity: a.total_value ?? a.initial_balance,
-      pnlPct: a.pnl_pct ?? null,
+      equity: a.total_value == null ? null : Number(a.total_value),
+      pnlPct: a.pnl_pct == null ? null : Number(a.pnl_pct),
     }));
   }, [accountsData]);
+
+  const [search, setSearch] = useState('');
+  const visibleAccounts = accounts.filter(row =>
+    (row.name + ' ' + row.id).toLowerCase().includes(search.trim().toLowerCase()));
+  const missing = visibleAccounts.filter(row => row.equity == null).length;
 
   const liveRows: LiveAccountRow[] = useMemo(() => {
     const items: LiveConfig[] = liveConfigs || [];
@@ -93,7 +99,12 @@ export default function Portfolio() {
 
   const accountColumns: ColumnsType<PaperAccountRow> = [
     { title: '账户 ID', dataIndex: 'id', width: 90, responsive: ['md'] },
-    { title: '账户名', dataIndex: 'name' },
+    {
+      title: '账户名', dataIndex: 'name',
+      render: (name: string, row: PaperAccountRow) => (
+        <Link to={`/paper-trading?account=${row.id}`}>{name}</Link>
+      ),
+    },
     {
       title: '状态',
       dataIndex: 'status',
@@ -106,17 +117,17 @@ export default function Portfolio() {
       },
     },
     {
-      title: '当前权益',
+      title: '当前权益 (USDT)',
       dataIndex: 'equity',
       width: 140,
       align: 'right' as const,
-      sorter: (a, b) => a.equity - b.equity,
+      sorter: (a, b) => (a.equity ?? -Infinity) - (b.equity ?? -Infinity),
       render: (v: number) => fmtUSD(v),
     },
     {
       title: '收益率',
       dataIndex: 'pnlPct',
-      width: 110,
+      width: 96,
       align: 'right' as const,
       sorter: (a, b) => (a.pnlPct ?? -Infinity) - (b.pnlPct ?? -Infinity),
       // 后端 pnl_pct 是百分比语义（5.2 = 5.2%），ReturnTag 走小数语义
@@ -127,6 +138,7 @@ export default function Portfolio() {
     },
     {
       title: '持仓',
+      responsive: ['md'],
       width: 100,
       render: (_: unknown, row: PaperAccountRow) => (
         <Link to={`/paper-trading?account=${row.id}`}>查看</Link>
@@ -156,10 +168,10 @@ export default function Portfolio() {
   ];
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="投资组合"
-        title="投资组合中心"
+        title="账户概览"
         description={isAdmin ? "查看模拟账户权益和真实账户配置。" : "查看加密资产模拟账户，跟踪权益与盈亏。"}
         tutorial="从账户列表进入模拟交易，核对持仓和盈亏。"
       />
@@ -202,11 +214,17 @@ export default function Portfolio() {
           />
         ) : (
           <div className="ad-table-scroll">
+            <div className="rf-strip">
+              <LocalFilter value={search} onChange={setSearch} label="筛选模拟账户名或 ID" />
+              <span>显示 {visibleAccounts.length} / {accounts.length}</span>
+              {missing > 0 && <span role="status">{missing} 个账户暂缺估值，权益留空</span>}
+            </div>
             <Table<PaperAccountRow>
               rowKey="key"
               size="small"
               columns={accountColumns}
-              dataSource={accounts}
+              dataSource={visibleAccounts}
+              locale={{ emptyText: "没有匹配的模拟账户" }}
               pagination={false}
               scroll={{ x: 'max-content' }}
             />

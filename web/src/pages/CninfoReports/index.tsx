@@ -1,3 +1,4 @@
+import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import QueryFailure from '@/components/QueryFailure';
 import { useAuthStore } from '@/stores/auth';
 import { useMemo, useState } from 'react';
@@ -305,7 +306,7 @@ export default function CninfoReportsPage() {
     : []);
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <style>{CNINFO_PAGE_STYLE}</style>
       <PageHeader
         eyebrow="研究"
@@ -350,6 +351,7 @@ export default function CninfoReportsPage() {
         </Panel>
       ) : null}
 
+      <ResearchLinks symbol={search} omit="定期报告" />
       <FilterToolbar total={data ? total : undefined} className="cninfo-reports__filters">
         <Input
           aria-label="证券代码" placeholder="证券代码，例如 600519.SH"

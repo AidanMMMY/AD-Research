@@ -206,3 +206,32 @@ def is_before_list_date(db: Session, code: str, query_date: date) -> bool:
     if list_date is None:
         return False
     return query_date < list_date
+
+
+def recent_closes_by_code(db: Session, codes: list[str], limit: int) -> dict:
+    """One bounded projection, preserving missing observations as gaps."""
+    from sqlalchemy import func
+
+    if not codes:
+        return {}
+    bar = InstrumentDailyBar
+    ranked = (
+        select(
+            bar.etf_code,
+            bar.trade_date,
+            bar.close,
+            bar.adj_factor,
+            func.row_number().over(
+                partition_by=bar.etf_code, order_by=bar.trade_date.desc()
+            ).label("position"),
+        )
+        .where(bar.etf_code.in_(codes))
+        .subquery()
+    )
+    prices = {}
+    for row in db.execute(select(ranked).where(ranked.c.position <= limit)):
+        factor = float(row.adj_factor) if row.adj_factor is not None else 1.0
+        prices.setdefault(row.etf_code, {})[row.trade_date] = (
+            float(row.close) * factor if row.close is not None and factor > 0 else None
+        )
+    return prices

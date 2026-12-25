@@ -1,3 +1,4 @@
+import { ResearchLinks, Retry } from '@/components/workflow/ResearchTools';
 import { useSearchParams } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -175,7 +176,7 @@ export default function ResearchReports() {
   // 解构 isError：接口失败时显示错误态（带重试），不能落入假空态（审计 P1）。
   const { data, isLoading, isError, refetch, dataUpdatedAt, isFetching } = useResearchReportList(listParams);
   const { data: facets } = useResearchReportFacets();
-  const { data: detail, isLoading: detailLoading } = useResearchReportDetail(detailId);
+  const { data: detail, isLoading: detailLoading, isError:detailFailed, refetch:retryDetail } = useResearchReportDetail(detailId);
   const refreshMutation = useRefreshResearchReports();
   const summarizeMutation = useSummarizeResearchReport();
 
@@ -451,12 +452,12 @@ export default function ResearchReports() {
     (hasSummary !== 'all' ? 1 : 0);
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <style>{RESEARCH_REPORTS_PAGE_STYLE}</style>
       <PageHeader
         eyebrow="研究"
         title="券商研报"
-        description="A股券商分析师研报聚合，覆盖个股研报、机构、评级、行业；可选 AI 自动摘要"
+        description="按发布日和机构查阅观点。目标价按原始数值展示，需回到原文核对估值时点。"
         extra={
           <Space size="middle">
             <LastUpdated at={dataUpdatedAt} loading={isFetching && !data} />
@@ -494,6 +495,12 @@ export default function ResearchReports() {
         </FilterToolbar>
       )}
 
+        <ResearchLinks symbol={debouncedSearch} omit="券商研报" />
+        {items.length>0 && <div className="rf-strip">
+          <span>本页机构 <b>{new Set(items.map(i=>i.org_name).filter(Boolean)).size}</b></span>
+          <span>涉及标的 <b>{new Set(items.map(i=>i.ts_code).filter(Boolean)).size}</b></span>
+          <span>本页最新披露 <b>{items.map(i=>i.publish_date).filter(Boolean).sort().pop() || '—'}</b></span>
+        </div>}
       <Panel variant="default" padding="none">
         {isLoading ? (
           <LoadingBlock size="lg" />
@@ -614,7 +621,8 @@ export default function ResearchReports() {
           </Button>,
         ].filter(Boolean)}
       >
-        {detailLoading || !detail ? (
+        {detail && <ResearchLinks symbol={detail.ts_code} omit="券商研报" />}
+        {detailFailed ? <Retry label="研报正文" onRetry={retryDetail} /> : detailLoading || !detail ? (
           <LoadingBlock size="sm" />
         ) : (
           <>

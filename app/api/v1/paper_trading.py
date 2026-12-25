@@ -116,7 +116,7 @@ def get_account(
         currency=account.currency,
         status=account.status,
         created_at=account.created_at,
-        total_value=pnl["total_equity"] if pnl else account.cash,
+        total_value=pnl["total_equity"] if pnl else None,
         total_pnl=pnl["total_pnl"] if pnl else None,
         pnl_pct=pnl["pnl_pct"] if pnl else None,
     )

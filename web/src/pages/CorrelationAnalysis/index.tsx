@@ -1,3 +1,4 @@
+import { PairSummary } from '@/components/workflow/Analysis';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useState } from 'react';
 import './styles.css';
@@ -41,12 +42,12 @@ export default function CorrelationAnalysis() {
   });
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="相关性分析"
-        description="分析多只标的之间的价格相关性，支持多种计算方法和时间窗口"
+        description="用收益率核对共同波动。计算窗口取每只标的最近若干段报价，实际配对数可能更少。"
       />
-      <Panel title="相关性分析配置" variant="default">
+      <Panel title="标的与算法" variant="default">
         {/* No FilterToolbar here: the config grid has no toolbar meta, and
             the toolbar's border-bottom would dangle at the panel bottom
             (the heatmap lives in the next Panel). */}
@@ -108,9 +109,9 @@ export default function CorrelationAnalysis() {
             description="相关性数据加载失败，请稍后重试"
           />
         ) : correlationData ? (
-          <div className="correlation-analysis__heatmap-container">
+          <><PairSummary {...correlationData} /><div className="correlation-analysis__heatmap-container">
             <CorrelationHeatmap codes={correlationData.codes} matrix={correlationData.matrix} />
-          </div>
+          </div></>
         ) : null}
       </Panel>
     </PageShell>

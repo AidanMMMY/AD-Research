@@ -48,7 +48,7 @@ export function useStrategies() {
   return {
     strategies: strategiesQuery.data?.items || [],
     templates: templatesQuery.data || [],
-    isLoading: strategiesQuery.isLoading,
+    isLoading: strategiesQuery.isLoading, isError: strategiesQuery.isError, refetch: strategiesQuery.refetch,
     create: createMutation.mutateAsync,
     delete: deleteMutation.mutateAsync,
   };

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Retry } from '@/components/workflow/ResearchTools';
+import { useMemo, useState } from 'react';
 import { Table, Button, Space, Modal, Form, Select, Input, DatePicker, message } from 'antd';
 import ThemeTag, { ThemeTagVariant } from '@/components/ThemeTag';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import FilterToolbar from '@/components/FilterToolbar';
-import Panel from '@/components/Panel';
 import EmptyState from '@/components/EmptyState';
 import {
   EyeOutlined,
@@ -20,60 +21,9 @@ import type { Dayjs } from 'dayjs';
 import { reportApi, poolApi } from '@/api';
 import { useReports } from '@/hooks/useReportStatus';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { clickableRow } from '@/utils/a11y';
 import type { ReportMetadata } from '@/types/report';
 
-/**
- * Apple Design fixes scoped to this page:
- * 1. The report preview panel materializes (slide + fade along the y
- *    axis, anchored to the top edge where the table sits) using the
- *    global critically-damped spring curve instead of popping in —
- *    spatial consistency: it enters from the direction of the trigger.
- * 2. Reduced-motion users get a plain cross-fade.
- */
 const REPORT_BROWSER_PAGE_STYLE = `
-/* Preview panel — Apple "Spatial consistency" + "Frame smoothness":
-   - enters from the top edge of the table where the row sits (anchored
-     transform-origin to "top center"),
-   - exits via a reverse animation (slide back up + fade) so the
-     disappearance mirrors the entrance instead of a hard cut,
-   - will-change is only declared during the active animation window
-     (the data-animating attribute, set by the component), not
-     permanently — this lets the browser hand the panel back to the
-     compositor cleanly once the spring finishes. */
-.report-browser-preview {
-  transform-origin: top center;
-  animation: report-preview-in var(--spring-response, 300ms) var(--ease-spring, ease) both;
-}
-.report-browser-preview[data-animating] {
-  will-change: transform, opacity;
-}
-.report-browser-preview--leaving {
-  animation: report-preview-out var(--spring-response, 300ms) var(--ease-spring, ease) both;
-}
-@keyframes report-preview-in {
-  from { opacity: 0; transform: translateY(-8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes report-preview-out {
-  from { opacity: 1; transform: translateY(0); }
-  to { opacity: 0; transform: translateY(-8px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .report-browser-preview,
-  .report-browser-preview--leaving {
-    animation: report-preview-in-reduced 120ms ease both;
-  }
-  @keyframes report-preview-in-reduced {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-}
-
-/* ---- Mobile (≤767px): table → hairline row-list (direction A) ----
-   Desktop rules above are untouched; everything below only applies
-   under the mobile breakpoint. Rows compose theme.css utilities
-   (.row-list / .hairline-row / .tabular-nums) with page-local parts. */
 @media (max-width: 767px) {
   .report-browser__filters .filter-toolbar__filters {
     flex-wrap: nowrap;
@@ -101,6 +51,13 @@ const REPORT_BROWSER_PAGE_STYLE = `
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  button.report-browser-mrow__title {
+    background: transparent;
+    border: 0;
+    text-align: left;
+    padding: 6px 0;
+    cursor: pointer;
   }
   .report-browser-mrow__title {
     font-size: var(--text-body-size);
@@ -138,33 +95,32 @@ const TYPE_FILTERS: { value: 'all' | string; label: string }[] = [
   { value: 'daily', label: '日报' },
 ];
 
+const typeLabel = (v: string): string =>
+    TYPE_FILTERS.find((t) => t.value === v)?.label ?? v;
+
 export default function ReportBrowser() {
   const isMobile = useIsMobile();
   const [selectedReport, setSelectedReport] = useState<ReportMetadata | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [form] = Form.useForm();
 
-  /* Apple "Spatial consistency" — keep the preview panel mounted for
-     one animation frame after the user clicks elsewhere so the
-     exit animation can play before unmount. ``previewMounted`` lags
-     ``hasPreviewTarget`` by the spring duration. */
-  const hasPreviewTarget = !!selectedReport && selectedReport.status === 'done';
-  const [previewMounted, setPreviewMounted] = useState(hasPreviewTarget);
-  const [previewLeaving, setPreviewLeaving] = useState(false);
-  useEffect(() => {
-    if (hasPreviewTarget) {
-      setPreviewMounted(true);
-      setPreviewLeaving(false);
-      return;
-    }
-    if (!previewMounted) return;
-    setPreviewLeaving(true);
-    const t = setTimeout(() => {
-      setPreviewMounted(false);
-      setPreviewLeaving(false);
-    }, 320);
-    return () => clearTimeout(t);
-  }, [hasPreviewTarget, previewMounted]);
+  const [query] = useSearchParams();
+  const [downloading,setDownloading]=useState<number>();
+  const download = async (record:ReportMetadata)=>{
+    if(downloading!==undefined)return;
+    setDownloading(record.id);
+    try {
+      const {data}=await reportApi.download(record.id);
+      if(!data.size) throw new Error('Empty report');
+      const href=URL.createObjectURL(data);
+      const link=document.createElement('a');
+      link.href=href;
+      link.download='report-'+record.id+'.'+record.format;
+      link.click();
+      window.setTimeout(()=>URL.revokeObjectURL(href),30000);
+    } catch { message.error('报告下载失败，请核对生成状态后重试'); }
+    finally { setDownloading(undefined); }
+  };
 
   // Filter state — client-side only, no backend changes.
   const [statusFilter, setStatusFilter] = useState<ReportStatusFilter>('all');
@@ -175,7 +131,9 @@ export default function ReportBrowser() {
   // useReports polls every 2s while any in-flight report exists and
   // automatically stops polling once all rows reach a terminal state
   // (handled inside the hook by inspecting the latest data).
-  const { data: reports, refetch } = useReports();
+  const { data: reports, refetch, isLoading, isError } = useReports();
+  const [submitting, setSubmitting] = useState(false);
+  const poolId = Number(query.get('pool'));
 
   const { data: pools } = useQuery({
     queryKey: ['pools-for-report'],
@@ -183,6 +141,8 @@ export default function ReportBrowser() {
   });
 
   const handleGenerate = async (values: { report_type: string; pool_id: number }) => {
+    if(submitting) return;
+    setSubmitting(true);
     try {
       await reportApi.generate({
         report_type: values.report_type,
@@ -194,8 +154,8 @@ export default function ReportBrowser() {
       form.resetFields();
       refetch();
     } catch {
-      message.error('提交失败');
-    }
+      message.error('提交未确认，请先刷新列表核对');
+    } finally { setSubmitting(false); }
   };
 
   const handleReset = () => {
@@ -212,11 +172,8 @@ export default function ReportBrowser() {
     failed: 'error',
   };
 
-  const typeLabel = (v: string): string =>
-    TYPE_FILTERS.find((t) => t.value === v)?.label ?? v;
-
   const columns = [
-    { title: '类型', dataIndex: 'report_type', width: 120 },
+    { title: '类型', dataIndex: 'report_type', width: 120, render: typeLabel },
     { title: '日期', dataIndex: 'report_date', width: 120 },
     { title: '格式', dataIndex: 'format', width: 80 },
     {
@@ -241,14 +198,14 @@ export default function ReportBrowser() {
             预览
           </Button>
           {record.status === 'done' && (
-            <Button type="link" icon={<DownloadOutlined />} href={reportApi.downloadUrl(record.id)}>下载</Button>
+            <Button type="link" icon={<DownloadOutlined />} loading={downloading===record.id} onClick={()=>void download(record)}>下载</Button>
           )}
         </Space>
       ),
     },
   ];
 
-  const reportList = reports || [];
+  const reportList = useMemo(()=>reports||[],[reports]);
 
   // Counts per status (unfiltered) drive the chip badges.
   const statusCounts = useMemo(() => {
@@ -290,7 +247,7 @@ export default function ReportBrowser() {
   const isEmptyFiltered = filteredReports.length === 0;
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <style>{REPORT_BROWSER_PAGE_STYLE}</style>
       <PageHeader
         eyebrow="研究"
@@ -300,6 +257,10 @@ export default function ReportBrowser() {
 
       {/* 状态 chips 与筛选控件合并为一条工具栏（2026-08-25：原两条
           FilterToolbar 上下堆叠，视觉割裂） */}
+      {poolId>0 && pools && <div className="rf-strip">
+        {pools.some(p=>p.id===poolId) ? <><span>待生成 · {pools.find(p=>p.id===poolId)?.name}</span>
+          <Button onClick={()=>setIsModalOpen(true)}>核对报告参数</Button></> : '所选标的池已不可用'}
+      </div>}
       <FilterToolbar
         total={`共 ${filteredReports.length} 条`}
         className="report-browser__filters"
@@ -347,7 +308,7 @@ export default function ReportBrowser() {
         </Button>
       </FilterToolbar>
 
-      {reportList.length === 0 ? (
+      {isError ? <Retry label="组合报告" onRetry={refetch} /> : isLoading ? <p role="status">读取报告中…</p> : reportList.length === 0 ? (
         <EmptyState
           icon={<FileTextOutlined />}
           title="暂无报告"
@@ -365,32 +326,27 @@ export default function ReportBrowser() {
           }
         />
       ) : isMobile ? (
-        /* Mobile: hairline row-list. Row click opens the same preview
-           panel as the desktop 预览 button; 下载 stays an inline link. */
         <div className="row-list">
           {filteredReports.map((r) => (
-            <div
-              key={r.id}
-              className={`hairline-row report-browser-mrow${r.status === 'done' ? ' hairline-row--clickable' : ''}`}
-              // 仅 done 行可点开预览（与桌面「预览」按钮的禁用态一致）
-              {...(r.status === 'done'
-                ? clickableRow(() => setSelectedReport(r), { role: 'button' })
-                : {})}
-            >
+            <div key={r.id} className="hairline-row report-browser-mrow">
               <div className="report-browser-mrow__main">
-                <div className="report-browser-mrow__title">
-                  {typeLabel(r.report_type)} · {r.report_date}
-                </div>
+                {r.status === 'done' ? (
+                  <button type="button" className="report-browser-mrow__title"
+                    aria-label={`预览${typeLabel(r.report_type)} ${r.report_date}`}
+                    onClick={() => setSelectedReport(r)}>
+                    {typeLabel(r.report_type)} · {r.report_date}
+                  </button>
+                ) : (
+                  <span className="report-browser-mrow__title">
+                    {typeLabel(r.report_type)} · {r.report_date}
+                  </span>
+                )}
                 <div className="report-browser-mrow__meta">
                   <ThemeTag variant={statusVariants[r.status] || 'default'}>{r.status}</ThemeTag>
                   <span>{r.format}</span>
                   {r.status === 'done' && (
-                    <a
-                      href={reportApi.downloadUrl(r.id)}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      下载
-                    </a>
+                    <Button type="link" size="small" loading={downloading===r.id}
+                      onClick={e=>{e.stopPropagation();void download(r);}}>下载</Button>
                   )}
                 </div>
               </div>
@@ -409,47 +365,11 @@ export default function ReportBrowser() {
         </div>
       )}
 
-      {previewMounted && (
-        <Panel
-          title={`报告预览: ${selectedReport?.report_type ?? ''} (${selectedReport?.report_date ?? ''})`}
-          className={`ad-mt-5 report-browser-preview${
-            previewLeaving ? ' report-browser-preview--leaving' : ''
-          }`}
-        >
-          {/* Wrapper div owns the animationend hookup + the
-              ``data-animating`` attribute that toggles will-change for
-              the duration of the spring only. The browser hands the
-              element back to the compositor once the attribute is
-              removed (Frame smoothness principle). */}
-          <div
-            data-animating={previewLeaving || hasPreviewTarget ? '1' : undefined}
-            onAnimationEnd={(e) => {
-              // Strip the toggling attribute once the spring finishes so
-              // will-change is no longer pinned to the element.
-              if (
-                e.animationName === 'report-preview-in' ||
-                e.animationName === 'report-preview-out' ||
-                e.animationName === 'report-preview-in-reduced'
-              ) {
-                e.currentTarget.removeAttribute('data-animating');
-                if (previewLeaving) {
-                  setPreviewMounted(false);
-                  setPreviewLeaving(false);
-                }
-              }
-            }}
-          >
-            <iframe
-              className="ad-preview-frame"
-              src={selectedReport ? reportApi.downloadUrl(selectedReport.id) : undefined}
-              title={selectedReport ? `报告预览 ${selectedReport.report_type}` : '报告预览'}
-            />
-          </div>
-        </Panel>
-      )}
+      {selectedReport && <ReportPreview record={selectedReport} close={()=>setSelectedReport(null)} />}
 
       <Modal
         title="生成报告"
+        confirmLoading={submitting}
         open={isModalOpen}
         onCancel={() => setIsModalOpen(false)}
         onOk={() => form.submit()}
@@ -461,7 +381,7 @@ export default function ReportBrowser() {
               { label: '日报', value: 'daily' },
             ]} />
           </Form.Item>
-          <Form.Item name="pool_id" label="标的池" rules={[{ required: true }]}>
+          <Form.Item initialValue={pools?.find(p=>p.id===poolId)?.id} name="pool_id" label="标的池" rules={[{ required: true }]}>
             <Select
               options={pools?.map((p) => ({ label: p.name, value: p.id }))}
             />
@@ -470,4 +390,24 @@ export default function ReportBrowser() {
       </Modal>
     </PageShell>
   );
+}
+
+function ReportPreview({record,close}:{record:ReportMetadata;close:()=>void}) {
+  const preview=useQuery({
+    queryKey:['report-preview',record.id], retry:false,gcTime:0,refetchOnWindowFocus:false,
+    queryFn:async ({signal})=>{
+      const {data}=await reportApi.download(record.id,signal);
+      const body=await data.text();
+      if(!body.trim())throw new Error('Empty report');
+      return body;
+    },
+  });
+  return <Modal open onCancel={close} title={typeLabel(record.report_type)+' · '+record.report_date}
+    width="min(1000px, 96vw)" footer={null}>
+    {preview.isError ? <Retry label="报告内容" onRetry={preview.refetch} /> : preview.isPending ?
+      <p role="status">读取报告中…</p> : record.format==='html' ?
+      <iframe className="ad-preview-frame" title="组合报告预览" sandbox="" referrerPolicy="no-referrer"
+        srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`+preview.data} />
+      : <pre className="rf-text">{preview.data}</pre>}
+  </Modal>;
 }

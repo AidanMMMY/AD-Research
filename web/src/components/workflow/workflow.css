@@ -1,0 +1,83 @@
+.rf-links, .rf-pick, .rf-ideas, .rf-retry, .rf-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rf-links, .rf-pick, .rf-strip {
+  padding-block: 9px;
+  border-block: 1px solid var(--border-default);
+  margin-bottom: 14px;
+}
+
+.rf-links strong { color: var(--text-primary); font-family: var(--font-mono); }
+.rf-links a, .rf-retry button, .rf-ideas button {
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  padding: 5px 0;
+}
+
+.rf-links a:hover, .rf-retry button:hover, .rf-ideas button:hover { text-decoration: underline; }
+.rf-pick .rf-links { border: 0; margin: 0; padding: 0; }
+.rf-pick .ant-select { flex: 1; min-width: min(215px, 100%); }
+.rf-pick small { font: 12px var(--font-mono); }
+.rf-search {
+  padding: 7px 12px;
+  width: min(100%, 310px);
+  background: var(--card-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  font: inherit;
+}
+
+.rf-search:focus-visible { outline: 2px solid var(--accent); }
+.rf-strip { gap: 8px 20px; justify-content: space-between; }
+.rf-strip b { color: var(--text-primary); margin-inline-start: 4px; }
+.rf-retry { padding: 14px; background: var(--bg-elevated); border-radius: 8px; }
+.rf-ideas { gap: 4px 12px; padding-bottom: 6px; }
+.rf-ideas button[aria-pressed="true"] { color: var(--text-primary); }
+.rf-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rf-table :is(td, th) { border-bottom: 1px solid var(--border-default); text-align: end; padding: 8px 6px; }
+.rf-table :is(th, td):first-child { text-align: start; overflow-wrap: anywhere; }
+.rf-table th { color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+.rf-table a { color: var(--accent); }
+.rf-table tbody tr:hover { background: var(--bg-hover); }
+.rf-note { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-block: 8px; }
+.rf-work .page-header-description { max-width: 72ch; line-height: 1.55; font-size: 13px; color: var(--text-secondary); }
+.rf-work .page-header-title { font-size: clamp(21px, 1.7vw, 26px); letter-spacing: -.035em; }
+.rf-work .ant-table-cell { font-variant-numeric: tabular-nums; }
+.rf-work .ad-panel--default { box-shadow: none; }
+.rf-work .ad-panel--default > .ad-panel__header { padding-block: 8px; }
+.rf-work .ad-panel--default > .ad-panel__body { min-width: 0; }
+.rf-work .ad-research-card { border-inline: 0; border-top: 0; border-radius: 0; margin: 0; background: transparent; }
+.rf-work .ad-research-card + .ad-research-card { margin-top: 0; }
+
+@media (max-width: 760px) {
+  .rf-work .page-header-row { gap: 8px; }
+  .rf-work .page-header-description { font-size: 12px; margin-top: 4px; }
+  .rf-work .page-header-extra { flex-wrap: wrap; }
+  .rf-work .page-header-actions { min-width: 0; max-width: 100%; }
+  .rf-links { gap: 2px 14px; margin-bottom: 9px; }
+  .rf-links a, .rf-ideas button { padding-block: 9px; }
+  .rf-pick { gap: 4px 9px; margin-block: 5px; }
+  .rf-strip { gap: 6px 12px; font-size: 12px; }
+  .rf-ideas { font-size: 12px; gap: 4px 10px; }
+  .rf-table :is(td, th) { padding: 8px 3px; font-size: 12px; }
+  .rf-search { font-size: 16px; width: 100%; }
+}
+.rf-review { padding: 10px 0; margin: 8px 0; border-block: 1px solid var(--border-default); }
+.rf-review summary { font-weight: 600; cursor: pointer; color: var(--accent); padding-block: 4px; }
+.rf-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); max-height: 184px; overflow: auto; }
+.rf-options label { font-size: 13px; padding-block: 8px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.rf-options input { margin-right: 6px; accent-color: var(--accent); }
+.rf-heat { height: clamp(300px, 48vh, 520px); }
+.rf-text { max-height: 70dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

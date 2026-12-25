@@ -8,8 +8,6 @@ export const reportApi = {
     client.post<ReportMetadata>('/reports/generate', data),
   status: (id: number) =>
     client.get<ReportStatus>(`/reports/${id}/status`),
-  downloadUrl: (id: number) => {
-    const base = import.meta.env.VITE_API_BASE_URL || '/api/v1';
-    return `${base}/reports/${id}/download`;
-  },
+  download: (id:number,signal?:AbortSignal) =>
+    client.get<Blob>(`/reports/${id}/download`,{responseType:'blob',signal}),
 };

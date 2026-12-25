@@ -1,3 +1,4 @@
+import { CandidateBar } from '@/components/workflow/ResearchTools';
 import './styles.css';
 
 import { useMemo } from 'react';
@@ -171,7 +172,7 @@ export default function ScoreRanking() {
   }, [mode, sortBy, descending]);
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       {/* Apple Design fixes:
           #1/#10 Response — clickable ranking rows give instant pointer-down
           feedback (background only, no movement).
@@ -347,6 +348,7 @@ export default function ScoreRanking() {
             各市场分别取最新评分交易日，排序仅作用于本榜展示的前 50 项。
           </details>
           <QueryStatusAlert label="评分模板" query={templatesQuery} />
+          <CandidateBar rows={items.map(r=>({code:r.etf_code,name:r.etf_name}))} />
           <QueryStatusAlert label="评分榜单" query={scoresQuery} />
           {isMobile && (
             <Select aria-label="榜单排序" className="ad-w-full ad-mb-3"

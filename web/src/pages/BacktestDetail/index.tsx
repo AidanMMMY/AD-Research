@@ -90,7 +90,7 @@ export default function BacktestDetail() {
 
   if (isLoading) {
     return (
-      <PageShell maxWidth="wide">
+      <PageShell className="rf-work" maxWidth="wide">
         <div role="status" aria-live="polite" className="empty-state detail-loading-wrapper">
           <LoadingBlock size="lg" />
           <div className="detail-loading-message">
@@ -102,7 +102,7 @@ export default function BacktestDetail() {
   }
   if (error) {
     return (
-      <PageShell maxWidth="wide">
+      <PageShell className="rf-work" maxWidth="wide">
         <div className="detail-error">
           <Alert
             message="加载回测失败"
@@ -121,7 +121,7 @@ export default function BacktestDetail() {
   }
   if (!data) {
     return (
-      <PageShell maxWidth="wide">
+      <PageShell className="rf-work" maxWidth="wide">
         <div className="detail-error">
           <Alert
             message="回测不存在"
@@ -327,7 +327,7 @@ export default function BacktestDetail() {
     : `${data.start_date} ~ ${data.end_date}`;
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow={<span><ExperimentOutlined className="detail-eyebrow-icon" />回测</span>}
         title={`回测详情 #${data.id}`}
@@ -344,10 +344,15 @@ export default function BacktestDetail() {
             关注是否有连续回撤期，这往往比最终收益更能预测未来表现。
           </span>
         }
-        tutorialForce
+
         extra={<HelpTrigger tooltip="AI 解释回测指标" onClick={handleOpenHelp} />}
       />
 
+      <div className="rf-links">
+        <Button onClick={()=>navigate('/backtests')}>回测列表</Button>
+        {data.strategy_id && <Button onClick={()=>navigate('/backtests?strategy_id='+data.strategy_id)}>同策略历史</Button>}
+        <Button onClick={()=>navigate('/signals')}>查看信号看板</Button>
+      </div>
       <SectionHeading title="核心指标" />
       <ResponsiveGrid cols={4} gap="md" className="detail-section">
         {kpiItems.map((kpi) => (

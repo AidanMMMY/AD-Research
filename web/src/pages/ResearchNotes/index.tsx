@@ -1,3 +1,4 @@
+import { ResearchLinks, safeSymbol, LocalFilter } from '@/components/workflow/ResearchTools';
 import QueryFailure from '@/components/QueryFailure';
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -93,9 +94,14 @@ const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_PAGE_SIZE = 50;
 
 export default function ResearchNotes() {
+  const [params] = useSearchParams();
+  return <Notebook key={params.get('symbol') || ''} />;
+}
+
+function Notebook() {
   const ai = useAIStatus();
   const mode = useSettingsStore((s) => s.mode);
-  const [code, setCode] = useState('');
+  const [noteQuery,setNoteQuery]=useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [noteType, setNoteType] = useState<string | undefined>();
@@ -106,7 +112,9 @@ export default function ResearchNotes() {
   const queryClient = useQueryClient();
   // 支持 ?symbol= 深链过滤（标的详情页「查看全部研报 →」跳入）
   const [searchParams, setSearchParams] = useSearchParams();
-  const symbolFilter = searchParams.get('symbol');
+  const symbolFilter = safeSymbol(searchParams.get('symbol'));
+  const [code, setCode] = useState(symbolFilter);
+
 
   // Debounce the search text so we don't hammer the backend on every keystroke.
   useEffect(() => {
@@ -122,7 +130,9 @@ export default function ResearchNotes() {
     queryFn: ({ pageParam }) => researchApi.getMyNotes(noteType, 50, symbolFilter || undefined, pageParam).then(r => r.data),
     getNextPageParam: (last, pages) => last.length === 50 ? pages.length * 50 : undefined,
   });
-  const filteredNotes = history.data?.pages.flat() ?? [];
+  const notes = history.data?.pages.flat() ?? [];
+  const filteredNotes = notes.filter(n=>[n.instrument_code,n.name,n.name_zh,n.summary]
+    .some(v=>v?.toLowerCase().includes(noteQuery.trim().toLowerCase())));
 
   const clearSymbolFilter = () => {
     const next = new URLSearchParams(searchParams);
@@ -146,8 +156,11 @@ export default function ResearchNotes() {
 
   const generateMutation = useMutation({
     mutationFn: (code: string) => researchApi.generateNote(code),
-    onSuccess: () => {
+    onSuccess: (_result,generatedCode) => {
       queryClient.invalidateQueries({ queryKey: ['research-notes', 'history'] });
+      setNoteQuery('');
+      setNoteType(undefined);
+      setSearchParams({symbol:generatedCode},{replace:true});
     },
     onError: (err: any) => {
       message.error(err?.response?.data?.detail || '生成研报失败');
@@ -170,7 +183,7 @@ export default function ResearchNotes() {
 
   const triggerGenerate = (targetCode: string) => {
     const normalized = targetCode.trim().toUpperCase();
-    if (!normalized) return;
+    if (!normalized || generateMutation.isPending || searchInput.trim()) return;
     setCode(normalized);
     if (ai.data?.available) generateMutation.mutate(normalized);
   };
@@ -180,20 +193,21 @@ export default function ResearchNotes() {
   };
 
   const handleSelectInstrument = (value: string) => {
-    triggerGenerate(value);
+    setCode(value);
     // Clear the search field so the dropdown resets next time it opens.
     setSearchInput('');
   };
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <style>{RESEARCH_NOTES_PAGE_STYLE}</style>
       <PageHeader
         eyebrow="研究"
         title="研究笔记"
-        description="AI 驱动的投研报告生成，支持日报、周报、财报分析等多种类型"
+        description="先查已有笔记。选中标的仅备选，点击生成研报才会使用模型额度。"
         data-onboard="research-notes"
       />
+      <ResearchLinks symbol={code || symbolFilter} omit="笔记" />
       <AISetupBanner />
 
       <Panel variant="default" className="ad-section">
@@ -206,12 +220,7 @@ export default function ResearchNotes() {
             searchValue={searchInput}
             onSearch={setSearchInput}
             onChange={handleSelectInstrument}
-            onInputKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleGenerate();
-              }
-            }}
+            disabled={generateMutation.isPending}
             notFoundContent={isSearchingInstruments ? '搜索中...' : '未找到匹配的标的'}
             options={instrumentOptions}
             className="ad-form-row__grow"
@@ -222,7 +231,7 @@ export default function ResearchNotes() {
           <Button
             type="primary"
             icon={<RobotOutlined />}
-            disabled={!ai.data?.available} loading={generateMutation.isPending}
+            disabled={!ai.data?.available || !code || !!searchInput.trim()} loading={generateMutation.isPending}
             onClick={handleGenerate}
           >
             生成研报
@@ -246,6 +255,10 @@ export default function ResearchNotes() {
             </Tag>
           </div>
         )}
+        <div className="rf-strip">
+          <strong>笔记索引 · {filteredNotes.length} / {notes.length} 篇已加载</strong>
+          <LocalFilter label="搜索已加载的代码、名称或摘要" value={noteQuery} onChange={setNoteQuery} />
+        </div>
         {history.isError && !filteredNotes.length ? (
           <QueryFailure subject="研究笔记" retry={history.refetch} />
         ) : history.isLoading ? (
@@ -254,12 +267,12 @@ export default function ResearchNotes() {
           <div className="ad-empty">
             <EmptyState
               title={
-                symbolFilter
+                noteQuery.trim() ? '已加载笔记中没有匹配结果' : symbolFilter
                   ? `暂无 ${symbolFilter} 的研报`
                   : '暂无研报历史'
               }
               action={
-                symbolFilter ? (
+                noteQuery.trim() ? <Button onClick={()=>setNoteQuery('')}>清空搜索</Button> : symbolFilter ? (
                   <Button size="small" onClick={clearSymbolFilter}>
                     清除筛选查看全部
                   </Button>
@@ -323,7 +336,7 @@ export default function ResearchNotes() {
                         {SENTIMENT_LABELS[note.sentiment] || note.sentiment}
                       </ThemeTag>
                     )}
-                    {note.confidence && (
+                    {note.confidence != null && (
                       <span className="ad-detail-line">
                         <HelpPopover termKey="sentiment_confidence" mode={mode}>置信度</HelpPopover> {note.confidence}/10
                       </span>
@@ -366,6 +379,7 @@ export default function ResearchNotes() {
                   点击查看全文 →
                 </div>
               </div>
+              <ResearchLinks symbol={note.instrument_code} omit="笔记" />
             </Panel>
           ))
         )}

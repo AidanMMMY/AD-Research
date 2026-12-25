@@ -1,3 +1,4 @@
+import { ReturnSummary } from '@/components/workflow/Analysis';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Radio, Space } from 'antd';
@@ -82,13 +83,13 @@ export default function ReturnComparison() {
   const pending = queries.some(q => q.isPending);
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="收益对比"
-        description="对比多只标的的历史收益曲线，支持归一化和日收益率两种模式"
+        description="按相同起点比较累计涨跌，或切换至各自交易日涨跌。"
       />
       {excluded.length > 0 && <p role="status">收益对比限 10 项，未纳入计算 · {excluded.join('、')}</p>}
-      <Panel title="收益曲线对比配置" variant="default">
+      <Panel title="标的与区间" variant="default">
         {/* No FilterToolbar wrapper: the grid owns its own layout, and the
             toolbar's border-bottom would dangle at the panel bottom. */}
         <div className="return-comparison__config-grid">
@@ -168,6 +169,7 @@ export default function ReturnComparison() {
               {mode === 'normalized' ? '以已加载标的首个共同报价日为起点' : '与各自上一有效报价日比较'}
               {pending && '（加载中，比较区间可能变化）'}
             </p>
+            {!pending && <ReturnSummary {...comparison} daily={mode==='percentage'} />}
             <div className="return-comparison__chart" data-reduced-motion={reducedMotion ? 'true' : undefined}>
               <ReturnCurve {...comparison} reducedMotion={reducedMotion} />
             </div>

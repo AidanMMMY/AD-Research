@@ -8,13 +8,13 @@ import { useSettingsStore } from '@/stores/settings';
 
 interface CorrelationHeatmapProps {
   codes: string[];
-  matrix: number[][];
+  matrix: (number|null)[][];
 }
 
 export default function CorrelationHeatmap({ codes, matrix }: CorrelationHeatmapProps) {
   const isMobile = useIsMobile();
-  const colorConvention = useSettingsStore((s) => s.colorConvention);
-  const [themeTick, setThemeTick] = useState(0);
+  useSettingsStore((s) => s.colorConvention);
+  const [, setThemeTick] = useState(0);
   useEffect(
     () => subscribeChartThemeCache(() => setThemeTick((t) => t + 1)),
     [],
@@ -23,7 +23,7 @@ export default function CorrelationHeatmap({ codes, matrix }: CorrelationHeatmap
   const data: [number, number, number][] = [];
   matrix.forEach((row, i) => {
     row.forEach((val, j) => {
-      data.push([i, j, parseFloat(val.toFixed(2))]);
+      if (val != null && Number.isFinite(val)) data.push([i, j, val]);
     });
   });
 
@@ -33,26 +33,11 @@ export default function CorrelationHeatmap({ codes, matrix }: CorrelationHeatmap
   // color resolver (chartColors.ts, bare token names). Its built-in
   // fallbacks mirror the dark-theme defaults in theme.css (the default
   // theme) so SSR / no-DOM still renders correctly.
-  const bgElevated = useMemo(
-    () => resolveChartColor('--bg-elevated'),
-    [themeTick, colorConvention],
-  );
-  const textPrimary = useMemo(
-    () => resolveChartColor('--text-primary'),
-    [themeTick, colorConvention],
-  );
-  const textSecondary = useMemo(
-    () => resolveChartColor('--text-secondary'),
-    [themeTick, colorConvention],
-  );
-  const textTertiary = useMemo(
-    () => resolveChartColor('--text-tertiary'),
-    [themeTick, colorConvention],
-  );
-  const borderDefault = useMemo(
-    () => resolveChartColor('--border-default'),
-    [themeTick, colorConvention],
-  );
+  const bgElevated = resolveChartColor('--bg-elevated');
+  const textPrimary = resolveChartColor('--text-primary');
+  const textSecondary = resolveChartColor('--text-secondary');
+  const textTertiary = resolveChartColor('--text-tertiary');
+  const borderDefault = resolveChartColor('--border-default');
 
   // The splitArea checkerboard uses the elevated background tone; we derive
   // it from --bg-elevated so it follows the active palette automatically.
@@ -66,27 +51,25 @@ export default function CorrelationHeatmap({ codes, matrix }: CorrelationHeatmap
   // 收益，但「正/负」语义应与全站涨跌色约定一致：正相关用 --color-rise、
   // 负相关用 --color-fall、零相关用 --color-neutral，通过统一解析器读取，
   // 跟随主题与 data-color-convention 切换（中国约定：正相关 = 红）。
-  const inRangeColors = useMemo(
-    () => [
+  const inRangeColors = [
       resolveChartColor('--color-fall'),
       resolveChartColor('--color-neutral'),
       resolveChartColor('--color-rise'),
-    ],
-    [themeTick, colorConvention],
-  );
+    ];
 
   const option: EChartsOption = {
     backgroundColor: 'transparent',
     textStyle: { fontFamily: 'var(--font-sans)' },
     tooltip: {
       position: 'top',
+      renderMode: 'richText',
       backgroundColor: bgElevated,
       borderColor: borderDefault,
       textStyle: { color: textPrimary },
       formatter: (params: any) => {
         const i = params.data[0];
         const j = params.data[1];
-        const v = params.data[2];
+        const v = params.data[2].toFixed(3);
         return `${codes[i]} vs ${codes[j]}: ${v}`;
       },
     },
@@ -135,7 +118,8 @@ export default function CorrelationHeatmap({ codes, matrix }: CorrelationHeatmap
     series: [{
       type: 'heatmap',
       data,
-      label: { show: true, fontSize: labelFontSize, color: textPrimary },
+      label: { show: codes.length <= (isMobile ? 5 : 12), fontSize: labelFontSize, color: textPrimary,
+        formatter: (params:any)=>params.data[2].toFixed(2) },
       emphasis: { itemStyle: { shadowBlur: 0 } },
     }],
   };

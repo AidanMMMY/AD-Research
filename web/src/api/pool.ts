@@ -17,7 +17,7 @@ export const poolApi = {
   suggestWeights: (id: number, algorithm: string, template_id?: number) =>
     client.post<PoolWeight[]>(`/pools/${id}/weights/suggest`, { algorithm, template_id }),
   analytics: (id: number) => client.get<PoolAnalytics>(`/pools/${id}/analytics`),
-  correlation: (id: number) => client.get<{ codes: string[]; matrix: number[][] }>(`/pools/${id}/correlation`),
+  correlation: (id: number) => client.get<{ codes: string[]; matrix: (number|null)[][]; observations?: number[][] }>(`/pools/${id}/correlation`),
   snapshots: (id: number, limit?: number) =>
     client.get<PoolSnapshot[]>(`/pools/${id}/snapshots`, { params: { limit } }),
   createSnapshot: (id: number) => client.post<PoolSnapshot>(`/pools/${id}/snapshots`),

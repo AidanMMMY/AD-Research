@@ -1,3 +1,4 @@
+import { LocalFilter } from '@/components/workflow/ResearchTools';
 import QueryFailure from '@/components/QueryFailure';
 import './styles.css';
 
@@ -12,7 +13,7 @@ import { useAuthStore } from '@/stores/auth';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
-import FilterToolbar from '@/components/FilterToolbar';
+
 import EmptyState from '@/components/EmptyState';
 import { formatDate } from '@/utils/format';
 import type { Pool } from '@/types/pool';
@@ -21,6 +22,8 @@ export default function PoolList() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: pools, isLoading: poolsLoading, isError, refetch } = usePoolList();
+  const [term,setTerm] = useState('');
+  const visible=(pools ?? []).filter(p=>[p.name,p.description,...(p.members||[]).map(m=>m.etf_code)].some(v=>v?.toLowerCase().includes(term.trim().toLowerCase())));
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [form] = Form.useForm();
@@ -151,14 +154,14 @@ export default function PoolList() {
     );
   };
 
-  if (isError) return <PageShell><QueryFailure subject="标的池" retry={refetch} /></PageShell>;
+  if (isError) return <PageShell className="rf-work"><QueryFailure subject="标的池" retry={refetch} /></PageShell>;
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="组合"
         title="标的池管理"
-        description="管理关注池与研究篮子，用于分组跟踪标的。注：标的池是关注列表，不是实际持仓——实际持仓请到「我的组合」查看。"
+        description="按研究主题分组。进入池内选择成员做横向对比，或准备组合报告。池成员不代表持仓。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
             新建池
@@ -166,7 +169,10 @@ export default function PoolList() {
         }
       />
 
-      <FilterToolbar total={`共 ${pools?.length || 0} 个`} className="ad-mb-4" />
+      <div className="rf-strip">
+        <LocalFilter label="搜索池名、描述或成员代码" value={term} onChange={setTerm} />
+        <span>{visible.length} / {pools?.length ?? 0} 个池</span>
+      </div>
 
       {poolsLoading ? (
         <div className="pool-list-loading">
@@ -184,7 +190,7 @@ export default function PoolList() {
         />
       ) : (
         <div className="pool-list">
-          {(pools || []).map(renderCard)}
+          {visible.length ? visible.map(renderCard) : <button type="button" onClick={()=>setTerm('')}>无匹配，清空搜索</button>}
         </div>
       )}
 

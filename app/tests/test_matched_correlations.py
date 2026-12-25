@@ -1,0 +1,46 @@
+from datetime import date, timedelta
+
+import pytest
+
+from app.models.etf import InstrumentDailyBar
+from app.services.analysis_service import AnalysisService, matched_correlations
+
+
+@pytest.mark.parametrize("method", ["pearson", "spearman"])
+def test_noncoincident_periods_and_unknown_are_not_zero(method):
+    a = dict(enumerate([10, 12, 13, 11, 16, 18, 20]))
+    b = {i: v * 2 for i, v in a.items() if i != 3}
+    data = {"A": a, "B": b, "flat": dict.fromkeys(a, 12), "late": {k + 10: v for k, v in a.items()}}
+    r = matched_correlations([*data, "none"], data, method)
+    assert r["observations"][0] == [6, 4, 6, 0, 0]
+    assert r["matrix"][0][:2] == pytest.approx([1, 1])
+    assert r["matrix"][0][2:] == [None, None, None]
+    assert r["matrix"][1][0] == r["matrix"][0][1]
+    assert r["matrix"][2][2] is None
+
+
+def test_bounded_quote_read_adjustments_and_gap(db_session):
+    for key in ["A", "B"]:
+        for i, value in enumerate([70, 10, 12, 13, 11, 16, 18, 20]):
+            if key == "B" and i == 4:
+                continue
+            factor = 2 if key == "B" and i > 4 else 1
+            db_session.add(
+                InstrumentDailyBar(
+                    etf_code=key,
+                    trade_date=date(2025, 1, 2) + timedelta(days=i),
+                    adj_factor=factor,
+                    close=value / factor,
+                    open=value,
+                    high=value,
+                    low=value,
+                    volume=12,
+                )
+            )
+    db_session.flush()
+    result = AnalysisService(db_session).correlation_matrix(["A", "B", "A"], window=6)
+    assert result["codes"] == ["A", "B"]
+    assert result["observations"] == [[6, 4], [4, 6]]
+    assert result["matrix"][0][1] == pytest.approx(1)
+    result = AnalysisService(db_session).correlation_matrix(["A", "B"], window=2)
+    assert result["matrix"][0][1] is None

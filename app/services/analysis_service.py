@@ -52,97 +52,11 @@ class AnalysisService:
         Returns:
             Dict with keys: codes, matrix, method.
         """
-        if len(codes) < 2:
-            return {
-                "codes": codes,
-                "matrix": [[1.0]] if codes else [],
-                "method": method,
-            }
+        from app.data.repositories.price_repository import recent_closes_by_code
 
-        # Fetch adjusted close prices from the local price repository.
-        # Batched (perf audit 2026-08-07): one query for all codes via
-        # get_bars_for_codes instead of one get_bars call per code.
-        # get_bars_for_codes returns all bars; we trim to the last
-        # window*2 per code in Python to match the previous per-code limit.
-        from app.data.repositories import price_repository
-
-        all_df = price_repository.get_bars_for_codes(
-            self.db, codes, adjusted=True
-        )
-
-        data = {}
-        if not all_df.empty:
-            for code in codes:
-                df = all_df[all_df["etf_code"] == code].copy()
-                if df.empty or len(df) < 2:
-                    continue
-                df = df.sort_values("trade_date").reset_index(drop=True)
-                # Keep only the last window*2 bars (matches the previous
-                # per-code limit=window*2 behaviour).
-                df = df.tail(window * 2)
-                prices = df["adj_close"].astype(float).to_numpy()
-                returns = np.diff(prices) / prices[:-1]
-                data[code] = returns[-window:]
-
-        # Only keep codes with sufficient data
-        valid_codes = [c for c in codes if c in data and len(data[c]) >= 2]
-        if len(valid_codes) < 2:
-            n = len(valid_codes)
-            return {
-                "codes": valid_codes,
-                "matrix": (
-                    np.eye(n).tolist() if n > 0 else []
-                ),
-                "method": method,
-            }
-
-        # Build aligned return matrix (pad shorter series with NaN)
-        max_len = max(len(data[c]) for c in valid_codes)
-        returns_matrix = np.full((len(valid_codes), max_len), np.nan)
-        for i, code in enumerate(valid_codes):
-            series = data[code]
-            returns_matrix[i, -len(series):] = series
-
-        # Compute correlation, ignoring NaNs pairwise
-        if method == "spearman":
-            # Rank-based correlation
-            corr = np.full((len(valid_codes), len(valid_codes)), np.nan)
-            for i in range(len(valid_codes)):
-                for j in range(len(valid_codes)):
-                    mask = ~np.isnan(returns_matrix[i]) & ~np.isnan(
-                        returns_matrix[j]
-                    )
-                    if mask.sum() >= 2:
-                        from scipy.stats import spearmanr
-
-                        corr[i, j], _ = spearmanr(
-                            returns_matrix[i][mask],
-                            returns_matrix[j][mask],
-                        )
-        else:
-            # Pearson correlation with pairwise complete observations
-            corr = np.full((len(valid_codes), len(valid_codes)), np.nan)
-            for i in range(len(valid_codes)):
-                for j in range(len(valid_codes)):
-                    mask = ~np.isnan(returns_matrix[i]) & ~np.isnan(
-                        returns_matrix[j]
-                    )
-                    if mask.sum() >= 2:
-                        corr[i, j] = np.corrcoef(
-                            returns_matrix[i][mask],
-                            returns_matrix[j][mask],
-                        )[0, 1]
-
-        # Fill diagonal with 1.0 and handle NaNs
-        for i in range(len(valid_codes)):
-            corr[i, i] = 1.0
-        corr = np.nan_to_num(corr, nan=0.0)
-
-        return {
-            "codes": valid_codes,
-            "matrix": corr.tolist(),
-            "method": method,
-        }
+        symbols = list(dict.fromkeys(codes))
+        prices = recent_closes_by_code(self.db, symbols, window + 1)
+        return matched_correlations(symbols, prices, method)
 
     def ranking(
         self,
@@ -337,3 +251,41 @@ class AnalysisService:
         ]
         try_cache_set(cache_key, items, ttl=_ANALYSIS_CACHE_TTL)
         return items
+
+def matched_correlations(codes, prices, method):
+    """Only compare returns spanning exactly the same two close dates."""
+    from math import isfinite
+
+    returns = []
+    for code in codes:
+        points = sorted(prices.get(code, {}).items())
+        series = {}
+        for (start, base), (end, close) in zip(points, points[1:], strict=False):
+            if base and close and base > 0 and close > 0 and isfinite(base) and isfinite(close):
+                value = close / base - 1
+                if isfinite(value):
+                    series[(start, end)] = value
+        returns.append(series)
+    n = len(codes)
+    matrix = [[None] * n for _ in codes]
+    counts = [[0] * n for _ in codes]
+    for i, left in enumerate(returns):
+        for j in range(i, n):
+            right = returns[j]
+            keys = sorted(left.keys() & right.keys())
+            counts[i][j] = counts[j][i] = len(keys)
+            # Two observations always give an extreme coefficient.
+            if len(keys) < 3:
+                continue
+            x = np.array([left[k] for k in keys])
+            y = np.array([right[k] for k in keys])
+            if np.ptp(x) < 1e-14 or np.ptp(y) < 1e-14:
+                continue
+            if method == "spearman":
+                from scipy.stats import rankdata
+
+                x, y = rankdata(x), rankdata(y)
+            value = float(np.corrcoef(x, y)[0, 1])
+            if isfinite(value):
+                matrix[i][j] = matrix[j][i] = 1.0 if i == j else value
+    return {"codes": codes, "matrix": matrix, "observations": counts, "method": method}

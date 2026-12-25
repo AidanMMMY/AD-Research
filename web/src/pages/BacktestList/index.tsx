@@ -1,3 +1,4 @@
+import { BacktestReview } from '@/components/workflow/Analysis';
 import QueryFailure from '@/components/QueryFailure';
 import { useState, useMemo, useEffect } from 'react';
 import {
@@ -187,14 +188,14 @@ export default function BacktestList() {
     },
   ];
 
-  if (isError) return <PageShell><QueryFailure subject="回测列表" retry={refetch} /></PageShell>;
+  if (isError) return <PageShell className="rf-work"><QueryFailure subject="回测列表" retry={refetch} /></PageShell>;
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         eyebrow="回测"
         title="回测管理"
-        description="创建和查看策略回测结果，评估策略历史表现与风险指标"
+        description="先核对标的、区间和成本，再比较总收益、最大回撤和交易次数。"
         extra={
           <Button
             type="primary"
@@ -206,6 +207,11 @@ export default function BacktestList() {
         }
       />
 
+      {(strategyIdParam || strategyTypeParam) && <div className="rf-strip">
+        <span>当前策略 · {strategyIdParam ? strategyNameById.get(strategyIdParam) || '#'+strategyIdParam : strategyTypeParam}</span>
+        <Button size="small" onClick={()=>{setBtPage(1);setSearchParams({});}}>查看全部回测</Button>
+      </div>}
+      <BacktestReview rows={displayedBacktests} />
       <FilterToolbar title="回测列表" total={`共 ${displayedBacktests.length} 个`} />
 
 

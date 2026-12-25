@@ -1,10 +1,11 @@
+import { ResearchLinks, Retry, safeSymbol } from '@/components/workflow/ResearchTools';
 import { useMemo, useState } from 'react';
 import {
   Table, Input, Select, Button, Space, Tag, Row, Col, message, Spin, Pagination,
 } from 'antd';
 import { ReloadOutlined, SearchOutlined, FileTextOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import LoadingBlock from '@/components/LoadingBlock';
@@ -44,7 +45,8 @@ const STATUS_LABELS: Record<string, string> = {
 export default function SECFilingsPage() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
-  const [ticker, setTicker] = useState<string | undefined>();
+  const [query] = useSearchParams();
+  const [ticker, setTicker] = useState<string | undefined>(()=>safeSymbol(query.get('symbol'))||undefined);
   const [formType, setFormType] = useState<string | undefined>();
   const [searchText, setSearchText] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'success' | 'failed'>('all');
@@ -64,7 +66,7 @@ export default function SECFilingsPage() {
     [page, pageSize, debouncedTicker, formType, debouncedSearchText],
   );
 
-  const { data, isLoading, refetch, dataUpdatedAt } = useSecFilingList(params);
+  const { data, isLoading, isError, refetch, dataUpdatedAt } = useSecFilingList(params);
   const { data: coverage } = useSecFilingCoverage();
   const refreshMutation = useRefreshSecFilings();
   const syncMutation = useSyncSecTicker();
@@ -209,7 +211,7 @@ export default function SECFilingsPage() {
   const lastRefreshResult = refreshMutation.data;
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="SEC 公告"
         description="由 SEC EDGAR 公开数据自动采集 S&P 500 成分股的 10-K / 10-Q / 20-F 公告及 GAAP 财务指标。每周六 06:00 UTC 自动刷新。"
@@ -231,23 +233,23 @@ export default function SECFilingsPage() {
       <ResponsiveGrid cols={4} gap="md">
         <StatCard
           title="总公告数"
-          value={coverage?.total_filings ?? 0}
+          value={coverage?.total_filings ?? '—'}
           icon={<FileTextOutlined />}
         />
         <StatCard
           title="覆盖 Ticker"
-          value={coverage?.tracked_tickers ?? 0}
+          value={coverage?.tracked_tickers ?? '—'}
         />
         <div className="sec-filings-kpi-success">
           <StatCard
             title="XBRL 已提取"
-            value={coverage?.extractions_completed ?? 0}
+            value={coverage?.extractions_completed ?? '—'}
           />
         </div>
         <div className="sec-filings-kpi-warning">
           <StatCard
             title="XBRL 待提取"
-            value={coverage?.extractions_pending ?? 0}
+            value={coverage?.extractions_pending ?? '—'}
           />
         </div>
       </ResponsiveGrid>
@@ -281,7 +283,8 @@ export default function SECFilingsPage() {
         </div>
       )}
 
-      <Panel variant="default" title="公告列表" className="ad-mt-5">
+      <ResearchLinks symbol={ticker} omit="查 SEC" />
+      <Panel variant="default" title="公告列表 · 提取状态只筛选当前页" className="ad-mt-5">
         <div className="ad-mb-3 ad-flex ad-flex-wrap ad-gap-2 sec-filings__chips">
           {(['all', 'pending', 'success', 'failed'] as const).map((key) => {
             const label =
@@ -326,7 +329,7 @@ export default function SECFilingsPage() {
               <Input
                 placeholder="Ticker (如 AAPL)"
                 value={ticker ?? ''}
-                onChange={(e) => setTicker(e.target.value.toUpperCase() || undefined)}
+                onChange={(e) => {setPage(1);setTicker(e.target.value.toUpperCase() || undefined);}}
                 className="ad-w-full"
                 allowClear
               />
@@ -335,7 +338,7 @@ export default function SECFilingsPage() {
               <Select
                 placeholder="Form 类型"
                 value={formType}
-                onChange={(v) => setFormType(v)}
+                onChange={(v) => {setPage(1);setFormType(v);}}
                 allowClear
                 className="ad-w-full"
                 options={FORM_TYPES.map((f) => ({ value: f, label: f }))}
@@ -345,7 +348,7 @@ export default function SECFilingsPage() {
               <Input
                 placeholder="搜索公司名 / Ticker"
                 value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
+                onChange={(e) => {setPage(1);setSearchText(e.target.value);}}
                 className="ad-w-full"
                 prefix={<SearchOutlined />}
                 allowClear
@@ -354,7 +357,7 @@ export default function SECFilingsPage() {
           </Row>
         </FilterToolbar>
 
-        {isLoading ? (
+        {isError ? <Retry label="公告" onRetry={refetch} /> : isLoading ? (
           <LoadingBlock size="md" />
         ) : !data || data.items.length === 0 ? (
           <EmptyState

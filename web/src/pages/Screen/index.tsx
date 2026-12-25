@@ -1,3 +1,4 @@
+import { CandidateBar } from '@/components/workflow/ResearchTools';
 import { useMemo } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Table, List, Space, Select, InputNumber, Button, Row, Col } from 'antd';
@@ -428,7 +429,7 @@ export default function Screen() {
   );
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell className="rf-work" maxWidth="wide">
       {/* Apple Design fixes:
           #1/#10 Response — clickable result rows give instant pointer-down
           feedback (background only, no movement).
@@ -505,6 +506,7 @@ export default function Screen() {
 
       <div className="ad-mt-5">
         {/* 与 ScoreRanking 对齐：SectionHeading + Panel(padding=md) 包裹结果区 */}
+        <CandidateBar rows={(results?.items ?? []).map(r=>({code:r.code,name:r.name_zh||r.name}))} />
         <SectionHeading
           title="筛选结果"
           action={
