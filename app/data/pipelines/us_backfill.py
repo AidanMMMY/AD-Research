@@ -30,6 +30,7 @@ import logging
 from datetime import date, timedelta
 
 import pandas as pd
+from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -240,6 +241,16 @@ class USHistoricalBackfillPipeline(ETLPipeline):
             logger.warning("Tiingo unavailable, retrying the selected batch via yfinance")
             df = pd.DataFrame()
 
+        # Tiingo sometimes encodes missing prices as zero. Only count usable
+        # bars as coverage when deciding which symbols need a second source.
+        rejected = 0
+        prices = ["open", "high", "low", "close"]
+        if not df.empty and set(prices).issubset(df.columns):
+            values = df[prices].apply(pd.to_numeric, errors="coerce")
+            valid = (values.gt(0) & values.lt(float("inf"))).all(axis=1)
+            rejected = int((~valid).sum())
+            df = df.loc[valid].copy()
+
         # Fallback: yfinance for any codes Tiingo missed
         fetched_codes = set(df["etf_code"].unique()) if not df.empty else set()
         missing_codes = [c for c in batch if c not in fetched_codes]
@@ -251,6 +262,7 @@ class USHistoricalBackfillPipeline(ETLPipeline):
                 len(batch),
             )
             yf_df = self._try_yfinance_fallback(missing_codes, start_date, end_date)
+            rejected += yf_df.attrs.get("rejected_bars", 0)
             if not yf_df.empty:
                 df = pd.concat([df, yf_df], ignore_index=True)
                 logger.info(
@@ -258,6 +270,9 @@ class USHistoricalBackfillPipeline(ETLPipeline):
                     len(df),
                     df["etf_code"].nunique(),
                 )
+
+        if rejected:
+            df.attrs["rejected_bars"] = rejected
 
         # Update failure cooldown counters based on what both sources returned.
         final_fetched = set(df["etf_code"].unique()) if not df.empty else set()
@@ -279,44 +294,22 @@ class USHistoricalBackfillPipeline(ETLPipeline):
         if data.empty:
             return 0
 
-        records = []
-        for _, row in data.iterrows():
-            record = {
-                "etf_code": row.get("etf_code"),
-                "trade_date": row.get("trade_date"),
-                "open": row.get("open"),
-                "high": row.get("high"),
-                "low": row.get("low"),
-                "close": row.get("close"),
-                "volume": row.get("volume"),
-                "amount": row.get("amount"),
-                "pre_close": row.get("pre_close"),
-                "change_pct": row.get("change_pct"),
-                "turnover_rate": row.get("turnover_rate"),
-            }
-            record = {k: v for k, v in record.items() if v is not None}
-            records.append(record)
-
-        if not records:
-            return 0
-
-        stmt = (
-            insert(InstrumentDailyBar)
-            .values(records)
-            .on_conflict_do_update(
-                index_elements=["etf_code", "trade_date"],
-                set_={
-                    "open": insert(InstrumentDailyBar).excluded.open,
-                    "high": insert(InstrumentDailyBar).excluded.high,
-                    "low": insert(InstrumentDailyBar).excluded.low,
-                    "close": insert(InstrumentDailyBar).excluded.close,
-                    "volume": insert(InstrumentDailyBar).excluded.volume,
-                    "amount": insert(InstrumentDailyBar).excluded.amount,
-                    "pre_close": insert(InstrumentDailyBar).excluded.pre_close,
-                    "change_pct": insert(InstrumentDailyBar).excluded.change_pct,
-                    "turnover_rate": insert(InstrumentDailyBar).excluded.turnover_rate,
-                },
-            )
+        # A vendor's partial history may overlap a more complete stored row.
+        # Absent optional fields must never null out existing observations.
+        fields = ("etf_code", "trade_date", "open", "high", "low", "close", "volume",
+                  "amount", "pre_close", "change_pct", "turnover_rate", "adj_factor")
+        columns = [name for name in fields if name in data.columns]
+        records = [
+            {name: value if pd.notna(value) else None for name, value in row.items()}
+            for row in data[columns].to_dict("records")
+        ]
+        stmt = insert(InstrumentDailyBar).values(records)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["etf_code", "trade_date"],
+            set_={
+                name: func.coalesce(stmt.excluded[name], getattr(InstrumentDailyBar, name))
+                for name in columns if name not in ("etf_code", "trade_date")
+            },
         )
 
         self.db.execute(stmt)

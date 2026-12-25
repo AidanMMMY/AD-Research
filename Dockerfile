@@ -46,12 +46,6 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Build-time metadata: GIT_SHA is injected by CI/update.sh so /health can
-# report the exact commit the image was built from. Falls back to "unknown"
-# when not provided (legacy/local builds).
-ARG GIT_SHA=""
-ENV GIT_SHA=${GIT_SHA}
-
 # Avoid writing .pyc files and ensure stdout/stderr are not buffered.
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -97,6 +91,12 @@ RUN mkdir -p web/dist && chown -R app:app /app/web/dist /app/web/dist-image
 
 # Create reports directory
 RUN mkdir -p reports && chown -R app:app /app/reports
+
+# Build-time metadata: GIT_SHA is injected by CI/update.sh so /health can
+# report the exact commit the image was built from. Falls back to "unknown"
+# when not provided (legacy/local builds).
+ARG GIT_SHA=""
+ENV GIT_SHA=${GIT_SHA}
 
 EXPOSE 8000
 

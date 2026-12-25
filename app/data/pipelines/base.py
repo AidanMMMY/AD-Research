@@ -141,6 +141,7 @@ class ETLPipeline(ABC):
 
         market = _PROVIDER_MARKET_MAP.get(self.provider.name)
         actual = 0
+        rejected_bars = 0
 
         def quality(reason: str) -> None:
             result.quality = reason
@@ -154,12 +155,16 @@ class ETLPipeline(ABC):
                 ),
                 "actual": actual,
                 "written": result.records,
+                **({"rejected_bars": rejected_bars} if rejected_bars else {}),
             }
 
         failure = "source_error"
         try:
             # 1. Extract
             raw_df = self.extract()
+            rejected_bars = int(raw_df.attrs.get("rejected_bars", 0))
+            if rejected_bars:
+                result.warnings.append(f"Rejected {rejected_bars} invalid daily bars")
             if raw_df.empty:
                 target = self._effective_date or getattr(self, "target_date", None)
                 closed = False
@@ -212,7 +217,7 @@ class ETLPipeline(ABC):
 
             # 6. Success
             result.success = True
-            partial = bool(expected - codes)
+            partial = bool(expected - codes) or rejected_bars > 0
             quality("incomplete_coverage" if partial else "complete")
             self._update_log(status="partial" if partial else "success", records=records)
 

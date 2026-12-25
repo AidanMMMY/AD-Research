@@ -137,31 +137,22 @@ if [ "$FRONTEND_ONLY" = true ]; then
     docker compose build backend \
         --build-arg BUILDKIT_INLINE_CACHE=1
 else
-    log_info "全量重新构建（含 Python 依赖）"
-    # ── 4.4 检测"异常短 build"：build < 30s 通常意味着 buildx cache 命中
-    # 或镜像根本没被重 build（用过时的 layer）。给操作者一个 WARN。
-    # ── 4.7 阿里云 HTTP/2 registry 偶发 RESET_STREAM：首次 build 失败时
-    # sleep 5s 重试一次（最多 2 次）。非网络错误（语法/依赖缺失）也会
-    # 在第二次失败时立刻冒出来，不会被无谓吞掉 —— `set -e` 会把第二次
-    # 的非零退出码直接传给调用方。
-    # 同时启用 BuildKit inline cache（--build-arg BUILDKIT_INLINE_CACHE=1），
-    # 让后续若切到 cache-from 模式时无需再改脚本即可复用 layer 元数据。
-    BUILD_START=$(date +%s)
-    _BUILD_ARGS="--no-cache --build-arg BUILDKIT_INLINE_CACHE=1 --build-arg GIT_SHA=${GIT_SHA}"
-    if ! docker compose build backend ${_BUILD_ARGS}; then
-        log_warn "首次 docker compose build 失败（多为阿里云 registry 抖动），5s 后重试一次"
+    # BuildKit tracks source and dependency lockfiles. Force a fresh dependency
+    # install only on request. Validate the resulting files instead of timing it.
+    build_args=(--build-arg BUILDKIT_INLINE_CACHE=1 --build-arg "GIT_SHA=$GIT_SHA")
+    if [[ "${DEPLOY_NO_CACHE:-0}" == 1 ]]; then build_args+=(--no-cache); fi
+    BUILD_START=$SECONDS
+    if ! docker compose build "${build_args[@]}" backend; then
+        log_warn "首次构建失败，5s 后重试一次"
         sleep 5
-        docker compose build backend ${_BUILD_ARGS}
+        docker compose build "${build_args[@]}" backend
     fi
-    BUILD_END=$(date +%s)
-    BUILD_ELAPSED=$((BUILD_END - BUILD_START))
-    if [ "$BUILD_ELAPSED" -lt 30 ]; then
-        log_warn "docker compose build 仅用 ${BUILD_ELAPSED}s，可能未真正重建"
-        log_warn "建议检查 docker buildx cache 状态或手动重 build"
-    else
-        log_info "构建耗时 ${BUILD_ELAPSED}s"
-    fi
+    log_info "构建耗时 $((SECONDS - BUILD_START))s"
 fi
+
+# Verify the target image before the first production change. Do not mount
+# any live volumes or pass runtime credentials into this isolated check.
+bash "$SCRIPT_DIR/check-image.sh" "$GIT_SHA"
 
 # A temporary data job can hold locks and partially written batches. Never
 # stop it or delete it as an orphan during a deployment.

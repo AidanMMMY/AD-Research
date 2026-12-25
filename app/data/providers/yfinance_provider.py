@@ -9,6 +9,7 @@ Batch download via yf.download() is more efficient for multi-ticker pulls.
 """
 
 import logging
+import math
 import time
 from datetime import date
 
@@ -24,6 +25,40 @@ logger = logging.getLogger(__name__)
 _SAFE_DELAY = 2.0
 # Maximum tickers per batch download via yf.download()
 _MAX_BATCH_SIZE = 20
+
+
+def _daily_bar(code: str, day, row: pd.Series, factor=None) -> dict | None:
+    """A gap in one ticker's joined calendar must not truncate later dates."""
+    try:
+        if pd.isna(day):
+            return None
+        opening, high, low, close = (float(row[col]) for col in ("Open", "High", "Low", "Close"))
+        volume = float(row["Volume"])
+        if not all(math.isfinite(value) and value > 0 for value in (opening, high, low, close)):
+            return None
+        if not volume.is_integer() or volume < 0:
+            return None
+        if high < low or min(opening, close) < low * 0.999 or max(opening, close) > high * 1.001:
+            return None
+        if "Adj Close" in row:
+            factor = float(row["Adj Close"]) / close
+        elif factor is None:
+            factor = 1.0
+        if not math.isfinite(factor) or factor <= 0:
+            return None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return {
+        "etf_code": code,
+        "trade_date": day.date() if hasattr(day, "date") else day,
+        "open": opening,
+        "high": high,
+        "low": low,
+        "close": close,
+        "volume": int(volume),
+        "amount": volume * close,
+        "adj_factor": factor,
+    }
 
 
 class YFinanceProvider(DataProvider):
@@ -112,6 +147,7 @@ class YFinanceProvider(DataProvider):
             )
 
         rows = []
+        rejected = 0
 
         # Batch download for efficiency: split into chunks of _MAX_BATCH_SIZE
         for i in range(0, len(codes), _MAX_BATCH_SIZE):
@@ -144,39 +180,24 @@ class YFinanceProvider(DataProvider):
                 )
 
             if batch_success:
-                # Parse batch result: MultiIndex columns when >1 ticker
                 for code, ticker in zip(chunk_codes, tickers, strict=False):
-                    try:
-                        series = data if len(tickers) == 1 else data.xs(ticker, level=1, axis=1)
-                        for trade_date_val, row in series.iterrows():
-                            td = (
-                                trade_date_val.date()
-                                if hasattr(trade_date_val, "date")
-                                else trade_date_val
-                            )
-                            close_price = float(row.get("Close", 0) or 0)
-                            adj_close = float(row.get("Adj Close", close_price) or close_price)
-                            adj_factor = (
-                                adj_close / close_price
-                                if close_price and close_price != 0
-                                else 1.0
-                            )
-                            volume_val = int(row.get("Volume", 0) or 0)
-                            rows.append(
-                                {
-                                    "etf_code": code,
-                                    "trade_date": td,
-                                    "open": float(row.get("Open", 0) or 0),
-                                    "high": float(row.get("High", 0) or 0),
-                                    "low": float(row.get("Low", 0) or 0),
-                                    "close": close_price,
-                                    "volume": volume_val,
-                                    "amount": volume_val * close_price,
-                                    "adj_factor": adj_factor,
-                                }
-                            )
-                    except Exception:
+                    if isinstance(data.columns, pd.MultiIndex):
+                        level = "Ticker" if "Ticker" in data.columns.names else 1
+                        try:
+                            series = data.xs(ticker, level=level, axis=1)
+                        except KeyError:
+                            continue
+                    elif len(tickers) == 1:
+                        series = data
+                    else:
+                        # Flat columns cannot identify a symbol in a multi-symbol request.
                         continue
+                    for day, row in series.iterrows():
+                        bar = _daily_bar(code, day, row)
+                        if bar is None:
+                            rejected += 1
+                        else:
+                            rows.append(bar)
             else:
                 # Fallback: single-ticker fetch with corporate actions
                 for code in chunk_codes:
@@ -201,41 +222,23 @@ class YFinanceProvider(DataProvider):
                         continue
 
                     adj_factors = self._compute_adj_factors(hist)
-                    for trade_date_val, row in hist.iterrows():
-                        td = (
-                            trade_date_val.date()
-                            if hasattr(trade_date_val, "date")
-                            else trade_date_val
-                        )
-                        close_price = float(row.get("Close", 0) or 0)
-                        volume_val = int(row.get("Volume", 0) or 0)
-                        rows.append(
-                            {
-                                "etf_code": code,
-                                "trade_date": td,
-                                "open": float(row.get("Open", 0) or 0),
-                                "high": float(row.get("High", 0) or 0),
-                                "low": float(row.get("Low", 0) or 0),
-                                "close": close_price,
-                                "volume": volume_val,
-                                "amount": volume_val * close_price,
-                                "adj_factor": adj_factors.get(trade_date_val, 1.0),
-                            }
-                        )
+                    for day, row in hist.iterrows():
+                        bar = _daily_bar(code, day, row, adj_factors.get(day))
+                        if bar is None:
+                            rejected += 1
+                        else:
+                            rows.append(bar)
 
             # Rate limiting between batches
             time.sleep(_SAFE_DELAY)
 
-        if not rows:
-            return pd.DataFrame(
-                columns=[
-                    "etf_code", "trade_date", "open", "high", "low",
-                    "close", "volume", "amount", "adj_factor",
-                ]
-            )
-
-        df = pd.DataFrame(rows)
-        df["trade_date"] = pd.to_datetime(df["trade_date"]).dt.date
+        df = pd.DataFrame(rows, columns=[
+            "etf_code", "trade_date", "open", "high", "low",
+            "close", "volume", "amount", "adj_factor",
+        ])
+        if rejected:
+            df.attrs["rejected_bars"] = rejected
+            logger.warning("[YFinanceProvider] Excluded %d incomplete or invalid bars", rejected)
         return df
 
     @staticmethod
