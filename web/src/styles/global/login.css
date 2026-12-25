@@ -164,3 +164,27 @@
 @media (max-width: 350px) {
   .login-brand-panel::after { right: -68px; }
 }
+
+.login-animated { position: relative; isolation: isolate; }
+.login-tide {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 0 35%, color-mix(in srgb, var(--alloy-blue) 10%, transparent), transparent 43%),
+    radial-gradient(ellipse at 100% 73%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 40%);
+}
+
+@media (max-width: 840px) {
+  .login-animated .login-brand-panel::after { display: none; }
+  .login-animated .login-cover { display: block; flex: none; height: 0; }
+  .login-animated .login-brand-panel { gap: 0; }
+  .login-animated .login-cover .alloy-orbit { width: 136px; bottom: -23px; right: -32px; }
+}
+
+@media (min-width: 841px) {
+  .login-animated .login-cover .alloy-orbit { width: 74%; bottom: 14%; right: -10%; }
+}

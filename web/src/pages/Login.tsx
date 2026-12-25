@@ -106,6 +106,7 @@ export default function Login() {
 
   return (
     <AuthPageChrome
+      animated
       title="欢迎回来"
       subtitle="登录你的投研工作台"
       marketClocks={

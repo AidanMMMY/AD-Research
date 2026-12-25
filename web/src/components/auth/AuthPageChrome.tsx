@@ -1,8 +1,10 @@
+import LoginTide from './LoginTide';
 import type { ReactNode } from 'react';
 import AlloyMark from '../AlloyMark';
 import AlloyOrbit from '../AlloyOrbit';
 
 interface AuthPageChromeProps {
+  animated?: boolean;
   title: string;
   subtitle: ReactNode;
   children: ReactNode;
@@ -12,10 +14,11 @@ interface AuthPageChromeProps {
 }
 
 export default function AuthPageChrome({
-  title, subtitle, children, hint, marketClocks, status,
+  animated, title, subtitle, children, hint, marketClocks, status,
 }: AuthPageChromeProps) {
   return (
-    <main className="login-page">
+    <main className={animated ? 'login-page login-animated' : 'login-page'}>
+      {animated && <LoginTide />}
       <div className="login-spread">
         <div className="login-brand-panel">
           <div className="login-brand-logo"><AlloyMark />AlloyResearch</div>
