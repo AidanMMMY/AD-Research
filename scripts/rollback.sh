@@ -110,6 +110,7 @@ log_info "目标 commit: ${TARGET_SHA}"
 
 # Check the target before changing the checkout, tags or live services.
 bash "$COMPOSE_DIR/check-jobs.sh"
+bash "$COMPOSE_DIR/wait-for-tasks.sh" 30
 if ! docker image inspect "ad-research:$TARGET_SHA" >/dev/null 2>&1; then
     log_info "本地没有目标镜像，先隔离构建目标版本"
     git -C "$PROJECT_ROOT" archive "$TARGET_FULL" Dockerfile .dockerignore web app alembic alembic.ini pyproject.toml poetry.lock scripts |
@@ -203,6 +204,12 @@ if [ "$HEALTH_OK" = false ]; then
     log_error "请查看：docker compose -f ${COMPOSE_FILE} logs backend --tail 100"
     log_error "可手动跑：bash ${PROJECT_ROOT}/deploy/aliyun-ecs/update.sh"
     exit 1
+fi
+
+# The target checkout may predate the rollout profile. Only remove our own
+# temporary service after nginx was recreated and the previous API is healthy.
+if [[ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' alloyresearch-rollout 2>/dev/null || true)" == rollout ]]; then
+    docker stop -t 30 alloyresearch-rollout && docker rm alloyresearch-rollout || true
 fi
 
 # ── 5. 输出 release notes ──

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import suppress
 from typing import Any
 
 from app.services.llm.base import LLMProvider
@@ -49,6 +50,8 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_COOLDOWN_SEC = 6 * 3600
 _REDIS_KEY_PREFIX = "llm:provider_down:"
+_RECOVERY_PREFIX = "llm:recovery:"
+_PROBE_PREFIX = "llm:probe:"
 
 _NO_PROVIDER_MSG = "AI 功能未配置。链路中没有可用的 LLM provider（请检查各家 API key）。"
 
@@ -140,12 +143,16 @@ class FallbackProvider(LLMProvider):
             return False
         return False
 
-    def _mark_down(self, name: str) -> None:
+    def _mark_down(self, name: str, exc: BaseException) -> None:
         self._local_down_until[name] = time.monotonic() + self._cooldown_sec
         try:
             client = self._redis_or_none()
             if client is not None:
-                client.set(f"{_REDIS_KEY_PREFIX}{name}", "1", ex=self._cooldown_sec)
+                reason = "auth" if _status_code(exc) in (401, 403) else "quota"
+                client.set(f"{_REDIS_KEY_PREFIX}{name}", reason, ex=self._cooldown_sec)
+                # Leave a marker past cooldown. Only the first real request may
+                # test recovery, even when several jobs wake up simultaneously.
+                client.set(f"{_RECOVERY_PREFIX}{name}", "1", ex=self._cooldown_sec + 86400)
         except Exception:  # pragma: no cover - local map already covers us
             pass
 
@@ -169,6 +176,35 @@ class FallbackProvider(LLMProvider):
     def down_providers(self) -> list[str]:
         return [name for name, _ in self._providers if self._is_down(name)]
 
+    def describe(self) -> dict[str, Any]:
+        """Read-only snapshot. Never call a model just to render a status banner."""
+        waiting = []
+        client = self._redis_or_none()
+        for name, provider in self._providers:
+            if not provider.is_available:
+                continue
+            info = {"provider": name, "model": getattr(provider, "model", "") or ""}
+            if not self._is_down(name):
+                state = "available"
+                with suppress(Exception):
+                    if client is not None and client.get(_RECOVERY_PREFIX + name):
+                        state = "retry"
+                return {**info, "available": True, "state": state}
+            seconds = max(0, int(self._local_down_until.get(name, 0) - time.monotonic()))
+            reason = "cooldown"
+            with suppress(Exception):
+                key = _REDIS_KEY_PREFIX + name
+                value = client.get(key)
+                if isinstance(value, bytes):
+                    value = value.decode()
+                if value in ("auth", "quota"):
+                    reason = value
+                seconds = max(seconds, client.ttl(key))
+            waiting.append({**info, "available": False, "state": reason, "retry_after": seconds})
+        if waiting:
+            return min(waiting, key=lambda entry: entry["retry_after"] or float("inf"))
+        return {"available": False, "state": "unconfigured", "provider": "unknown", "model": ""}
+
     def _call(self, method: str, *args, **kwargs) -> str:
         if not self._providers:
             return _NO_PROVIDER_MSG
@@ -183,23 +219,43 @@ class FallbackProvider(LLMProvider):
                 continue
             if self._is_down(name):
                 continue
+            client = self._redis_or_none()
+            probe = None
             try:
+                if client is not None and client.get(_RECOVERY_PREFIX + name):
+                    lock = client.lock(_PROBE_PREFIX + name, timeout=150, blocking=False)
+                    if not lock.acquire():
+                        continue
+                    probe = lock
+            except Exception:
+                # Redis outage: retain the existing local cooldown behaviour.
+                logger.debug("Recovery lock unavailable for %s", name)
+            try:
+                if probe is not None and self._is_down(name):
+                    continue
                 result = getattr(provider, method)(*args, **kwargs)
+                if probe is not None and result and result.strip():
+                    with suppress(Exception):
+                        client.delete(_RECOVERY_PREFIX + name)
             except Exception as exc:
                 if is_quota_error(exc):
-                    self._mark_down(name)
+                    self._mark_down(name, exc)
                     logger.warning(
-                        "LLM provider %s quota/auth failure → cooling down %ds, "
-                        "failing over: %s",
+                        "LLM provider %s quota/auth failure → cooling down %ds, HTTP %s code %s",
                         name,
                         self._cooldown_sec,
-                        exc,
+                        _status_code(exc),
+                        "1113" if str(getattr(exc, "code", "")) == "1113" else "other",
                     )
                     last_exc = exc
                     continue
                 # Transient error — do NOT fail over; preserve the callers'
                 # retry semantics and don't drag fallbacks into an outage.
                 raise
+            finally:
+                if probe is not None:
+                    with suppress(Exception):
+                        probe.release()
             self.last_used_provider = name
             self.used_models.add(str(getattr(provider, "model", None) or name))
             return result

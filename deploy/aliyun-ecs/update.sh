@@ -166,74 +166,51 @@ fi
 # A temporary data job can hold locks and partially written batches. Never
 # stop it or delete it as an orphan during a deployment.
 bash "$SCRIPT_DIR/check-jobs.sh"
-docker tag "ad-research:${GIT_SHA}" ad-research:latest
-
-# ── 2. 停止旧容器 ──
-log_step "2/4 停止旧容器"
-# compose 里 celery 拆成 indicator / cninfo 两个独立 worker，避免一个 queue
-# 阻塞另一个；update.sh 必须分别 stop，不能假定单一 celery-worker。
-docker compose stop backend nginx celery-worker-indicator celery-worker-cninfo
-if ! bash "$SCRIPT_DIR/preserve-reports.sh"; then
-    log_error "旧报告迁移失败，保留原容器并尝试恢复运行"
-    docker compose start backend nginx celery-worker-indicator celery-worker-cninfo || true
-    exit 1
+bash "$SCRIPT_DIR/wait-for-tasks.sh" 240
+source "$SCRIPT_DIR/rollout.sh"
+BACKEND_CONTAINER="${BACKEND_CONTAINER:-alloyresearch-backend}"
+previous="${DEPLOY_PREVIOUS_SHA:-}"
+if [[ -z "$previous" ]]; then
+    previous=$(docker inspect -f '{{.Config.Image}}' "$BACKEND_CONTAINER" | sed -n 's/^ad-research://p')
+fi
+keep_previous=""
+if [[ "$previous" =~ ^[0-9a-f]{7,40}$ ]]; then
+    keep_previous=$(git rev-parse --short --verify "$previous^{commit}")
 fi
 
-# Only recreate application services. Database, Redis, RSS and independent
-# maintenance jobs must survive the rollout.
-log_step "3/4 启动新容器"
+log_step "2/4 核对迁移与临时服务"
+workers=(celery-worker-indicator celery-worker-cninfo)
+stop=(backend "${workers[@]}")
+if [[ -n "$keep_previous" ]] && git diff --quiet "$previous" HEAD -- alembic alembic.ini; then
+    # Require the actual DB revision to match before any new API serves traffic.
+    bash "$SCRIPT_DIR/check-rollback.sh" "ad-research:$GIT_SHA"
+    prepare_rollout
+else
+    log_warn "数据库迁移或基线未知，使用停机切换"
+    stop+=(nginx)
+fi
+
+log_step "3/4 替换后端和任务进程"
+bash "$SCRIPT_DIR/wait-for-tasks.sh" 30
+docker compose stop -t 60 "${stop[@]}"
+if ! bash "$SCRIPT_DIR/preserve-reports.sh"; then
+    log_error "报告归档失败，恢复原容器"
+    docker compose start "${stop[@]}" || true
+    exit 1
+fi
 docker compose up -d --no-recreate postgres redis
 docker compose up -d --no-deps --force-recreate backend
-
-# 等待 backend 健康
-# ── ops P1-13 ──
-# /health 现在始终返回 200，并在 body 里按组件报告状态（db/redis/scheduler/data）。
-# 因此不能再只看 HTTP 状态码，必须解析 body 的 "status" 字段：
-#   - status == "ok"        → 关键依赖(DB/Redis)就绪，放行
-#   - status == "degraded"  → 进程活着但依赖未就绪，继续等待（多见于 DB 尚在迁移/预热）
-# 等待窗口从 120s 提升到 300s（150 次 × 2s），覆盖 alembic 大列 ALTER rewrite
-# （2026-07-19 etf_indicator 6 列 numeric 扩宽实测 ~5min）+ 冷启动 + 迁移预热。
-BACKEND_CONTAINER="${BACKEND_CONTAINER:-alloyresearch-backend}"
-log_info "等待 backend 就绪 (最多 300s，需 /health status=ok)..."
-_backend_ready=false
-for i in $(seq 1 150); do
-    # backend service 只 expose 8000 给容器网络，没有映射到 host，
-    # 因此不能从 host curl localhost:8000/health。在容器内探测。
-    # 使用单行的 python -c，避免某些 Docker/shell 环境下 heredoc 无输出。
-    _body=$(docker exec "${BACKEND_CONTAINER}" python -c "
-import urllib.request
-try:
-    print(urllib.request.urlopen('http://localhost:8000/health', timeout=5).read().decode())
-except Exception:
-    pass
-" 2>/dev/null || true)
-    if [ -n "$_body" ]; then
-        # grep 兼容无 jq 环境：匹配 "status":"ok"（容忍空格）。
-        if printf '%s' "$_body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then
-            log_info "Backend 就绪 ✓ (/health status=ok)"
-            _backend_ready=true
-            break
-        fi
-        # 进程已响应但依赖降级——打印一次组件明细，便于定位。
-        if [ "$((i % 10))" -eq 0 ]; then
-            log_warn "backend 已响应但 /health 未就绪 (第 ${i} 次): ${_body}"
-        fi
-    fi
-    sleep 2
-done
-
-if [ "$_backend_ready" = false ]; then
-    log_error "Backend 启动超时或依赖未就绪，查看日志: docker compose logs backend --tail 50; 健康详情: docker exec ${BACKEND_CONTAINER} python -c \"import urllib.request; print(urllib.request.urlopen('http://localhost:8000/health', timeout=5).read().decode())\""
-    # Action-253 root-cause: previously exited 0 even when /health
-    # never came up, masking real failures (pool exhaustion, missing
-    # migrations, import errors). Refuse to continue to nginx so the
-    # deploy workflow's "Backend smoke check" can flag the run.
-    exit 1
+wait_ready "$BACKEND_CONTAINER" 300
+docker tag "ad-research:${GIT_SHA}" ad-research:latest
+docker compose up -d --no-deps --force-recreate "${workers[@]}"
+if [[ "${routing:-}" == standby ]]; then
+    route_to backend "$GIT_SHA"
+    routing=primary
+    remove_rollout
+    trap - EXIT
+else
+    docker compose up -d --no-deps --force-recreate nginx
 fi
-
-# Workers must wait for the migration. Recreate nginx to pick up a new bind
-# mount inode after git replaces nginx.conf.
-docker compose up -d --no-deps --force-recreate celery-worker-indicator celery-worker-cninfo nginx
 
 # ── 4. 数据库迁移状态校验 ──
 # backend 容器入口是唯一的 alembic upgrade head 执行点。这里只做只读校验，
@@ -259,15 +236,15 @@ fi
 # 每次 push 构建 2.67GB 新镜像，旧 sha tag 从不清理 —— 2026-08-05 一天
 # 6 次部署 = 16GB 镜像 + 49GB build cache 把 /data 顶到 100%，postgres
 # PANIC「No space left on device」全栈停摆。此后每次成功部署后保留
-# 当前 sha + latest，其余 ad-research:* 旧镜像全部删除；build cache
+# 当前 sha + latest 及前一发布版本，其余 ad-research:* 旧镜像全部删除；build cache
 # 只清 72h+。best-effort：清理失败绝不阻塞部署（|| true 兜底）。
 log_step "5/5 旧镜像与构建缓存清理"
 docker images --format '{{.Repository}}:{{.Tag}}' \
     | grep '^ad-research:' \
-    | grep -vE "ad-research:(${GIT_SHA}|latest)$" \
+    | grep -vE "^ad-research:(${GIT_SHA}|latest|${keep_previous})$" \
     | xargs -r docker rmi >/dev/null 2>&1 || true
 docker builder prune -f --filter until=72h >/dev/null 2>&1 || true
-log_info "旧镜像/缓存清理完成（保留 ${GIT_SHA} + latest）"
+log_info "旧镜像/缓存清理完成（保留 ${GIT_SHA} + latest，回退版本 ${keep_previous:-无}）"
 
 # ── 完成 ──
 log_step "更新完成"

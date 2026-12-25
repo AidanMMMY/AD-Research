@@ -37,6 +37,16 @@ export type {
   ImportanceLevel,
 } from '@/types/news';
 
+export interface BriefingArticle {
+  id: number;
+  source: string;
+  title: string;
+  published_at: string;
+  kind: 'rated' | 'hint' | 'latest';
+  topic: string | null;
+  symbols: string[];
+}
+
 /**
  * News & retail-sentiment API client.
  *
@@ -45,6 +55,7 @@ export type {
  * changes, update the shared `types/news.ts` instead of this file.
  */
 export const newsApi = {
+  briefing: () => client.get<{ items: BriefingArticle[] }>('/news/briefing'),
   /** Paginated article list with filtering. */
   list(params: NewsListParams = {}): Promise<{ data: NewsListResponse }> {
     // Axios serializes arrays as ``?event_category=a&event_category=b``

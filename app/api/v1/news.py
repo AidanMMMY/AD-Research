@@ -38,6 +38,7 @@ from app.models.etl import ETLLog
 from app.models.favorite import UserFavorite
 from app.schemas.auth import UserResponse
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.translation_service import NewsTranslationService
 
@@ -339,6 +340,12 @@ def list_news(
         "total": int(total),
         "total_pages": (int(total) + page_size - 1) // page_size if total else 0,
     }
+
+
+@router.get("/briefing")
+def get_briefing(db: Session = Depends(get_db)) -> dict:
+    """Latest 24 hours, with distinct model, title rule and chronological labels."""
+    return dashboard_briefing(db)
 
 
 @router.get("/watchlist")

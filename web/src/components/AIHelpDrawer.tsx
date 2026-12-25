@@ -38,7 +38,7 @@ function Composer({
             handleSend();
           }
         }}
-        placeholder={aiAvailable ? '输入问题...（Shift+Enter 换行，Enter 发送）' : 'AI 未配置，无法提问'}
+        placeholder={aiAvailable ? '输入问题...（Shift+Enter 换行，Enter 发送）' : '当前无法提问'}
         autoSize={{ minRows: 1, maxRows: 4 }}
         disabled={loading || !aiAvailable}
         className="ai-drawer__input"
@@ -65,7 +65,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAIHelp, useAIHelpStream } from '@/hooks/useAIHelp';
-import { useAIStatus } from '@/components/AISetupBanner';
+import { aiStatusMessage, useAIStatus } from '@/components/AISetupBanner';
 import { useSettingsStore } from '@/stores/settings';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useFocusRestore } from '@/hooks/useFocusRestore';
@@ -174,8 +174,8 @@ export default function AIHelpDrawer() {
     <Alert
       type="warning"
       showIcon
-      message="AI 功能未配置"
-      description={`当前无法使用 AI 帮助。请在服务端配置 ${aiStatus?.provider === 'minimax' ? 'MINIMAX_API_KEY' : 'DEEPSEEK_API_KEY'} 后重启服务。`}
+      message="AI 帮助暂不可用"
+      description={aiStatusMessage(aiStatus)}
       className="ai-drawer__alert"
     />
   ) : null;

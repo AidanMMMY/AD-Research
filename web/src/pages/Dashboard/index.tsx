@@ -139,49 +139,28 @@ function Watchlist() {
 function Briefing() {
   const [expanded, setExpanded] = useState(false);
   const query = useQuery({
-    queryKey: ['dashboard-hot-news', '24h'],
-    queryFn: async () => {
-      const now = Date.now();
-      const range = {
-        from_date: new Date(now - 86400000).toISOString(),
-        to_date: new Date(now).toISOString(),
-        page: 1,
-      };
-      const seen = new Set<string>();
-      const unique = (row: { title: string }) => {
-        const title = row.title.trim();
-        if (!title || seen.has(title)) return false;
-        seen.add(title);
-        return true;
-      };
-      const hot = (await newsApi.list({ ...range, importance_min: 3, page_size: 16 })).data.items.filter(unique);
-      if (hot.length >= 8) return { items: hot, hot: hot.length };
-      try {
-        const latest = (await newsApi.list({ ...range, page_size: 32 })).data.items;
-        return { items: [...hot, ...latest.filter(unique)].slice(0, 16), hot: hot.length };
-      } catch (error) {
-        if (!hot.length) throw error;
-        return { items: hot, hot: hot.length };
-      }
-    },
+    queryKey: ['dashboard-briefing', '24h'],
+    queryFn: async () => (await newsApi.briefing()).data.items,
     staleTime: 60_000,
     refetchInterval: 300_000,
   });
-  const items = query.data?.items ?? [];
-  const hot = query.data?.hot ?? 0;
+  const items = query.data ?? [];
+  const hot = items.some(item => item.kind === 'rated');
+  const hints = items.some(item => item.kind === 'hint');
   return (
     <section className="desk-panel desk-news" aria-label="要闻速递">
       <div className="desk-head">
-        <h2><ReadOutlined />{items.length && !hot ? '最新资讯' : '要闻速递'}</h2>
+        <h2><ReadOutlined />{hot ? '要闻速递' : hints ? '事件线索' : '最新资讯'}</h2>
+        {hints && <small>线索按标题匹配</small>}
         <Link to="/news" aria-label="全部要闻">全部<RightOutlined /></Link>
       </div>
       {!items.length ? <PanelMessage query={query}>近 24 小时暂无资讯</PanelMessage> :
-        items.slice(0, expanded ? 16 : 6).map((article, index) => (
+        items.slice(0, expanded ? 16 : 6).map(article => (
           <Link className="desk-article" key={article.id} to={`/news/${article.id}`}>
             <small><time title={formatDateTime(article.published_at)}>{formatDateTime(article.published_at, 'MM/DD HH:mm')}</time>
-              {index < hot ? '要闻' : '最新'} · {article.source}</small>
-            <b>{article.title_zh || article.title}</b>
-            <span>{article.symbols?.slice(0, 3).map(s => s.symbol).join('  ')}</span>
+              {article.kind === 'rated' ? '要闻' : article.kind === 'hint' ? article.topic + '线索' : '最新'} · {article.source}</small>
+            <b>{article.title}</b>
+            {article.symbols.length > 0 && <span>{article.symbols.join('  ')}</span>}
           </Link>
         ))}
       {items.length > 6 && <button className="desk-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起资讯' : '展开更多资讯'}</button>}

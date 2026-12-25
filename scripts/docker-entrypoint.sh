@@ -17,8 +17,17 @@ chmod -R u+w "${CNINFO_PDF_DIR:-/data/alloy-research/cninfo_pdfs}" 2>/dev/null |
 
 # Default CMD is uvicorn: prepare frontend dist and run migrations.
 if [ "$1" = "uvicorn" ]; then
-    rsync -a --delete /app/web/dist-image/ /app/web/dist/
     alembic upgrade head
+    # Stage hashed chunks first and atomically publish the entry page last.
+    # Leave old chunks for open tabs, pruning only retired assets on later releases.
+    rsync -a --exclude=/index.html --exclude=/assets/ --delete /app/web/dist-image/ /app/web/dist/
+    rsync -a /app/web/dist-image/assets/ /app/web/dist/assets/
+    rsync -aI /app/web/dist-image/index.html /app/web/dist/index.html
+    find /app/web/dist/assets -type f -mtime +2 -exec sh -c '
+        for path do
+            test -e "/app/web/dist-image/assets/${path#/app/web/dist/assets/}" || rm -f "$path"
+        done
+    ' sh {} +
 fi
 
 exec gosu app "$@"

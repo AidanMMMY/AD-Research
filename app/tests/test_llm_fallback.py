@@ -290,3 +290,51 @@ class TestFactory:
         chain = llm_pkg.get_llm_provider()
         assert chain.provider_names == []
         assert "AI 功能未配置" in chain.chat([{"role": "user", "content": "hi"}])
+
+
+def test_recovery_only_one_real_request_and_status_is_passive(_isolated_test_redis):
+    redis = _isolated_test_redis
+    if redis is None:
+        pytest.skip("Requires isolated test Redis")
+    model = _StubProvider(exc=_ApiError(429, "余额不足"))
+    model.model = "glm-5.3-flash"
+
+    def chain():
+        return FallbackProvider([("glm", model)], cooldown_sec=120, redis_client=redis)
+
+    with pytest.raises(_ApiError):
+        chain().complete("fail")
+    snapshot = chain().describe()
+    assert snapshot["state"] == "quota" and 0 < snapshot["retry_after"] <= 120
+    assert not snapshot["available"]
+    redis.delete("llm:provider_down:glm")
+    model.exc = None
+    assert chain().describe()["state"] == "retry"
+    with redis.lock("llm:probe:glm", timeout=5):
+        with pytest.raises(AllProvidersDownError):
+            chain().complete("concurrent")
+    assert model.calls == 1
+    assert chain().complete("recover") == "ok"
+    assert chain().describe()["state"] == "available"
+    assert model.calls == 2
+    assert not redis.exists("llm:probe:glm", "llm:recovery:glm")
+
+
+def test_status_identifies_real_model_and_keeps_diagnostics_admin_only(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.v1 import research
+
+    model = _StubProvider(exc=_ApiError(403, "upstream private detail"))
+    model.model = "glm-5.3-flash"
+    chain = _chain(("glm", model))
+    monkeypatch.setattr(research, "_active_llm_provider", lambda: chain)
+    with pytest.raises(_ApiError):
+        chain.complete("fail")
+    admin = research.get_ai_status(SimpleNamespace(role="admin"))
+    reader = research.get_ai_status(SimpleNamespace(role="user"))
+    assert admin.state == "auth" and reader.state == "cooldown"
+    assert not reader.available and not reader.setup_url
+    assert admin.provider == "glm" and reader.model == model.model
+    assert "private detail" not in admin.model_dump_json()
+    assert model.calls == 1

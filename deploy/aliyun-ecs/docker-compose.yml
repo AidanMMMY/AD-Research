@@ -195,6 +195,27 @@ services:
           cpus: "0.5"
           memory: 512M
 
+  # Only selected explicitly during a schema-compatible release.
+  rollout:
+    profiles: ["rollout"]
+    image: ad-research:${GIT_SHA:-latest}
+    pull_policy: never
+    container_name: alloyresearch-rollout
+    restart: "no"
+    user: app
+    entrypoint: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      <<: *backend-env
+      ENABLE_SCHEDULER: "false"
+      MALLOC_ARENA_MAX: "2"
+    networks:
+      - alloyresearch-network
+    volumes:
+      - cninfo_pdfs:/data/alloy-research/cninfo_pdfs
+      - reports_data:/app/reports
+    mem_limit: 1280M
+    cpus: 1.0
+
   celery-worker-indicator:
     image: ad-research:latest
     pull_policy: never

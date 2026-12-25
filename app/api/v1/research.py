@@ -35,6 +35,7 @@ router = APIRouter()
 # Provider display metadata for /ai/status. Keyed by lowercase provider
 # class name (sans "Provider"). Keep in sync with app.services.llm.
 _PROVIDER_META = {
+    "glm": ("glm", "https://open.bigmodel.cn/", ""),
     "minimax": ("minimax", "https://platform.minimax.io/", "低 (MiniMax 按量计费)"),
     "deepseek": ("deepseek", "https://platform.deepseek.com/", "极低 (¥2/百万token)"),
 }
@@ -67,6 +68,8 @@ class AIStatusResponse(BaseModel):
     model: str = ""
     setup_url: str = ""
     monthly_cost_estimate: str = ""
+    state: str = "unknown"
+    retry_after: int | None = None
 
 
 class GenerateNoteRequest(BaseModel):
@@ -167,26 +170,29 @@ class ChatMessageResponse(BaseModel):
 def get_ai_status(
     current_user: User = Depends(get_current_user),
 ):
-    """Check whether AI features are available (authenticated).
+    """Describe the actual chain without spending tokens or exposing upstream errors."""
+    from app.services.llm import FallbackProvider
 
-    Reports the actually-selected provider (MiniMax by default) so the
-    frontend banner points at the right key, not a hardcoded DeepSeek one.
-    """
     try:
         provider = _active_llm_provider()
-        name = type(provider).__name__.replace("Provider", "").lower()
-        display, url, cost = _PROVIDER_META.get(name, (name, "", ""))
-        model = getattr(provider, "model", "") or ""
+        if isinstance(provider, FallbackProvider):
+            info = provider.describe()
+        else:
+            info = {
+                "available": bool(provider.is_available),
+                "provider": type(provider).__name__.removesuffix("Provider").lower(),
+                "model": getattr(provider, "model", "") or "",
+            }
     except Exception:
         logger.exception("Failed to resolve active LLM provider")
-        display, url, cost, model = "unknown", "", "", ""
-    return AIStatusResponse(
-        available=_ai_is_available(),
-        provider=display,
-        model=model,
-        setup_url=url,
-        monthly_cost_estimate=cost,
-    )
+        return AIStatusResponse(available=False)
+    if getattr(current_user, "role", None) != "admin":
+        if info.get("state") in ("quota", "auth"):
+            info["state"] = "cooldown"
+    else:
+        _, url, cost = _PROVIDER_META.get(info["provider"], ("", "", ""))
+        info.update(setup_url=url, monthly_cost_estimate=cost)
+    return AIStatusResponse(**info)
 
 
 # ------------------------------------------------------------------
