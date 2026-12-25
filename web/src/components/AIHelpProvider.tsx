@@ -82,43 +82,34 @@ async function advanceSteps(
   }
 }
 
-/**
- * Drive the SSE stream for ``payload`` and resolve once the assistant
- * reply fully arrives. Falls back to the non-streaming POST + client
- * typewriter if the stream connection itself fails.
- */
+// A lost response may already have been billed and saved. Never repeat the POST automatically.
 async function streamReply(
   sessionId: number,
   payload: string,
   onChunk: (chunk: string) => void,
   finishStep: (id: string, status?: 'done' | 'error') => void,
-  fallbackTypewriter: (content: string) => Promise<void>,
+  stream: { current: AbortController | null },
 ): Promise<string> {
   let fullContent = '';
-  let streamErrored = false;
-
+  let failed = false;
+  let confirmed = false;
   const { abort, settled } = await chatApi.streamMessage(sessionId, payload, {
     onDelta: (chunk) => {
       fullContent += chunk;
       onChunk(chunk);
     },
-    onDone: () => finishStep('stream', 'done'),
-    onError: () => { streamErrored = true; },
-    onComplete: () => {/* handled below via settled */},
+    onDone: ({ message_id }) => { confirmed = message_id != null; },
+    onError: () => { failed = true; },
   });
-  void abort; // caller holds the AbortController itself
+  stream.current = abort;
   await settled;
-
-  if (streamErrored || !fullContent) {
-    try {
-      const res = await chatApi.sendMessage(sessionId, payload);
-      await fallbackTypewriter(res.data.content);
-      return res.data.content;
-    } catch (e) {
-      finishStep('stream', 'error');
-      return '';
-    }
+  if (stream.current !== abort || abort.signal.aborted) return '';
+  stream.current = null;
+  if (failed || !confirmed || !fullContent.trim()) {
+    finishStep('stream', 'error');
+    throw new Error('未收到完整回答，请核对会话后手动重试。');
   }
+  finishStep('stream', 'done');
   return fullContent;
 }
 
@@ -133,7 +124,6 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
   const [streamedText, setStreamedText] = useState<string>('');
 
   const lastPayloadRef = useRef<string | null>(null);
-  const typewriterRef = useRef<{ cancelled: boolean; timer?: number }>({ cancelled: false });
   const streamAbortRef = useRef<AbortController | null>(null);
 
   const startStep = useCallback((id: string) => {
@@ -157,47 +147,13 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
     setStreamedText('');
   }, []);
 
-  /**
-   * Client-side typewriter fallback. Inherited from the pre-SSE build —
-   * used only when the stream connection fails outright.
-   */
-  const fallbackTypewriter = useCallback((content: string, intervalMs = 20) => {
-    typewriterRef.current.cancelled = false;
-    return new Promise<void>((resolve) => {
-      const chars = Array.from(content);
-      let i = 0;
-      const tick = () => {
-        if (typewriterRef.current.cancelled) {
-          setStreamedText(content);
-          resolve();
-          return;
-        }
-        if (i >= chars.length) {
-          finishStep('stream', 'done');
-          resolve();
-          return;
-        }
-        const batch = Math.min(2, chars.length - i);
-        i += batch;
-        setStreamedText(chars.slice(0, i).join(''));
-        typewriterRef.current.timer = window.setTimeout(tick, intervalMs);
-      };
-      setStreamedText('');
-      startStep('stream');
-      tick();
-    });
-  }, [startStep, finishStep]);
-
   const close = useCallback(() => {
-    typewriterRef.current.cancelled = true;
-    if (typewriterRef.current.timer) clearTimeout(typewriterRef.current.timer);
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     setIsOpen(false);
   }, []);
 
   const open = useCallback(async (ctx: HelpContext) => {
-    typewriterRef.current.cancelled = true;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     setContext(ctx);
@@ -231,9 +187,8 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
         payload,
         (chunk) => setStreamedText((prev) => prev + chunk),
         finishStep,
-        fallbackTypewriter,
+        streamAbortRef,
       );
-      streamAbortRef.current = null;
 
       if (fullContent) {
         setMessages((prev) => [...prev, { id: generateId(), role: 'assistant', content: fullContent }]);
@@ -241,15 +196,15 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
       }
     } catch (err) {
       setSteps((prev) => prev.map((s) => (s.status === 'running' ? { ...s, status: 'error' } : s)));
+      setStreamedText('');
       setError(friendlyErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
-  }, [startStep, finishStep, resetSteps, fallbackTypewriter]);
+  }, [startStep, finishStep, resetSteps]);
 
   const sendMessage = useCallback(async (content: string) => {
     if (!sessionId || !context || isLoading) return;
-    typewriterRef.current.cancelled = true;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
 
@@ -270,9 +225,8 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
         payload,
         (chunk) => setStreamedText((prev) => prev + chunk),
         finishStep,
-        fallbackTypewriter,
+        streamAbortRef,
       );
-      streamAbortRef.current = null;
 
       if (fullContent) {
         setMessages((prev) => [...prev, { id: generateId(), role: 'assistant', content: fullContent }]);
@@ -280,15 +234,15 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
       }
     } catch (err) {
       setSteps((prev) => prev.map((s) => (s.status === 'running' ? { ...s, status: 'error' } : s)));
+      setStreamedText('');
       setError(friendlyErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
-  }, [sessionId, context, isLoading, startStep, finishStep, resetSteps, fallbackTypewriter]);
+  }, [sessionId, context, isLoading, startStep, finishStep, resetSteps]);
 
   const retryLast = useCallback(async () => {
     if (!lastPayloadRef.current || !sessionId) return;
-    typewriterRef.current.cancelled = true;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     setIsLoading(true);
@@ -303,9 +257,8 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
         lastPayloadRef.current,
         (chunk) => setStreamedText((prev) => prev + chunk),
         finishStep,
-        fallbackTypewriter,
+        streamAbortRef,
       );
-      streamAbortRef.current = null;
 
       if (fullContent) {
         setMessages((prev) => [...prev, { id: generateId(), role: 'assistant', content: fullContent }]);
@@ -313,11 +266,12 @@ export function AIHelpProvider({ children }: AIHelpProviderProps) {
       }
     } catch (err) {
       setSteps((prev) => prev.map((s) => (s.status === 'running' ? { ...s, status: 'error' } : s)));
+      setStreamedText('');
       setError(friendlyErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
-  }, [sessionId, startStep, finishStep, resetSteps, fallbackTypewriter]);
+  }, [sessionId, startStep, finishStep, resetSteps]);
 
   // 低频 context（开关/消息列表/会话/错误 + 全部动作）。流式期间这些
   // 字段都不变，useMemo 保持对象身份稳定 → 全站 useAIHelp 消费者不重渲染。

@@ -35,6 +35,10 @@ CHAT_SYSTEM_PROMPT = """你是投资研究助手，可以访问平台的ETF筛�
 回复格式：使用Markdown，可以包含表格、列表和加粗文字。"""
 
 
+class ChatGenerationError(RuntimeError):
+    """No usable assistant response was produced."""
+
+
 class ChatService:
     """AI research chat assistant."""
 
@@ -149,8 +153,9 @@ class ChatService:
                 temperature=0.6,
             )
         except Exception as exc:
-            logger.error("Chat LLM call failed: %s", exc)
-            response_text = f"抱歉，AI服务暂时不可用。错误: {exc}"
+            raise ChatGenerationError("AI 生成暂不可用，请稍后再试。") from exc
+        if not isinstance(response_text, str) or not response_text.strip():
+            raise ChatGenerationError("AI 未返回有效内容，请稍后再试。")
 
         # 7. Save AI message
         ai_msg = AIChatMessage(

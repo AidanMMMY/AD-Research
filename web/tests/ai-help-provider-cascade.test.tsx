@@ -51,6 +51,7 @@ function HelpProbe() {
   });
   return (
     <div>
+      <span data-testid="error">{help.error}</span>
       <span data-testid="msg-count">{help.messages.length}</span>
       <span data-testid="loading">{String(help.isLoading)}</span>
       <button data-testid="open-btn" onClick={() => void help.open(HELP_CTX)}>open</button>
@@ -101,6 +102,21 @@ describe('AIHelpProvider 级联渲染', () => {
     );
   });
 
+  it('生成失败后不自动重发，也不显示虚假回答', async () => {
+    mockedStreamMessage.mockImplementationOnce(async (_id, _payload, handler) => {
+      handler.onError?.({ code: 'GENERATION_FAILED', error: 'temporarily unavailable' });
+      handler.onDone?.({ message_id: null });
+      return { abort: new AbortController(), settled: Promise.resolve() };
+    });
+    fireEvent.click(screen.getByTestId('open-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('error').textContent).toContain('手动重试');
+    }, { timeout: 5000 });
+    expect(mockedStreamMessage).toHaveBeenCalledTimes(1);
+    expect(chatApi.sendMessage).not.toHaveBeenCalled();
+    expect(screen.getByTestId('msg-count').textContent).toBe('1');
+  });
+
   it('流式 chunk 只驱动 useAIHelpStream 消费者，useAIHelp 消费者零重渲染', async () => {
     // ── 第一步：open() 完成初始问答（真实计时器，步骤动画 ~700ms）──
     mockedStreamMessage.mockImplementationOnce(immediateStream('初始回答'));
@@ -121,7 +137,7 @@ describe('AIHelpProvider 级联渲染', () => {
       (_sessionId: number, _payload: string, handler: StreamChatHandler) => {
         emitDelta = (chunk: string) => handler.onDelta?.(chunk);
         const settled = new Promise<void>((r) => {
-          resolveStream = r;
+          resolveStream = () => { handler.onDone?.({ message_id: 2 }); r(); };
         });
         return { abort: new AbortController(), settled };
       },

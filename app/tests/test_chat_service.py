@@ -6,10 +6,14 @@ user could read / delete / write into another user's sessions (IDOR). These
 tests pin the user-scoped behaviour.
 """
 
+from unittest.mock import Mock
+
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.api.v1 import research
 from app.core.database import Base
 from app.models.research import AIChatMessage, AIChatSession
 from app.models.user import User
@@ -79,3 +83,34 @@ def test_send_message_scoped_by_user(db_session, two_users_with_sessions):
         svc.send_message(s_alice.id, "inject into alice", user_id=bob.id)
     # Nothing persisted for Bob's attempt.
     assert svc.get_messages(s_alice.id, user_id=alice.id) == []
+
+
+@pytest.mark.parametrize("result", [None, "  ", RuntimeError("provider-private-error")])
+def test_failed_generation_is_not_an_answer(db_session, two_users_with_sessions, monkeypatch, result):
+    alice, _, session, _ = two_users_with_sessions
+    llm = Mock()
+    if isinstance(result, Exception):
+        llm.chat_with_cache.side_effect = result
+    else:
+        llm.chat_with_cache.return_value = result
+    monkeypatch.setattr(ChatService, "llm", llm)
+    monkeypatch.setattr(research, "_ai_is_available", lambda: True)
+    req = research.ChatMessageRequest(content="比较变化")
+    with pytest.raises(HTTPException) as error:
+        research.send_chat_message(session.id, req, db_session, alice)
+    assert error.value.status_code == 503
+    assert "provider-private-error" not in error.value.detail
+    assert [m.role for m in ChatService(db_session).get_messages(session.id)] == ["user"]
+    llm.chat_with_cache.assert_called_once()
+
+
+async def test_unavailable_stream_has_no_answer_or_delta(monkeypatch):
+    from app.services.chat_service import ChatGenerationError
+
+    send = Mock(side_effect=ChatGenerationError("暂不可用"))
+    monkeypatch.setattr(ChatService, "send_message", send)
+    frames = [frame async for frame in research._chat_stream(42, "测试", None, 1)]
+    assert len(frames) == 2
+    assert "event: error" in frames[0] and "GENERATION_FAILED" in frames[0]
+    assert "event: done" in frames[1] and "null" in frames[1]
+    send.assert_called_once()

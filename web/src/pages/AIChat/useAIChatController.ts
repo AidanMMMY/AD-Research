@@ -104,7 +104,12 @@ export function useAIChatController(visible = true) {
 
             appendStreamed(chunk);
           },
-          onDone: () => {
+          onDone: ({ message_id }) => {
+            if (message_id == null) {
+              finish('stream', 'error');
+              reject(new Error('回答未完成'));
+              return;
+            }
             finish('llm', 'done');
             finish('stream', 'done');
             resolve();

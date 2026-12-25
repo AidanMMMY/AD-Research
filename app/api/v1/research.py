@@ -20,7 +20,7 @@ from app.api.deps import get_current_user, get_db
 from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.models.user import User
-from app.services.chat_service import ChatService
+from app.services.chat_service import ChatGenerationError, ChatService
 from app.services.research_service import ResearchService
 from app.services.sentiment_service import SentimentFetchError, SentimentService
 
@@ -534,6 +534,8 @@ def send_chat_message(
     service = ChatService(db)
     try:
         msg = service.send_message(session_id, req.content, user_id=current_user.id)
+    except ChatGenerationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     return _message_to_response(msg)
@@ -615,6 +617,9 @@ async def _chat_stream(
             await asyncio.sleep(_STREAM_CHUNK_DELAY_S)
 
         yield _sse("done", {"message_id": msg.id})
+    except ChatGenerationError as exc:
+        yield _sse("error", {"error": str(exc), "code": "GENERATION_FAILED"})
+        yield _sse("done", {"message_id": None})
     except ValueError as exc:
         # Session not found (sent by ChatService).
         logger.info("Chat stream session-not-found: %s", exc)
@@ -622,7 +627,7 @@ async def _chat_stream(
         yield _sse("done", {"message_id": None})
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("Chat stream failure: %s", exc)
-        yield _sse("error", {"error": str(exc), "code": "STREAM_ERROR"})
+        yield _sse("error", {"error": "回答未完成，请检查会话。", "code": "STREAM_ERROR"})
         yield _sse("done", {"message_id": None})
 
 
