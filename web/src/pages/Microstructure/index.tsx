@@ -339,24 +339,24 @@ export default function MicrostructurePage() {
 
       <QueryStatusAlert label="微结构概览" query={overview} />
       {summary && <p className="ad-text-small">汇总基准日 {summary.as_of ?? '—'} · 未提供的数据以「—」标示</p>}
-      <ResponsiveGrid cols={hideMargin ? 3 : 4} gap="md" className="ad-mb-5">
+      <ResponsiveGrid cols={hideMargin ? 3 : 4} gap="md" className="ad-mb-5 microstructure__summary">
         {/* KPI 统一走共享 StatCard（原裸 antd Statistic 套 Panel） */}
         <StatCard
           loading={overview.isPending}
           title="最新龙虎榜条数"
           value={summary?.lhb?.count ?? NULL_PLACEHOLDER}
           icon={<FundOutlined />}
-          suffix={summary?.lhb?.trade_date ? `(${summary.lhb.trade_date})` : undefined}
+          suffix={summary?.lhb?.trade_date ?? undefined}
         />
         <StatCard
           loading={overview.isPending}
-          title="北向净流入"
+          title={<>北向净流入 · <span>亿元</span></>}
           value={
             <span style={{ color: getReturnColor(summary?.hsgt?.north_net) }}>
               {summary?.hsgt?.north_net == null ? NULL_PLACEHOLDER : (summary.hsgt.north_net / 1e8).toFixed(2)}
             </span>
           }
-          suffix={summary?.hsgt?.north_net == null ? undefined : `亿元 ${summary.hsgt.trade_date ?? ''}`}
+          suffix={summary?.hsgt?.north_net == null ? undefined : summary.hsgt.trade_date ?? undefined}
         />
         {!hideMargin && <StatCard
           loading={overview.isPending}

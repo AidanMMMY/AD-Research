@@ -56,6 +56,23 @@ it('preserves real zeros in a stale summary and leaves absent fields unknown', a
   expect(Array.from(container.querySelectorAll('.stat-card__value'), el => el.textContent)).toEqual(['—', '0.00', '—', '0']);
 });
 
+it('keeps three dated metrics and a separate margin tab when financing has no samples', async () => {
+  const { container } = page(<Microstructure />, {
+    lhb: { trade_date: '2026-12-24', count: 76 },
+    hsgt: { trade_date: '2026-12-23', north_net: -120000000 },
+    margin: {},
+    release: { upcoming_30d_count: 154 },
+  });
+  await screen.findByText(/概览.*上次/);
+  const strip = container.querySelector('.microstructure__summary')!;
+  expect(strip).toHaveClass('responsive-grid--cols-3');
+  expect(Array.from(strip.querySelectorAll('.stat-card__value'), el => el.textContent))
+    .toEqual(['76', '-1.20', '154']);
+  expect(Array.from(strip.querySelectorAll('.stat-card__suffix'), el => el.textContent))
+    .toEqual(['2026-12-24', '2026-12-23', '次']);
+  expect(screen.getByRole('tab', { name: /融资融券/ })).toBeTruthy();
+});
+
 it('does not claim the scheduler is stopped after a 503', async () => {
   page(<NewsHealth />);
   await screen.findByText(/资讯健康.*失败/);
