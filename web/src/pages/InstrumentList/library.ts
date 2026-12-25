@@ -19,6 +19,13 @@ export const advanced = Object.keys(labels) as Key[];
 export const sortLabels: Record<string, string> = {
   date: '交易日', close: '收盘价', change: '涨跌幅', size: '规模 / 市值', code: '代码',
 };
+export function currencySortNote(sort?: string, type?: string) {
+  const key = sort?.replace(/^-/, '');
+  if (key === 'close') return '收盘价按原币数值排序，未换汇';
+  if (key !== 'size') return '';
+  return type ? '规模或市值按原币数值排序，未换汇' : '基金规模与股票市值按原币数值混排，未换汇';
+}
+
 const amount = (v: string | null) => v?.trim() && Number.isFinite(+v) && +v >= 0 ? +v : undefined;
 
 export function parseLibrary(query: URLSearchParams): InstrumentFilterParams {

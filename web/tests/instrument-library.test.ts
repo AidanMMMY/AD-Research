@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRowClick, parseLibrary, peerOf, percent, price, sizeLabel } from '@/pages/InstrumentList/library';
+import { currencySortNote, isRowClick, parseLibrary, peerOf, percent, price, sizeLabel } from '@/pages/InstrumentList/library';
 
 const read = (query:string) => parseLibrary(new URLSearchParams(query));
 const stock = {code:'AAPL.US',name:'Apple',market:'US',instrument_type:'STOCK',industry:'Consumer electronics',sector:'Tech'};
@@ -36,4 +36,15 @@ describe('标的库', () => {
     expect(sizeLabel({...stock,instrument_type:'ETF',fund_size:2.9})).toBe('待核');
     expect(sizeLabel({...stock,market_cap:110000000})).toBe('1.10亿');
   });
+});
+
+
+it('解释原币数值排序，仅在跨类型规模排序时提醒混排', () => {
+  for (const key of ['close','-close','size','-size']) {
+    expect(currencySortNote(key)).toContain('未换汇');
+  }
+  expect(currencySortNote('-size')).toContain('混排');
+  expect(currencySortNote('size', 'ETF')).not.toContain('混排');
+  expect(currencySortNote('change')).toBe('');
+  expect(currencySortNote()).toBe('');
 });

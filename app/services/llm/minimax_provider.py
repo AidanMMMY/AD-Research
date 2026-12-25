@@ -148,15 +148,22 @@ class MiniMaxProvider(LLMProvider):
         # M3 counts reasoning tokens towards the completion limit. Keep a bounded
         # allowance even for the short JSON classification calls.
         is_m3 = self.model == _DEFAULT_MODEL
+        # M3 chat defaults to extended thinking. The compact JSON and
+        # translation tasks must leave room for the actual response.
+        compact = is_m3 and event.get("kind") in {"research", "summary", "translate", "article"}
         response = self._client.chat.completions.create(
             model=self.model,
             messages=messages,
             temperature=1.0 if is_m3 else temperature,
             max_tokens=max_tokens + 1024 if is_m3 else max_tokens,
+            extra_body={"thinking": {"type": "disabled"}} if compact else None,
         )
         choice = response.choices[0] if response.choices else None
         usage = response.usage
         if trial.enabled():
+            event["http"] = 200
+            finish = choice.finish_reason if choice else None
+            event["finish"] = finish if finish in ("stop", "length", "content_filter") else "other"
             if response.model != _DEFAULT_MODEL or not usage:
                 raise trial.TrialPaused("Unexpected M3 response")
             event.update(

@@ -72,6 +72,7 @@
 .lib-applied button, .lib-selection button { color: var(--lib-muted); min-height: 30px; overflow-wrap: anywhere; }
 .lib-applied button:last-child, .lib-selection a { color: var(--lib-action); }
 .lib-notice { margin-top: 12px; color: var(--text-secondary); }
+.lib-currency-note { margin-top: 8px; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--text-primary); }
 .lib-meta { justify-content: space-between; min-height: 38px; }
 .lib-results { border-block: 1px solid var(--lib-line); }
 .lib-results table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; color: inherit; }

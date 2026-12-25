@@ -16,7 +16,7 @@ import ExportButton from '@/components/ExportButton';
 import Sparkline from '@/components/Sparkline';
 import type { InstrumentInfo } from '@/types/instrument';
 import Filters from './Filters';
-import { advanced, isRowClick, labels, markets, parseLibrary, peerOf, percent, price, sizeLabel, sortLabels, types } from './library';
+import { advanced, currencySortNote, isRowClick, labels, markets, parseLibrary, peerOf, percent, price, sizeLabel, sortLabels, types } from './library';
 
 const from = { fromList: '/instruments' };
 const title = (i: InstrumentInfo) => i.name_zh?.trim() || i.name || i.code;
@@ -37,6 +37,7 @@ export default function InstrumentList() {
   const [picking, setPicking] = useState(url.has('compare'));
   const chosen = analysisCodes(url.get('compare')).slice(0,10);
   const active = advanced.filter(k => url.has(k));
+  const sortNote = currencySortNote(sort, type);
   const list = useInstrumentList(params);
   const options = useInstrumentMarkets();
   const items = list.data?.items ?? [];
@@ -272,7 +273,7 @@ export default function InstrumentList() {
         onClick={() => setDraft(draft ? null : new URLSearchParams(url))}>
         <FilterOutlined />筛选{active.length || ''}
       </button>
-      <select aria-label="全结果排序" value={sort || ''} onChange={e => change({sort:e.target.value})}>
+      <select aria-label="全结果排序" aria-describedby={sortNote ? 'lib-currency-note' : undefined} value={sort || ''} onChange={e => change({sort:e.target.value})}>
         <option value="">默认排序</option>
         {Object.entries(sortLabels).flatMap(([k,v]) => [
           <option key={'-'+k} value={'-'+k}>{v} ↓</option>,<option key={k} value={k}>{v} ↑</option>,
@@ -282,6 +283,7 @@ export default function InstrumentList() {
         setPicking(!picking); if (picking) change({compare:undefined},true);
       }}>{picking ? '退出对比' : '选股对比'}</button>
     </div>
+    {sortNote && <div className="lib-currency-note" id="lib-currency-note" role="status">{sortNote}</div>}
     {draft && <Filters draft={draft} update={setDraft} apply={() => {
       const next = new URLSearchParams(url);
       advanced.forEach(k => { const v = draft.get(k); if (v) next.set(k,v); else next.delete(k); });

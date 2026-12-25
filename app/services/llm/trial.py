@@ -219,7 +219,9 @@ def reservation():
             except Exception as exc:
                 reason, status, code, after = classify(exc)
                 seconds = _delay(r, reason, q, after)
-                event.update(result=reason, http=status, code=code, cooldown=seconds)
+                event.update(
+                    result=reason, http=status or event.get("http"), code=code, cooldown=seconds
+                )
                 log.warning(
                     "M3 paused reason=%s http=%s code=%s seconds=%s", reason, status, code, seconds
                 )

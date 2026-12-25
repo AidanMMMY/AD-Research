@@ -46,3 +46,32 @@ def test_m3_rejects_incomplete_output(client, text, reason):
     with pytest.raises(RuntimeError):
         provider.chat([{"role": "user", "content": "hello"}])
     create.assert_called_once()
+
+
+@pytest.mark.parametrize("kind", ["research", "summary", "translate", "article", "chat"])
+def test_compact_trial_actions_keep_space_for_output(client, monkeypatch, kind):
+    from app.services.llm import trial
+
+    provider, create = client
+    monkeypatch.setattr(trial, "enabled", lambda: True)
+    respond(create, "有效回答", "stop")
+    event = {"kind": kind}
+    assert provider._generate([], 800, 0.3, event) == "有效回答"
+    assert event["http"] == 200 and event["finish"] == "stop"
+    expected = None if kind == "chat" else {"thinking": {"type": "disabled"}}
+    assert create.call_args.kwargs["extra_body"] == expected
+
+
+def test_note_schema_rejects_partial_or_invalid_fields():
+    from app.services.research_service import _valid_trial_note
+
+    note = {"content": "正文", "summary": "摘要", "sentiment": "neutral", "confidence": 6}
+    assert _valid_trial_note(note)
+    for bad in (
+        {"content": "  "},
+        {"summary": None},
+        {"confidence": True},
+        {"sentiment": "n/a"},
+        {"confidence": 100},
+    ):
+        assert not _valid_trial_note({**note, **bad})

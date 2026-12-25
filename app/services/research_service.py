@@ -92,6 +92,15 @@ def _call_llm_with_retry(llm: LLMService, prompt: str, system: str,
     ) from last_exc
 
 
+def _valid_trial_note(note: dict) -> bool:
+    return (
+        all(isinstance(note.get(key), str) and note[key].strip() for key in ("content", "summary"))
+        and note.get("sentiment") in ("bullish", "bearish", "neutral")
+        and type(note.get("confidence")) is int
+        and 1 <= note["confidence"] <= 10
+    )
+
+
 class ResearchService:
     """AI research note generator."""
 
@@ -194,6 +203,12 @@ class ResearchService:
 以JSON格式输出：
 {{"summary": "一句话摘要", "content": "完整研报(markdown)", "sentiment": "bullish或bearish或neutral", "confidence": 1-10}}
 """
+        if trial.enabled():
+            prompt += (
+                "只返回一个 JSON 对象。摘要不超过 35 字，正文 180 至 280 字，"
+                "注明最近交易日与收盘价。仅引用输入数值，未提供的指标不推算。"
+                "不使用代码围栏，不输出分析过程。"
+            )
         try:
             result = _call_llm_with_retry(
                 llm=self.llm,
@@ -216,7 +231,17 @@ class ResearchService:
             )
 
         # 7. Parse response
-        parsed = self._parse_json_response(result)
+        try:
+            parsed = self._parse_json_response(result)
+        except ValueError:
+            parsed = {}
+        if not isinstance(parsed, dict) or not str(parsed.get("content") or "").strip() or (
+            trial.enabled() and not _valid_trial_note(parsed)
+        ):
+            return ResearchNoteResult(
+                error_code="LLM_UNAVAILABLE",
+                error_message="研究笔记未完整生成，未保存。请稍后重试。",
+            )
 
         # 8. Store in DB
         note = ResearchNote(
