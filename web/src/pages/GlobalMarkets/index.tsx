@@ -1,3 +1,5 @@
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import { numericOrder } from '@/utils/market';
 /**
  * Global Markets page — covers overseas indices, US Treasury yields,
  * USD index, COMEX commodities and VIX.
@@ -8,8 +10,7 @@
  *    DAX, FTSE 100, CAC 40, ASX 200, KOSPI, TWSE, NIFTY 50, SENSEX.
  *  - akshare (region=global, source=akshare): 上证综指, 深证成指, 沪深300.
  *
- * Backed by `/macro/latest?region=global` and
- * `/macro/indicators/{code}`; both transparently serve any code
+ * Backed by `/macro/recent-series`, which serves any code
  * stored in the macro_indicator table, so the same React Query
  * pipeline powers FRED + yfinance + akshare rows.
  *
@@ -48,10 +49,7 @@ import {
 import { getQuickQuestions } from '@/utils/helpPrompts';
 import { clickableProps } from '@/utils/a11y';
 import {
-  useMacroLatest,
   macroApi,
-  type MacroIndicatorSeries,
-  type MacroLatestItem,
 } from '@/api/macro';
 
 /**
@@ -106,7 +104,7 @@ const CATEGORY_ORDER = ['index', 'rate', 'fx', 'commodity', 'vol'];
  *    global_csi300.
  *
  *  Codes are pulled from both regions (``us`` + ``global``) — see
- *  ``useMacroLatest('us' | 'global')`` calls below.
+ *  the batched recent-series endpoint below.
  *
  *  FRED coverage note (2026-07-07):
  *  - ✅ Have free series: DXY, USDJPY, USDEUR, USDCNY, UST yields,
@@ -172,6 +170,7 @@ interface RowVm {
   /** Day-over-day delta in basis points — used for rate/spread series
      where a percent change is meaningless (explodes near zero). */
   changeBp: number | null;
+  source: string;
   asOf: string | null;
   sparkline: number[];
 }
@@ -255,8 +254,8 @@ function CategoryTable({ rows, isMobile, compact = false, span }: { span: number
       </div>
       {rows.map(row => {
         const rate = inferCategoryKey(row.code) === 'rate';
-        return <Link key={row.code} className="quote-line" to={'/global/' + row.code}>
-          <span className="quote-name">{row.name}<small>{row.asOf || '缺少观测'}</small></span>
+        return <Link key={row.code} className="quote-line" state={{fromList: '/global'}} to={'/global/' + row.code}>
+          <span className="quote-name">{row.name}<small>{row.asOf || '缺少观测'} {row.source}</small></span>
           <span className="quote-chart">{row.sparkline.length >= 2 && <Sparkline data={row.sparkline} width="100%" height={22} />}</span>
           <span>{formatValue(row.latest, row.unit)}{row.unit && row.unit !== '%' && <small>{row.unit}</small>}</span>
           <QuoteMove value={rate ? row.changeBp : row.changePct} rate={rate} />
@@ -275,7 +274,7 @@ function CategoryTable({ rows, isMobile, compact = false, span }: { span: number
           <Text strong>{n}</Text>
           <div>
             <Text type="secondary" className="ad-text-xs">
-              {row.code} · {row.unit || '—'}{(compact || isMobile) && ' · ' + (row.asOf || '日期缺失')}
+              {row.source || row.code} · {row.unit || '—'}{(compact || isMobile) && ' · ' + (row.asOf || '日期缺失')}
             </Text>
           </div>
         </div>
@@ -367,7 +366,7 @@ function CategoryTable({ rows, isMobile, compact = false, span }: { span: number
         showHeader
         scroll={{ x: 'max-content' }}
         onRow={(row) => ({
-          onClick: () => navigate(`/global/${encodeURIComponent(row.code)}`),
+          ...clickableProps(() => navigate(`/global/${encodeURIComponent(row.code)}`, {state: {fromList: '/global'}}), {role: 'link'}),
           style: { cursor: 'pointer' },
         })}
       />
@@ -488,7 +487,7 @@ function RecentWeekEvents(): JSX.Element | null {
           <li
             key={a.id}
             className="ad-news-events-list__item"
-            {...clickableProps(() => navigate(`/news/${a.id}`), { role: 'link' })}
+            {...clickableProps(() => navigate(`/news/${a.id}`, {state: {fromList: '/global'}}), { role: 'link' })}
           >
             <div className="ad-news-events-list__meta">
               {POLITICAL_CATEGORY_TAG_CLASS[a.event_category ?? ''] ? (
@@ -536,74 +535,27 @@ export default function GlobalMarkets() {
   const { open: openAIHelp } = useAIHelp();
   const { data: recentPoliticalData } = useRecentPoliticalEvents();
 
-  // Fetch latest for both 'global' and 'us' so we can cover DXY,
-  // USDJPY, Brent, WTI, Gold, SP500 *and* the legacy US series
-  // (VIX, UST yields, Treasury spreads).
-  // 解构 isError / refetch：接口失败时必须显示错误态（带重试），
-  // 不能落入「暂无全球市场数据」假空态（审计 P1，2026-08-03）。
-  const {
-    data: latestGlobal,
-    isLoading: gLoading,
-    isError: gError,
-    refetch: gRefetch,
-    dataUpdatedAt: gUpdatedAt,
-  } = useMacroLatest('global');
-  const {
-    data: latestUs,
-    isLoading: uLoading,
-    isError: uError,
-    refetch: uRefetch,
-    dataUpdatedAt: uUpdatedAt,
-  } = useMacroLatest('us');
-
-  const isLoading = gLoading || uLoading;
-  const isError = gError || uError;
-  const handleRetry = () => {
-    if (gError) gRefetch();
-    if (uError) uRefetch();
-    void history.refetch();
-  };
-  // Show the fresher of the two query timestamps in the header.
-  const dataUpdatedAt = Math.max(gUpdatedAt, uUpdatedAt) || undefined;
-  const allLatest: MacroLatestItem[] = useMemo(
-    () => [...(latestGlobal?.items ?? []), ...(latestUs?.items ?? [])],
-    [latestGlobal, latestUs],
-  );
-
-  const [sector, setSector] = useState('all');
-  const [span, setSpan] = useState(1);
-  const [order, setOrder] = useState(false);
-  const latestByCode = useMemo(() => Object.fromEntries(allLatest.map(item => [item.code, item])), [allLatest]);
+  const { params, choice, update } = useMarketQuery();
+  const sector = choice('sector', ['all', ...CATEGORY_ORDER], 'all');
+  const span = params.get('span') === '5' ? 5 : 1;
+  const order = params.get('order') === 'move';
+  const direction = choice('move', ['up', 'down', 'all'] as const, 'all');
   const history = useQuery({
-    queryKey: ['global-markets', 'history', 30],
+    queryKey: ['global-markets', 'recent', PRIMARY_CODES],
     staleTime: 300_000,
-    queryFn: async ({ signal }) => {
-      const out: Record<string, MacroIndicatorSeries | null> = {};
-      const queue = [...PRIMARY_CODES];
-      await Promise.all(Array.from({length: 4}, async () => {
-        while (!signal.aborted && queue.length) {
-          const code = queue.shift()!;
-          try {
-            out[code] = (await macroApi.getSeries(code, { limit: 30 })).data;
-          } catch {
-            out[code] = null;
-          }
-        }
-      }));
-      return out;
-    },
+    queryFn: async () => (await macroApi.recent(PRIMARY_CODES)).data,
   });
-  const seriesByCode = history.data;
+  const {data: seriesByCode, isLoading, isError, dataUpdatedAt, refetch: handleRetry} = history;
   const rows: RowVm[] = useMemo(
     () =>
       PRIMARY_CODES.map((code) => {
-        const latest = latestByCode[code];
+        const latest = seriesByCode?.[code];
         const points = [...(seriesByCode?.[code]?.points ?? [])]
           .filter(p => Number.isFinite(p.value))
           .sort((a, b) => a.period.localeCompare(b.period));
         const last = points[points.length - 1];
-        const lastPeriod = latest?.period ?? last?.period ?? null;
-        const value = latest?.value ?? (last?.period === lastPeriod ? last?.value : null) ?? null;
+        const lastPeriod = last?.period ?? null;
+        const value = last?.value ?? null;
         const past = points.filter(p => lastPeriod && p.period < lastPeriod);
         const prev = past[past.length - span]?.value ?? null;
         const lastN = past.map(p => p.value).concat(value == null ? [] : [value]).slice(-30);
@@ -621,10 +573,11 @@ export default function GlobalMarkets() {
           changeBp:
             value != null && prev != null ? value - prev : null,
           asOf: lastPeriod,
+          source: latest?.source ?? '',
           sparkline: lastN,
         };
       }),
-    [seriesByCode, latestByCode, span],
+    [seriesByCode, span],
   );
 
   const grouped: Array<{ key: string; label: string; rows: RowVm[] }> =
@@ -650,11 +603,17 @@ export default function GlobalMarkets() {
   // 利率/外汇/商品/波动四个小类目（合计 12 行）合并进一个 Panel，桌面
   // 2×2 栅格、移动端纵向堆叠，类目层级改用排版（小字 label）表达。
   const visible = grouped.filter(g => sector === 'all' || sector === g.key).map(g => ({
-    ...g, rows: order ? [...g.rows].sort((a,b) => {
-      const magnitude = (v: RowVm) => Math.abs((g.key === 'rate' ? v.changeBp : v.changePct) ?? 0);
-      return magnitude(b) - magnitude(a);
-    }) : g.rows,
-  }));
+    ...g, rows: g.rows.filter(row => {
+      const delta = g.key === 'rate' ? row.changeBp : row.changePct;
+      return direction === 'all' || (delta != null && (direction === 'up' ? delta > 0 : delta < 0));
+    }).sort((a, b) => {
+      const magnitude = (v: RowVm) => {
+        const d = g.key === 'rate' ? v.changeBp : v.changePct;
+        return d == null ? null : Math.abs(d);
+      };
+      return order ? numericOrder(magnitude(a), magnitude(b)) : 0;
+    }),
+  })).filter(g => g.rows.length);
   const indexGroup = visible.find(g => g.key === 'index');
   const compactGroups = visible.filter(g => g.key !== 'index');
   const indices = grouped.find(g => g.key === 'index')?.rows ?? [];
@@ -713,24 +672,28 @@ export default function GlobalMarkets() {
         <section className="lens" aria-label="全球指数涨跌分布">
           <div className="lens-intro"><div><small>INDEX BREADTH / 指数广度</small>
             <h2>{measured.length ? <><strong>{gain}</strong> 涨 <strong>{fall}</strong> 跌</> : history.isFetching ? '正在对齐历史数据' : '暂无可比观测'}</h2>
-            <p>{measured.length}/{indices.length} 可比 · {measured.length - gain - fall} 平{!isMobile && ' · 各地交易日可能不同'}</p></div>
-            <div className="lens-switch">{[1,5].map(n => <button key={n} aria-pressed={span === n} onClick={() => setSpan(n)}>{n === 1 ? '较上期' : '近 5 期'}</button>)}</div>
+            <p>{measured.length}/{indices.length} 可比 · {measured.length - gain - fall} 平 · 各地交易日可能不同</p></div>
+            <div className="lens-switch">{[1,5].map(n => <button key={n} aria-pressed={span === n} onClick={() => update({span: n === 5 ? 5 : null})}>{n === 1 ? '较上期' : '近 5 期'}</button>)}</div>
           </div>
           {!isMobile && <div className="lens-heat">{indices.map(row => {
             const delta = row.changePct;
             return <Link key={row.code} className={delta == null ? '' : delta > 0 ? 'advance' : delta < 0 ? 'decline' : ''}
-              to={'/global/' + row.code} title={row.name + ' · ' + (row.asOf ?? '暂无日期')}>
+              state={{fromList: '/global'}} to={'/global/' + row.code} title={row.name + ' · ' + (row.asOf ?? '暂无日期')}>
               <b>{row.name}</b><strong>{delta == null ? '—' : (delta > 0 ? '+' : '') + delta.toFixed(2) + '%'}</strong>
               <small>{row.asOf || '缺少观测'}</small></Link>;
           })}</div>}
         </section>
         <div className="lens-filter quote-nav">
           <div className="lens-tabs">{[{ key: 'all', label: '全景' }, ...grouped].map(g =>
-            <button key={g.key} aria-pressed={sector === g.key} onClick={() => setSector(g.key)}>{isMobile ? ({ index: '指数', rate: '利率', fx: '外汇', commodity: '商品', vol: '波动' } as Record<string, string>)[g.key] ?? g.label : g.label}</button>)}</div>
-          <button aria-pressed={order} onClick={() => setOrder(!order)}>按变动幅度</button>
-          <button onClick={() => { void gRefetch(); void uRefetch(); void history.refetch(); }}>刷新数据</button>
+            <button key={g.key} aria-pressed={sector === g.key} onClick={() => update({sector: g.key === 'all' ? null : g.key})}>{isMobile ? ({ index: '指数', rate: '利率', fx: '外汇', commodity: '商品', vol: '波动' } as Record<string, string>)[g.key] ?? g.label : g.label}</button>)}</div>
+          <button aria-pressed={order} onClick={() => update({order: order ? null : 'move'})}>按变动幅度</button>
+          <div className="lens-switch" aria-label="按变动方向筛选">{([['all','全部方向'],['up','上涨'],['down','下跌']] as const).map(([key,label]) =>
+            <button key={key} aria-pressed={direction === key} onClick={() => update({move:key === 'all' ? null : key})}>{label}</button>)}</div>
+          <button disabled={history.isFetching} onClick={() => void handleRetry()}>刷新数据</button>
         </div>
-        {(isError || missing > 0) && <p role="status">部分数据暂缺，{missing} 项缺少历史序列。可刷新重试。</p>}
+        {isError && <p role="alert">刷新失败，正在显示上次成功的观测。</p>}
+        {missing > 0 && <p role="status">{missing} 项缺少历史序列，未计入涨跌。</p>}
+        {!visible.length && <EmptyState title="当前分组没有符合方向的观测" />}
       </>}
 
       {isError && !hasAnyData && (

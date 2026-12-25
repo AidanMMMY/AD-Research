@@ -1,3 +1,5 @@
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import MarketSummary from '@/components/MarketSummary';
 /**
  * GlobalIndexDetail — 全球速览指数详情页（/global/:code）。
  *
@@ -9,8 +11,8 @@
  * Panel 与共享 .kpi-strip/.kpi-cell（列数走 --kpi-cols，本页 5 列）。
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useMemo } from 'react';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import './styles.css';
 import { Button, Radio, Tag, Typography } from 'antd';
 import {
@@ -58,15 +60,6 @@ const OHLC_RANGE_OPTIONS: Array<{ label: string; value: MacroRangeKey }> = [
   { label: '全部', value: 'ALL' },
 ];
 
-/** 折线图序列的时间范围（默认 3月）。 */
-const LINE_RANGE_OPTIONS: Array<{ label: string; value: MacroRangeKey }> = [
-  { label: '1月', value: '1M' },
-  { label: '3月', value: '3M' },
-  { label: '6月', value: '6M' },
-  { label: '1年', value: '1Y' },
-  { label: '全部', value: 'ALL' },
-];
-
 /**
  * 基点涨跌标签（rate 类目专用）。
  * 与速览页 BpTag 同一实现：复用全局 return-tag 类（红涨绿跌随
@@ -103,35 +96,16 @@ export default function GlobalIndexDetail() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
 
-  /* 时间范围：null = 用户未手动选择，按图表形态取默认（蜡烛 6月 / 折线 3月）。
-     数据未返回前按蜡烛默认 '6M' 请求；line 序列到达后自动落到 '3M' 并重取。 */
-  const [rangeOverride, setRangeOverride] = useState<MacroRangeKey | null>(null);
-
-  /* 首次请求需要一个确定的范围 key；detail 返回后若实际形态是折线，
-     effectiveRange 切换到折线默认 '3M'，React Query 按新 key 自动重取。
-     提示要"粘住"（只写一次）：重取期间 detail 会短暂变回 undefined，
-     若从 detail 实时推导默认值会在 6M/3M 之间来回翻转造成循环请求。 */
-  const [hasOhlcHint, setHasOhlcHint] = useState<boolean | null>(null);
-
-  const effectiveRange: MacroRangeKey =
-    rangeOverride ?? (hasOhlcHint === false ? '3M' : '6M');
-
-  const { data: detail, isLoading, error } = useMacroIndicatorDetail(code, effectiveRange);
-
-  // detail 首次到达后同步 has_ohlc 提示（只写一次）
-  useEffect(() => {
-    if (detail && hasOhlcHint === null) {
-      setHasOhlcHint(detail.has_ohlc);
-    }
-  }, [detail, hasOhlcHint]);
-
-  const hasOhlc = detail?.has_ohlc ?? hasOhlcHint ?? true;
-  const rangeOptions = hasOhlc ? OHLC_RANGE_OPTIONS : LINE_RANGE_OPTIONS;
-
-  // OHLC bars → KLineChart OHLCV（open null 用 close 补齐，见 utils/macroDetail）
+  const { state } = useLocation();
+  const back = () => state?.fromList === '/global' || state?.fromList === '/macro' ? navigate(-1) : navigate('/global');
+  const {choice, update} = useMarketQuery();
+  const rangeOptions = OHLC_RANGE_OPTIONS;
+  const effectiveRange = choice('range', rangeOptions.map(v => v.value), '6M');
+  const {data: detail, isLoading, error, refetch} = useMacroIndicatorDetail(code, effectiveRange);
+  const fullCandles = detail?.ohlc?.every(b => b.open != null && b.high != null && b.low != null);
   const klineData = useMemo(
     () => (detail?.ohlc ? ohlcBarsToOHLCV(detail.ohlc) : []),
-    [detail?.ohlc],
+    [detail],
   );
 
   const isEmpty =
@@ -145,10 +119,10 @@ export default function GlobalIndexDetail() {
         <Button
           type="text"
           icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/global')}
+          onClick={back}
           className="ad-mb-3"
         >
-          返回全球速览
+          {state?.fromList === '/macro' ? '返回宏观看板' : '返回全球速览'}
         </Button>
         <LoadingBlock size="lg" label="加载中…" />
       </PageShell>
@@ -156,29 +130,29 @@ export default function GlobalIndexDetail() {
   }
 
   // ── 404 / 加载失败 / 无数据 ──
-  if (error || !detail || isEmpty) {
+  if (error || !detail?.stats || isEmpty) {
     const status = (error as any)?.response?.status;
     return (
       <PageShell maxWidth="wide">
         <Button
           type="text"
           icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/global')}
+          onClick={back}
           className="ad-mb-3"
         >
-          返回全球速览
+          {state?.fromList === '/macro' ? '返回宏观看板' : '返回全球速览'}
         </Button>
         <Panel>
           <EmptyState
-            title={status === 404 ? '该指标暂无数据' : '加载指数详情失败'}
+            title={status === 404 || isEmpty ? '该指标暂无数据' : '加载指数详情失败'}
             description={
-              status === 404
+              status === 404 || isEmpty
                 ? `代码 ${code} 尚未采集到任何数据，可能未接入或数据源暂时不可用。`
                 : '请稍后重试，或返回全球速览查看其它指标。'
             }
             action={
-              <Button type="primary" onClick={() => navigate('/global')}>
-                返回全球速览
+              <Button type="primary" onClick={() => isEmpty ? update({range:'ALL'}) : void refetch()}>
+                {isEmpty ? '查看全部区间' : '重试'}
               </Button>
             }
           />
@@ -188,6 +162,9 @@ export default function GlobalIndexDetail() {
   }
 
   const { latest, stats, unit, source, category } = detail;
+  const line = detail.has_ohlc ? klineData.map(b => ({period: b.trade_date, value: b.close})) : detail.points ?? [];
+  const start = line[0];
+  const end = line[line.length - 1];
   const categoryLabel = CATEGORY_LABELS[category] ?? category;
 
   return (
@@ -195,10 +172,10 @@ export default function GlobalIndexDetail() {
       <Button
         type="text"
         icon={<ArrowLeftOutlined />}
-        onClick={() => navigate('/global')}
+        onClick={back}
         className="ad-mb-3"
       >
-        返回全球速览
+        {state?.fromList === '/macro' ? '返回宏观看板' : '返回全球速览'}
       </Button>
 
       <PageHeader
@@ -228,7 +205,7 @@ export default function GlobalIndexDetail() {
         <KpiCell label="最新值">
           {latest ? formatMacroValue(latest.value, unit) : '—'}
         </KpiCell>
-        <KpiCell label="日涨跌">
+        <KpiCell label="较上期">
           {category === 'rate' ? (
             latest?.change_abs != null ? (
               <BpTag value={latest.change_abs} />
@@ -239,9 +216,9 @@ export default function GlobalIndexDetail() {
             <ReturnTagPct value={latest?.change_pct} />
           )}
         </KpiCell>
-        <KpiCell label="52 周最高">{formatMacroValue(stats.high_52w, unit)}</KpiCell>
-        <KpiCell label="52 周最低">{formatMacroValue(stats.low_52w, unit)}</KpiCell>
-        <KpiCell label="数据起始">{stats.first_period ?? '—'}</KpiCell>
+        <KpiCell label={detail.has_ohlc ? '52 周最高' : '样本内近一年高'}>{formatMacroValue(stats.high_52w, unit)}</KpiCell>
+        <KpiCell label={detail.has_ohlc ? '52 周最低' : '样本内近一年低'}>{formatMacroValue(stats.low_52w, unit)}</KpiCell>
+        <KpiCell label={detail.has_ohlc ? '数据起始' : '样本起始'}>{stats.first_period ?? '—'}</KpiCell>
       </div>
 
       {/* 主图 Panel：右上时间范围 + 蜡烛/折线 */}
@@ -252,7 +229,7 @@ export default function GlobalIndexDetail() {
           <div className="gid-range-scroll">
             <Radio.Group
               value={effectiveRange}
-              onChange={(e) => setRangeOverride(e.target.value as MacroRangeKey)}
+              onChange={(e) => update({range: e.target.value === '6M' ? null : e.target.value})}
               optionType="button"
               buttonStyle="solid"
               size="small"
@@ -266,14 +243,21 @@ export default function GlobalIndexDetail() {
           </div>
         }
       >
-        {detail.has_ohlc ? (
+        <MarketSummary items={[
+          {label:'实际观测', value: line.length + ' 期', hint: start?.period + ' 至 ' + end?.period},
+          {label:'期初值', value:formatMacroValue(start?.value, unit)},
+          {label:'区间变化', value: !end || line.length < 2 ? '—' : category === 'rate' ? <BpTag value={end.value - start.value}/> :
+            start.value > 0 ? <ReturnTagPct value={(end.value / start.value - 1) * 100}/> : '—'},
+          {label:'区间低 / 高', value:formatMacroValue(Math.min(...line.map(p => p.value)),unit) + ' / ' + formatMacroValue(Math.max(...line.map(p => p.value)),unit)},
+        ]} note={detail.has_ohlc ? (fullCandles ? '区间统计按各期收盘值计算。' : '开高低字段不完整，仅绘制收盘折线。') : '按实际观测计算，样本内近一年高低受所选区间限制。'} />
+        {detail.has_ohlc && fullCandles ? (
           <KLineChart
             data={klineData}
             overlays={{ ma5: true, ma20: true }}
             adjusted={false}
           />
         ) : (
-          <MacroLineChart points={detail.points ?? []} unit={unit} />
+          <MacroLineChart points={line} unit={unit} />
         )}
       </Panel>
     </PageShell>

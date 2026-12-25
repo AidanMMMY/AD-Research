@@ -1,8 +1,11 @@
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import MarketSummary from '@/components/MarketSummary';
+import { breadth, numericOrder } from '@/utils/market';
 import './styles.css';
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Table, Input, Select, List } from 'antd';
+import { Table, Input, Select, List, Button } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { useCryptoList } from '@/hooks/useCrypto';
 import { useCryptoStore } from '@/stores/crypto';
@@ -114,17 +117,17 @@ function formatUtc(iso: string): string {
 
 /** Crypto price precision: sub-cent tokens need 6 decimals. */
 function formatCryptoPrice(v: number): string {
-  return `$${v < 0.01 ? v.toFixed(6) : v < 1 ? v.toFixed(4) : v.toFixed(2)}`;
+  return `${v < 0.01 ? v.toFixed(6) : v < 1 ? v.toFixed(4) : v.toFixed(2)}`;
 }
 
 export default function CryptoList() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const filters = useCryptoStore();
-  const [page, setPage] = useState(1);
-  // C10（2026-08-03）：pageSize 状态化 — 原写死 50 且分页器 showSizeChanger
-  // 可点但无效（假死），现在切换页大小会真正驱动查询。
-  const [pageSize, setPageSize] = useState(50);
+  const {positive, update} = useMarketQuery();
+  const page = positive('page');
+  const pageSize = positive('size', 50, 100);
+  const setPage = (n: number) => update({page: n === 1 ? null : n});
   // P3 (2026-07-29): mobile row taps open the quick-look half-sheet
   // instead of navigating — list scroll position and filters survive.
   const [quickSel, setQuickSel] = useState<{
@@ -138,7 +141,7 @@ export default function CryptoList() {
     category?: string | null;
     exchange?: string | null;
   } | null>(null);
-  const pageLoadedAt = useMemo(() => new Date().toISOString(), []);
+
   // Shorter debounce: 150ms is below the "feels laggy" threshold while
   // still coalescing burst keystrokes into one network request.
   const debouncedSearch = useDebounce(filters.search, 150);
@@ -148,8 +151,8 @@ export default function CryptoList() {
   const { data, isLoading, isError, refetch } = useCryptoList({
     search: debouncedSearch || undefined,
     category: filters.category,
-    sort_by: filters.sortBy,
-    sort_order: filters.sortOrder,
+    sort_by: 'name',
+    sort_order: 'asc',
     page,
     page_size: pageSize,
   });
@@ -158,7 +161,12 @@ export default function CryptoList() {
   // debounced fetch returns, hide rows that obviously don't match so the
   // UI reacts within the same frame as the keystroke.
   const visibleItems = useMemo(() => {
-    const items = data?.items ?? [];
+    const asc = filters.sortOrder === 'asc';
+    const items = [...(data?.items ?? [])].sort((a,b) => {
+      if (filters.sortBy === 'name') return (asc ? 1 : -1) * a.name.localeCompare(b.name);
+      if (filters.sortBy === 'price') return numericOrder(a.price, b.price, asc);
+      return numericOrder(a.change_pct ?? a.change_24h, b.change_pct ?? b.change_24h, asc);
+    });
     const live = filters.search.trim();
     if (!live || live === debouncedSearch) return items;
     const needle = live.toUpperCase();
@@ -168,15 +176,15 @@ export default function CryptoList() {
         it.name?.toUpperCase().includes(needle) ||
         it.name_zh?.includes(live),
     );
-  }, [data?.items, filters.search, debouncedSearch]);
+  }, [data?.items, filters.search, filters.sortBy, filters.sortOrder, debouncedSearch]);
 
   const tableWrapClass = 'ad-table-scroll ad-table-sticky';
 
-  // The API enriches every row with the same last_updated timestamp.
-  const backendTimestamp = data?.items?.[0]?.last_updated;
-  const priceUpdatedAt = backendTimestamp ?? pageLoadedAt;
-  const timestampLabel = backendTimestamp ? '价格更新于' : '页面加载于';
-
+  const times = visibleItems.flatMap(i => i.last_updated ? [i.last_updated] : []).sort();
+  const scope = breadth(visibleItems.map(i => i.change_pct ?? i.change_24h));
+  const sortChange = (order: 'asc' | 'desc') => {
+    filters.setSort('change_24h', order);
+  };
   const columns = [
     {
       title: '代币',
@@ -193,7 +201,7 @@ export default function CryptoList() {
       title: '价格 (USDT)',
       dataIndex: 'price',
       width: 140,
-      // C10（2026-08-03）：桌面价格列复用 formatCryptoPrice（带 $ 前缀，
+      // 桌面和移动端使用统一的 USDT 精度，
       // 与移动端行及 InstrumentQuickSheet 口径一致）。
       render: (v: number) =>
         v != null ? (
@@ -215,7 +223,7 @@ export default function CryptoList() {
       ),
     },
     {
-      title: '24h 成交量',
+      title: '24h 量（原币）',
       dataIndex: 'volume_24h',
       width: 140,
       render: (v: number) =>
@@ -297,6 +305,17 @@ export default function CryptoList() {
           description="浏览和分析主流数字货币，数据来源于 Binance"
         />
 
+      {!!visibleItems.length && <MarketSummary items={[
+        {label:'本页报价 / 标的', value:visibleItems.filter(i => i.price != null).length + ' / ' + visibleItems.length},
+        {label:'24h 上涨 · 平 · 下跌',value:scope.measured ? [scope.up,scope.flat,scope.down].join(' · ') : '—'},
+        {label:'本页最新报价',value:times.length ? formatUtc(times[times.length-1]).slice(11,19) + ' UTC' : null,
+         hint:times.length ? formatUtc(times[times.length-1]).slice(0,10) : '未提供时间'},
+        {label:'可比涨跌', value:scope.measured + ' / ' + scope.total},
+      ]} note={'排序与分布仅限本页。价格按 USDT 计，成交量按各自原币计。' + (times.length !== visibleItems.length ? '部分时间未提供。' : times[0] !== times[times.length - 1] ? '最早报价 ' + formatUtc(times[0]) : '')}/>}
+      <div className="market-tools">
+        <Button type={filters.sortBy === 'change_24h' && filters.sortOrder === 'desc' ? 'primary' : 'default'} onClick={() => sortChange('desc')}>涨幅优先</Button>
+        <Button type={filters.sortBy === 'change_24h' && filters.sortOrder === 'asc' ? 'primary' : 'default'} onClick={() => sortChange('asc')}>跌幅优先</Button>
+      </div>
       <Panel variant="default" padding="md">
         {isMobile ? (
           /* P3 (方向 C): mobile first screen carries zero filter chrome. */
@@ -311,11 +330,11 @@ export default function CryptoList() {
               {filterControls}
             </FilterSheetButton>
             <span className="mobile-filter-bar__meta">
-              共 {data?.total ?? 0} 只
+              共 {data?.total ?? '—'} 只
             </span>
           </div>
         ) : (
-          <FilterToolbar total={`共 ${data?.total ?? 0} 只`}>
+          <FilterToolbar total={`共 ${data?.total ?? '—'} 只`}>
             {filterControls}
           </FilterToolbar>
         )}
@@ -357,7 +376,7 @@ export default function CryptoList() {
                     </div>
                     <div className="mobile-list-item__metrics">
                       <span className="tabular-nums mobile-list-item__value">
-                        {item.price != null ? `$${item.price < 0.01 ? item.price.toFixed(6) : item.price < 1 ? item.price.toFixed(4) : item.price.toFixed(2)}` : '-'}
+                        {item.price != null ? formatCryptoPrice(item.price) : '-'}
                       </span>
                       <ReturnTagPct value={item.change_pct ?? item.change_24h} />
                     </div>
@@ -389,7 +408,7 @@ export default function CryptoList() {
               scroll={{ x: 'max-content' }}
               onRow={(record) => ({
                 // 2026-08-02 IA 合并（P0-3）：加密详情统一到标的详情页
-                ...clickableRow(() => navigate(`/instruments/${record.code}`)),
+                ...clickableRow(() => navigate(`/instruments/${encodeURIComponent(record.code)}`, {state:{fromList:'/crypto'}})),
                 'aria-label': `查看 ${record.name ?? record.code} 详情`,
               })}
               pagination={{
@@ -397,11 +416,7 @@ export default function CryptoList() {
                 pageSize,
                 total: data?.total ?? 0,
                 onChange: (p, ps) => {
-                  setPage(p);
-                  if (ps !== pageSize) {
-                    setPageSize(ps);
-                    setPage(1);
-                  }
+                  update({page:ps === pageSize ? p : null, size:ps});
                 },
                 showSizeChanger: true,
               }}
@@ -420,11 +435,7 @@ export default function CryptoList() {
         )}
 
         <div className="ad-text-tertiary ad-text-xs ad-mt-3 ad-text-center">
-          <div>
-            {timestampLabel} {formatUtc(priceUpdatedAt)}
-            {!backendTimestamp && '（数据来自 Binance）'}
-          </div>
-          <div>24h 涨跌 = (当前价 - 24小时前价格) / 24小时前价格</div>
+          <div>24h 涨跌以交易所滚动行情为准</div>
         </div>
       </Panel>
 
@@ -442,6 +453,7 @@ export default function CryptoList() {
         changePct={quickSel ? (quickSel.change_pct ?? quickSel.change_24h ?? null) : null}
         formatPrice={formatCryptoPrice}
         detailPath={quickSel ? `/instruments/${quickSel.code}` : undefined}
+        fromList="/crypto"
         withFundamentals={false}
         metrics={
           quickSel

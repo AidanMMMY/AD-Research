@@ -57,6 +57,10 @@ export const macroApi = {
     return client.get('/macro/indicators', { params: { region } });
   },
 
+  recent(codes: string[]): Promise<{data: Record<string, MacroIndicatorSeries>}> {
+    return client.get('/macro/recent-series', { params: { codes: codes.join(',') } });
+  },
+
   /** Time series for one indicator. */
   getSeries(
     code: string,

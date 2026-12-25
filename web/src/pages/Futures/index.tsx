@@ -1,303 +1,92 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import './styles.css';
-import {
-  Tabs, Table, Space, Row, Col,
-} from 'antd';
-import {
-  CaretUpOutlined, CaretDownOutlined, GoldOutlined, FireOutlined, SunOutlined, BarChartOutlined,
-} from '@ant-design/icons';
+import { Drawer, Input, Segmented, Table, Tabs } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { useFuturesDashboard, type FuturesDailyBarOut } from '@/api/futures';
 import PageShell from '@/components/PageShell';
-import Panel from '@/components/Panel';
-import LoadingBlock from '@/components/LoadingBlock';
 import PageHeader from '@/components/PageHeader';
-import StatCard from '@/components/StatCard';
-import EmptyState from '@/components/EmptyState';
-import InstrumentCodeTag from '@/components/InstrumentCodeTag';
-import ResponsiveGrid from '@/components/ResponsiveGrid';
 import LastUpdated from '@/components/LastUpdated';
+import MarketSummary from '@/components/MarketSummary';
+import EmptyState from '@/components/EmptyState';
+import ErrorState from '@/components/ErrorState';
+import LoadingBlock from '@/components/LoadingBlock';
 import HelpPopover from '@/components/HelpPopover';
+import ReturnTagPct from '@/components/ReturnTagPct';
 import { useSettingsStore } from '@/stores/settings';
-import { useChartMotion } from '@/hooks/useChartMotion';
-import { NULL_PLACEHOLDER } from '@/utils/format';
-import {
-  useFuturesDashboard,
-  useFuturesLeaderboard,
-  useFuturesStats,
-} from '@/api/futures';
-import type { FuturesDailyBarOut, FuturesDashboardSection } from '@/api/futures';
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import { breadth, numericOrder, relativeMove } from '@/utils/market';
+import './styles.css';
 
-const PRODUCTS = ['金属', '能源化工', '农产品', '金融期货'] as const;
-type Product = (typeof PRODUCTS)[number];
-
-const PRODUCT_ICON: Record<Product, ReactNode> = {
-  金属: <GoldOutlined />,
-  能源化工: <FireOutlined />,
-  农产品: <SunOutlined />,
-  金融期货: <BarChartOutlined />,
-};
-
-function fmtNum(v: string | number | null | undefined, digits = 2): string {
-  if (v === null || v === undefined) return NULL_PLACEHOLDER;
-  const n = typeof v === 'string' ? Number(v) : v;
-  if (Number.isNaN(n)) return NULL_PLACEHOLDER;
-  return n.toFixed(digits);
-}
-
-function fmtVol(v: number | null | undefined): string {
-  if (v === null || v === undefined) return NULL_PLACEHOLDER;
-  const n = Number(v);
-  if (Number.isNaN(n)) return NULL_PLACEHOLDER;
-  if (n >= 1e8) return `${(n / 1e8).toFixed(2)} 亿`;
-  if (n >= 1e4) return `${(n / 1e4).toFixed(2)} 万`;
-  return n.toFixed(0);
-}
-
-function changeCell(pct: number | null | undefined) {
-  if (pct === null || pct === undefined) return <span className="ad-text-tertiary">{NULL_PLACEHOLDER}</span>;
-  const positive = pct >= 0;
-  const Icon = positive ? CaretUpOutlined : CaretDownOutlined;
-  const cls = positive ? 'ad-change-cell ad-change-cell--rise' : 'ad-change-cell ad-change-cell--fall';
-  return (
-    <span className={`tabular-nums font-mono ${cls}`}>
-      <Icon className="ad-icon-xs" />
-      {`${positive ? '+' : ''}${pct.toFixed(2)}%`}
-    </span>
-  );
-}
-
-interface BarTableProps {
-  bars: FuturesDailyBarOut[];
-  showHeader?: boolean;
-  maxRows?: number;
-}
-
-function BarTable({ bars, showHeader = false, maxRows = 10 }: BarTableProps) {
-  const mode = useSettingsStore((s) => s.mode);
-  const columns = [
-    {
-      title: '代码',
-      dataIndex: 'code',
-      width: 120,
-      render: (v: string, record: FuturesDailyBarOut) => (
-        /* 期货主力合约独立于 instruments 体系（app/models/futures.py 注明
-           distinct from ETF/Instrument），没有 /instruments/:code 详情页，
-           用 static 中性变体避免假可点外观。 */
-        <InstrumentCodeTag code={v} name={record.name} variant="static" />
-      ),
-    },
-    {
-      title: '收盘',
-      dataIndex: 'close',
-      width: 90,
-      render: (v: string | null) => (
-        <span className="tabular-nums font-mono">
-          {fmtNum(v)}
-        </span>
-      ),
-    },
-    {
-      title: <HelpPopover termKey="settle" mode={mode}>结算</HelpPopover>,
-      dataIndex: 'settle',
-      width: 90,
-      render: (v: string | null) => (
-        <span className="tabular-nums font-mono">
-          {fmtNum(v)}
-        </span>
-      ),
-    },
-    {
-      title: '涨跌',
-      dataIndex: 'settle_change_pct',
-      width: 90,
-      render: changeCell,
-    },
-    {
-      title: '成交量',
-      dataIndex: 'volume',
-      width: 100,
-      render: (v: number | null) => (
-        <span className="tabular-nums font-mono">
-          {fmtVol(v)}
-        </span>
-      ),
-    },
-  ];
-  return (
-    <div className="ad-table-scroll ad-table-sticky ad-scroll-hint">
-      <Table
-        dataSource={bars.slice(0, maxRows)}
-        columns={columns}
-        rowKey="code"
-        size="small"
-        scroll={{ x: 'max-content' }}
-        pagination={false}
-        showHeader={showHeader}
-      />
-    </div>
-  );
-}
-
-interface TabContentProps {
-  product: Product;
-  section: FuturesDashboardSection | undefined;
-}
-
-function ProductTab({ product, section }: TabContentProps) {
-  const bars = section?.items ?? [];
-  const gainers = useMemo(
-    () => [...bars].sort((a, b) => (b.settle_change_pct ?? 0) - (a.settle_change_pct ?? 0)).slice(0, 5),
-    [bars],
-  );
-  const losers = useMemo(
-    () => [...bars].sort((a, b) => (a.settle_change_pct ?? 0) - (b.settle_change_pct ?? 0)).slice(0, 5),
-    [bars],
-  );
-
-  return (
-    <div>
-      {/* 「板块概况」已并入页首「市场概况」StatCard 网格（当前板块主力合约数），
-          不再单独占位一个稀疏 Panel。 */}
-      {/* 垂直 gutter：xs=24 两 Col 堆叠时榜单卡片不再紧挨（水平 16 不变） */}
-      <Row gutter={[16, 16]} className="ad-mb-5">
-        <Col xs={24} md={12}>
-          <Panel
-            padding="sm"
-            className="ad-table-card"
-            title={
-              <Space>
-                <CaretUpOutlined className="futures-kpi-rise" />
-                <span>涨幅榜 TOP 5</span>
-              </Space>
-            }
-          >
-            {gainers.length === 0 ? <EmptyState title="暂无数据" /> : <BarTable bars={gainers} />}
-          </Panel>
-        </Col>
-        <Col xs={24} md={12}>
-          <Panel
-            padding="sm"
-            className="ad-table-card"
-            title={
-              <Space>
-                <CaretDownOutlined className="futures-kpi-fall" />
-                <span>跌幅榜 TOP 5</span>
-              </Space>
-            }
-          >
-            {losers.length === 0 ? <EmptyState title="暂无数据" /> : <BarTable bars={losers} />}
-          </Panel>
-        </Col>
-      </Row>
-
-      <Panel title="全板块合约" className="ad-mb-5">
-        {bars.length === 0 ? (
-          <EmptyState title={`暂无${product}合约数据`} />
-        ) : (
-          <BarTable bars={bars} showHeader maxRows={20} />
-        )}
-      </Panel>
-    </div>
-  );
-}
+type Bar = FuturesDailyBarOut;
+const price = (value: string | number | null) => value == null || value === '' ? '—' :
+  Number(value).toLocaleString('zh-CN', {maximumFractionDigits: 6});
+const closeMove = (b: Bar) => relativeMove(b.close, b.pre_settle);
 
 export default function Futures() {
-  // Injects the shared `.adx-motion` stylesheet (Apple-pattern press/hover).
-  useChartMotion();
-  const { data: dashboard, isLoading: dashLoading, dataUpdatedAt } = useFuturesDashboard();
-  const { data: gainers } = useFuturesLeaderboard('gainers');
-  const { data: losers } = useFuturesLeaderboard('losers');
-  const { data: stats } = useFuturesStats();
-  // 当前选中的板块 tab —— 页首「市场概况」网格里的「主力合约数」跟随它。
-  const [activeProduct, setActiveProduct] = useState<Product>('金属');
-
-  const sectionsByProduct = useMemo(() => {
-    const map: Record<string, FuturesDashboardSection> = {};
-    for (const sec of dashboard?.sections ?? []) {
-      map[sec.product] = sec;
-    }
-    return map;
-  }, [dashboard]);
-
-  const tabItems = PRODUCTS.map((p) => ({
-    key: p,
-    label: (
-      <Space size={6}>
-        {PRODUCT_ICON[p]}
-        <span>{p}</span>
-      </Space>
-    ),
-    children: dashLoading ? (
-      <LoadingBlock size="md" />
-    ) : (
-      <ProductTab product={p} section={sectionsByProduct[p]} />
-    ),
-  }));
-
-  const topGainer = (gainers?.items ?? [])[0];
-  const topLoser = (losers?.items ?? [])[0];
-  const latestDate = dashboard?.trade_date ?? stats?.latest_trade_date ?? null;
-  // 当前板块的主力合约数（原「板块概况」Panel 的唯一内容，2026-08-25 并入此网格）。
-  const activeSectionCount = sectionsByProduct[activeProduct]?.count ?? 0;
-
-  return (
-    <div className="adx-motion">
-      <PageShell maxWidth="wide">
-        <PageHeader
-          eyebrow="期货"
-          title="商品期货"
-          description="国内期货主力合约行情（金属 / 能源化工 / 农产品 / 金融期货），每日收盘后更新"
-          extra={<LastUpdated at={dataUpdatedAt} loading={dashLoading} />}
-        />
-
-      <Panel title="市场概况" className="ad-mb-5">
-        <ResponsiveGrid cols={4} gap="md">
-          <StatCard
-            title="主力合约总数"
-            value={stats?.total_contracts ?? dashboard?.total_contracts ?? 0}
-            suffix="个"
-          />
-          <StatCard
-            title="K线记录总数"
-            value={stats?.total_bars ?? 0}
-            suffix="条"
-          />
-          <StatCard
-            title="数据日期"
-            value={latestDate ?? NULL_PLACEHOLDER}
-          />
-          <StatCard
-            title={`${activeProduct}主力合约数`}
-            value={activeSectionCount}
-            suffix="个"
-          />
-          <StatCard
-            title="领头羊 / 领跌"
-            value={
-              topGainer && topLoser ? (
-                <span className="ad-flex ad-gap-2 ad-items-center">
-                  {/* 期货合约无标的详情页，用 static 中性变体（纯展示） */}
-                  <InstrumentCodeTag code={topGainer.code} name={topGainer.name} variant="static" />
-                  <span className="ad-text-tertiary ad-text-small">/</span>
-                  <InstrumentCodeTag code={topLoser.code} name={topLoser.name} variant="static" />
-                </span>
-              ) : topGainer ? (
-                <InstrumentCodeTag code={topGainer.code} name={topGainer.name} variant="static" />
-              ) : topLoser ? (
-                <InstrumentCodeTag code={topLoser.code} name={topLoser.name} variant="static" />
-              ) : (
-                NULL_PLACEHOLDER
-              )
-            }
-          />
-        </ResponsiveGrid>
-      </Panel>
-
-        <Tabs
-          items={tabItems}
-          activeKey={activeProduct}
-          onChange={(key) => setActiveProduct(key as Product)}
-        />
-      </PageShell>
-    </div>
-  );
+  const mode = useSettingsStore(s => s.mode);
+  const {data, isLoading, isError, dataUpdatedAt, refetch} = useFuturesDashboard();
+  const {params, update, choice} = useMarketQuery();
+  const groups = data?.sections ?? [];
+  const bars = groups.flatMap(g => g.items);
+  const group = groups.find(g => g.product === params.get('product'));
+  const byClose = params.get('basis') === 'close';
+  const sort = choice('sort', ['up','down','volume','interest'] as const, 'up');
+  const raw = params.get('q') ?? '';
+  const target = raw.trim().toLowerCase();
+  const active = bars.find(b => b.code === params.get('contract'));
+  const sample = (group?.items ?? bars).filter(b => [b.code, b.name].some(v => v?.toLowerCase().includes(target)));
+  const move = (b: Bar) => byClose ? closeMove(b) : b.settle_change_pct;
+  const metric = (b: Bar) => sort === 'volume' ? b.volume : sort === 'interest' ? b.open_interest : move(b);
+  const ordered = [...sample].sort((a,b) => numericOrder(metric(a), metric(b), sort === 'down'));
+  const scope = breadth(sample.map(move));
+  const ranking = [...sample].filter(b => move(b) != null).sort((a,b) => numericOrder(move(a),move(b)));
+  const open = (b: Bar) => update({contract: b.code});
+  const leader = (b?: Bar) => b && <button className="market-name" onClick={() => open(b)}>{b.name || b.code}<small><ReturnTagPct value={move(b)}/></small></button>;
+  const columns: ColumnsType<Bar> = [
+    {title:'合约 / 代码', key:'name', width:114, fixed:'left', render: (_,b) =>
+      <button className="market-name" onClick={() => open(b)}>{b.name || b.code}<small>{b.code}</small></button>},
+    {title:byClose ? '收盘涨跌' : '结算涨跌', key:'move', width:102, align:'right', render:(_,b) => <ReturnTagPct value={move(b)}/>},
+    {title:byClose ? '收盘' : <HelpPopover termKey="settle" mode={mode}>结算</HelpPopover>, dataIndex:byClose ? 'close' : 'settle', width:100, align:'right', render:price},
+    {title:'昨结', dataIndex:'pre_settle', width:100, align:'right', render:price},
+    {title:byClose ? '结算' : '收盘', dataIndex:byClose ? 'settle' : 'close', width:100, align:'right', render:price},
+    {title:'成交量', dataIndex:'volume', width:120, align:'right', render:price},
+    {title:'持仓量', dataIndex:'open_interest', width:120, align:'right', render:price},
+  ];
+  return <PageShell maxWidth="wide">
+    <PageHeader eyebrow="MARKETS  /  主力合约" title="商品期货"
+      description={data?.trade_date ? data.trade_date + ' · 当日有行情 ' + bars.length + ' / 登记主力 ' + data.total_contracts + ' 个' : '国内期货主力合约 · 日行情'}
+      extra={<LastUpdated at={dataUpdatedAt} loading={isLoading}/>} />
+    {isLoading ? <LoadingBlock/> : isError ? <ErrorState title="合约行情读取失败" onRetry={() => void refetch()}/> :
+      !bars.length ? <EmptyState title="尚无主力合约日行情"/> : <>
+        <Tabs activeKey={group?.product ?? 'all'} onChange={key => update({product:key === 'all' ? null : key})}
+          items={[{key:'all', label:'全部 ' + bars.length}, ...groups.map(g => ({key:g.product, label:g.product + ' ' + g.items.length}))]} />
+        <div className="market-tools">
+          <Segmented value={byClose ? 'close' : 'settle'} options={[{value:'settle',label:'结算价'},{value:'close',label:'收盘价'}]}
+            onChange={v => update({basis:v === 'close' ? v : null})}/>
+          <Input aria-label="搜索合约" placeholder="合约名或代码" allowClear value={raw} onChange={e => update({q:e.target.value})}/>
+        </div>
+        <MarketSummary items={[
+          {label:'可比 / 筛选结果',value:scope.measured + ' / ' + scope.total},
+          {label:'上涨 · 持平 · 下跌',value:scope.measured ? [scope.up,scope.flat,scope.down].join(' · ') : '—'},
+          {label:'领涨', value:scope.up ? leader(ranking[0]) : null},
+          {label:'领跌', value:scope.down ? leader(ranking[ranking.length - 1]) : null},
+        ]} note={'涨跌均相对昨结，缺少可比值的合约排在末尾。点击名称查看日内区间和量仓。'}/>
+        <div className="market-tools">
+          <Segmented value={sort} options={[{value:'up',label:'涨幅优先'},{value:'down',label:'跌幅优先'},{value:'volume',label:'成交量'},{value:'interest',label:'持仓量'}]}
+            onChange={v => update({sort:v === 'up' ? null : v})}/>
+        </div>
+        <Table<Bar> className="futures-market" columns={columns} dataSource={ordered} rowKey="code" size="small"
+          pagination={false} scroll={{x:790}} locale={{emptyText:'当前板块没有匹配的合约'}}/>
+        <Drawer title={active ? (active.name || '') + ' · ' + active.code : '合约明细'}
+          width={436} open={!!params.get('contract')} onClose={() => update({contract:null})}>
+          {active ? <>
+            <MarketSummary items={[
+              {label:'结算 / 较昨结',value:price(active.settle),hint:<ReturnTagPct value={active.settle_change_pct}/>},
+              {label:'收盘 / 较昨结',value:price(active.close),hint:<ReturnTagPct value={closeMove(active)}/>},
+            ]} note={active.trade_date + ' · 昨结 ' + price(active.pre_settle)}/>
+            <dl className="futures-snapshot">{Object.entries({
+              开盘:active.open,最高:active.high,最低:active.low,成交量:active.volume,持仓量:active.open_interest,仓单:active.warehouse_receipts,
+            }).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{price(v)}</dd></div>)}</dl>
+          </> : <EmptyState title="该合约当日暂无行情"/>}
+        </Drawer>
+      </>}
+  </PageShell>;
 }

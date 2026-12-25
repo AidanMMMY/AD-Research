@@ -1,6 +1,8 @@
 import { useChartPalette } from '@/hooks/useChartPalette';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import MarketSummary from '@/components/MarketSummary';
 import './styles.css';
 import {
   Row,
@@ -11,7 +13,7 @@ import {
   Alert,
   Space,
   Typography,
-  Button,
+  Button, Input,
   message,
   Tooltip,
 } from 'antd';
@@ -120,28 +122,11 @@ export default function Macro() {
   const mode = useSettingsStore((s) => s.mode);
   const { reducedMotion, enterProps, exitProps } = useChartMotion();
   const isMobile = useIsMobile();
-  // Initialize region / selectedCode from URL search params so deep-links
-  // from Dashboard's Market Pulse tiles (e.g. /macro?region=global&code=global_sp500)
-  // land on the right panel without a manual region switch.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const urlRegion = searchParams.get('region');
-  const urlCode = searchParams.get('code');
-  const initialRegion: 'us' | 'eu' | 'cn' | 'global' =
-    urlRegion === 'us' || urlRegion === 'eu' || urlRegion === 'cn' || urlRegion === 'global'
-      ? urlRegion
-      : 'us';
-  const initialCode = urlCode;
-  const [region, setRegion] = useState<string>(initialRegion);
-  const [selectedCode, setSelectedCode] = useState<string | null>(initialCode);
-  // Mirror region / selectedCode into the URL so deep-links stay shareable
-  // and back/forward navigation works. We omit the region param when it
-  // equals the default ('us') to keep URLs short.
-  useEffect(() => {
-    const next = new URLSearchParams();
-    if (region !== 'us') next.set('region', region);
-    if (selectedCode) next.set('code', selectedCode);
-    setSearchParams(next, { replace: true });
-  }, [region, selectedCode, setSearchParams]);
+  const {params,update,choice,positive} = useMarketQuery();
+  const region = choice('region', ['us','eu','cn','global'] as const, 'us');
+  const selectedCode = params.get('code');
+  const setSelectedCode = (code: string | null) => update({code}, !!code && !selectedCode);
+  const filter = params.get('q') ?? '';
   // Keep the last entered chart for its exit transition, cancel on re-open.
   const [enteredCode, setEnteredCode] = useState<string | null>(null);
   const mountedCode = selectedCode || (reducedMotion ? null : enteredCode);
@@ -159,7 +144,10 @@ export default function Macro() {
   }, [selectedCode, enteredCode, reducedMotion]);
 
   const { data: indicators, isLoading, error } = useMacroIndicators(region);
-  const { data: series, isLoading: seriesLoading } = useMacroSeries(mountedCode, {
+  const rows = (indicators ?? []).filter(r => [r.name_zh,r.name_en,r.code,r.source].some(v =>
+    v?.toLowerCase().includes(filter.trim().toLowerCase())));
+  const periods = rows.flatMap(r => r.period && r.value != null ? [r.period] : []).sort();
+  const { data: series, isLoading: seriesLoading, error: seriesError, refetch:retrySeries } = useMacroSeries(mountedCode, {
     limit: 365,
   });
   const { data: latestData, dataUpdatedAt, isFetching: latestFetching } = useMacroLatest(region);
@@ -219,12 +207,13 @@ export default function Macro() {
       title: '指标',
       dataIndex: 'name_zh',
       key: 'name_zh',
-      width: 200,
+      width: isMobile ? 133 : 200,
       fixed: isMobile ? 'left' : undefined,
       render: (name: string, row) => (
         <Space direction="vertical" size={0}>
           <Text strong>{name}</Text>
-          {row.name_en && (
+          <Text type="secondary" className="ad-text-xs">{row.source} · {row.code}</Text>
+          {!isMobile && row.name_en && (
             <Text type="secondary" className="ad-text-xs">
               {row.name_en}
             </Text>
@@ -275,12 +264,12 @@ export default function Macro() {
       title: '操作',
       key: 'actions',
       width: 100,
-      fixed: isMobile ? 'right' : undefined,
+      responsive: ['md'],
       render: (_, row) => (
         <Button
           type="link"
           size="small"
-          onClick={() => setSelectedCode(row.code)}
+          onClick={e => { e.stopPropagation(); setSelectedCode(row.code); }}
           aria-label={`查看 ${row.name_zh ?? row.code} 的走势`}
         >
           查看走势
@@ -343,13 +332,7 @@ export default function Macro() {
           <Space size="middle" wrap>
             <Segmented
               value={region}
-              onChange={(v) => {
-                setRegion(v);
-                // Keep selectedCode so deep-linked series still renders after a
-                // region switch — useMacroSeries will hit FredService ->
-                // MacroDataService fallback if the code isn't in the current
-                // region's headline list.
-              }}
+              onChange={v => update({region:v,code:null,q:null,page:null})}
               options={REGION_OPTIONS}
             />
             <LastUpdated at={dataUpdatedAt} loading={latestFetching && !latestData} />
@@ -426,6 +409,13 @@ export default function Macro() {
 
       <FilterToolbar total={indicators?.length} />
 
+      {!isLoading && !error && <MarketSummary items={[
+        {label:'已观测 / 匹配指标',value:periods.length + ' / ' + rows.length},
+        {label:'最早的最新期',value:periods[0]},
+        {label:'最近观测期',value:periods[periods.length - 1]},
+        {label:'来源',value:[...new Set(rows.map(r => r.source))].join(' · ') || '—'},
+      ]} note="日、月、季频指标发布时间不同。按各自观测期阅读，入库时间仅供核对。"/>}
+      <div className="market-tools"><Input value={filter} aria-label="查找宏观指标" placeholder="指标名、代码或来源" allowClear onChange={e => update({q:e.target.value,page:null})}/></div>
       <Row gutter={[16, 16]}>
         {/* ── Indicator list ── */}
         <Col xs={24} lg={mountedCode ? 12 : 24}>
@@ -436,10 +426,10 @@ export default function Macro() {
                 <Table<MacroIndicatorItem>
                   rowKey="code"
                   size="small"
-                  dataSource={indicators ?? []}
+                  dataSource={rows}
                   columns={columns}
-                  scroll={isMobile ? { x: 800 } : undefined}
-                  pagination={{ pageSize: 15, showSizeChanger: false }}
+                  scroll={{x: isMobile ? 590 : 790}}
+                  pagination={{ pageSize: 15, showSizeChanger: false, current: Math.min(positive('page'), Math.max(1,Math.ceil(rows.length/15))), onChange:page => update({page}) }}
                   onRow={(record) => ({
                     ...clickableRow(() => setSelectedCode(record.code), { role: 'button' }),
                     'aria-label': `查看 ${record.name_zh ?? record.code} 的走势`,
@@ -457,6 +447,7 @@ export default function Macro() {
         {mountedCode && (
           <Col
             xs={24}
+            order={isMobile ? -1 : 0}
             lg={12}
             style={{
               transformOrigin: 'top center',
@@ -484,7 +475,7 @@ export default function Macro() {
             >
               {/* Keep antd Spin: overlay loading wrapper not covered by LoadingBlock */}
               <Spin spinning={seriesLoading}>
-                {chartOption ? (
+                {seriesError ? <Alert type="error" message="历史走势加载失败" action={<Button onClick={() => void retrySeries()}>重试</Button>}/> : chartOption ? (
                   <div className="ad-chart-container ad-chart-container--tall">
                     <ReactECharts echarts={echarts}
                       option={{
@@ -495,15 +486,16 @@ export default function Macro() {
                     />
                   </div>
                 ) : (
-                  <EmptyState title="暂无历史数据" />
+                  !seriesLoading && <EmptyState title="暂无历史数据" />
                 )}
                 {series && series.points.length > 0 && (
                   <div className="ad-mt-3 ad-timestamp">
-                    共 {series.points.length} 个观测点 · 最近一期：
+                    {series.source} · {series.points[0].period} 起 · 共 {series.points.length} 个观测点 · 最近一期：
                     {series.points[series.points.length - 1].period}
                     （{formatValue(series.points[series.points.length - 1].value, series.unit)}）
                   </div>
                 )}
+                {series && <Link state={{fromList:'/macro'}} to={'/global/' + encodeURIComponent(series.code)}>查看区间与历史明细 →</Link>}
               </Spin>
             </Panel>
           </Col>

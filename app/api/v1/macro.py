@@ -92,6 +92,18 @@ def list_indicators(
     return [MacroIndicatorLatestItem(**item) for item in items]
 
 
+@router.get("/recent-series", response_model=dict[str, MacroIndicatorSeries])
+def recent_series(
+    codes: str = Query(..., min_length=1, max_length=1800, pattern=r"^[A-Za-z0-9_.,-]+$"),
+    service: MacroDataService = Depends(_macro_service),
+):
+    """Batched chart data for the market overview. Missing codes are omitted."""
+    keys = list(dict.fromkeys(codes.split(",")))
+    if len(keys) > 40 or any(not key or len(key) > 80 for key in keys):
+        raise HTTPException(status_code=422, detail="Expected 1 to 40 valid indicator codes")
+    return service.recent_series(keys)
+
+
 @router.get("/indicators/{code}", response_model=MacroIndicatorSeries)
 def get_indicator_series(
     code: str,

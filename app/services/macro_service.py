@@ -213,6 +213,40 @@ class MacroDataService:
 
         return {"items": items, "region": region}
 
+    def recent_series(self, codes: list[str]) -> dict[str, dict[str, Any]]:
+        """Read at most 30 periods per code in one query, without splicing sources."""
+        m = MacroIndicator
+        rank = func.row_number().over(
+            partition_by=[m.code, m.region, m.source], order_by=m.period.desc()
+        )
+        ranked = select(m, rank.label("n")).where(m.code.in_(codes)).subquery()
+        stmt = (
+            select(ranked)
+            .where(ranked.c.n <= 30)
+            .order_by(
+                ranked.c.code,
+                ranked.c.period.desc(),
+                ranked.c.source.desc(),
+                ranked.c.region,
+            )
+        )
+        result = {}
+        for row in self.db.execute(stmt).mappings():
+            code = row["code"]
+            if code not in result:
+                result[code] = {
+                    k: row[k] for k in ("code", "name_zh", "name_en", "unit", "region", "source")
+                }
+                result[code]["points"] = []
+            item = result[code]
+            if (item["source"], item["region"], item["unit"]) == (
+                row["source"], row["region"], row["unit"]
+            ):
+                item["points"].append({"period": row["period"], "value": row["value"]})
+        for item in result.values():
+            item["points"].reverse()
+        return result
+
     def get_series(
         self,
         code: str,

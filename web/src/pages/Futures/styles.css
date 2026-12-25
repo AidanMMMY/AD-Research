@@ -1,17 +1,11 @@
-/* ============================================================
-   Futures — page-specific style overrides
-   Inherits CSS variables from theme.css.
-   Core component classes (PageShell, PageHeader, Panel,
-   FilterToolbar, EmptyState, ResponsiveGrid, etc.) are
-   defined in global.css and shared across the app.
-   ============================================================ */
+.futures-market, .futures-snapshot { font-variant-numeric: tabular-nums; }
 
-/* ── KPI value color overrides (rise / fall) ── */
-
-.futures-kpi-rise {
-  color: var(--color-rise) !important;
+.futures-snapshot > div {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-default);
+  padding-block: 10px;
 }
 
-.futures-kpi-fall {
-  color: var(--color-fall) !important;
-}
+.futures-snapshot dt { color: var(--text-secondary); }
+.futures-snapshot dd { margin: 0; font-weight: 600; }

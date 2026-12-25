@@ -115,7 +115,8 @@ export default function InstrumentDetail() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const fromList = location.state?.fromList;
-  const listName = fromList === '/instruments' ? '标的库' : fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : fromList === '/favorites' ? '我的自选' : fromList === '/research-desk' ? '研究跟踪' : null;
+  const marketNames: Record<string,string> = {'/crypto':'数字资产','/fund-flow':'资金流','/sector-rotation':'板块轮动','/microstructure':'微结构','/listing-preview':'上市预告','/news':'资讯','/sentiment':'市场情绪'};
+  const listName = Object.prototype.hasOwnProperty.call(marketNames, fromList) ? marketNames[fromList] : fromList === '/instruments' ? '标的库' : fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : fromList === '/favorites' ? '我的自选' : fromList === '/research-desk' ? '研究跟踪' : null;
   const backButton = (
     <Button type="text" icon={<ArrowLeftOutlined />} className="symbol-back"
       onClick={() => listName ? navigate(-1) : navigate('/instruments')}>
