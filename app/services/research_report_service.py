@@ -31,6 +31,7 @@ import re
 import time
 from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import distinct, func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -41,6 +42,15 @@ from app.data.providers.eastmoney_research_provider import EastMoneyResearchProv
 from app.models.research_report import ResearchReport
 
 logger = logging.getLogger(__name__)
+
+def _report_window(codes: list[str], day: date, limit: int) -> list[str]:
+    """One contiguous batch per Shanghai day, independent of a year rollover."""
+    size = min(max(0, limit), len(codes))
+    if not size:
+        return []
+    start = (day.toordinal() * size) % len(codes)
+    return [codes[(start + i) % len(codes)] for i in range(size)]
+
 
 # Batch selection excludes rows that have failed this many times.
 _MAX_SUMMARY_ATTEMPTS = 3
@@ -197,10 +207,9 @@ class ResearchReportService:
     def fetch_recent_report_rows(self, limit: int = 200) -> list[dict[str, Any]]:
         """Fetch a small batch of recent reports for active A-share stocks.
 
-        Rotates through the active A-share ``etf_info`` list based on
-        today's day-of-year so each daily run sees a different subset
-        — over time this converges on full coverage.  ``limit`` caps
-        the total number of upstream stock lookups per call.
+        Advance by a full batch each day. A stable universe is covered
+        in ceil(stock count / batch size) successful scheduled days.
+        Same-day retries use the same window and the same lookup ceiling.
 
         Fetch-only: returns the normalized provider rows without
         persisting them, so callers (e.g. the ETL pipeline) can decide
@@ -208,22 +217,21 @@ class ResearchReportService:
         """
         from app.models.etf import ETFInfo  # local import to avoid cycle
 
-        stocks = (
-            self.db.query(ETFInfo)
-            .filter(ETFInfo.market == "A股")
-            .filter(ETFInfo.instrument_type == "STOCK")
-            .filter(ETFInfo.status == "active")
-            .order_by(ETFInfo.code)
-            .all()
-        )
-        if not stocks:
+        if limit <= 0:
             return []
-
-        codes = [s.code for s in stocks]
-        # rotate so each run sees a different window
-        offset = date.today().timetuple().tm_yday % max(len(codes), 1)
-        rotated = codes[offset:] + codes[:offset]
-        target_codes = rotated[: max(limit, 1)]
+        codes = self.db.scalars(
+            select(ETFInfo.code)
+            .where(
+                ETFInfo.market == "A股",
+                ETFInfo.instrument_type == "STOCK",
+                ETFInfo.status == "active",
+            )
+            .order_by(ETFInfo.code)
+        ).all()
+        day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        target_codes = _report_window(list(codes), day, limit)
+        if not target_codes:
+            return []
 
         plain_codes = [self._ts_to_symbol(c) for c in target_codes]
         return self.provider.fetch_for_codes(plain_codes) or []
