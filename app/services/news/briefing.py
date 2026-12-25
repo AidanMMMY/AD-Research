@@ -48,7 +48,8 @@ def _hint(title: str) -> str | None:
     return next((label for label, rule in _TITLE_RULES if rule.search(title)), None)
 
 
-def dashboard_briefing(db: Session, now: datetime | None = None) -> dict:
+def dashboard_briefing(db: Session, now: datetime | None = None, *, limit: int = 16) -> dict:
+    limit = max(1, min(100, limit))
     # published_at stores naive UTC. Fetch only the fields used on the dashboard.
     end = (now or datetime.now(UTC)).astimezone(UTC).replace(tzinfo=None)
     article = NewsArticle
@@ -67,8 +68,8 @@ def dashboard_briefing(db: Session, now: datetime | None = None) -> dict:
         )
         .order_by(article.published_at.desc(), article.id.desc())
     )
-    rated = db.execute(query.where(article.importance >= 3).limit(48)).all()
-    recent = db.execute(query.limit(512)).all()
+    rated = db.execute(query.where(article.importance >= 3).limit(max(48, limit))).all()
+    recent = db.execute(query.limit(max(512, limit * 10))).all()
     seen = set()
     groups: dict[str, list[dict]] = {"rated": [], "hint": [], "latest": []}
     for row in [*rated, *recent]:
@@ -98,7 +99,7 @@ def dashboard_briefing(db: Session, now: datetime | None = None) -> dict:
     # rule hints, then use the newest remaining stories to fill a sparse feed.
     for group in ("rated", "hint", "latest"):
         for item in groups[group]:
-            if len(selected) >= (8 if group == "hint" else 16):
+            if len(selected) >= limit or (group == "hint" and len(selected) >= 8):
                 break
             if group != "rated" and sources[item["source"]] >= 2:
                 continue
@@ -107,11 +108,12 @@ def dashboard_briefing(db: Session, now: datetime | None = None) -> dict:
             selected.append(item)
             sources[item["source"]] += 1
             topics[item["topic"]] += 1
-    if len(selected) < 16:
-        rest = (i for i in groups["hint"] + groups["latest"] if i not in selected)
+    if len(selected) < limit:
+        chosen_ids = {item["id"] for item in selected}
+        rest = (i for i in groups["hint"] + groups["latest"] if i["id"] not in chosen_ids)
         for item in sorted(rest, key=lambda i: i["published_at"], reverse=True):
             selected.append({**item, "kind": "latest", "topic": None})
-            if len(selected) == 16:
+            if len(selected) == limit:
                 break
     if selected:
         by_id = {item["id"]: item for item in selected}

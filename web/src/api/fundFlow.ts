@@ -110,12 +110,14 @@ export interface SectorListParams {
 }
 
 export interface EtfListParams {
+  page_size?: number;
   trade_date?: string;
   sort?: string;
   limit?: number;
 }
 
 export interface SignalListParams {
+  page_size?: number;
   trade_date?: string;
   sort?: string;
   limit?: number;

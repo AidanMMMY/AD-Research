@@ -54,3 +54,23 @@ def test_one_publisher_still_fills_feed_without_generated_ratings(db_session):
     assert [item["kind"] for item in items] == ["hint"] * 2 + ["latest"] * 14
     assert items[0]["id"] == 24
     assert all(item["topic"] is None for item in items[2:])
+
+
+def test_dashboard_100_distinct_stories_and_short_results(db_session):
+    db_session.add_all([story(i, f"标题{i}") for i in range(1, 122)])
+    db_session.add_all([story(122, "标题121！"), story(123, "过期", hours=26)])
+    db_session.flush()
+    items = dashboard_briefing(db_session, NOW, limit=100)["items"]
+    assert len(items) == len({item["id"] for item in items}) == 100
+    assert items[0]["id"] == 122
+    assert {121, 123}.isdisjoint(item["id"] for item in items)
+    assert len(dashboard_briefing(db_session, NOW, limit=1)["items"]) == 1
+    assert dashboard_briefing(db_session, NOW + timedelta(days=2), limit=100)["items"] == []
+
+
+def test_rated_stories_are_not_limited_to_48_or_padded(db_session):
+    db_session.add_all([story(i, f"要闻{i}", importance=4) for i in range(1, 68)])
+    db_session.flush()
+    items = dashboard_briefing(db_session, NOW, limit=100)["items"]
+    assert len(items) == 67
+    assert all(i["kind"] == "rated" for i in items)

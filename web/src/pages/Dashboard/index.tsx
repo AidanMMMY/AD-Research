@@ -137,14 +137,13 @@ function Watchlist() {
 }
 
 function Briefing() {
-  const [expanded, setExpanded] = useState(false);
   const query = useQuery({
-    queryKey: ['dashboard-briefing', '24h'],
-    queryFn: async () => (await newsApi.briefing()).data.items,
+    queryKey: ['dashboard-briefing', '24h', 100],
+    queryFn: async () => (await newsApi.briefing(100)).data.items,
     staleTime: 60_000,
     refetchInterval: 300_000,
   });
-  const items = query.data ?? [];
+  const items = query.data?.slice(0, 100) ?? [];
   const hot = items.some(item => item.kind === 'rated');
   const hints = items.some(item => item.kind === 'hint');
   return (
@@ -155,21 +154,21 @@ function Briefing() {
         <Link to="/news" aria-label="全部要闻">全部<RightOutlined /></Link>
       </div>
       {!items.length ? <PanelMessage query={query}>近 24 小时暂无资讯</PanelMessage> :
-        items.slice(0, expanded ? 16 : 6).map(article => (
-          <Link className="desk-article" key={article.id} to={`/news/${article.id}`}>
-            <small><time title={formatDateTime(article.published_at)}>{formatDateTime(article.published_at, 'MM/DD HH:mm')}</time>
-              {article.kind === 'rated' ? '要闻' : article.kind === 'hint' ? article.topic + '线索' : '最新'} · {article.source}</small>
-            <b>{article.title}</b>
-            {article.symbols.length > 0 && <span>{article.symbols.join('  ')}</span>}
-          </Link>
-        ))}
-      {items.length > 6 && <button className="desk-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起资讯' : '展开更多资讯'}</button>}
+        <div className="desk-scroll" role="region" aria-label={`近 24 小时资讯，${items.length} 条`}>
+          {items.map(article => (
+            <Link className="desk-article" key={article.id} to={`/news/${article.id}`}>
+              <small><time title={formatDateTime(article.published_at)}>{formatDateTime(article.published_at, 'MM/DD HH:mm')}</time>
+                {article.kind === 'rated' ? '要闻' : article.kind === 'hint' ? article.topic + '线索' : '最新'} · {article.source}</small>
+              <b>{article.title}</b>
+              {article.symbols.length > 0 && <span>{article.symbols.join('  ')}</span>}
+            </Link>
+          ))}
+        </div>}
     </section>
   );
 }
 
 function Rankings() {
-  const [expanded, setExpanded] = useState(false);
   const query = useScores({ limit: 25 });
   const dates = [...new Set(query.data?.items.map(item =>
     [item.market, item.trade_date].filter(Boolean).join(' ')).filter(Boolean))];
@@ -184,15 +183,16 @@ function Rankings() {
       </div>
       {!query.data?.items?.length ? <PanelMessage query={query}>暂无评分</PanelMessage> : <>
         <small className="desk-score-dates">评分交易日 {dates.join(' · ') || query.data.trade_date || '未知'}</small>
-        <div className="desk-rank desk-caption"><span>当前范围排名 · 标的</span><span>近一月</span><span>评分</span></div>
-        {query.data.items.slice(0, expanded ? 25 : 10).map((item, i) => (
-          <Link className="desk-rank desk-row" key={item.etf_code} to={`/instruments/${item.etf_code}${suffix}`}>
-            <span><i>{item.rank_overall ?? i + 1}</i><b title={[item.etf_code, item.market, item.trade_date].filter(Boolean).join(" · ")}>{item.name_zh || item.etf_name || item.etf_code}</b></span>
-            <span className={tone(item.return_1m)}>{formatPercent(item.return_1m)}</span>
-            <strong>{formatNumber(item.composite_score, 1)}</strong>
-          </Link>
-        ))}
-        {query.data.items.length > 10 && <button className="desk-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起排名' : '展开前 25 名'}</button>}
+        <div className="desk-scroll" role="region" aria-label="综合评分排名列表">
+          <div className="desk-rank desk-caption"><span>当前范围排名 · 标的</span><span>近一月</span><span>评分</span></div>
+          {query.data.items.slice(0, 25).map((item, i) => (
+            <Link className="desk-rank desk-row" key={item.etf_code} to={`/instruments/${item.etf_code}${suffix}`}>
+              <span><i>{item.rank_overall ?? i + 1}</i><b title={[item.etf_code, item.market, item.trade_date].filter(Boolean).join(" · ")}>{item.name_zh || item.etf_name || item.etf_code}</b></span>
+              <span className={tone(item.return_1m)}>{formatPercent(item.return_1m)}</span>
+              <strong>{formatNumber(item.composite_score, 1)}</strong>
+            </Link>
+          ))}
+        </div>
       </>}
     </section>
   );
@@ -200,8 +200,8 @@ function Rankings() {
 
 function Flow() {
   const market = useFundFlowMarket();
-  const signals = useFundFlowSignals({ sort: sortField('composite_score'), limit: 3 });
-  const etf = useFundFlowEtf({ sort: sortField('premium_rate'), limit: 1 });
+  const signals = useFundFlowSignals({ sort: sortField('composite_score'), page_size: 20 });
+  const etf = useFundFlowEtf({ sort: sortField('premium_rate'), page_size: 1 });
   const premium = etf.data?.[0];
   const sh = market.data?.sh_main_net_inflow;
   const sz = market.data?.sz_main_net_inflow;
@@ -218,13 +218,20 @@ function Flow() {
           <strong className={tone(total)}>{total < 0 ? '−' : total > 0 ? '+' : ''}{formatAmount(Math.abs(total))}元</strong>
           {market.data?.total_main_net_pct != null && <small>占比 {formatPercentRaw(market.data.total_main_net_pct)}</small>}
         </div>}
-      <div className="desk-flow-line desk-caption"><span>资金信号</span><span>交易日</span><span>综合分</span></div>
-      {signals.data?.length ? signals.data.map(row => (
-        <Link className="desk-flow-line desk-row" key={row.ts_code} to={`/instruments/${row.ts_code}`}>
-          <b>{row.ts_code}</b><small>{row.trade_date}</small><strong>{formatNumber(row.composite_score, 1)}</strong>
-        </Link>
-      )) : <PanelMessage query={signals}>暂无资金信号</PanelMessage>}
-      {premium ? <Link className="desk-premium" to="/fund-flow">
+      <div className="desk-scroll" role="region" aria-label="资金信号列表">
+        <div className="desk-flow-line desk-caption">
+          <span>资金信号</span><span>标的名称</span><span>交易日</span><span>综合分</span>
+        </div>
+        {signals.data?.length ? signals.data.map(row => (
+          <Link className="desk-flow-line desk-row" key={row.ts_code} to={`/instruments/${row.ts_code}`}>
+            <span className="desk-flow-code">{row.ts_code}</span>
+            <b title={row.name || '暂无匹配名称'}>{row.name || '—'}</b>
+            <time dateTime={row.trade_date}>{row.trade_date}</time>
+            <strong>{formatNumber(row.composite_score, 1)}</strong>
+          </Link>
+        )) : <PanelMessage query={signals}>暂无资金信号</PanelMessage>}
+      </div>
+      {premium?.premium_rate != null ? <Link className="desk-premium" to="/fund-flow">
         ETF 溢价首位 · {premium.ts_code}
         <b className={tone(premium.premium_rate)}>{formatPercentRaw(premium.premium_rate)}</b>
       </Link> : <PanelMessage query={etf}>暂无 ETF 溢价数据</PanelMessage>}

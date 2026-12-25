@@ -16,6 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.data.pipelines.fund_flow import FundFlowPipeline
+from app.models.etf import ETFInfo
 from app.models.fund_flow import (
     EtfFundFlow,
     FlowSignal,
@@ -325,7 +326,9 @@ def list_etf(
         count_stmt = count_stmt.where(EtfFundFlow.trade_date == trade_date)
 
     stmt = stmt.order_by(
-        sort_col.desc() if sort_dir == "desc" else sort_col.asc()
+        (sort_col.desc() if sort_dir == "desc" else sort_col.asc()).nulls_last(),
+        EtfFundFlow.ts_code,
+        EtfFundFlow.trade_date.desc(),
     )
 
     total = db.execute(count_stmt).scalar() or 0
@@ -365,7 +368,10 @@ def list_signals(
     if not trade_date and not ts_code:
         trade_date = _latest_trade_date(db, FlowSignal)
 
-    stmt = select(FlowSignal)
+    # Keep missing names in the ranking. Never infer an exchange from a numeric prefix.
+    stmt = select(FlowSignal, ETFInfo.name_zh, ETFInfo.name).outerjoin(
+        ETFInfo, ETFInfo.code == FlowSignal.ts_code
+    )
     count_stmt = select(func.count(FlowSignal.id))
 
     if ts_code:
@@ -382,16 +388,22 @@ def list_signals(
         count_stmt = count_stmt.where(FlowSignal.composite_score <= max_score)
 
     stmt = stmt.order_by(
-        sort_col.desc() if sort_dir == "desc" else sort_col.asc()
+        (sort_col.desc() if sort_dir == "desc" else sort_col.asc()).nulls_last(),
+        FlowSignal.ts_code,
+        FlowSignal.trade_date.desc(),
     )
-
     total = db.execute(count_stmt).scalar() or 0
-    rows = db.execute(
-        stmt.offset((page - 1) * page_size).limit(page_size)
-    ).scalars().all()
+    rows = db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+    items = []
+    for signal, name_zh, name in rows:
+        label = next(
+            (n.strip() for n in (name_zh, name) if n and n.strip() not in ("", signal.ts_code)),
+            None,
+        )
+        items.append({**_signal_to_dict(signal), "name": label})
 
     return {
-        "items": [_signal_to_dict(r) for r in rows],
+        "items": items,
         "total": int(total),
         "page": page,
         "page_size": page_size,

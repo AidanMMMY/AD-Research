@@ -151,6 +151,7 @@ class FlowSignalOut(FlowSignalBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    name: str | None = None
     fetched_at: datetime | None = None
 
 

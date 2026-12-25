@@ -589,7 +589,9 @@ export default function AppLayout() {
               try { localStorage.setItem('alloy:nav', value ? 'rail' : 'expanded'); }
               catch { /* Preferences can be unavailable in private browsing. */ }
             }} />}
-            {(!breadcrumb || isMobile) && <span className="workspace-brand">AlloyResearch</span>}
+            {(!breadcrumb || isMobile) && (
+              <span className="workspace-brand" aria-hidden={!isMobile && !collapsed}>AlloyResearch</span>
+            )}
             {!isMobile && breadcrumb && breadcrumb.length > 0 && (
               <nav aria-label="页面路径" className="app-layout__breadcrumb">
                 {breadcrumb.map((item, idx) => {

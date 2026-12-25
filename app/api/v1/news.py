@@ -343,9 +343,9 @@ def list_news(
 
 
 @router.get("/briefing")
-def get_briefing(db: Session = Depends(get_db)) -> dict:
+def get_briefing(db: Session = Depends(get_db), limit: int = Query(16, ge=1, le=100)) -> dict:
     """Latest 24 hours, with distinct model, title rule and chronological labels."""
-    return dashboard_briefing(db)
+    return dashboard_briefing(db, limit=limit)
 
 
 @router.get("/watchlist")

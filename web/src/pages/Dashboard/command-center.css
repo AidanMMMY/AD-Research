@@ -4,6 +4,7 @@
   --desk-ink: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
   --desk-line: color-mix(in srgb, var(--border-default) 72%, transparent);
   --desk-pad: 21px;
+  --desk-list-height: calc(236px + 20 * var(--density-row-h-compact));
   --desk-gap: 16px;
   container: desk / inline-size;
   color: var(--text-primary);
@@ -106,9 +107,30 @@
 .desk-market .desk-quotes strong { font-size: clamp(15px, 2.6cqi, 21px); }
 .desk-watch { grid-area: watch; display: flex; flex-direction: column; }
 .digest-summary-card { grid-area: digest; }
-.desk-news { grid-area: news; display: flex; flex-direction: column; }
+.desk-news { grid-area: news; }
 .desk-scores { grid-area: scores; }
-.desk-flow { grid-area: flow; }
+.desk-flow { grid-area: flow; container: flow / inline-size; }
+
+.desk-grid :is(.desk-news, .desk-scores, .desk-flow) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  block-size: var(--desk-list-height);
+}
+
+.desk-scroll {
+  min-height: 0;
+  flex: 1 1 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  scroll-padding-block-start: 32px;
+}
+
+.desk-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-scroll .desk-caption { position: sticky; top: 0; z-index: 1; background: var(--desk-paper); }
+.desk-scroll .desk-article small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.desk-news .desk-scroll { scroll-padding-block-start: 0; }
 .desk-head { gap: 12px; margin-bottom: 18px; min-height: 28px; }
 .desk-head h2 { gap: 9px; white-space: nowrap; font-size: 17px; font-weight: 650; }
 .desk-head h2 .anticon { color: var(--accent); font-size: 18px; }
@@ -213,7 +235,7 @@
 .desk-change { justify-self: end; text-align: center; box-sizing: border-box; min-width: 72px; padding: 5px; border-radius: 6px; font-size: 13px; }
 .desk-change.desk-rise { background: var(--color-rise-dim); }
 .desk-change.desk-fall { background: var(--color-fall-dim); }
-.desk-article { position: relative; padding: 4px 0 18px 22px; flex: 1; max-height: 126px; }
+.desk-article { display: block; position: relative; padding: 4px 0 18px 22px; }
 .desk-article::before, .desk-article::after { content: ""; position: absolute; top: 10px; left: 4px; }
 .desk-article:not(:last-child)::before { bottom: -10px; border-left: 1px solid var(--border-default); }
 .desk-article::after { width: 7px; height: 7px; left: 1px; background: var(--border-strong); border-radius: 50%; }
@@ -226,12 +248,27 @@
 .desk-rank { grid-template-columns: 1fr 24% 16%; }
 .desk-scores .desk-row { min-height: var(--density-row-h); }
 .desk-rank > span:first-child { display: flex; align-items: center; gap: 10px; }
-.desk-rank i { font-style: normal; font-size: 12px; color: var(--text-secondary); width: 12px; }
+.desk-rank i { font-style: normal; font-size: 12px; color: var(--text-secondary); flex: 0 0 16px; }
 .desk-rank strong, .desk-flow-line strong { color: var(--accent); }
 .desk-inflow { margin-bottom: 10px; }
 .desk-inflow small:first-child { display: block; margin-bottom: 4px; }
 .desk-inflow strong { font-size: 22px; margin-right: 8px; }
-.desk-flow-line { grid-template-columns: 1fr 35% 18%; }
+.desk-flow .desk-flow-line {
+  grid-template-columns: 72px minmax(0, 1fr) 70px 41px;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.desk-flow-line > :nth-child(2) { text-align: left; }
+.desk-flow-line b { min-width: 0; font-size: 13px; }
+.desk-flow-line time { font-size: 11px; color: var(--text-secondary); }
+.desk-flow-code { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.desk-flow > .desk-message { flex: none; }
+
+@container flow (max-width: 300px) {
+  .desk-flow .desk-flow-line { grid-template-columns: 66px minmax(0, 1fr) 68px 38px; gap: 4px; }
+  .desk-flow-code { font-size: 11px; }
+}
 .desk-flow .desk-row { min-height: var(--density-row-h-compact); }
 .desk-premium { padding-top: 12px; border-top: 1px solid var(--desk-line); font-size: 12px; }
 .desk-score-dates { display: block; margin-top: 6px; color: var(--text-secondary); }
@@ -246,7 +283,7 @@
 .desk-status button, .desk-message :is(a, button), .desk-watch .desk-retry { color: var(--accent); }
 
 @container desk (max-width: 1080px) {
-  .desk-grid { --desk-pad: 16px; --desk-gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(300px, 1fr); }
+  .desk-grid { --desk-list-height: calc(226px + 20 * var(--density-row-h-compact)); --desk-pad: 16px; --desk-gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(300px, 1fr); }
   .desk-scores .desk-head small { font-size: 10px; }
   .desk-head { gap: 7px; }
   .desk-row { font-size: 13px; }
@@ -254,6 +291,7 @@
 
 @container desk (max-width: 930px) {
   .desk-grid {
+    --desk-list-height: 652px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "market market" "digest digest" "watch watch" "news news" "scores flow";
   }
@@ -283,7 +321,7 @@
   .desk-market .desk-head { padding-bottom: 2px; margin-bottom: 10px; }
   .desk-market .desk-tabs button { padding-block: 6px; }
   .desk-head { margin-bottom: 14px; }
-  .desk-news .desk-article { padding-bottom: 15px; flex: none; }
+  .desk-news .desk-article { padding-bottom: 15px; }
   .desk-news .desk-article:last-child { padding-bottom: 0; }
   .desk-coverage { display: grid; grid-template-columns: repeat(2, 1fr); text-align: center; }
   .desk-watch .desk-row { min-height: 57px; }
@@ -361,7 +399,3 @@
   .desk-focus > a:not(:first-child) { display: none; }
   .desk-focus { gap: 8px; }
 }
-
-.desk-more { background: transparent; color: var(--accent); border: 1px solid var(--desk-line); padding: 8px; border-radius: 8px; width: 100%; margin-top: 10px; cursor: pointer; }
-.desk-more:hover { background: var(--accent-dim); }
-.desk-news .desk-article { flex: 0 0 auto; max-height: none; }

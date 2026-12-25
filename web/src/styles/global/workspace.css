@@ -23,7 +23,32 @@
 
 .alloy-mark { flex: none; }
 .app-layout__logo-text, .workspace-brand { letter-spacing: -.045em; font-weight: 740; font-size: 18px; }
-.workspace-brand { color: var(--text-primary); white-space: nowrap; }
+.workspace-brand {
+  color: var(--text-primary);
+  white-space: nowrap;
+  transition: opacity 150ms ease 90ms, visibility 0s linear 90ms;
+}
+
+.workspace-brand[aria-hidden="true"] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 100ms ease, visibility 0s linear 100ms;
+  inline-size: 0;
+  overflow: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-layout__sidebar .app-layout__logo-text { animation: reveal-wordmark 140ms ease 110ms backwards; }
+}
+
+@keyframes reveal-wordmark {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-layout__header .workspace-brand { transition: none; }
+}
 .app-layout__sidebar--collapsed .app-layout__logo { padding: 0; justify-content: center; }
 .app-layout__sidebar--collapsed .app-layout__nav { padding-top: 4px; }
 .workspace-rail {

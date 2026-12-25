@@ -55,7 +55,7 @@ export interface BriefingArticle {
  * changes, update the shared `types/news.ts` instead of this file.
  */
 export const newsApi = {
-  briefing: () => client.get<{ items: BriefingArticle[] }>('/news/briefing'),
+  briefing: (limit = 16) => client.get<{ items: BriefingArticle[] }>('/news/briefing', { params: { limit } }),
   /** Paginated article list with filtering. */
   list(params: NewsListParams = {}): Promise<{ data: NewsListResponse }> {
     // Axios serializes arrays as ``?event_category=a&event_category=b``
