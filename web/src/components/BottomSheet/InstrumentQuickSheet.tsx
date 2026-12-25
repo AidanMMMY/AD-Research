@@ -33,6 +33,7 @@ export interface InstrumentQuickSheetProps {
   formatPrice?: (v: number) => string;
   /** Full detail route. Default ``/instruments/${code}``. */
   detailPath?: string;
+  fromList?: string;
   /** Fetch + render fundamentals (market / category / size …) via
    *  ``/etfs/{code}``. Disable for universes the endpoint does not
    *  cover and pass ``metrics`` instead. Default true. */
@@ -70,6 +71,7 @@ export default function InstrumentQuickSheet({
   changePct,
   formatPrice,
   detailPath,
+  fromList,
   withFundamentals = true,
   metrics,
 }: InstrumentQuickSheetProps) {
@@ -102,7 +104,7 @@ export default function InstrumentQuickSheet({
   const goDetail = () => {
     if (!code) return;
     onClose();
-    navigate(detailPath ?? `/instruments/${code}`);
+    navigate(detailPath ?? `/instruments/${encodeURIComponent(code)}`, fromList ? { state: { fromList } } : {});
   };
 
   return (

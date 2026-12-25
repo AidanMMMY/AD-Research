@@ -41,6 +41,14 @@ class FavoriteService:
         """Generate composite primary key."""
         return f"{username}_{etf_code}"
 
+    def selected_codes(self, username: str, codes: list[str]) -> list[str]:
+        rows = (
+            self.db.query(UserFavorite.etf_code)
+            .filter(UserFavorite.username == username, UserFavorite.etf_code.in_(codes))
+            .all()
+        )
+        return [code for (code,) in rows]
+
     def list_favorites(self, username: str, limit: int = 50) -> FavoriteListResponse:
         """Get user's favorite ETFs, ordered by most recently added."""
         results = (

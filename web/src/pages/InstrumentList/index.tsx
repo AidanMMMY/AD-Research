@@ -1,1115 +1,361 @@
 import './styles.css';
-
-import { memo, useState, useEffect, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Dropdown, Input, Pagination, Spin, message } from 'antd';
 import {
-  Table,
-  Input,
-  Select,
-  InputNumber,
-  List,
-  Row,
-  Col,
-  Button,
-  Tooltip,
-  Collapse,
-  Spin,
-} from 'antd';
-import { SearchOutlined, ReloadOutlined, LoadingOutlined } from '@ant-design/icons';
-import {
-  useInstrumentList,
-  useInstrumentCategories,
-  useInstrumentMarkets,
-  useInstrumentSectors,
-  useInstrumentIndustries,
-  useInstrumentSubCategories,
-  useInstrumentManagers,
-  useInstrumentCurrencies,
-  useInstrumentCountries,
-  useInstrumentUnderlyingIndices,
-  useInstrumentListingMarkets,
-  useInstrumentBoards,
-} from '@/hooks/useInstrumentList';
-import { useMarketStream } from '@/hooks/useMarketStream';
-import { useDebounce } from '@/hooks/useDebounce';
-import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
-import FilterToolbar from '@/components/FilterToolbar';
-import { FilterSheetButton, InstrumentQuickSheet } from '@/components/BottomSheet';
-import Panel from '@/components/Panel';
-import LoadingBlock from '@/components/LoadingBlock';
-import EmptyState from '@/components/EmptyState';
-import InstrumentCodeTag from '@/components/InstrumentCodeTag';
-import ThemeTag from '@/components/ThemeTag';
-import SparklineCell from '@/components/SparklineCell';
-import ReturnTagPct from '@/components/ReturnTagPct';
-import LastUpdated from '@/components/LastUpdated';
+  ArrowDownOutlined, ArrowUpOutlined, CheckOutlined, CloseOutlined, EllipsisOutlined,
+  FilterOutlined, ReloadOutlined, SearchOutlined, StarFilled, StarOutlined,
+} from '@ant-design/icons';
+import { favoriteApi } from '@/api/favorite';
+import { useInstrumentList, useInstrumentMarkets } from '@/hooks/useInstrumentList';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { clickableRow } from '@/utils/a11y';
-import { NULL_PLACEHOLDER } from '@/utils/format';
+import { analysisCodes } from '@/hooks/useAnalysisCodes';
+import { InstrumentQuickSheet } from '@/components/BottomSheet';
 import ExportButton from '@/components/ExportButton';
+import Sparkline from '@/components/Sparkline';
+import type { InstrumentInfo } from '@/types/instrument';
+import Filters from './Filters';
+import { advanced, labels, markets, parseLibrary, peerOf, percent, price, sizeLabel, sortLabels, types } from './library';
 
-/** Row-level live price cell. Reads from the shared MarketStream map so we
- *  do not open one SSE connection per row. */
-function LivePriceCellImpl({ tick }: { code: string; tick: ReturnType<typeof useMarketStream>['latest'][string] | undefined }) {
-  if (!tick) {
-    return (
-      <span className="tabular-nums mobile-list-item__meta font-mono">
-        {NULL_PLACEHOLDER}
-      </span>
-    );
-  }
-  return (
-    <div className="live-price-cell">
-      <span
-        className="tabular-nums live-price-cell__price"
-        /* Spring-eased color handoff between ticks — continuous feedback
-           during streaming updates instead of hard cuts. */
-        style={{ transition: 'color var(--transition-spring-fast)' }}
-      >
-        {tick.price.toFixed(2)}
-      </span>
-      <ReturnTagPct value={tick.change_pct} />
-    </div>
-  );
-}
+const from = { fromList: '/instruments' };
+const title = (i: InstrumentInfo) => i.name_zh?.trim() || i.name || i.code;
+const statuses: Record<string, string> = { active: '上市', suspended: '暂停', delisted: '退市' };
+const headers = ['code','name','name_zh','market','instrument_type','status','quote_date','currency','close','change_pct','change_from','market_cap','fund_size','category','sector','industry','board','listing_market','fund_manager','underlying_index'];
 
-// 2026-08 前端审计：SSE 每 ~3s 更新一次 liveLatest，antd Table 会因 columns
-// 重建而整表 re-render。memo 后只有 price/change_pct 真正变化的行才更新 DOM。
-const LivePriceCell = memo(LivePriceCellImpl, (prev, next) => {
-  if (prev.code !== next.code) return false;
-  return (
-    prev.tick?.price === next.tick?.price &&
-    prev.tick?.change_pct === next.tick?.change_pct
-  );
-});
-
-const PAGE_SIZE = 50;
-
-const STATUS_OPTIONS = [
-  { label: '上市', value: 'active' },
-  { label: '退市', value: 'delisted' },
-  { label: '暂停', value: 'suspended' },
-];
-
-const QDII_OPTIONS = [
-  { label: '是', value: true },
-  { label: '否', value: false },
-];
+type Changes = Record<string, string | number | undefined>;
 
 export default function InstrumentList() {
+  const [url, replace] = useSearchParams();
   const navigate = useNavigate();
-  const isMobile = useIsMobile();
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  const [search, setSearch] = useState(searchParams.get('q') ?? '');
-  const [market, setMarket] = useState<string | undefined>(searchParams.get('market') ?? undefined);
-  const [category, setCategory] = useState<string | undefined>(searchParams.get('category') ?? undefined);
-  const [instrumentType, setInstrumentType] = useState<string | undefined>(searchParams.get('type') ?? undefined);
-  const [subCategory, setSubCategory] = useState<string | undefined>(searchParams.get('sub_category') ?? undefined);
-  const [sector, setSector] = useState<string | undefined>(searchParams.get('sector') ?? undefined);
-  const [industry, setIndustry] = useState<string | undefined>(searchParams.get('industry') ?? undefined);
-  const [country, setCountry] = useState<string | undefined>(searchParams.get('country') ?? undefined);
-  const [manager, setManager] = useState<string | undefined>(searchParams.get('manager') ?? undefined);
-  const [underlyingIndex, setUnderlyingIndex] = useState<string | undefined>(searchParams.get('underlying_index') ?? undefined);
-  const [currency, setCurrency] = useState<string | undefined>(searchParams.get('currency') ?? undefined);
-  const [isQdii, setIsQdii] = useState<boolean | undefined>(() => {
-    const raw = searchParams.get('is_qdii');
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-    return undefined;
+  const mobile = useIsMobile();
+  const [quick, setQuick] = useState<InstrumentInfo | null>(null);
+  const [draft, setDraft] = useState<URLSearchParams | null>(null);
+  const params = parseLibrary(url);
+  const { page = 1, page_size: limit = 50, sort, market, instrument_type: type, status } = params;
+  const [input, setInput] = useState(url.get('q') || '');
+  const [picking, setPicking] = useState(url.has('compare'));
+  const chosen = analysisCodes(url.get('compare')).slice(0,10);
+  const active = advanced.filter(k => url.has(k));
+  const list = useInstrumentList(params);
+  const options = useInstrumentMarkets();
+  const items = list.data?.items ?? [];
+  const total = list.data?.total;
+  const codes = items.map(item => item.code);
+  const client = useQueryClient();
+  const saved = useQuery({
+    queryKey: ['favorites', 'library', codes],
+    queryFn: () => favoriteApi.selected(codes).then(r => r.data),
+    enabled: !!codes.length,
+    staleTime: 15_000,
   });
-  const [status, setStatus] = useState<string | undefined>(searchParams.get('status') ?? undefined);
-  const [minFundSize, setMinFundSize] = useState<number | undefined>(() => {
-    const raw = searchParams.get('min_fund_size');
-    return raw ? Number(raw) : undefined;
+  const star = useMutation({
+    mutationFn: ({code, adding}: {code: string; adding: boolean}) =>
+      adding ? favoriteApi.add(code) : favoriteApi.remove(code),
+    retry: false,
+    onSuccess: async (_, {code, adding}) => {
+      message.success({key:'library-star', content:adding ? '已加入自选' : '已移出自选', duration:1.5});
+      await Promise.all([
+        client.invalidateQueries({queryKey: ['favorites']}),
+        client.invalidateQueries({queryKey: ['favorite-status', code]}),
+      ]);
+    },
+    onError: () => {
+      message.error('自选变更未确认，请核对后重试');
+      void client.invalidateQueries({queryKey: ['favorites']});
+    },
   });
-  const [maxFundSize, setMaxFundSize] = useState<number | undefined>(() => {
-    const raw = searchParams.get('max_fund_size');
-    return raw ? Number(raw) : undefined;
-  });
-  const [listingMarket, setListingMarket] = useState<string | undefined>(
-    searchParams.get('listing_market') ?? undefined,
-  );
-  const [board, setBoard] = useState<string | undefined>(
-    searchParams.get('board') ?? undefined,
-  );
-  const [exchange, setExchange] = useState<string | undefined>(
-    searchParams.get('exchange') ?? undefined,
-  );
-  const [page, setPage] = useState(() => {
-    const raw = searchParams.get('page');
-    return raw ? Number(raw) : 1;
-  });
-
-  const debouncedSearch = useDebounce(search, 300);
-
-  // P3 (2026-07-29): mobile row taps open the quick-look half-sheet
-  // instead of navigating — list scroll position and filters survive.
-  // The selection carries the list-payload name so the sheet renders
-  // instantly while the detail query warms up.
-  const [quickSel, setQuickSel] = useState<{
-    code: string;
-    name?: string | null;
-    name_zh?: string | null;
-  } | null>(null);
-
-  // Sync URL params when filters change.
+  const resetTop = useRef(false);
+  const root = useRef<HTMLElement>(null);
+  const lastQuery = url.get('q') || '';
+  const [previousQuery, setPreviousQuery] = useState(lastQuery);
+  if (previousQuery !== lastQuery) { setPreviousQuery(lastQuery); setInput(lastQuery); }
   useEffect(() => {
-    const next: Record<string, string> = {};
-    if (search) next.q = search;
-    if (market) next.market = market;
-    if (category) next.category = category;
-    if (instrumentType) next.type = instrumentType;
-    if (subCategory) next.sub_category = subCategory;
-    if (sector) next.sector = sector;
-    if (industry) next.industry = industry;
-    if (country) next.country = country;
-    if (manager) next.manager = manager;
-    if (underlyingIndex) next.underlying_index = underlyingIndex;
-    if (currency) next.currency = currency;
-    if (isQdii != null) next.is_qdii = String(isQdii);
-    if (status) next.status = status;
-    if (minFundSize != null) next.min_fund_size = String(minFundSize);
-    if (maxFundSize != null) next.max_fund_size = String(maxFundSize);
-    if (listingMarket) next.listing_market = listingMarket;
-    if (board) next.board = board;
-    if (exchange) next.exchange = exchange;
-    if (page !== 1) next.page = String(page);
-    setSearchParams(next, { replace: true });
-  }, [
-    search, market, category, instrumentType, subCategory, sector, industry,
-    country, manager, underlyingIndex, currency, isQdii, status, minFundSize,
-    maxFundSize, listingMarket, board, exchange, page, setSearchParams,
-  ]);
-
-  const listParams = {
-    search: debouncedSearch || undefined,
-    market,
-    category,
-    instrument_type: instrumentType,
-    sub_category: subCategory,
-    sector,
-    industry,
-    country,
-    manager,
-    underlying_index: underlyingIndex,
-    currency,
-    is_qdii: isQdii,
-    status,
-    min_fund_size: minFundSize,
-    max_fund_size: maxFundSize,
-    listing_market: listingMarket,
-    board,
-    exchange,
-    page,
-    page_size: PAGE_SIZE,
+    if (input.trim() === lastQuery) return;
+    const timer = setTimeout(() => {
+      const next = new URLSearchParams(url);
+      if (input.trim()) next.set('q', input.trim());
+      else next.delete('q');
+      next.delete('page');
+      resetTop.current = true;
+      replace(next, { replace: true });
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [input, lastQuery, replace, url]);
+  const returnKey = 'alloy:library:' + url.toString();
+  const remember = (code: string) => {
+    try { sessionStorage.setItem('alloy:library:last', JSON.stringify([returnKey,code])); } catch { /* optional */ }
   };
-
-  const { data, isLoading, dataUpdatedAt, isFetching } = useInstrumentList(listParams);
-
-  // Stage-2 visibility. Coarse filters (市场 / 类型) decide which advanced
-  // groups are exposed. When only one of (market, type) is set we show every
-  // type for that market (or every market for that type) — i.e. an
-  // unset coarse filter is a wildcard, not a hard block.
-  const isA = market === 'A股';
-  const isUS = market === 'US';
-  const isHK = market === 'HK';
-  const isCryptoType = instrumentType === 'CRYPTO';
-  const showA_shareEtfFilters =
-    isA && (!instrumentType || instrumentType === 'ETF');
-  const showA_shareStockFilters =
-    isA && (!instrumentType || instrumentType === 'STOCK');
-  const showUsFilters =
-    isUS && (!instrumentType || instrumentType === 'ETF' || instrumentType === 'STOCK');
-  const showHkFilters = isHK && (!instrumentType || instrumentType === 'STOCK' || instrumentType === 'ETF');
-  const showCryptoFilters =
-    isCryptoType || (!market && !instrumentType);
-  const stage2Summary = useMemo(() => {
-    const parts: string[] = [];
-    if (market) parts.push(market);
-    if (instrumentType) parts.push(instrumentType);
-    return parts.join(' · ');
-  }, [market, instrumentType]);
-
-  // Cascade filters for facet options: all current selections except the facet
-  // itself are sent so each dropdown only shows values that still yield results.
-  const cascadeFilters = {
-    market,
-    category,
-    instrument_type: instrumentType,
-    sub_category: subCategory,
-    sector,
-    industry,
-    country,
-    manager,
-    underlying_index: underlyingIndex,
-    currency,
-    is_qdii: isQdii,
-    status,
-    exchange,
-  };
-  const { data: categories } = useInstrumentCategories(cascadeFilters);
-  const { data: sectors } = useInstrumentSectors(cascadeFilters);
-  const { data: industries } = useInstrumentIndustries(cascadeFilters);
-  const { data: subCategories } = useInstrumentSubCategories(cascadeFilters);
-  const { data: managers } = useInstrumentManagers(cascadeFilters);
-  const { data: currencies } = useInstrumentCurrencies(cascadeFilters);
-  const { data: countries } = useInstrumentCountries(cascadeFilters);
-  const { data: underlyingIndices } = useInstrumentUnderlyingIndices(cascadeFilters);
-  const { data: markets } = useInstrumentMarkets();
-  // Board / listing-market facets only matter for A-share stocks; querying
-  // them for every type is cheap because the backend filters by market.
-  const { data: listingMarkets } = useInstrumentListingMarkets(cascadeFilters);
-  const { data: boards } = useInstrumentBoards(cascadeFilters);
-
-  // Helpers for building dropdown options and deciding visibility.
-  const toOptions = (values?: string[] | null) =>
-    (values || [])
-      .filter((v): v is string => v != null && v !== '')
-      .map((v) => ({ label: v, value: v }));
-  const hasOptions = (values?: string[] | null) => toOptions(values).length > 0;
-  // QDII only makes sense for ETFs; hide it for other instrument types.
-  const showQdiiFilter = !instrumentType || instrumentType === 'ETF';
-
-  // Clear selected facet values if they no longer exist under the current
-  // market / instrument type filters.
-  useEffect(() => {
-    if (category && categories && !categories.includes(category)) setCategory(undefined);
-  }, [categories, category]);
-  useEffect(() => {
-    if (subCategory && subCategories && !subCategories.includes(subCategory)) setSubCategory(undefined);
-  }, [subCategories, subCategory]);
-  useEffect(() => {
-    if (sector && sectors && !sectors.includes(sector)) setSector(undefined);
-  }, [sectors, sector]);
-  useEffect(() => {
-    if (industry && industries && !industries.includes(industry)) setIndustry(undefined);
-  }, [industries, industry]);
-  useEffect(() => {
-    if (country && countries && !countries.includes(country)) setCountry(undefined);
-  }, [countries, country]);
-  useEffect(() => {
-    if (manager && managers && !managers.includes(manager)) setManager(undefined);
-  }, [managers, manager]);
-  useEffect(() => {
-    if (currency && currencies && !currencies.includes(currency)) setCurrency(undefined);
-  }, [currencies, currency]);
-  useEffect(() => {
-    if (underlyingIndex && underlyingIndices && !underlyingIndices.includes(underlyingIndex)) setUnderlyingIndex(undefined);
-  }, [underlyingIndices, underlyingIndex]);
-  useEffect(() => {
-    // QDII only applies to ETFs; clear it when the type is set to something else.
-    if (instrumentType && instrumentType !== 'ETF' && isQdii != null) setIsQdii(undefined);
-  }, [instrumentType, isQdii]);
-  useEffect(() => {
-    // Exchange filter only applies to US equities.
-    if (market && market !== 'US' && exchange != null) setExchange(undefined);
-  }, [market, exchange]);
-  useEffect(() => {
-    // A-share listing market / board only make sense for A股.
-    if (market && market !== 'A股') {
-      if (listingMarket != null) setListingMarket(undefined);
-      if (board != null) setBoard(undefined);
+  useLayoutEffect(() => {
+    if (!list.data) return;
+    if (resetTop.current) {
+      resetTop.current = false;
+      const box = root.current?.closest('.app-layout__content-wrap');
+      if (box) box.scrollTop = 0;
+      window.scrollTo(0, 0);
+      return;
     }
-  }, [market, listingMarket, board]);
+    try {
+      const [key, code] = JSON.parse(sessionStorage.getItem('alloy:library:last') || '[]');
+      if (key !== returnKey) return;
+      sessionStorage.removeItem('alloy:library:last');
+      const el = document.getElementById('lib-' + code);
+      if (el) requestAnimationFrame(() => {
+        el.scrollIntoView({block:'center', behavior:'instant'});
+        el.querySelector<HTMLElement>('.lib-name')?.focus({preventScroll:true});
+      });
+    } catch { /* storage unavailable */ }
+  }, [list.data, returnKey]);
 
-  const handleReset = () => {
-    setSearch('');
-    setMarket(undefined);
-    setCategory(undefined);
-    setInstrumentType(undefined);
-    setSubCategory(undefined);
-    setSector(undefined);
-    setIndustry(undefined);
-    setCountry(undefined);
-    setManager(undefined);
-    setUnderlyingIndex(undefined);
-    setCurrency(undefined);
-    setIsQdii(undefined);
-    setStatus(undefined);
-    setMinFundSize(undefined);
-    setMaxFundSize(undefined);
-    setListingMarket(undefined);
-    setBoard(undefined);
-    setExchange(undefined);
-    setPage(1);
-  };
-
-  // Stream live prices for the current page only. The backend page_size is
-  // already capped at 50, so this keeps the SSE query param list small and
-  // avoids re-subscribing on every keystroke in the search box.
-  const pageCodes = useMemo(
-    () => (data?.items || []).map((it: { code: string }) => it.code).filter(Boolean),
-    [data?.items]
-  );
-  const { latest: liveLatest } = useMarketStream(pageCodes);
-
-  const tableWrapClass = 'ad-table-scroll ad-table-sticky';
-
-  // 前端审计 2026-08-06：columns 此前每次渲染重建（~50 列），SSE 每 3s 的
-  // liveLatest 更新 + 任意 state 变化都会让 antd Table 全列重算。memo 后
-  // 只有 liveLatest 变化（或依赖列表变化）才重建。
-  const columns = useMemo(() => [
-    {
-      title: '标的',
-      render: (_: unknown, record: any) => (
-        <InstrumentCodeTag code={record.code} name={record.name} name_zh={record.name_zh} />
-      ),
-    },
-    {
-      title: '分类',
-      dataIndex: 'category',
-      render: (v: string) => v ? <ThemeTag>{v}</ThemeTag> : NULL_PLACEHOLDER,
-    },
-    {
-      title: '市场',
-      dataIndex: 'market',
-      width: 80,
-      render: (v: string) => (
-        <span className="tabular-nums mobile-list-item__meta font-mono">{v}</span>
-      ),
-    },
-    {
-      title: '上市地',
-      dataIndex: 'listing_market',
-      width: 80,
-      render: (v: string | null | undefined) => {
-        if (!v) return <span className="mobile-list-item__meta">{NULL_PLACEHOLDER}</span>;
-        return <ThemeTag title={`上市市场: ${v}`}>{v}</ThemeTag>;
-      },
-    },
-    {
-      title: '板块',
-      dataIndex: 'board',
-      width: 90,
-      render: (v: string | null | undefined) => {
-        if (!v) return <span className="mobile-list-item__meta">{NULL_PLACEHOLDER}</span>;
-        const variantMap: Record<string, 'default' | 'accent' | 'warning'> = {
-          主板: 'default',
-          创业板: 'accent',
-          科创板: 'accent',
-          北交所: 'warning',
-        };
-        return (
-          <ThemeTag variant={variantMap[v] || 'default'} title={`所属板块: ${v}`}>
-            {v}
-          </ThemeTag>
-        );
-      },
-    },
-    {
-      title: '类型',
-      dataIndex: 'instrument_type',
-      width: 70,
-      render: (v: string) => {
-        const labelMap: Record<string, string> = {
-          STOCK: '个股',
-          CRYPTO: '数字货币',
-          ETF: 'ETF',
-        };
-        const variantMap: Record<string, 'accent' | 'default'> = {
-          STOCK: 'accent',
-          CRYPTO: 'accent',
-          ETF: 'default',
-        };
-        return <ThemeTag variant={variantMap[v] || 'default'}>{labelMap[v] || v}</ThemeTag>;
-      },
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 80,
-      render: (v: string) => {
-        const variantMap: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
-          active: 'success',
-          listed: 'success',
-          suspended: 'warning',
-          delisted: 'error',
-        };
-        const labelMap: Record<string, string> = {
-          active: '上市',
-          listed: '上市',
-          suspended: '停牌',
-          delisted: '退市',
-        };
-        return (
-          <ThemeTag variant={variantMap[v] || 'default'}>
-            {labelMap[v] || v || NULL_PLACEHOLDER}
-          </ThemeTag>
-        );
-      },
-    },
-    {
-      title: '管理公司',
-      dataIndex: 'fund_manager',
-      render: (v: string) => v ? (
-        <span className="ad-text-secondary">{v}</span>
-      ) : NULL_PLACEHOLDER,
-    },
-    {
-      title: '跟踪指数',
-      dataIndex: 'underlying_index',
-      render: (v: string) => v ? (
-        <span className="mobile-list-item__meta instrument-index-cell">
-          {v}
+  function change(values: Changes, keep = false, base = url) {
+    const next = new URLSearchParams(base);
+    if (!keep) {
+      next.delete('page');
+      resetTop.current = true;
+      setDraft(null);
+    }
+    Object.entries(values).forEach(([k,v]) => {
+      if (v === undefined || v === '') next.delete(k);
+      else next.set(k, String(v));
+    });
+    replace(next, { replace: true });
+  }
+  function narrow(key: 'market' | 'type', value: string) {
+    const next = new URLSearchParams(url);
+    advanced.forEach(k => next.delete(k));
+    if (key === 'market' && value && ((value === 'CRYPTO') !== (type === 'CRYPTO'))) next.delete('type');
+    if (key === 'type' && value && ((value === 'CRYPTO') !== (market === 'CRYPTO'))) next.delete('market');
+    change({ [key]: value }, false, next);
+  }
+  function clear() {
+    setInput('');
+    change({compare: chosen.join(','), limit: url.get('limit') || undefined}, false, new URLSearchParams());
+  }
+  function pick(code: string) {
+    if (chosen.includes(code)) change({compare: chosen.filter(c => c !== code).join(',')}, true);
+    else if (chosen.length < 10) change({compare: [...chosen, code].join(',')}, true);
+    else message.info('收益对比最多选择 10 只');
+  }
+  function peers(item: InstrumentInfo) {
+    const peer = peerOf(item);
+    if (!peer) return;
+    setInput('');
+    change({ market: item.market, type: item.instrument_type, [peer.key]: peer.value,
+      compare: chosen.join(','), status, sort }, false, new URLSearchParams());
+  }
+  function sortHead(key: string, label: string, cls: string) {
+    const selected = sort?.replace(/^-/, '') === key;
+    const desc = sort?.startsWith('-');
+    const next = selected ? (desc ? key : '') : '-' + key;
+    return <th scope="col" className={cls} aria-sort={!selected ? 'none' : desc ? 'descending' : 'ascending'}>
+      <button type="button" onClick={() => change({sort:next})}>{label}
+        {selected ? desc ? <ArrowDownOutlined /> : <ArrowUpOutlined /> : <span aria-hidden>↕</span>}
+      </button>
+    </th>;
+  }
+  function row(item: InstrumentInfo) {
+    const {code, market: region = '', instrument_type: kind, change_pct: delta} = item;
+    const detail = '/instruments/' + encodeURIComponent(code);
+    const name = title(item);
+    const favorite = saved.data?.includes(code);
+    const checked = chosen.includes(code);
+    const peer = peerOf(item);
+    const classification = [item.industry || item.category, item.board || item.underlying_index || item.sector];
+    const identity = <>
+      <b>{name}</b>
+      <small>{code}<span>{markets[region] || region}</span>
+        {item.status && item.status !== 'active' && <em>{statuses[item.status] || item.status}</em>}
+      </small>
+    </>;
+    const explanation = item.change_from ? '按 ' + item.change_from + ' 至 ' + item.quote_date + ' 两次未复权收盘价计算' : '日线涨跌幅';
+    const summary = [item.name, item.name_zh, code, item.listing_market, item.exchange, item.fund_manager, ...classification].filter(Boolean).join(' · ');
+    const date = item.quote_date;
+    const asOf = date || '无日线';
+    const actions = [
+      {key: 'detail',label: '标的详情'},
+      {key: 'evidence',label: '研究与披露'},
+      {key: 'peer',label: peer ? '同类 · ' + peer.value : '暂无同类分类',disabled:!peer},
+      {key: 'compare',label: checked ? '移出对比' : '加入对比'},
+      {key: 'track',label: '跟踪判断'},
+    ];
+    function act(key: string) {
+      if (key === 'peer') return peers(item);
+      if (key === 'compare') { setPicking(true); pick(code); return; }
+      remember(code);
+      if (key === 'track') navigate('/research-desk?symbol=' + encodeURIComponent(code));
+      else navigate(detail + (key === 'evidence' ? '?tab=evidence' : ''), {state:from});
+    }
+    return <tr key={code} id={'lib-' + code} className={checked ? 'lib-picked' : undefined}
+      onClick={event => {
+        if ((event.target as Element).closest('button,a,.lib-actions,.lib-flag') || window.getSelection()?.toString()) return;
+        if (picking) { pick(code); return; }
+        if (mobile) { remember(code); setQuick(item); }
+        else act('detail');
+      }}>
+      <td className="lib-flag">
+        {picking
+          ? <button type="button" aria-label={'选择对比 ' + name} aria-pressed={checked} onClick={() => pick(code)}>
+              <i>{checked && <CheckOutlined />}</i></button>
+          : <button type="button" aria-label={(favorite ? '移出自选 ' : '加入自选 ') + name}
+              disabled={!saved.data || saved.isError || star.isPending} aria-pressed={!!favorite}
+              onClick={() => star.mutate({code, adding:!favorite})}>
+              {star.isPending && star.variables.code === code ? <Spin size="small" /> : favorite ? <StarFilled /> : <StarOutlined />}
+            </button>}
+      </td>
+      <th scope="row" title={summary}>
+        {mobile ? <button className="lib-name" onClick={() => {remember(code); setQuick(item);}}>{identity}</button>
+          : <Link className="lib-name" onClick={() => remember(code)} state={from} to={detail}>{identity}</Link>}
+      </th>
+      <td className="lib-category" title={summary}>
+        <span>{kind ? types[kind as keyof typeof types] || kind : '—'}{classification[0] ? ' · ' + classification[0] : ''}</span>
+        <small>{classification[1] || item.fund_manager || item.exchange || '—'}</small>
+      </td>
+      <td className="lib-chart" title="最近最多 30 条日线收盘价">
+        {item.trend && item.trend.length > 1 ? <Sparkline data={item.trend} width={78} height={24} strokeWidth={1.6} /> : '—'}
+      </td>
+      <td className="lib-price">{price(item.close)}<small>{item.currency || '—'}</small></td>
+      <td className="lib-delta" title={explanation}>
+        <span className={delta == null || delta === 0 ? '' : delta > 0 ? 'lib-positive' : 'lib-negative'}>
+          {percent(delta)}{item.change_from && <sup>*</sup>}
         </span>
-      ) : NULL_PLACEHOLDER,
-    },
-    {
-      title: '规模',
-      dataIndex: 'fund_size',
-      sorter: (a: any, b: any) => (a.fund_size ?? -Infinity) - (b.fund_size ?? -Infinity),
-      render: (v: number, record: any) => {
-        // For US stocks, show market cap in USD; for ETFs show fund size
-        if (record.market_cap) {
-          const cap = record.market_cap;
-          if (cap >= 1e12) return <span className="tabular-nums mobile-list-item__value">{(cap / 1e12).toFixed(2)}T</span>;
-          if (cap >= 1e9) return <span className="tabular-nums mobile-list-item__value">{(cap / 1e9).toFixed(1)}B</span>;
-          if (cap >= 1e6) return <span className="tabular-nums mobile-list-item__value">{(cap / 1e6).toFixed(1)}M</span>;
-        }
-        if (v) return (
-          <span className="tabular-nums mobile-list-item__value">
-            {(v / 1e8).toFixed(1)}亿
-          </span>
-        );
-        return NULL_PLACEHOLDER;
-      },
-      width: 110,
-    },
-    {
-      title: '近 30 日',
-      key: 'sparkline_30d',
-      width: 100,
-      render: (_: unknown, record: any) => <SparklineCell code={record.code} />,
-    },
-    {
-      title: (
-        <Tooltip title="最新日收盘价，非 tick 级实时行情">
-          <span>最新价</span>
-        </Tooltip>
-      ),
-      key: 'live_price',
-      width: 110,
-      sorter: (a: any, b: any) => {
-        const priceA = liveLatest[a.code]?.price ?? -Infinity;
-        const priceB = liveLatest[b.code]?.price ?? -Infinity;
-        return priceA - priceB;
-      },
-      render: (_: unknown, record: any) => (
-        <LivePriceCell code={record.code} tick={liveLatest[record.code]} />
-      ),
-    },
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 列定义只依赖实时价格
-  ], [liveLatest]);
+        <small>{asOf}</small>
+      </td>
+      <td className="lib-size" title={item.fund_size == null ? undefined : '原始数值 ' + item.fund_size + ' · 未换汇'}>
+        {sizeLabel(item)}<small>{item.market_cap != null ? '市值 ' + item.currency : item.fund_size != null ? '规模 ' + item.currency : ''}</small>
+      </td>
+      <td className="lib-date">{date || '—'}</td>
+      <td className="lib-actions">
+        <Link state={from} onClick={() => remember(code)} to={detail+'?tab=evidence'} aria-label={name+' 研究与披露'}>研究</Link>
+        <Dropdown menu={{items:actions,onClick:({key})=>act(key)}} trigger={['click']} placement="bottomRight">
+          <button type="button" aria-label={name+' 更多操作'}><EllipsisOutlined /></button>
+        </Dropdown>
+      </td>
+    </tr>;
+  }
 
-  // Active filter count for the mobile 筛选 badge.
-  const activeFilterCount = [
-    search, market, category, instrumentType, subCategory, sector, industry,
-    country, manager, underlyingIndex, currency, status, listingMarket, board,
-    exchange,
-  ].filter(Boolean).length
-    + (isQdii != null ? 1 : 0)
-    + (minFundSize != null ? 1 : 0)
-    + (maxFundSize != null ? 1 : 0);
-
-  // Shared filter form — rendered inside FilterToolbar on desktop and
-  // inside the BottomSheet on mobile. Must stay a JSX element (not a
-  // closure component) so input focus survives re-renders.
-  const filterGroups = (
-    <div className="instrument-filter-groups">
-          {/* Stage 1 — coarse filters (always visible).
-              Picking 市场 + 类型 narrows the universe and decides which
-              stage-2 (advanced) filters get exposed below. */}
-          <div className="instrument-filter-group">
-            <div className="instrument-filter-group__title">基础筛选</div>
-            <Row gutter={[16, 12]}>
-              <Col xs={12} sm={8} md={6}>
-                <Input
-                  placeholder="搜索标的代码或名称"
-                  allowClear
-                  className="ad-w-full"
-                  /* Pending indicator while debounce is in flight —
-                     Response: surface work-in-progress so the user sees
-                     feedback the keystroke was received. */
-                  prefix={
-                    debouncedSearch !== search ? (
-                      <Spin
-                        size="small"
-                        indicator={<LoadingOutlined spin />}
-                        className="ad-icon-tertiary"
-                      />
-                    ) : (
-                      <SearchOutlined className="ad-icon-tertiary" />
-                    )
-                  }
-                  value={search}
-                  onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                />
-              </Col>
-              <Col xs={12} sm={8} md={6}>
-                <Select
-                  placeholder="市场"
-                  allowClear
-                  className="ad-w-full"
-                  options={toOptions(markets)}
-                  value={market}
-                  onChange={(v) => { setMarket(v); setPage(1); }}
-                />
-              </Col>
-              <Col xs={12} sm={8} md={6}>
-                <Select
-                  placeholder="类型"
-                  allowClear
-                  className="ad-w-full"
-                  options={[
-                    { label: 'ETF', value: 'ETF' },
-                    { label: '个股', value: 'STOCK' },
-                    { label: '数字货币', value: 'CRYPTO' },
-                  ]}
-                  value={instrumentType}
-                  onChange={(v) => { setInstrumentType(v); setPage(1); }}
-                />
-              </Col>
-              {hasOptions(countries) && (
-                <Col xs={12} sm={8} md={6}>
-                  <Select
-                    placeholder="国家"
-                    allowClear
-                    className="ad-w-full"
-                    options={toOptions(countries)}
-                    value={country}
-                    onChange={(v) => { setCountry(v); setPage(1); }}
-                  />
-                </Col>
-              )}
-              {hasOptions(currencies) && (
-                <Col xs={12} sm={8} md={6}>
-                  <Select
-                    placeholder="币种"
-                    allowClear
-                    className="ad-w-full"
-                    options={toOptions(currencies)}
-                    value={currency}
-                    onChange={(v) => { setCurrency(v); setPage(1); }}
-                  />
-                </Col>
-              )}
-            </Row>
-          </div>
-
-          {/* Stage 2 — fine / cascade filters. Only shown when at least one
-              of (市场, 类型) is selected, so users do not see a flat grid of
-              mostly-irrelevant dropdowns. Each filter is gated by a prerequisite
-              and only renders values that still yield rows given the
-              parent's other selections (cascade context is sent on every
-              facet call). */}
-          {(market || instrumentType) && (
-            <Collapse
-              ghost
-              defaultActiveKey={['advanced']}
-              items={[
-                {
-                  key: 'advanced',
-                  label: (
-                    <span className="ad-text-secondary">
-                      高级筛选
-                      {stage2Summary ? (
-                        <span className="ad-text-tertiary ad-ml-2">{stage2Summary}</span>
-                      ) : null}
-                    </span>
-                  ),
-                  children: (
-                    <div className="instrument-filter-groups">
-                      {/* A股 ETF — 分类 / 行业 / 板块 / 跟踪指数 / 管理公司 / 上市板块 */}
-                      {showA_shareEtfFilters && (
-                        <div className="instrument-filter-group">
-                          <div className="instrument-filter-group__title">A 股 ETF</div>
-                          <Row gutter={[16, 12]}>
-                            {hasOptions(categories) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="分类"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(categories)}
-                                  value={category}
-                                  onChange={(v) => { setCategory(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(industries) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="行业"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(industries)}
-                                  value={industry}
-                                  onChange={(v) => { setIndustry(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(sectors) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="板块"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(sectors)}
-                                  value={sector}
-                                  onChange={(v) => { setSector(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(underlyingIndices) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="跟踪指数"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(underlyingIndices)}
-                                  value={underlyingIndex}
-                                  onChange={(v) => { setUnderlyingIndex(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(managers) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="管理公司"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(managers)}
-                                  value={manager}
-                                  onChange={(v) => { setManager(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(listingMarkets) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="上市地"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(listingMarkets)}
-                                  value={listingMarket}
-                                  onChange={(v) => { setListingMarket(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(boards) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="上市板块"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(boards)}
-                                  value={board}
-                                  onChange={(v) => { setBoard(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                          </Row>
-                        </div>
-                      )}
-
-                      {/* A股 STOCK — 行业 / 板块 / 上市板块 / 状态 */}
-                      {showA_shareStockFilters && (
-                        <div className="instrument-filter-group">
-                          <div className="instrument-filter-group__title">A 股个股</div>
-                          <Row gutter={[16, 12]}>
-                            {hasOptions(industries) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="行业"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(industries)}
-                                  value={industry}
-                                  onChange={(v) => { setIndustry(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(sectors) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="板块"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(sectors)}
-                                  value={sector}
-                                  onChange={(v) => { setSector(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(listingMarkets) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="上市地"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(listingMarkets)}
-                                  value={listingMarket}
-                                  onChange={(v) => { setListingMarket(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(boards) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="上市板块"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(boards)}
-                                  value={board}
-                                  onChange={(v) => { setBoard(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            <Col xs={12} sm={8} md={6}>
-                              <Select
-                                placeholder="状态"
-                                allowClear
-                                className="ad-w-full"
-                                options={STATUS_OPTIONS}
-                                value={status}
-                                onChange={(v) => { setStatus(v); setPage(1); }}
-                              />
-                            </Col>
-                          </Row>
-                        </div>
-                      )}
-
-                      {/* 美股 — 行业 / 交易所 / 状态 */}
-                      {showUsFilters && (
-                        <div className="instrument-filter-group">
-                          <div className="instrument-filter-group__title">美股</div>
-                          <Row gutter={[16, 12]}>
-                            {hasOptions(industries) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="行业 (GICS)"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(industries)}
-                                  value={industry}
-                                  onChange={(v) => { setIndustry(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            <Col xs={12} sm={8} md={6}>
-                              <Select
-                                placeholder="交易所 (NYSE / NASDAQ)"
-                                allowClear
-                                className="ad-w-full"
-                                options={[
-                                  { label: 'NYSE', value: 'NYSE' },
-                                  { label: 'NASDAQ', value: 'NASDAQ' },
-                                ]}
-                                value={exchange}
-                                onChange={(v) => { setExchange(v); setPage(1); }}
-                              />
-                            </Col>
-                            <Col xs={12} sm={8} md={6}>
-                              <Select
-                                placeholder="状态"
-                                allowClear
-                                className="ad-w-full"
-                                options={STATUS_OPTIONS}
-                                value={status}
-                                onChange={(v) => { setStatus(v); setPage(1); }}
-                              />
-                            </Col>
-                          </Row>
-                        </div>
-                      )}
-
-                      {/* 港股 — 行业 / 状态 */}
-                      {showHkFilters && (
-                        <div className="instrument-filter-group">
-                          <div className="instrument-filter-group__title">港股</div>
-                          <Row gutter={[16, 12]}>
-                            {hasOptions(industries) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="行业"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(industries)}
-                                  value={industry}
-                                  onChange={(v) => { setIndustry(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            <Col xs={12} sm={8} md={6}>
-                              <Select
-                                placeholder="状态"
-                                allowClear
-                                className="ad-w-full"
-                                options={STATUS_OPTIONS}
-                                value={status}
-                                onChange={(v) => { setStatus(v); setPage(1); }}
-                              />
-                            </Col>
-                          </Row>
-                        </div>
-                      )}
-
-                      {/* CRYPTO — 赛道 (分类) / 链 (子分类) */}
-                      {showCryptoFilters && (
-                        <div className="instrument-filter-group">
-                          <div className="instrument-filter-group__title">数字货币</div>
-                          <Row gutter={[16, 12]}>
-                            {hasOptions(categories) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="赛道 (Layer1 / DeFi / Meme / ...)"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(categories)}
-                                  value={category}
-                                  onChange={(v) => { setCategory(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                            {hasOptions(subCategories) && (
-                              <Col xs={12} sm={8} md={6}>
-                                <Select
-                                  placeholder="链 (Ethereum / Solana / BSC / ...)"
-                                  allowClear
-                                  className="ad-w-full"
-                                  options={toOptions(subCategories)}
-                                  value={subCategory}
-                                  onChange={(v) => { setSubCategory(v); setPage(1); }}
-                                />
-                              </Col>
-                            )}
-                          </Row>
-                        </div>
-                      )}
-
-                      {/* Size — applies to ETFs only */}
-                      {showQdiiFilter && (
-                        <div className="instrument-filter-group">
-                          <div className="instrument-filter-group__title">规模 / QDII</div>
-                          <Row gutter={[16, 12]}>
-                            <Col xs={12} sm={8} md={6}>
-                              <Select
-                                placeholder="QDII"
-                                allowClear
-                                className="ad-w-full"
-                                options={QDII_OPTIONS}
-                                value={isQdii}
-                                onChange={(v) => { setIsQdii(v); setPage(1); }}
-                              />
-                            </Col>
-                            <Col xs={12} sm={8} md={6}>
-                              <InputNumber
-                                placeholder="最小规模 (元)"
-                                className="ad-w-full"
-                                value={minFundSize}
-                                onChange={(v) => { setMinFundSize(v ?? undefined); setPage(1); }}
-                              />
-                            </Col>
-                            <Col xs={12} sm={8} md={6}>
-                              <InputNumber
-                                placeholder="最大规模 (元)"
-                                className="ad-w-full"
-                                value={maxFundSize}
-                                onChange={(v) => { setMaxFundSize(v ?? undefined); setPage(1); }}
-                              />
-                            </Col>
-                          </Row>
-                        </div>
-                      )}
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          )}
-        </div>
-  );
-
-  return (
-    <PageShell maxWidth="wide">
-      <PageHeader
-        eyebrow="全市场"
-        title="标的列表"
-        description="浏览和搜索全市场标的，按市场、分类、类型筛选"
-        extra={<LastUpdated at={dataUpdatedAt} loading={isFetching && !data} />}
-      />
-
-      <Panel
-        variant="default"
-        padding="md"
-        extra={
-          <ExportButton
-            rows={(data?.items || []) as unknown as Record<string, unknown>[]}
-            filename={`instruments-${[
-              market,
-              instrumentType,
-              category,
-              sector,
-              industry,
-              stage2Summary,
-            ]
-              .filter(Boolean)
-              .join('-') || 'all'}`}
-            headers={['code', 'name', 'category', 'market', 'listing_market', 'board', 'instrument_type', 'status', 'fund_manager', 'underlying_index', 'fund_size', 'market_cap']}
-            successPrefix="已导出标的列表"
-          />
-        }
-      >
-        {isMobile ? (
-          /* P3 (方向 C): mobile first screen carries zero filter chrome —
-             the full form lives in the half sheet behind 筛选. */
-          <div className="mobile-filter-bar">
-            <FilterSheetButton
-              activeCount={activeFilterCount}
-              onReset={handleReset}
-            >
-              {filterGroups}
-            </FilterSheetButton>
-            <span className="mobile-filter-bar__meta">
-              共 {(data?.total || 0).toLocaleString()} 只
-            </span>
-          </div>
-        ) : (
-          <FilterToolbar
-            title="筛选条件"
-            total={`共 ${data?.total || 0} 只`}
-            extra={
-              <Button icon={<ReloadOutlined />} onClick={handleReset}>
-                重置条件
-              </Button>
-            }
-          >
-            {filterGroups}
-          </FilterToolbar>
-        )}
-
-        {isMobile ? (
-          isLoading ? (
-            <LoadingBlock size="lg" />
-          ) : (data?.items?.length || 0) === 0 ? (
-            <EmptyState
-              title="没有符合条件的标的"
-              description="尝试调整上方筛选条件，或清空搜索关键词查看全部标的"
-            />
-          ) : (
-          /* Mobile: hairline row list (geometry via density tokens —
-             .mobile-list/.mobile-list-item, pages-dashboard.css) */
-          <List
-            className="ad-list-compact mobile-list"
-            dataSource={data?.items || []}
-            renderItem={(item: any) => (
-              <div
-                role="button"
-                tabIndex={0}
-                aria-label={`速览 ${item.name || item.code}`}
-                onClick={() =>
-                  setQuickSel({ code: item.code, name: item.name, name_zh: item.name_zh })
-                }
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setQuickSel({ code: item.code, name: item.name, name_zh: item.name_zh });
-                  }
-                }}
-                className="mobile-list-item"
-              >
-                <div className="mobile-list-item__row">
-                  <div className="mobile-list-item__main">
-                    <InstrumentCodeTag code={item.code} name={item.name} name_zh={item.name_zh} />
-                  </div>
-                  <div className="mobile-list-item__metrics">
-                    <LivePriceCell code={item.code} tick={liveLatest[item.code]} />
-                    <span className="tabular-nums mobile-list-item__value">
-                      {item.fund_size ? `${(item.fund_size / 1e8).toFixed(1)}亿` : NULL_PLACEHOLDER}
-                    </span>
-                  </div>
-                </div>
-                <div className="mobile-list-item__tags">
-                  {item.category && (
-                    <ThemeTag>{item.category}</ThemeTag>
-                  )}
-                  {item.market && (
-                    <ThemeTag>{item.market}</ThemeTag>
-                  )}
-                  {item.listing_market && (
-                    <ThemeTag title={`上市市场: ${item.listing_market}`}>
-                      {item.listing_market}
-                    </ThemeTag>
-                  )}
-                  {item.board && (
-                    <ThemeTag
-                      variant={
-                        item.board === '创业板' || item.board === '科创板'
-                          ? 'accent'
-                          : item.board === '北交所'
-                            ? 'warning'
-                            : 'default'
-                      }
-                      title={`所属板块: ${item.board}`}
-                    >
-                      {item.board}
-                    </ThemeTag>
-                  )}
-                  {item.fund_manager && (
-                    <span className="mobile-list-item__meta">{item.fund_manager}</span>
-                  )}
-                </div>
-              </div>
-            )}
-            pagination={{
-              current: page,
-              pageSize: 50,
-              total: data?.total || 0,
-              onChange: setPage,
-              showSizeChanger: false,
-              className: 'mobile-list-pagination',
-            }}
-          />
-          )
-        ) : (
-          /* Desktop: table view */
-          <div className={tableWrapClass}>
-            <Table
-              dataSource={data?.items || []}
-              columns={columns}
-              rowKey="code"
-              loading={isLoading}
-              size="small"
-              scroll={{ x: 'max-content' }}
-              pagination={{
-                current: page,
-                pageSize: 50,
-                total: data?.total || 0,
-                onChange: setPage,
-                showSizeChanger: true,
-              }}
-              locale={{
-                emptyText: <EmptyState title="暂无数据" />,
-              }}
-              onRow={(record) => clickableRow(() => navigate(`/instruments/${record.code}`))}
-            />
-          </div>
-        )}
-      </Panel>
-
-      {/* Mobile quick-look (P3): price snapshot comes from the same
-          MarketStream map the rows read — no extra connection. */}
-      <InstrumentQuickSheet
-        open={isMobile && !!quickSel}
-        onClose={() => setQuickSel(null)}
-        code={quickSel?.code ?? null}
-        name={quickSel?.name}
-        nameZh={quickSel?.name_zh}
-        price={quickSel ? (liveLatest[quickSel.code]?.price ?? null) : null}
-        changePct={quickSel ? (liveLatest[quickSel.code]?.change_pct ?? null) : null}
-      />
-    </PageShell>
-  );
+  const range = items.length ? ((page - 1) * limit + 1) + '–' + ((page - 1) * limit + items.length) : '0';
+  const available = Array.from(new Set([...(options.data || []), ...(market ? [market] : [])]));
+  const filtered = !!(lastQuery || market || type || status || active.length);
+  const busy = list.isFetching || lastQuery !== input.trim();
+  return <section ref={root} className="library" aria-labelledby="lib-title">
+    <header className="lib-head">
+      <h1 id="lib-title">标的库</h1>
+      <span aria-live="polite">{total == null ? '—' : total.toLocaleString('en-US')} 只</span>
+      <nav aria-label="市场筛选">
+        {['', ...available].map(m =>
+          <button type="button" key={m} aria-pressed={(market || '') === m} onClick={() => narrow('market', m)}>
+            {markets[m] || m || '全部市场'}
+          </button>)}
+        {options.isError && <button type="button" onClick={() => options.refetch()}>重试市场</button>}
+      </nav>
+      <div className="lib-tools">
+        <button type="button" aria-label="刷新标的列表" onClick={() => list.refetch()} disabled={busy}>
+          <ReloadOutlined spin={list.isFetching} />
+        </button>
+        <span>当前页</span>
+        <ExportButton rows={items.map(item => ({ ...item }))} headers={headers} filename={'标的库-第'+page+'页'}
+          successPrefix="已导出当前页" type="text" />
+      </div>
+    </header>
+    <div className="lib-controls">
+      <Input aria-label="搜索标的" prefix={<SearchOutlined />} placeholder="代码、中文名或英文名" allowClear
+        value={input} onChange={e => setInput(e.target.value)} />
+      <select aria-label="标的类型" value={type || ''} onChange={e => narrow('type', e.target.value)}>
+        <option value="">全部类型</option>
+        {Object.entries(types).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+      </select>
+      <select aria-label="交易状态" value={status || ''} onChange={e => change({status:e.target.value})}>
+        <option value="">全部状态</option>
+        {Object.entries(statuses).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+      </select>
+      <button className="lib-filter" type="button" aria-expanded={!!draft}
+        onClick={() => setDraft(draft ? null : new URLSearchParams(url))}>
+        <FilterOutlined />筛选{active.length || ''}
+      </button>
+      <select aria-label="全结果排序" value={sort || ''} onChange={e => change({sort:e.target.value})}>
+        <option value="">默认排序</option>
+        {Object.entries(sortLabels).flatMap(([k,v]) => [
+          <option key={'-'+k} value={'-'+k}>{v} ↓</option>,<option key={k} value={k}>{v} ↑</option>,
+        ])}
+      </select>
+      <button type="button" aria-pressed={picking} className="lib-pick" onClick={() => {
+        setPicking(!picking); if (picking) change({compare:undefined},true);
+      }}>{picking ? '退出对比' : '选股对比'}</button>
+    </div>
+    {draft && <Filters draft={draft} update={setDraft} apply={() => {
+      const next = new URLSearchParams(url);
+      advanced.forEach(k => { const v = draft.get(k); if (v) next.set(k,v); else next.delete(k); });
+      change({},false,next);
+    }} />}
+    {!!active.length && <div className="lib-applied">
+      {active.map(k => <button type="button" key={k} onClick={() => change({[k]:undefined})}>
+        {labels[k]} · {k === 'is_qdii' ? url.get(k) === 'true' ? '是' : '否' : url.get(k)} <CloseOutlined />
+      </button>)}
+      <button type="button" onClick={clear}>清空全部条件</button>
+    </div>}
+    {picking && <div className="lib-selection">
+      <strong>已选 {chosen.length} / 10</strong>
+      {chosen.map(c => <button type="button" key={c} onClick={() => pick(c)}>{c} <CloseOutlined /></button>)}
+      {chosen.length >= 2
+        ? <Link to={'/comparison?' + new URLSearchParams({codes:chosen.join(',')})}>收益对比 →</Link>
+        : <span>跨页选择至少 2 只</span>}
+    </div>}
+    {saved.isError && <div className="lib-notice" role="alert">自选状态暂不可用 <Button type="link" onClick={() => saved.refetch()}>重试自选</Button></div>}
+    {list.isError && <div className="lib-notice" role="alert">
+      {items.length ? '更新失败，保留上次结果' : '未能载入标的库，请检查连接或稍后再试'}
+      <Button type="link" onClick={() => list.refetch()}>重新加载</Button>
+    </div>}
+    <div className="lib-meta">
+      <span aria-live="polite">{busy ? '查询中…' : items.length ? '第 ' + range + ' 条' : '—'}
+        {filtered && !active.length && <button type="button" onClick={clear}>重置</button>}
+      </span>
+      <span>日线收盘 · 原币计价{items.some(i => i.change_from) && ' · * 相邻收盘价变动'}</span>
+    </div>
+    <div className="lib-results" aria-busy={busy}>
+      <table aria-label="标的查询结果">
+        <thead><tr>
+          <th scope="col" className="lib-flag">{picking ? '选择' : '自选'}</th>
+          {sortHead('code', '名称 / 代码', 'lib-id')}
+          <th scope="col" className="lib-category">类型与分类</th>
+          <th scope="col" className="lib-chart">近 30 日</th>
+          {sortHead('close','收盘价','lib-price')}
+          {sortHead('change','涨跌幅','lib-delta')}
+          {sortHead('size','规模 / 市值','lib-size')}
+          {sortHead('date','交易日','lib-date')}
+          <th scope="col" className="lib-actions">操作</th>
+        </tr></thead>
+        <tbody>{items.map(row)}</tbody>
+      </table>
+      {list.isLoading && <div className="lib-state"><Spin />正在读取标的与日线</div>}
+      {!items.length && list.isSuccess && <div className="lib-state">
+        <strong>{page > 1 ? '这一页已没有结果' : '没有匹配的标的'}</strong>
+        <span>试试完整代码，或减少筛选条件。</span>
+        {page > 1 && <Button onClick={() => change({page:1})}>回到第一页</Button>}
+        <Button onClick={clear}>重置筛选</Button>
+      </div>}
+      {!!items.length && <div className="lib-pager">
+        <span>共 {total?.toLocaleString('en-US')} 只</span>
+        <Pagination current={page} pageSize={limit} total={total} showSizeChanger={false} showLessItems
+          simple={mobile} onChange={p => change({page:p})} size="small" />
+        <select aria-label="每页条数" value={limit} onChange={e => change({limit:e.target.value})}>
+          {[25,50,100].map(n => <option key={n} value={n}>{n} 条 / 页</option>)}
+        </select>
+      </div>}
+    </div>
+    {!!items.length && <footer className="lib-foot">
+      交易日依各市场数据而异。规模与市值未换汇，缺值显示 —。
+      {items.some(i => i.change_from) && ' * 来源未给出日涨跌幅，按相邻两条未复权收盘价计算，可能跨停牌或除权。'}
+      {items.some(i => sizeLabel(i) === '待核') && ' 部分基金规模原值过小，单位待核。'}
+    </footer>}
+    <InstrumentQuickSheet open={mobile && !!quick} onClose={() => setQuick(null)}
+      code={quick?.code || null} name={quick?.name} nameZh={quick?.name_zh}
+      price={quick?.close} changePct={quick?.change_pct} formatPrice={price}
+      fromList="/instruments" withFundamentals={false}
+      metrics={quick ? [
+        {label:'交易日',value:quick.quote_date || '—'},
+        {label:'分类',value:quick.industry || quick.category || '—'},
+        {label:quick.market_cap != null ? '市值' : '规模',value:sizeLabel(quick) + ' ' + (quick.currency || '')},
+        {label:'市场',value:markets[quick.market] || quick.market},
+      ] : []} />
+  </section>;
 }

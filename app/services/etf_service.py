@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.cache import cache_get, cache_set
 from app.models.etf import ETFHolding, ETFInfo, StockFundamental
 from app.schemas.etf import ETFFilterParams, ETFInfoResponse, ETFListResponse
+from app.services.instrument_library import attach_bars, ordered, size_expression
 
 
 class ETFService:
@@ -144,17 +145,19 @@ class ETFService:
         if params.status and exclude != "status":
             query = query.filter(ETFInfo.status == params.status)
         if params.instrument_type and exclude != "instrument_type":
-            query = query.filter(ETFInfo.instrument_type == params.instrument_type)
+            query = query.filter(ETFInfo.instrument_type == params.instrument_type.upper())
         if params.listing_market and exclude != "listing_market":
             query = query.filter(ETFInfo.listing_market == params.listing_market)
         if params.board and exclude != "board":
             query = query.filter(ETFInfo.board == params.board)
         if params.exchange and exclude != "exchange":
             query = query.filter(ETFInfo.exchange == params.exchange)
-        if params.min_fund_size is not None and exclude != "min_fund_size":
-            query = query.filter(ETFInfo.fund_size >= params.min_fund_size)
-        if params.max_fund_size is not None and exclude != "max_fund_size":
-            query = query.filter(ETFInfo.fund_size <= params.max_fund_size)
+        if params.min_fund_size is not None or params.max_fund_size is not None:
+            size = size_expression() if params.with_quotes else ETFInfo.fund_size
+            if params.min_fund_size is not None and exclude != "min_fund_size":
+                query = query.filter(size >= params.min_fund_size)
+            if params.max_fund_size is not None and exclude != "max_fund_size":
+                query = query.filter(size <= params.max_fund_size)
         return query
 
     def list_etfs(self, params: ETFFilterParams) -> ETFListResponse:
@@ -172,14 +175,16 @@ class ETFService:
         query = self._apply_filters(query, params)
 
         if params.search:
-            search = f"%{params.search}%"
+            search = params.search.strip()
             query = query.filter(
-                (ETFInfo.code.ilike(search)) | (ETFInfo.name.ilike(search))
+                ETFInfo.code.icontains(search, autoescape=True)
+                | ETFInfo.name.icontains(search, autoescape=True)
+                | ETFInfo.name_zh.icontains(search, autoescape=True)
             )
 
         total = query.count()
         offset = (params.page - 1) * params.page_size
-        items = query.offset(offset).limit(params.page_size).all()
+        items = ordered(query, params.sort or "").offset(offset).limit(params.page_size).all()
 
         # Enrich A-share stocks with latest fundamental data
         fundamentals = self._enrich_with_fundamentals(items)
@@ -193,7 +198,9 @@ class ETFService:
             page=params.page,
             page_size=params.page_size,
         )
-        cache_set(cache_key, response.model_dump(), ttl=300)
+        if params.with_quotes:
+            attach_bars(self.db, response.items)
+        cache_set(cache_key, response.model_dump(mode="json"), ttl=300)
         return response
 
     def list_options(self) -> list[dict]:

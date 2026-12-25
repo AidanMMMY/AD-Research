@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -34,6 +35,16 @@ class ETFInfoResponse(ETFInfoBase):
     # Both fields are nullable; only populated for A-share instruments.
     listing_market: str | None = None
     board: str | None = None
+
+
+    quote_date: date | None = None
+    close: float | None = None
+    change_pct: float | None = None
+    change_from: date | None = None
+    trend: list[float] | None = None
+
+
+LibrarySort = Literal["code", "-code", "date", "-date", "size", "-size", "change", "-change", "close", "-close"]
 
 
 class ETFListResponse(BaseModel):
@@ -85,6 +96,8 @@ class ETFFilterParams(BaseModel):
     exchange: str | None = None
     page: int = 1
     page_size: int = 50
+    with_quotes: bool = False
+    sort: LibrarySort | None = None
 
 
 class SparklineOut(BaseModel):

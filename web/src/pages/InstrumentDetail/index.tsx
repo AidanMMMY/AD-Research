@@ -116,7 +116,7 @@ export default function InstrumentDetail() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const fromList = location.state?.fromList;
-  const listName = fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : fromList === '/favorites' ? '我的自选' : fromList === '/research-desk' ? '研究跟踪' : null;
+  const listName = fromList === '/instruments' ? '标的库' : fromList === '/scores' ? '评分排名' : fromList === '/screen' ? '筛选结果' : fromList === '/favorites' ? '我的自选' : fromList === '/research-desk' ? '研究跟踪' : null;
   const backButton = (
     <Button type="text" icon={<ArrowLeftOutlined />} className="symbol-back"
       onClick={() => listName ? navigate(-1) : navigate('/instruments')}>

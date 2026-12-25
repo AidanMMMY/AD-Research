@@ -1,4 +1,9 @@
 export interface InstrumentInfo {
+  quote_date?: string | null;
+  close?: number | null;
+  change_pct?: number | null;
+  change_from?: string | null;
+  trend?: number[] | null;
   code: string;
   name: string;
   name_zh?: string | null;
@@ -36,6 +41,8 @@ export interface InstrumentListResponse {
 }
 
 export interface InstrumentFilterParams {
+  with_quotes?: boolean;
+  sort?: string;
   market?: string;
   category?: string;
   instrument_type?: string;

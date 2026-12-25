@@ -18,6 +18,7 @@ from app.schemas.etf import (
     ETFInfoResponse,
     ETFListResponse,
     EtfOptionItem,
+    LibrarySort,
     SparklineOut,
 )
 from app.services.etf_service import ETFService
@@ -52,6 +53,8 @@ def parse_etf_filter_params(
     # /health time out → nginx 504. Frontends should use search +
     # pagination instead of dumping 10k rows.
     page_size: int = Query(50, ge=1, le=200),
+    with_quotes: bool = Query(False),
+    sort: LibrarySort | None = Query(None),
 ) -> ETFFilterParams:
     """Build ETFFilterParams from query string arguments."""
     return ETFFilterParams(
@@ -75,6 +78,8 @@ def parse_etf_filter_params(
         exchange=exchange,
         page=page,
         page_size=page_size,
+        with_quotes=with_quotes,
+        sort=sort,
     )
 
 

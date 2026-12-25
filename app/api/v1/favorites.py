@@ -26,6 +26,16 @@ def list_favorites(
     return service.list_favorites(username=user.username, limit=limit)
 
 
+@router.get("/selected")
+def selected_favorites(
+    codes: str = Query(min_length=1, max_length=4200),
+    service: FavoriteService = Depends(get_favorite_service),
+    user=Depends(get_current_user),
+) -> list[str]:
+    """Return only the requested codes in the current user's watchlist."""
+    return service.selected_codes(user.username, codes.split(",")[:200])
+
+
 @router.get("/{etf_code}/status", response_model=FavoriteStatusResponse)
 def check_favorite(
     etf_code: str,

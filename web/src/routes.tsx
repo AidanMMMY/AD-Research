@@ -143,7 +143,7 @@ export const routes: RouteConfig[] = [
   { path: '/global/:code', element: wrap(GlobalIndexDetail), auth: true },
   // 自选股（K-watchlist, 2026-07-08）：轻量级关注清单，集中管理入口
   { path: '/favorites', element: wrap(Favorites), auth: true, menu: { name: '我的自选股', label: '我的自选股', icon: 'StarOutlined', group: 'home' } },
-  { path: '/instruments', element: wrap(InstrumentList), auth: true, menu: { name: '标的列表', icon: 'OrderedListOutlined', group: 'market' } },
+  { path: '/instruments', element: wrap(InstrumentList), auth: true, menu: { name: '标的库', icon: 'OrderedListOutlined', group: 'market' } },
   { path: '/instruments/:code', element: wrap(InstrumentDetail), auth: true },
   // Backward-compatible redirects
   { path: '/etfs', element: <Navigate to="/instruments" replace />, auth: true },
@@ -154,7 +154,7 @@ export const routes: RouteConfig[] = [
   { path: '/etfs/:code/holdings-history', element: wrap(EtfHoldingsHistory), auth: true },
   // ---- 个股（合并到标的列表，通过 instrument_type=STOCK 筛选） ----
   // 2026-07-23: 永久重定向到 /instruments，保留 :code 形态
-  { path: '/stocks', element: <Navigate to="/instruments?type=stock" replace />, auth: true },
+  { path: '/stocks', element: <Navigate to="/instruments?type=STOCK" replace />, auth: true },
   { path: '/stocks/:code', element: <LegacyEtfRedirect />, auth: true },
   // === 行情与市场 ===
   // 2026-08-02 IA 调整：加密货币自「交易」组移入（行情品类而非交易动作）
