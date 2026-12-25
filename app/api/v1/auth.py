@@ -32,6 +32,7 @@ from jose import jwt
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.api.account_route import AccountRoute
 from app.api.deps import ACCESS_AUDIENCE, get_current_user, get_current_user_allow_password_change
 from app.config import auth_settings, get_settings
 from app.core.audit import client_ip_from_headers
@@ -75,7 +76,7 @@ from app.services.registration_service import CodeExpiredError, CodeInvalidError
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(route_class=AccountRoute)
 
 # ── Constants ──
 
@@ -212,7 +213,14 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     # detail string is a frontend contract — it must stay distinct from
     # the must_change_password 403 ("请先修改密码后再访问") so clients can
     # route to the right page.
-    if auth_settings.REGISTRATION_ENABLED and user.email and user.email_verified_at is None:
+    if not user.opening_allowed:
+        raise HTTPException(403, "opening credential unavailable")
+    if (
+        auth_settings.REGISTRATION_ENABLED
+        and user.email
+        and user.email_verified_at is None
+        and not user.opening_pending
+    ):
         logger.warning(
             "Login blocked, email not verified: %s",
             sanitize(f"username={request.username} ip={client_ip}"),
@@ -344,7 +352,7 @@ def verify_registration(
         )
 
     user = registration_service.get_user_by_email(db, email, lock=True)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.opening_pending:
         return JSONResponse(
             status_code=400,
             content={"detail": "invalid code", "remaining_attempts": 0},
@@ -395,7 +403,7 @@ def resend_verification(
         )
 
     user = registration_service.get_user_by_email(db, email, lock=True)
-    if user is None or user.email_verified_at is not None:
+    if user is None or user.email_verified_at is not None or user.opening_pending:
         # Unknown / already-verified email: 202 without sending anything
         # (enumeration protection mirrors /register).
         return {"detail": "resent"}
@@ -456,6 +464,9 @@ def verify_link(token: str, db: Session = Depends(_get_db)):
     except (jwt.JWTError, ValueError, TypeError, KeyError):
         return _redirect("0", reason="invalid")
 
+    if user.opening_pending:
+        db.rollback()
+        return _redirect("0", reason="invalid")
     if user.email_verified_at is None:
         registration_service.mark_email_verified(db, user)
         db.commit()
@@ -509,7 +520,7 @@ def forgot_password(
         )
 
     user = registration_service.get_user_by_email(db, email, lock=True)
-    if user is not None and user.is_active:
+    if user is not None and user.is_active and not user.opening_pending:
         code, reset_link = registration_service.issue_verification_code(
             db, user, purpose=PURPOSE_PASSWORD_RESET
         )
@@ -561,6 +572,10 @@ def reset_password(
                 status_code=400,
                 content={"detail": "invalid code", "remaining_attempts": 0},
             )
+
+    if user.opening_pending:
+        db.rollback()
+        raise HTTPException(400, "invalid code")
 
     # Policy first, so a weak password cannot burn one of the 5 code
     # attempts; the same-as-old check deliberately runs AFTER the proof —
@@ -688,6 +703,8 @@ def change_password(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    if not user.is_active or not user.opening_allowed:
+        raise HTTPException(403, "开户凭证已失效，请联系管理员重新发送开户信")
     if not _verify_password(request.old_password, user.password_hash):
         raise HTTPException(status_code=400, detail="旧密码不正确")
 
@@ -700,6 +717,11 @@ def change_password(
 
     user.password_hash = _hash_password(request.new_password)
     user.must_change_password = False
+    if user.opening_pending:
+        # The correct temporary credential proves receipt at the bound address.
+        user.opening_status = "completed"
+        user.opening_expires_at = None
+        user.email_verified_at = datetime.now(UTC)
     registration_service.revoke_password_reset_proofs(db, user.id)
 
     # Revoke every existing refresh token, including this session's old
@@ -750,7 +772,7 @@ def refresh(request: RefreshRequest, db: Session = Depends(_get_db)):
     if stored is None:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
     user = db.get(User, stored.user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or not user.opening_allowed:
         db.rollback()
         raise HTTPException(status_code=401, detail="User inactive or deleted")
     access_token = create_access_token(user, stored.id)

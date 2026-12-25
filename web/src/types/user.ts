@@ -4,23 +4,21 @@ export interface UserAdminItem {
   role: 'admin' | 'user';
   is_active: boolean;
   must_change_password?: boolean;
+  email?: string | null;
+  delivery?: 'pending' | 'sending' | 'sent' | 'failed' | 'completed' | null;
+  opening_version?: number | null;
+  opening_attempted_at?: string | null;
+  opening_expires_at?: string | null;
+  resend_after?: string | null;
   created_at?: string;
   updated_at?: string;
 }
 
 export interface UserCreateRequest {
-  notification_email?: string;
+  email: string;
   username: string;
-  /** Optional — omitted means the server generates a random password */
-  password?: string;
   role: 'admin' | 'user';
-  is_active?: boolean;
-}
-
-export interface UserCreateResponse extends UserAdminItem {
-  delivery?: 'manual' | 'sent' | 'failed';
-  /** One-time plaintext password, only present in the create response */
-  initial_password?: string | null;
+  is_active: boolean;
 }
 
 export interface UserUpdateRequest {

@@ -2,7 +2,6 @@ import client from './client';
 import type {
   UserAdminItem,
   UserCreateRequest,
-  UserCreateResponse,
   UserUpdateRequest,
   PasswordResetRequest,
   PasswordResetResponse,
@@ -10,7 +9,14 @@ import type {
 
 export const adminUsersApi = {
   list: () => client.get<UserAdminItem[]>('/admin/users'),
-  create: (data: UserCreateRequest) => client.post<UserCreateResponse>('/admin/users', data, { timeout: data.notification_email ? 90000 : 30000 }),
+  create: (data: UserCreateRequest) =>
+    client.post<UserAdminItem>('/admin/users', data, { timeout: 90000 }),
+  resendOpening: (id: number, version: number) =>
+    client.post<UserAdminItem>(
+      `/admin/users/${id}/resend-opening`,
+      { version },
+      { timeout: 90000 },
+    ),
   update: (id: number, data: UserUpdateRequest) =>
     client.put<UserAdminItem>(`/admin/users/${id}`, data),
   delete: (id: number) => client.delete(`/admin/users/${id}`),

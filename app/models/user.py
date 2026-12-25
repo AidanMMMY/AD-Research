@@ -1,5 +1,7 @@
 """User account model."""
 
+from datetime import UTC, datetime
+
 from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, false, func
 
 from app.core.database import Base
@@ -53,3 +55,29 @@ class User(Base):
         onupdate=func.now(),
         comment="Last update time",
     )
+
+    # Null identifies pre-existing and self-registered users. Version is only
+    # an optimistic concurrency marker, never a credential or a login proof.
+    opening_status = Column(String(16), nullable=True)
+    opening_version = Column(Integer, nullable=True)
+    opening_attempted_at = Column(DateTime(timezone=True), nullable=True)
+    opening_expires_at = Column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def opening_pending(self) -> bool:
+        return self.opening_status not in (None, "completed")
+
+    @property
+    def opening_allowed(self) -> bool:
+        if not self.opening_pending:
+            return True
+        if (
+            not self.must_change_password
+            or self.opening_status != "sent"
+            or not self.opening_expires_at
+        ):
+            return False
+        expires = self.opening_expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=UTC)
+        return expires > datetime.now(UTC)

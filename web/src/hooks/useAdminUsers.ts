@@ -1,10 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminUsersApi } from '@/api';
-import type {
-  UserCreateRequest,
-  UserUpdateRequest,
-  PasswordResetRequest,
-} from '@/types/user';
+import type { UserCreateRequest, UserUpdateRequest, PasswordResetRequest } from '@/types/user';
 
 export function useAdminUsers() {
   const queryClient = useQueryClient();
@@ -16,16 +12,29 @@ export function useAdminUsers() {
       return res.data;
     },
     staleTime: 30_000,
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (user) =>
+          user.delivery === 'sending' &&
+          user.resend_after &&
+          Date.parse(user.resend_after) > Date.now(),
+      )
+        ? 10_000
+        : false,
   });
 
   const createMutation = useMutation({
     mutationFn: (data: UserCreateRequest) => adminUsersApi.create(data),
-    // Creation can return a one-time plaintext password. Once the page has
-    // copied it to local state and reset the observer, collect it immediately.
+    retry: false,
     gcTime: 0,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+  });
+
+  const resendMutation = useMutation({
+    mutationFn: ({ id, version }: { id: number; version: number }) =>
+      adminUsersApi.resendOpening(id, version),
+    retry: false,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
   });
 
   const updateMutation = useMutation({
@@ -54,6 +63,9 @@ export function useAdminUsers() {
     users: usersQuery.data || [],
     isLoading: usersQuery.isLoading,
     error: usersQuery.error,
+    refetch: usersQuery.refetch,
+    isSending: resendMutation.isPending,
+    resendOpening: resendMutation.mutateAsync,
     create: createMutation.mutateAsync,
     update: updateMutation.mutateAsync,
     delete: deleteMutation.mutateAsync,

@@ -1,13 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AdminUsers from '@/pages/AdminUsers';
 import { useAuthStore } from '@/stores/auth';
@@ -15,6 +8,7 @@ import { useAuthStore } from '@/stores/auth';
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
+  resendOpening: vi.fn(),
   update: vi.fn(),
   delete: vi.fn(),
   resetPassword: vi.fn(),
@@ -86,10 +80,7 @@ function modalOkButton(dialog: HTMLElement) {
   return within(dialog).getByRole('button', { name: /确\s*定|OK|创建账号/ });
 }
 
-function expectPlaintextAbsentFromMutationCache(
-  queryClient: QueryClient,
-  plaintext: string,
-) {
+function expectPlaintextAbsentFromMutationCache(queryClient: QueryClient, plaintext: string) {
   for (const mutation of queryClient.getMutationCache().getAll()) {
     expect(JSON.stringify(mutation.state.data ?? '')).not.toContain(plaintext);
   }
@@ -118,71 +109,140 @@ describe('AdminUsers 自动密码流程', () => {
 
   afterEach(cleanup);
 
-  it('邮件开通只提交邮箱并由服务器生成临时密码', async () => {
-    api.create.mockResolvedValue({ data: { username: 'newuser', delivery: 'sent', initial_password: null } });
+  it('开户只提交绑定邮箱，管理员看不到初始密码', async () => {
+    api.create.mockResolvedValue({ data: { username: 'newuser', delivery: 'sent' } });
     renderAdminUsers();
     const dialog = await openCreateModal();
-    fireEvent.click(within(dialog).getAllByRole('switch')[0]);
-    fireEvent.change(await within(dialog).findByPlaceholderText('friend@example.com'), {
-      target: { value: 'reader@example.com' },
+    expect(dialog.querySelector('input[type="password"]')).toBeNull();
+    fireEvent.change(within(dialog).getByPlaceholderText('friend@example.com'), {
+      target: { value: 'Reader@EXAMPLE.com' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: '创建并发送开通邮件' }));
+    fireEvent.click(modalOkButton(dialog));
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
-    expect(api.create.mock.calls[0][0]).toMatchObject({
-      username: 'newuser', notification_email: 'reader@example.com', is_active: true,
+    expect(api.create.mock.calls[0][0]).toEqual({
+      username: 'newuser',
+      email: 'reader@example.com',
+      is_active: true,
+      role: 'user',
     });
-    expect(api.create.mock.calls[0][0].password).toBeUndefined();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByText(/初始密码/)).not.toBeInTheDocument();
   });
 
-  it('创建请求 pending 时重复点击确认只产生一个请求，且不能关闭弹窗', async () => {
+  it('缺少或错误的邮箱不会提交', async () => {
+    renderAdminUsers();
+    const dialog = await openCreateModal();
+    for (const value of ['', 'incorrect-format']) {
+      fireEvent.change(within(dialog).getByPlaceholderText('friend@example.com'), {
+        target: { value },
+      });
+      fireEvent.click(modalOkButton(dialog));
+      await within(dialog).findByText('请输入有效的邮箱地址');
+      expect(api.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it('创建请求进行中禁用重复提交并保留弹窗', async () => {
     const pending = deferred<unknown>();
     api.create.mockReturnValue(pending.promise);
     renderAdminUsers();
     const dialog = await openCreateModal();
-
+    fireEvent.change(within(dialog).getByPlaceholderText('friend@example.com'), {
+      target: { value: 'reader@example.com' },
+    });
     fireEvent.click(modalOkButton(dialog));
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
     fireEvent.click(modalOkButton(dialog));
     expect(api.create).toHaveBeenCalledTimes(1);
-
-    const cancel = within(dialog).getByRole('button', { name: /^(取\s*消|Cancel)$/ });
-    fireEvent.click(cancel);
+    fireEvent.click(within(dialog).getByRole('button', { name: /^(取\s*消|Cancel)$/ }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-
-    // Let the pending mutation finish so its zero-GC cleanup does not outlive
-    // this test's QueryClient.
-    pending.resolve({ data: {} });
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
+    pending.resolve({ data: { delivery: 'failed' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('创建响应复制到本地后立即清 mutation cache，关闭后清本地明文', async () => {
-    const plaintext = 'CreateOneTime123';
-    api.create.mockResolvedValue({
-      data: {
-        id: 3,
-        username: 'newuser',
+  it('在已有账号下核对收件人并重发，只传用户 ID 与版本', async () => {
+    api.list.mockResolvedValue({
+      data: [
+        {
+          id: 8,
+          username: 'demo',
+          email: 'reader@example.com',
+          role: 'user',
+          is_active: true,
+          must_change_password: true,
+          delivery: 'failed',
+          opening_version: 2,
+        },
+      ],
+    });
+    api.resendOpening.mockResolvedValue({ data: { delivery: 'sent' } });
+    renderAdminUsers();
+    expect(await screen.findByText(/提交未确认 · 待重发/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重发开户信' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('reader@example.com')).toBeInTheDocument();
+    expect(dialog.querySelector('input')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认发送' }));
+    await waitFor(() => expect(api.resendOpening).toHaveBeenCalledWith(8, 2));
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.resetPassword).not.toHaveBeenCalled();
+  });
+
+  it('禁用开户时明确告知不会发送，收件邮箱仍须填写', async () => {
+    api.create.mockResolvedValue({ data: { delivery: 'pending' } });
+    renderAdminUsers();
+    const dialog = await openCreateModal('deferred_user');
+    fireEvent.click(within(dialog).getByRole('switch'));
+    const create = await within(dialog).findByRole('button', { name: '创建禁用账号' });
+    expect(within(dialog).getByText(/暂不发送开户信/)).toBeInTheDocument();
+    fireEvent.click(create);
+    await within(dialog).findByText('请输入有效的邮箱地址');
+    expect(api.create).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByPlaceholderText('friend@example.com'), {
+      target: { value: 'deferred@example.org' },
+    });
+    fireEvent.click(create);
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith({
+        username: 'deferred_user',
+        email: 'deferred@example.org',
+        is_active: false,
         role: 'user',
-        is_active: true,
-        initial_password: plaintext,
-      },
-    });
-    const { queryClient } = renderAdminUsers();
-    const dialog = await openCreateModal();
+      }),
+    );
+    expect(api.resendOpening).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(modalOkButton(dialog));
-    expect(await screen.findByText(plaintext)).toBeInTheDocument();
-    await waitFor(() => {
-      expectPlaintextAbsentFromMutationCache(queryClient, plaintext);
+  it('提交中的邮件不能重复发送，已过期的临时密码可重发，已完成的账号无重发入口', async () => {
+    const base = { is_active: true, role: 'user', email: 'one@example.org', opening_version: 1 };
+    api.list.mockResolvedValue({
+      data: [
+        {
+          ...base,
+          id: 2,
+          username: 'queued',
+          delivery: 'sending',
+          resend_after: new Date(Date.now() + 240000).toISOString(),
+        },
+        {
+          ...base,
+          id: 3,
+          username: 'expired',
+          email: 'two@example.org',
+          delivery: 'sent',
+          opening_expires_at: new Date(0).toISOString(),
+        },
+        { ...base, id: 4, username: 'verified', email: 'three@example.org', delivery: 'completed' },
+      ],
     });
-
-    fireEvent.click(screen.getByRole('button', { name: /我\s*已\s*保\s*存/ }));
-    await waitFor(() => {
-      expect(screen.queryByText(plaintext)).not.toBeInTheDocument();
-    });
-    expectPlaintextAbsentFromMutationCache(queryClient, plaintext);
+    renderAdminUsers();
+    expect(await screen.findByText('提交中…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /秒后可重发/ })).toBeDisabled();
+    expect(screen.getByText('临时密码已过期')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重发开户信' })).toBeEnabled();
+    expect(screen.getByText('已完成首登改密')).toBeInTheDocument();
+    expect(api.resendOpening).not.toHaveBeenCalled();
   });
 
   it('重置密码同样防止重复请求并清除响应中的明文', async () => {

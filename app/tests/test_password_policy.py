@@ -2,9 +2,8 @@
 
 Covers the 2026-10-24 user-management enhancement:
   * shared policy: >=8 chars, at least one letter and one digit, <=64 chars
-  * admin create/reset generate a random password when none is given and
-    flag ``must_change_password=True``; the plaintext is returned once in
-    the response and never persisted
+  * opening credentials are delivered by email only; legacy password resets
+    remain separate and force a password change
   * POST /auth/change-password verifies the old password, clears the flag,
     revokes old refresh tokens and returns a usable replacement session
   * login / /auth/me expose the ``must_change_password`` flag
@@ -170,58 +169,230 @@ def test_generate_random_password_satisfies_policy():
 # ── Admin create / reset ──
 
 
-def test_create_user_auto_generates_password(db_session, seeded_users):
-    """Omitting password ⇒ server generates one, returns it once, flags
-    must_change_password, and never stores the plaintext."""
-    with _AdminClient(db_session, seeded_users["admin"]) as client:
-        resp = client.post(
-            "/api/v1/admin/users",
-            json={"username": "newbie", "role": "user"},
+def test_create_user_requires_a_unique_normalized_mailbox_and_no_explicit_password(
+    db_session, seeded_users
+):
+    data = {"username": "invited", "email": "  Reader+One@Example.ORG "}
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.admin_users.send_notice", return_value="sent") as send,
+    ):
+        for bad in (
+            "",
+            "abc",
+            "a@b",
+            ".a@example.org",
+            "a@b..org",
+            "x@example.org\n",
+            "a@-bad.org",
+        ):
+            assert (
+                client.post("/api/v1/admin/users", json={**data, "email": bad}).status_code == 422
+            )
+        assert client.post("/api/v1/admin/users", json={"username": "invited"}).status_code == 422
+        stale = generate_random_password(20)
+        rejected = client.post("/api/v1/admin/users", json={**data, "password": stale})
+        assert rejected.status_code == 422 and stale not in rejected.text
+        malformed = client.post("/api/v1/auth/login", json={"password": stale})
+        assert malformed.status_code == 422 and stale not in malformed.text
+        assert (
+            client.post(
+                "/api/v1/admin/users", json={**data, "notification_email": "other@example.org"}
+            ).status_code
+            == 422
         )
-        list_resp = client.get("/api/v1/admin/users")
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    initial = body["initial_password"]
-    assert initial and validate_password(initial) is None
-    assert body["must_change_password"] is True
+        send.assert_not_called()
+        result = client.post("/api/v1/admin/users", json=data)
+        assert result.status_code == 201
+        body = result.json()
+        assert body["email"] == "reader+one@example.org" and body["delivery"] == "sent"
+        assert "initial_password" not in body and "password_hash" not in body
+        assert body["must_change_password"] is True and body["opening_version"] == 1
+        for duplicate in (
+            data,
+            {**data, "email": "different@example.com"},
+            {**data, "username": "other", "email": "reader+one@example.org"},
+        ):
+            assert client.post("/api/v1/admin/users", json=duplicate).status_code == 409
+        send.assert_called_once()
+        to, username, initial = send.call_args.args
+        assert to == body["email"] and username == body["username"]
+        assert len(initial) == 20 and validate_password(initial) is None
+        user = db_session.get(User, body["id"])
+        assert user.email_verified_at is None and user.opening_allowed
+        assert auth_module._verify_password(initial, user.password_hash)
+        assert initial not in result.text and initial not in client.get("/api/v1/admin/users").text
+        from app.models.audit_log import AuditLog
 
-    # The plaintext is a create-only field, never exposed by user lists.
-    assert list_resp.status_code == 200, list_resp.text
-    assert all("initial_password" not in item for item in list_resp.json())
-
-    user = db_session.query(User).filter(User.username == "newbie").one()
-    assert user.must_change_password is True
-    assert initial not in user.password_hash
-    assert auth_module._verify_password(initial, user.password_hash)
+        assert all(initial not in str(a.__dict__) for a in db_session.query(AuditLog))
+        assert initial not in str(user.__dict__)
 
 
-def test_create_user_explicit_weak_password_422(db_session, seeded_users):
-    with _AdminClient(db_session, seeded_users["admin"]) as client:
-        resp = client.post(
+def test_disable_and_resend_opening(db_session, seeded_users):
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.admin_users.send_notice", return_value="sent") as send,
+    ):
+        result = client.post(
             "/api/v1/admin/users",
-            json={"username": "weakpw", "password": "short1"},
+            json={
+                "username": "newadmin",
+                "email": "demo@example.org",
+                "role": "admin",
+                "is_active": False,
+            },
         )
-        too_long = client.post(
-            "/api/v1/admin/users",
-            json={"username": "longpw", "password": "a1" * 40},
+        assert result.status_code == 201 and result.json()["delivery"] == "pending"
+        target = "/api/v1/admin/users/" + str(result.json()["id"])
+        resend = target + "/resend-opening"
+        assert client.post(resend, json={"version": 1}).status_code == 409
+        assert client.put(target, json={"is_active": True}).status_code == 200
+        send.assert_not_called()
+        assert (
+            client.post(resend, json={"version": 1, "email": "bad@example.org"}).status_code == 422
         )
-    assert resp.status_code == 422
-    assert "密码" in resp.json()["detail"]
-    assert too_long.status_code == 422
-    assert "64" in too_long.json()["detail"]
+        assert client.post(resend, json={"version": 1}).json()["delivery"] == "sent"
+        assert client.post(resend, json={"version": 1}).status_code == 409
+        assert client.post(resend, json={"version": 2}).status_code == 429
+        assert client.post(target + "/reset-password", json={}).status_code == 409
+        assert (
+            client.put(
+                "/api/v1/admin/users/" + str(seeded_users["admin"].id), json={"is_active": False}
+            ).status_code
+            == 409
+        )
+        assert client.put(target, json={"is_active": False}).json()["delivery"] == "pending"
+        assert not db_session.get(User, result.json()["id"]).opening_allowed
+        assert (
+            client.post(
+                f"/api/v1/admin/users/{seeded_users['member'].id}/resend-opening",
+                json={"version": 1},
+            ).status_code
+            == 409
+        )
+        send.assert_called_once()
 
 
-def test_create_user_explicit_password_also_forces_change(db_session, seeded_users):
-    with _AdminClient(db_session, seeded_users["admin"]) as client:
-        resp = client.post(
-            "/api/v1/admin/users",
-            json={"username": "explicit1", "password": "Good-pass123"},
+def test_failed_opening_is_unusable_then_reissued_for_first_change(db_session, seeded_users):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.audit_log import AuditLog
+
+    target = "/api/v1/admin/users"
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.admin_users.send_notice", side_effect=["failed", "sent", "sent"]) as send,
+        patch("app.api.deps.SessionLocal", sessionmaker(bind=db_session.get_bind())),
+        patch("app.api.deps.is_token_blacklisted", return_value=False),
+        patch("app.api.v1.auth.check_login_rate_limit", return_value=(True, 1)),
+        patch("app.api.v1.auth.clear_login_attempts"),
+        patch.object(auth_module.auth_settings, "REGISTRATION_ENABLED", True),
+    ):
+        app.dependency_overrides[auth_module._get_db] = _override_db(db_session)
+        data = {"username": "visitor", "email": "bound@example.org"}
+        r = client.post(target, json=data)
+        assert r.status_code == 201 and r.json()["delivery"] == "failed"
+        uid = r.json()["id"]
+        endpoint = f"{target}/{uid}/resend-opening"
+
+        def login(value):
+            return client.post(
+                "/api/v1/auth/login", json={"username": data["username"], "password": value}
+            )
+
+        def allow_retry():
+            member = db_session.get(User, uid)
+            member.opening_attempted_at = datetime.now(UTC) - timedelta(minutes=10)
+            db_session.commit()
+
+        rejected = send.call_args.args[2]
+        assert login(rejected).status_code == 403
+        assert client.post(target, json=data).status_code == 409
+        allow_retry()
+        assert client.post(endpoint, json={"version": 1}).json()["delivery"] == "sent"
+        first = send.call_args.args[2]
+        assert rejected != first and login(rejected).status_code == 401
+        opened = login(first).json()
+        assert opened["user"]["must_change_password"] is True
+        headers = {"Authorization": "Bearer " + opened["access_token"]}
+        assert client.get("/api/v1/auth/devices", headers=headers).status_code == 403
+        member = db_session.get(User, uid)
+        member.opening_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        db_session.commit()
+        assert login(first).status_code == 403
+        assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+        assert (
+            client.post(
+                "/api/v1/auth/refresh", json={"refresh_token": opened["refresh_token"]}
+            ).status_code
+            == 401
         )
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    assert body["initial_password"] == "Good-pass123"
-    user = db_session.query(User).filter(User.username == "explicit1").one()
-    assert user.must_change_password is True
+        allow_retry()
+        assert client.post(endpoint, json={"version": 2}).json()["delivery"] == "sent"
+        second = send.call_args.args[2]
+        assert second != first and login(first).status_code == 401
+        assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+        access = login(second).json()["access_token"]
+        headers = {"Authorization": "Bearer " + access}
+        incomplete = client.post(
+            "/api/v1/auth/change-password", json={"old_password": second}, headers=headers
+        )
+        assert incomplete.status_code == 422 and second not in incomplete.text
+        for invalid in ("abc1234", "abcdefgh", "12345678", second):
+            result = client.post(
+                "/api/v1/auth/change-password",
+                json={"old_password": second, "new_password": invalid},
+                headers=headers,
+            )
+            assert result.status_code == 422
+        chosen = generate_random_password()
+        result = client.post(
+            "/api/v1/auth/change-password",
+            json={"old_password": second, "new_password": chosen},
+            headers=headers,
+        )
+        assert result.status_code == 200
+        assert (
+            client.get(
+                "/api/v1/auth/devices",
+                headers={"Authorization": "Bearer " + result.json()["access_token"]},
+            ).status_code
+            == 200
+        )
+        assert not login(chosen).json()["user"]["must_change_password"]
+        db_session.expire_all()
+        assert db_session.get(User, uid).email_verified_at
+        assert db_session.get(User, uid).opening_status == "completed"
+        assert client.post(endpoint, json={"version": 3}).status_code == 409
+        assert send.call_count == 3
+        assert db_session.query(User).filter_by(email=data["email"]).count() == 1
+        assert not any(
+            s in str(a.__dict__)
+            for a in db_session.query(AuditLog)
+            for s in (first, second, rejected)
+        )
+
+
+def test_opening_routes_reject_members(db_session, seeded_users):
+    token, _ = auth_module._issue_token_pair(db_session, seeded_users["member"])
+    db_session.commit()
+    with (
+        patch("app.api.deps.SessionLocal", sessionmaker(bind=db_session.get_bind())),
+        patch("app.api.deps.is_token_blacklisted", return_value=False),
+        patch("app.api.v1.admin_users.send_notice") as send,
+        TestClient(app) as client,
+    ):
+        for path, body in [
+            ("", {"username": "new", "email": "test@example.org"}),
+            ("/1/resend-opening", {"version": 1}),
+        ]:
+            r = client.post(
+                "/api/v1/admin/users" + path,
+                json=body,
+                headers={"Authorization": "Bearer " + token},
+            )
+            assert r.status_code == 403
+        send.assert_not_called()
 
 
 def test_reset_password_auto_generates_and_flags(db_session, seeded_users):
@@ -596,11 +767,11 @@ def test_account_email_delivery(db_session, seeded_users, monkeypatch, outcome):
             smtp_password="test",
             smtp_user="test",
             smtp_from="test",
-            frontend_base_url="https://example.org",
+            frontend_base_url="https://www.alloyresearch.net",
         ),
     )
     monkeypatch.setattr(
-        "app.api.v1.admin_users.generate_random_password", lambda: "Example1&notreal"
+        "app.api.v1.admin_users.generate_random_password", lambda length: "Example1&notreal"
     )
     with (
         _AdminClient(db_session, seeded_users["admin"]) as client,
@@ -610,19 +781,21 @@ def test_account_email_delivery(db_session, seeded_users, monkeypatch, outcome):
         for extra in (
             {"password": "DontUse1"},
             {"notification_email": "a\n@example.org"},
-            {"is_active": False},
+            {"notification_email": "a@bad-.org"},
         ):
             assert client.post("/api/v1/admin/users", json={**data, **extra}).status_code == 422
         response = client.post("/api/v1/admin/users", json=data)
         assert response.status_code == 201
         assert response.json()["delivery"] == ("sent" if outcome else "failed")
-        assert response.json()["must_change_password"] and not response.json()["initial_password"]
+        assert response.json()["must_change_password"] and "initial_password" not in response.json()
         assert "Example1" not in response.text
         assert client.post("/api/v1/admin/users", json=data).status_code == 409
         send.assert_called_once()
         args = send.call_args.args
         assert "Example1&amp;notreal" in args[2] and "Example1&notreal" in args[3]
-        assert "https://example.org/login" in args[2]
+        assert "https://www.alloyresearch.net/login" in args[2]
+        assert send.call_args.kwargs == {"retry_once": False}
+        assert all("24 小时" in part for part in args[2:])
         assert (
             "<b>"
             not in notice.render_notice("<b>", "A1", "https://example.org")[0]
@@ -642,3 +815,66 @@ def test_account_email_delivery(db_session, seeded_users, monkeypatch, outcome):
             body = bodies[kind]
             assert body.count(signature) == 1
             assert body.index("很高兴你也来了") < body.index(signature) < body.index("临时密码")
+
+
+def test_opening_requires_official_link_and_verified_transport_and_does_not_retry(
+    monkeypatch, caplog
+):
+    from types import SimpleNamespace
+
+    from app.services import account_opening, transactional_email
+
+    settings = SimpleNamespace(
+        smtp_host="mail.example.org",
+        smtp_port=587,
+        smtp_password="fake",
+        smtp_user="test@example.org",
+        smtp_from="test@example.org",
+        frontend_base_url="https://www.alloyresearch.net",
+        smtp_use_tls=False,
+    )
+    monkeypatch.setattr(account_opening, "get_settings", lambda: settings)
+    monkeypatch.setattr(transactional_email, "get_settings", lambda: settings)
+    credential = generate_random_password(20)
+    send_args = ("recipient@example.org", "guest", credential)
+    with patch.object(
+        transactional_email, "_send_via_smtp", side_effect=TimeoutError(credential)
+    ) as smtp:
+        assert account_opening.send_notice(*send_args) == "failed"
+        settings.smtp_use_tls = True
+        settings.frontend_base_url = "https://example.org"
+        assert account_opening.send_notice(*send_args) == "failed"
+        smtp.assert_not_called()
+        settings.frontend_base_url = "https://www.alloyresearch.net"
+        assert account_opening.send_notice(*send_args) == "failed"
+        smtp.assert_called_once()
+    assert credential not in caplog.text and "recipient@example.org" not in caplog.text
+
+
+def test_interrupted_opening_can_recover_after_the_lease(db_session, seeded_users):
+    from datetime import UTC, datetime, timedelta
+
+    user = User(
+        username="aborted",
+        email="aborted@example.org",
+        role="user",
+        is_active=True,
+        password_hash=auth_module._hash_password(generate_random_password()),
+        must_change_password=True,
+        opening_status="sending",
+        opening_version=1,
+        opening_attempted_at=datetime.now(UTC) - timedelta(minutes=3),
+    )
+    db_session.add(user)
+    db_session.commit()
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.admin_users.send_notice", return_value="sent") as send,
+    ):
+        endpoint = f"/api/v1/admin/users/{user.id}/resend-opening"
+        assert client.post(endpoint, json={"version": 1}).status_code == 429
+        user.opening_attempted_at = datetime.now(UTC) - timedelta(minutes=6)
+        db_session.commit()
+        assert client.post(endpoint, json={"version": 1}).json()["delivery"] == "sent"
+        assert client.post(endpoint, json={"version": 1}).status_code == 409
+        assert send.call_count == 1

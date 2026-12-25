@@ -10,9 +10,8 @@ Safety contract:
   * never raises — the register endpoint must still return 201 so the
     frontend's resend flow stays available when the SMTP leg fails;
   * never logs the message body (the verification email carries the
-    plaintext code) — failures log only the exception type + sanitized
-    message;
-  * one synchronous retry on failure (registration volume is tiny; no
+    plaintext code) — failures log only the exception type;
+  * by default one synchronous retry on failure (registration volume is tiny; no
     queue complexity per design §3.3).
 """
 
@@ -29,7 +28,6 @@ from email.mime.text import MIMEText
 from pathlib import Path
 
 from app.config import get_settings
-from app.core.log_sanitize import sanitize
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +82,10 @@ def _send_via_smtp(settings, msg: MIMEMultipart, to: str) -> None:
             server.quit()
 
 
-def send_email(to: str, subject: str, html_body: str, text_body: str) -> bool:
-    """Send one transactional email; retry once; never raise.
+def send_email(
+    to: str, subject: str, html_body: str, text_body: str, *, retry_once: bool = True
+) -> bool:
+    """Send a transactional email. A lost final SMTP ACK may still mean delivery.
 
     Returns ``True`` on successful dispatch. SMTP unconfigured → log a
     warning (no code, no body) and return ``False``.
@@ -95,21 +95,16 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> bool:
         logger.warning("transactional email skipped: SMTP not configured (subject=%r)", subject)
         return False
 
-    msg = _build_message(settings, to, subject, html_body, text_body)
-    for attempt in (1, 2):
+    for attempt in (1, 2) if retry_once else (1,):
         try:
+            msg = _build_message(settings, to, subject, html_body, text_body)
             _send_via_smtp(settings, msg, to)
             return True
         except Exception as exc:
-            # Exception text can carry server replies only — never the
-            # message body — but sanitize defensively anyway.
+            # Server replies can include message excerpts or recipient details.
             logger.warning(
-                "transactional email attempt %d failed: %s: %s (subject=%r)",
-                attempt,
-                type(exc).__name__,
-                sanitize(str(exc)),
-                subject,
+                "transactional email attempt %d failed (%s)", attempt, type(exc).__name__
             )
-            if attempt == 1:
+            if retry_once and attempt == 1:
                 time.sleep(_RETRY_DELAY_SECONDS)
     return False

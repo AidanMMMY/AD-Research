@@ -74,6 +74,10 @@ export default function Login() {
       const detail = (err as AxiosError<{ detail?: string }>)?.response?.data?.detail;
       // 未完成邮箱验证（自助注册 2026-10-25）：明确指出下一步，而不是笼统的
       // 「登录失败」，验证页里可以重发验证邮件。
+      if (status === 403 && detail === 'opening credential unavailable') {
+        message.warning('临时密码尚未生效或已过期，请联系管理员重新发送开户信');
+        return;
+      }
       if (status === 403 && detail === 'email not verified') {
         message.info('这个账号还没完成邮箱验证，先去验证一下邮箱');
         navigate('/register/verify');

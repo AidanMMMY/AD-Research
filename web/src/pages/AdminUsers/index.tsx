@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { AxiosError } from 'axios';
 import {
+  Alert,
   Table,
   Button,
   Modal,
@@ -7,26 +9,25 @@ import {
   Input,
   Select,
   Switch,
-  Space,
   Tooltip,
   Typography,
   message,
   Popconfirm,
 } from 'antd';
-import {
-  PlusOutlined,
-  EditOutlined,
-  DeleteOutlined,
-  KeyOutlined,
-} from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined, KeyOutlined } from '@ant-design/icons';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
-import Panel from '@/components/Panel';
-import SectionHeading from '@/components/SectionHeading';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
+import './styles.css';
 import ThemeTag from '@/components/ThemeTag';
 import { useAdminUsers } from '@/hooks/useAdminUsers';
 import { useAuthStore } from '@/stores/auth';
-import type { UserAdminItem } from '@/types/user';
+import type {
+  PasswordResetRequest,
+  UserAdminItem,
+  UserCreateRequest,
+  UserUpdateRequest,
+} from '@/types/user';
 import { validatePassword } from '@/utils/passwordPolicy';
 
 const ROLE_OPTIONS = [
@@ -49,20 +50,27 @@ export default function AdminUsers() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAdminItem | null>(null);
-  // One-time plaintext password returned by create/reset. It only lives
-  // in this modal state and is discarded as soon as the modal closes.
+  // Only the separate legacy administrative reset can show a replacement password.
   const [initialPasswordInfo, setInitialPasswordInfo] = useState<{
     username: string;
     password: string;
   } | null>(null);
   const [createForm] = Form.useForm();
-  const byEmail = Form.useWatch('byEmail', createForm);
+  const active = Form.useWatch('is_active', createForm);
+  const creatingAdmin = Form.useWatch('role', createForm) === 'admin';
+  const recipient = Form.useWatch('email', createForm)?.trim().toLowerCase();
+  // Leave room for a wide sidebar and all six columns before using the table.
+  const compact = !useBreakpoint().xl;
   const [editForm] = Form.useForm();
   const [resetForm] = Form.useForm();
 
   const {
     users,
     isLoading,
+    error,
+    refetch,
+    resendOpening,
+    isSending,
     create,
     update,
     delete: deleteUser,
@@ -75,42 +83,92 @@ export default function AdminUsers() {
 
   const isSelf = (record: UserAdminItem) => record.username === currentUser?.username;
 
-  const handleCreate = async (values: any) => {
-    if (isCreating) return;
-    try {
-      const { data } = await create({
-        username: values.username,
-        password: values.byEmail ? undefined : values.password || undefined,
-        notification_email: values.byEmail ? values.notification_email.trim() : undefined,
-        role: values.role,
-        is_active: values.is_active,
-      });
-      if (data.initial_password) {
-        setInitialPasswordInfo({
-          username: data.username,
-          password: data.initial_password,
-        });
-      }
-      // The one-time plaintext now has its own local display state; do not
-      // retain the Axios response in TanStack's mutation cache.
-      resetCreateMutation();
-      if (data.delivery === 'failed') {
-        Modal.warning({
-          title: '账号已创建，邮件投递未确认',
-          content: '请勿重复建号。请核对邮箱，使用「重置密码」使原临时密码失效，再安全转交新密码。',
-        });
-      } else {
-        message.success(data.delivery === 'sent' ? '账号已创建，邮件已提交至邮件服务器' : '用户创建成功');
-      }
-      setIsCreateOpen(false);
-      createForm.resetFields();
-    } catch (err: any) {
-      const detail = err?.response?.data?.detail;
-      message.error(typeof detail === 'string' ? detail : '创建未确认，请刷新用户列表后再试');
+  const [invitation, setInvitation] = useState<UserAdminItem | null>(null);
+  const [now, setNow] = useState(Date.now);
+  const busy = useRef(false);
+  const nextDeadline = Math.min(
+    ...users.flatMap((user) =>
+      [user.resend_after, user.delivery === 'sent' && user.opening_expires_at]
+        .map((at) => (at ? Date.parse(at) : 0))
+        .filter((at) => at > now),
+    ),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(nextDeadline)) return;
+    const remaining = nextDeadline - Date.now();
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, remaining <= 300000 ? Math.min(1000, remaining) : remaining),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextDeadline, now]);
+
+  const notify = (data: UserAdminItem, fresh: boolean) => {
+    const prefix = fresh ? '账号已创建。' : '';
+    if (data.delivery === 'failed') {
+      message.warning(
+        `${prefix}邮件提交未确认，临时密码不可用。请在此账号下重发，无需重新建号。`,
+        8,
+      );
+    } else if (data.delivery === 'sent') {
+      message.success(`${prefix}邮件服务器已接受开户信，请收件人查收。`);
+    } else if (data.delivery === 'pending') {
+      message.info('账号已创建并禁用。启用后请在列表中点击「发送开户信」。');
+    } else {
+      message.info('请刷新列表核对开户信状态。');
     }
   };
 
-  const handleEdit = async (values: any) => {
+  const handleCreate = async (values: UserCreateRequest) => {
+    if (busy.current || isCreating) return;
+    busy.current = true;
+    try {
+      const { data } = await create({
+        username: values.username.trim(),
+        email: values.email.trim().toLowerCase(),
+        role: values.role,
+        is_active: values.is_active,
+      });
+      resetCreateMutation();
+      setIsCreateOpen(false);
+      createForm.resetFields();
+      setNow(Date.now());
+      notify(data, true);
+    } catch (error) {
+      const response = (error as AxiosError<{ detail?: string }>).response;
+      const detail = response?.data?.detail;
+      if (!response || response.status >= 500) {
+        setIsCreateOpen(false);
+        createForm.resetFields();
+        message.warning('创建结果待确认，请先刷新列表核对用户名和邮箱，避免重复提交。', 8);
+      } else {
+        message.error(typeof detail === 'string' ? detail : '请核对用户名及邮箱格式');
+      }
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const handleSend = async () => {
+    if (!invitation?.opening_version || busy.current || isSending) return;
+    busy.current = true;
+    try {
+      const { data } = await resendOpening({
+        id: invitation.id,
+        version: invitation.opening_version,
+      });
+      notify(data, false);
+    } catch (error) {
+      const detail = (error as AxiosError<{ detail?: string }>).response?.data?.detail;
+      message.warning(typeof detail === 'string' ? detail : '提交结果待确认，请先刷新列表核对。');
+    } finally {
+      setNow(Date.now());
+      setInvitation(null);
+      busy.current = false;
+    }
+  };
+
+  const handleEdit = async (values: UserUpdateRequest) => {
     if (!editingUser) return;
     try {
       await update({
@@ -120,7 +178,11 @@ export default function AdminUsers() {
           is_active: values.is_active,
         },
       });
-      message.success('更新成功');
+      message.success(
+        editingUser.delivery === 'pending' && values.is_active
+          ? '账号已启用，请核对邮箱并发送开户信'
+          : '更新成功',
+      );
       setIsEditOpen(false);
       setEditingUser(null);
       editForm.resetFields();
@@ -138,7 +200,7 @@ export default function AdminUsers() {
     }
   };
 
-  const handleResetPassword = async (values: any) => {
+  const handleResetPassword = async (values: PasswordResetRequest) => {
     if (!editingUser || isResettingPassword) return;
     try {
       const { data } = await resetPassword({
@@ -156,8 +218,9 @@ export default function AdminUsers() {
       setIsResetOpen(false);
       setEditingUser(null);
       resetForm.resetFields();
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail || '密码重置失败');
+    } catch (err) {
+      const detail = (err as AxiosError<{ detail?: string }>).response?.data?.detail;
+      message.error(typeof detail === 'string' ? detail : '密码重置失败');
     }
   };
 
@@ -176,182 +239,291 @@ export default function AdminUsers() {
     setIsResetOpen(true);
   };
 
-  const columns = [
-    { title: 'ID', dataIndex: 'id', width: 60 },
-    { title: '用户名', dataIndex: 'username' },
-    {
-      title: '角色',
-      dataIndex: 'role',
-      width: 100,
-      render: (v: string) =>
-        v === 'admin' ? (
-          <ThemeTag variant="accent">管理员</ThemeTag>
+  const pending = (row: UserAdminItem) => !!row.delivery && row.delivery !== 'completed';
+  const eligible = (row: UserAdminItem) => !row.resend_after || Date.parse(row.resend_after) <= now;
+  const stamp = (value?: string | null) =>
+    value
+      ? new Date(value).toLocaleString('zh-CN', {
+          timeZone: 'Asia/Shanghai',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+      : '—';
+  const deliveryStatus = (row: UserAdminItem) => {
+    if (row.delivery === 'completed')
+      return row.must_change_password ? (
+        '重置后待改密'
+      ) : (
+        <ThemeTag variant="success">已完成首登改密</ThemeTag>
+      );
+    if (!row.delivery) return row.must_change_password ? '待改密' : '—';
+    if (!row.is_active) return '启用后可发信';
+    if (row.delivery === 'pending') return <ThemeTag variant="warning">待发送</ThemeTag>;
+    if (row.delivery === 'sending' && !eligible(row)) return '提交中…';
+    if (row.delivery === 'failed' || row.delivery === 'sending') {
+      return <ThemeTag variant="error">提交未确认 · 待重发</ThemeTag>;
+    }
+    if (!row.opening_expires_at || Date.parse(row.opening_expires_at) <= now) {
+      return <ThemeTag variant="warning">临时密码已过期</ThemeTag>;
+    }
+    return (
+      <div className="account-mail-status">
+        <ThemeTag variant="accent">已提交 · 待改密</ThemeTag>
+        <small>{stamp(row.opening_expires_at)} 前有效</small>
+      </div>
+    );
+  };
+  const identity = (row: UserAdminItem) => (
+    <div className="account-identity">
+      <div>
+        <strong>{row.username}</strong>
+        {isSelf(row) && <small> · 我</small>}
+        {!compact && <small> · ID {row.id}</small>}
+      </div>
+      {row.email && <span>{row.email}</span>}
+    </div>
+  );
+  const role = (row: UserAdminItem) => (row.role === 'admin' ? '管理员' : '普通用户');
+  const status = (row: UserAdminItem) =>
+    row.is_active ? <ThemeTag variant="success">启用</ThemeTag> : <ThemeTag>禁用</ThemeTag>;
+  const actions = (row: UserAdminItem) => {
+    if (isSelf(row)) return <span className="account-note">当前账号</span>;
+    const initial = row.delivery === 'pending';
+    const seconds = row.resend_after ? Math.ceil((Date.parse(row.resend_after) - now) / 1000) : 0;
+    return (
+      <div className="account-actions">
+        <Button size="small" onClick={() => openEdit(row)}>
+          编辑
+        </Button>
+        {pending(row) ? (
+          row.is_active && (
+            <Button
+              size="small"
+              type="link"
+              disabled={!eligible(row) || isSending || !row.email}
+              onClick={() => setInvitation(row)}
+            >
+              {seconds > 0 ? `${seconds} 秒后可重发` : initial ? '发送开户信' : '重发开户信'}
+            </Button>
+          )
         ) : (
-          <ThemeTag variant="default">普通用户</ThemeTag>
-        ),
-    },
+          <Tooltip title="重置密码">
+            <Button
+              size="small"
+              type="text"
+              icon={<KeyOutlined />}
+              onClick={() => openReset(row)}
+              aria-label="重置密码"
+            />
+          </Tooltip>
+        )}
+        <Popconfirm
+          title="确认删除"
+          description={`确定要删除用户 ${row.username} 吗？`}
+          onConfirm={() => handleDelete(row)}
+          okText="删除"
+          cancelText="取消"
+          okButtonProps={{ danger: true }}
+        >
+          <Button
+            size="small"
+            type="text"
+            danger
+            icon={<DeleteOutlined />}
+            aria-label={`删除用户 ${row.username}`}
+          />
+        </Popconfirm>
+      </div>
+    );
+  };
+  const columns = [
+    { title: '账号与邮箱', render: (_: unknown, row: UserAdminItem) => identity(row) },
+    { title: '角色', width: 96, render: (_: unknown, row: UserAdminItem) => role(row) },
+    { title: '状态', width: 76, render: (_: unknown, row: UserAdminItem) => status(row) },
     {
-      title: '状态',
-      dataIndex: 'is_active',
-      width: 90,
-      render: (v: boolean) =>
-        v ? <ThemeTag variant="success">启用</ThemeTag> : <ThemeTag variant="default">禁用</ThemeTag>,
+      title: '开户进度',
+      width: 175,
+      render: (_: unknown, row: UserAdminItem) => deliveryStatus(row),
     },
     {
       title: '创建时间',
+      width: 136,
       dataIndex: 'created_at',
-      render: (v: string) => (v ? new Date(v).toLocaleString('zh-CN') : '-'),
+      render: (value?: string) =>
+        value ? new Date(value).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '—',
     },
-    {
-      title: '操作',
-      width: 180,
-      render: (_: any, record: UserAdminItem) => {
-        const self = isSelf(record);
-        const tooltipTitle = self ? '不能修改自己的账号' : '';
-        return (
-          <Space>
-            <Tooltip title={self ? tooltipTitle : ''}>
-              <Button
-                size="small"
-                icon={<EditOutlined />}
-                onClick={() => openEdit(record)}
-                disabled={self}
-              >
-                编辑
-              </Button>
-            </Tooltip>
-            <Tooltip title={self ? tooltipTitle : '重置该用户密码'}>
-              <Button
-                size="small"
-                type="text"
-                icon={<KeyOutlined />}
-                onClick={() => openReset(record)}
-                disabled={self}
-                aria-label="重置密码"
-              />
-            </Tooltip>
-            <Popconfirm
-              title="确认删除"
-              description={`确定要删除用户 ${record.username} 吗？`}
-              onConfirm={() => handleDelete(record)}
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              disabled={self}
-            >
-              <Tooltip title={self ? tooltipTitle : ''}>
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  disabled={self}
-                >
-                  删除
-                </Button>
-              </Tooltip>
-            </Popconfirm>
-          </Space>
-        );
-      },
-    },
+    { title: '操作', width: 228, render: (_: unknown, row: UserAdminItem) => actions(row) },
   ];
 
   return (
     <PageShell maxWidth="wide">
       <PageHeader
         title="用户管理"
-        description="管理平台用户账号，配置角色权限与启用状态"
+        description="开户信只发送到账号绑定的邮箱。已提交表示邮件服务器已接受，实际送达需由收件人确认。"
         extra={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setIsCreateOpen(true)}
-          >
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsCreateOpen(true)}>
             新增用户
           </Button>
         }
       />
-
-      <SectionHeading title="用户列表" />
-      <Panel variant="default" padding="md">
+      <div className="account-toolbar">
+        <strong>用户列表 · {users.length}</strong>
+        <span className="account-note">北京时间</span>
+        <Button size="small" type="text" onClick={() => void refetch()}>
+          刷新状态
+        </Button>
+      </div>
+      {error && <Alert type="error" showIcon message="用户列表读取失败，请刷新状态后重试" />}
+      {compact ? (
+        <div className="account-rows">
+          {isLoading && <div role="status">正在读取用户列表…</div>}
+          {users.map((row) => (
+            <article key={row.id}>
+              <div className="account-line">
+                {identity(row)}
+                {status(row)}
+              </div>
+              <div className="account-line">
+                <span>
+                  {role(row)} · ID {row.id}
+                </span>
+                {deliveryStatus(row)}
+              </div>
+              {row.created_at && (
+                <small className="account-note">
+                  创建于{' '}
+                  {new Date(row.created_at).toLocaleDateString('zh-CN', {
+                    timeZone: 'Asia/Shanghai',
+                  })}
+                </small>
+              )}
+              {actions(row)}
+            </article>
+          ))}
+        </div>
+      ) : (
         <Table
           dataSource={users}
           columns={columns}
           rowKey="id"
           size="small"
           loading={isLoading}
-          scroll={{ x: 'max-content' }}
+          tableLayout="fixed"
           pagination={false}
         />
-      </Panel>
+      )}
 
-      {/* Create Modal */}
       <Modal
         title="新增用户"
         open={isCreateOpen}
-        okText={byEmail ? '创建并发送开通邮件' : '创建账号'}
+        okText={active === false ? '创建禁用账号' : '创建账号并发送开户信'}
         confirmLoading={isCreating}
         closable={!isCreating}
-        maskClosable={!isCreating}
+        maskClosable={false}
         keyboard={!isCreating}
         cancelButtonProps={{ disabled: isCreating }}
         onCancel={() => {
-          if (isCreating) return;
-          setIsCreateOpen(false);
-          createForm.resetFields();
+          if (!isCreating) {
+            setIsCreateOpen(false);
+            createForm.resetFields();
+          }
         }}
         onOk={() => createForm.submit()}
-        width={480}
+        width={470}
         destroyOnClose
       >
         <Form
           form={createForm}
           layout="vertical"
           onFinish={handleCreate}
+          disabled={isCreating}
           initialValues={{ role: 'user', is_active: true }}
+          className="account-create"
+          autoComplete="off"
         >
           <Form.Item
             name="username"
             label="用户名"
-            rules={[{ required: true, message: '请输入用户名' }]}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                max: 50,
+                message: '请输入用户名，最多 50 个字符',
+              },
+            ]}
           >
-            <Input placeholder="用户名" />
-          </Form.Item>
-          <Form.Item name="byEmail" label="邮件开通" valuePropName="checked">
-            <Switch disabled={isCreating} onChange={(checked) => {
-              if (checked) createForm.setFieldsValue({ is_active: true, password: undefined });
-            }} />
-          </Form.Item>
-          {byEmail ? (
-            <Form.Item
-              name="notification_email" label="通知邮箱" preserve={false}
-              extra="请核对收件人。邮件包含用户名及随机临时密码，首次登录必须改密。此地址仅用于本次投递。"
-              rules={[{ required: true, type: 'email', max: 254, message: '请输入有效的通知邮箱' }]}
-            >
-              <Input type="email" autoComplete="off" placeholder="friend@example.com" />
-            </Form.Item>
-          ) : (
-            <Form.Item name="password" label="初始密码（可选）" preserve={false}
-              rules={[optionalPasswordRule]}
-              extra="至少 8 位，含英文字母和数字。首次登录必须改密。">
-              <Input.Password placeholder="留空则自动生成" autoComplete="new-password" />
-            </Form.Item>
-          )}
-          <Form.Item
-            name="role"
-            label="角色"
-            rules={[{ required: true, message: '请选择角色' }]}
-          >
-            <Select options={ROLE_OPTIONS} />
+            <Input placeholder="用户名" maxLength={50} />
           </Form.Item>
           <Form.Item
-            name="is_active"
-            label="启用状态"
-            valuePropName="checked"
+            name="email"
+            label="收件邮箱"
+            rules={[
+              {
+                required: true,
+                type: 'email',
+                max: 254,
+                transform: (v?: string) => v?.trim(),
+                message: '请输入有效的邮箱地址',
+              },
+            ]}
+            extra="该邮箱将绑定账号，请核对收件人。"
           >
-            <Switch disabled={byEmail} />
+            <Input
+              placeholder="friend@example.com"
+              type="email"
+              autoComplete="off"
+              autoCapitalize="none"
+            />
           </Form.Item>
+          <div className="account-options">
+            <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
+              <Select options={ROLE_OPTIONS} />
+            </Form.Item>
+            <Form.Item name="is_active" label="启用账号" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </div>
+          <Alert
+            type={active === false || creatingAdmin ? 'warning' : 'info'}
+            showIcon
+            description={
+              active !== false && creatingAdmin && (
+                <strong className="account-recipient">
+                  {recipient || '收件人'} 将获得管理员权限，请再次核对邮箱。
+                </strong>
+              )
+            }
+            message={
+              active === false
+                ? '暂不发送开户信。启用后，在列表中选择「发送开户信」。'
+                : '系统将发送登录链接、用户名和随机临时密码。密码 24 小时内有效，首次登录须改密。'
+            }
+          />
         </Form>
+      </Modal>
+
+      <Modal
+        open={!!invitation}
+        title={invitation?.delivery === 'pending' ? '发送开户信' : '重发开户信'}
+        okText="确认发送"
+        confirmLoading={isSending}
+        closable={!isSending}
+        maskClosable={false}
+        cancelButtonProps={{ disabled: isSending }}
+        keyboard={!isSending}
+        onCancel={() => {
+          if (!isSending) setInvitation(null);
+        }}
+        onOk={handleSend}
+      >
+        {invitation && identity(invitation)}
+        <p className="account-confirm">
+          请核对上方收件人。本次将签发新的临时密码，旧密码和此前的登录会话立即失效。即使发信失败，也需重新发送。
+        </p>
       </Modal>
 
       {/* Edit Modal */}
@@ -368,18 +540,10 @@ export default function AdminUsers() {
         destroyOnClose
       >
         <Form form={editForm} layout="vertical" onFinish={handleEdit}>
-          <Form.Item
-            name="role"
-            label="角色"
-            rules={[{ required: true, message: '请选择角色' }]}
-          >
+          <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
             <Select options={ROLE_OPTIONS} />
           </Form.Item>
-          <Form.Item
-            name="is_active"
-            label="启用状态"
-            valuePropName="checked"
-          >
+          <Form.Item name="is_active" label="启用状态" valuePropName="checked">
             <Switch />
           </Form.Item>
         </Form>
@@ -419,7 +583,7 @@ export default function AdminUsers() {
       {/* One-time initial password. No "show again" path exists: closing
           this modal discards the only plaintext copy held by the UI. */}
       <Modal
-        title="初始密码（仅显示一次）"
+        title="重置密码（仅显示一次）"
         open={initialPasswordInfo !== null}
         onCancel={() => setInitialPasswordInfo(null)}
         footer={
@@ -433,7 +597,7 @@ export default function AdminUsers() {
         {initialPasswordInfo && (
           <>
             <Typography.Paragraph>
-              账号已创建，未发送邮件。此密码只显示一次，用户首次登录将被要求修改。请复制并安全地转交给用户
+              密码已重置，未发送邮件。此密码只显示一次，用户下次登录须改密。请复制并安全地转交给用户
               <Typography.Text strong> {initialPasswordInfo.username}</Typography.Text>。
             </Typography.Paragraph>
             <Typography.Paragraph>

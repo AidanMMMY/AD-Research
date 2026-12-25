@@ -279,7 +279,7 @@ def _authenticate_current_user(
             )
             .first()
         )
-        if not user:
+        if not user or not user.opening_allowed:
             raise HTTPException(status_code=401, detail="Invalid or inactive session")
         # The handover also permits this dedicated account to log in via
         # JWT when the key is unavailable. Apply the same data contract.
@@ -337,7 +337,12 @@ def count_active_admins(db: Session) -> int:
     Used by ``admin_users`` write paths to enforce "at least one active
     admin must remain" (last-admin protection).
     """
-    return db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
+    # An unredeemed invitation cannot serve as the last functioning administrator.
+    return db.query(User).filter(
+        User.role == "admin",
+        User.is_active.is_(True),
+        User.opening_status.is_(None) | (User.opening_status == "completed"),
+    ).count()
 
 
 def assert_would_keep_at_least_one_admin(
@@ -363,7 +368,7 @@ def assert_would_keep_at_least_one_admin(
 
     # Demoting/deactivating an admin only matters when the target is
     # currently an active admin.
-    currently_admin = target.role == "admin" and target.is_active
+    currently_admin = target.role == "admin" and target.is_active and not target.opening_pending
     will_still_be_admin = effective_role == "admin" and effective_active
     if currently_admin and not will_still_be_admin:
         active_admin_count = count_active_admins(db)

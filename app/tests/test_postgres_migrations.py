@@ -120,6 +120,31 @@ def test_empty_upgrade_legacy_data_and_restore(postgres):
     assert sql(legacy, "restored") == "old|1|sent"
     sql("SELECT * FROM etf_holding_stats LIMIT 1", "restored")
 
+    # Existing accounts must keep their credentials, even when email is NULL.
+    previous = "d4acb92018a1"
+    postgres(*alembic, "downgrade", previous)
+    sql(
+        "INSERT INTO users (username, role, password_hash, is_active, must_change_password) "
+        "VALUES ('legacy_migration', 'admin', 'unchanged_fixture', true, true)"
+    )
+    postgres(*alembic, "upgrade", "head")
+    assert (
+        sql(
+            "SELECT role, is_active, password_hash, must_change_password, email IS NULL, "
+            "opening_status IS NULL, opening_expires_at IS NULL, opening_version IS NULL, "
+            "opening_attempted_at IS NULL FROM users WHERE username='legacy_migration'"
+        )
+        == "admin|t|unchanged_fixture|t|t|t|t|t|t"
+    )
+    sql(
+        "UPDATE users SET opening_status='failed', opening_version=1 "
+        "WHERE username='legacy_migration'"
+    )
+    blocked = postgres(*alembic, "downgrade", previous, check=False)
+    assert blocked.returncode != 0 and "Resolve pending invitations" in blocked.stderr
+    assert sql("SELECT version_num FROM alembic_version") == head
+    assert sql("SELECT opening_status FROM users WHERE username='legacy_migration'") == "failed"
+
     # Never convert an unexpected migration state into a successful install.
     sql("UPDATE alembic_version SET version_num='unknown_revision'")
     failed = postgres(*alembic, "upgrade", "head", check=False)

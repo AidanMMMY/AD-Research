@@ -1,0 +1,84 @@
+.account-toolbar,
+.account-actions,
+.account-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-toolbar {
+  margin: 16px 0 10px;
+}
+.account-toolbar strong {
+  margin-inline-end: auto;
+}
+.account-note,
+.account-identity small,
+.account-mail-status small,
+.account-identity span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.account-identity,
+.account-mail-status {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+
+.account-create,
+.account-confirm {
+  margin-top: 16px;
+}
+.account-create .ant-form-item {
+  margin-bottom: 16px;
+}
+.account-recipient {
+  overflow-wrap: anywhere;
+}
+.account-options {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 24px;
+}
+.account-confirm {
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+.account-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.account-actions .ant-btn {
+  min-height: 32px;
+}
+.account-actions .ant-btn-link {
+  padding-inline: 3px;
+}
+.account-rows article {
+  display: grid;
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border-default);
+}
+.account-line {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.account-line .account-mail-status {
+  justify-items: end;
+}
+.account-rows .account-actions {
+  gap: 10px;
+}
+.account-rows .ant-btn {
+  min-height: 38px;
+  min-width: 38px;
+}
+.account-rows .account-actions .ant-btn-dangerous {
+  margin-left: auto;
+}
