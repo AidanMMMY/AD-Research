@@ -74,6 +74,8 @@ from app.schemas.auth import (
 from app.services import registration_service
 from app.services.password_policy import validate_password
 from app.services.registration_service import CodeExpiredError, CodeInvalidError
+from app.services.session_policy import deadline, limits
+from app.services.user_activity import record
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +84,6 @@ router = APIRouter(route_class=AccountRoute)
 # ── Constants ──
 
 ACCESS_TOKEN_MINUTES = 15  # short-lived
-REFRESH_TOKEN_DAYS = 30
 
 
 # ── DB helper ──
@@ -164,10 +165,13 @@ def _issue_token_pair(db: Session, user: User) -> tuple[str, str]:
     with login bookkeeping or a password change.
     """
     raw_refresh = _generate_refresh_token()
+    now = datetime.now(UTC)
     session = RefreshToken(
         user_id=user.id,
         token_hash=_hash_token(raw_refresh),
-        expires_at=datetime.now(UTC) + timedelta(days=REFRESH_TOKEN_DAYS),
+        created_at=now,
+        last_interaction_at=now,
+        expires_at=now + timedelta(hours=limits(user.role)[1]),
     )
     db.add(session)
     db.flush()
@@ -216,12 +220,14 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
 
     user = account.with_for_update().first()
     if not user or not _verify_password(request.password, user.password_hash):
+        record(db, user.id if user else None, "login_failed")
         logger.warning(
             "Failed login attempt: %s",
             sanitize(f"ip={client_ip}"),
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:
+        record(db, user.id, "login_blocked")
         raise HTTPException(status_code=401, detail="User is inactive")
 
     # Self-registration gate (2026-10-25): an account whose email has not
@@ -230,6 +236,7 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     # the must_change_password 403 ("请先修改密码后再访问") so clients can
     # route to the right page.
     if not user.opening_allowed:
+        record(db, user.id, "login_blocked")
         raise HTTPException(403, "opening credential unavailable")
     if (
         auth_settings.REGISTRATION_ENABLED
@@ -241,6 +248,7 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
             "Login blocked, email not verified: %s",
             sanitize(f"ip={client_ip}"),
         )
+        record(db, user.id, "login_blocked")
         raise HTTPException(status_code=403, detail="email not verified")
 
     # Successful login — clear the per-user counter so the user doesn't
@@ -250,6 +258,7 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     # Generate tokens
     access_token, raw_refresh = _issue_token_pair(db, user)
     db.commit()
+    record(db, user.id, "login")
 
     return LoginResponse(
         access_token=access_token,
@@ -390,6 +399,7 @@ def verify_registration(
 
     access_token, raw_refresh = _issue_token_pair(db, user)
     db.commit()
+    record(db, user.id, "signup")
     logger.info(
         "registration_verified: %s", sanitize(f"user_id={user.id} username={user.username}")
     )
@@ -641,6 +651,7 @@ def reset_password(
     )
     access_token, raw_refresh = _issue_token_pair(db, user)
     db.commit()
+    record(db, user.id, "password_reset")
     clear_login_attempts(user.username)
     logger.info(
         "password_reset_completed: %s", sanitize(f"user_id={user.id} username={user.username}")
@@ -778,6 +789,7 @@ def change_password(
     )
     access_token, raw_refresh = _issue_token_pair(db, user)
     db.commit()
+    record(db, user.id, "password_changed")
     # A successful change proves control of the old password; do not leave
     # the user carrying earlier near-limit failures into their next login.
     clear_login_attempts(user.username)
@@ -807,10 +819,11 @@ def refresh(request: RefreshRequest, db: Session = Depends(_get_db)):
             RefreshToken.revoked.is_(False),
             RefreshToken.expires_at > now,
         )
-        .values(
-            token_hash=_hash_token(raw_refresh), expires_at=now + timedelta(days=REFRESH_TOKEN_DAYS)
+        .values(token_hash=_hash_token(raw_refresh))
+        .returning(
+            RefreshToken.id, RefreshToken.user_id, RefreshToken.device_id,
+            RefreshToken.created_at, RefreshToken.last_interaction_at, RefreshToken.expires_at,
         )
-        .returning(RefreshToken.id, RefreshToken.user_id, RefreshToken.device_id)
         .execution_options(synchronize_session=False)
     ).first()
     if stored is None:
@@ -819,6 +832,9 @@ def refresh(request: RefreshRequest, db: Session = Depends(_get_db)):
     if not user or not user.is_active or not user.opening_allowed:
         db.rollback()
         raise HTTPException(status_code=401, detail="User inactive or deleted")
+    if deadline(stored, user.role) <= datetime.now(UTC):
+        db.rollback()
+        raise HTTPException(status_code=401, detail="Login expired")
     access_token = create_access_token(user, stored.id)
 
     # Update device last_active.
@@ -853,6 +869,7 @@ def logout(
         RefreshToken.user_id == current_user.id,
     ).update({"revoked": True})
     db.commit()
+    record(db, current_user.id, "logout")
     blacklist_token(request.state.access_jti, ttl=_remaining_ttl(request.state.access_exp))
     return {"detail": "Logged out"}
 

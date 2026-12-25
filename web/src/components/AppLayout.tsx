@@ -61,6 +61,7 @@ import { menuRoutes } from '@/routes';
 import { workspaceGroups, taskFor, relatedPath, sectionTitles } from '@/navigation';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useTheme, type Theme } from '@/hooks/useTheme';
+import { useWorkspaceActivity } from '@/hooks/useWorkspaceActivity';
 import { useFocusRestore } from '@/hooks/useFocusRestore';
 import OnboardingTour from '@/components/OnboardingTour';
 import PerformanceIndicator from '@/components/PerformanceIndicator';
@@ -185,11 +186,14 @@ function MobileDock({ onOpen }: { onOpen: () => void }) {
   </nav>;
 }
 
-function SidebarContent({ collapsed, onItemClick }: { collapsed: boolean; onItemClick?: () => void }) {
+export function SidebarContent({ collapsed, onItemClick }: { collapsed: boolean; onItemClick?: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
   const admin = useAuthStore(s => s.user?.role === 'admin');
   const current = taskFor(location.pathname);
+  const query = new URLSearchParams(location.search);
+  const destination = (path: string) => path === location.pathname
+    ? location : relatedPath(path, location.pathname, query);
   return <>
     <Link className="app-layout__logo" aria-label="AlloyResearch 首页" to="/dashboard" onClick={onItemClick}>
       <AlloyMark />
@@ -198,36 +202,55 @@ function SidebarContent({ collapsed, onItemClick }: { collapsed: boolean; onItem
     <nav className="ws-nav" aria-label="主导航">
       {workspaceGroups.map(group => {
         const inGroup = group === current?.group;
-        const paths = group.tasks.flatMap(task => task.paths).filter(path => canOpen(path, admin));
-        if (!paths.length || (!admin && group.label === '运维')) return null;
+        if (!admin && group.label === '运维') return null;
+        // Present one destination per task. SectionLinks owns individual pages.
+        const entries = group.tasks.flatMap(task => {
+          const path = task.paths.find(candidate => canOpen(candidate, admin));
+          return path ? [{ path, task }] : [];
+        });
+        if (!entries.length) return null;
         const Icon = iconMap[group.icon];
+        const selected = entries.find(entry => entry.task === current?.task);
+        // A one-task utility group should not open a one-item menu.
+        if (group.auxiliary && entries.length === 1) {
+          const {path, task} = entries[0];
+          if (collapsed) return <div key={group.label} className={inGroup ? 'has-active' : ''}>
+            <button type="button" className="workspace-rail" aria-label={task.label}
+              title={task.label} aria-current={selected ? 'location' : undefined}
+              onClick={() => { navigate(destination(path)); onItemClick?.(); }}>
+              <Icon /><span>{group.short}</span>
+            </button>
+          </div>;
+          return <Link key={group.label} className="ws-utility" to={destination(path)}
+            onClick={onItemClick} aria-current={selected ? 'location' : undefined}>
+            <Icon />{task.label}
+          </Link>;
+        }
         if (collapsed) return <div key={group.label} className={inGroup ? 'has-active' : ''}>
           <Dropdown trigger={['click']} placement="bottomLeft" menu={{
-            items: paths.map(path => ({key:path, label:labelFor(path)})),
-            selectedKeys: current ? [current.path] : [],
-            onClick: ({key}) => { navigate(key); onItemClick?.(); },
+            items: entries.map(({path, task}) => ({key:path, label:task.label})),
+            selectedKeys: selected ? [selected.path] : [],
+            onClick: ({key}) => { navigate(destination(key)); onItemClick?.(); },
           }}>
             <button type="button" className="workspace-rail" aria-label={group.label} aria-haspopup="menu">
               <Icon /><span>{group.short}</span>
             </button>
           </Dropdown>
         </div>;
+        const links = entries.map(({path, task}) => {
+          const EntryIcon = iconMap[routesByPath.get(path)?.menu?.icon || ''] ?? Icon;
+          return <Link key={path} to={destination(path)} onClick={onItemClick}
+            aria-current={current?.task === task ? 'location' : undefined}>
+            {!group.auxiliary && <EntryIcon />}{task.label}
+          </Link>;
+        });
         if (group.auxiliary) return <details className="ws-extra" key={group.label} open={inGroup}>
           <summary><Icon />{group.label}<DownOutlined /></summary>
-          {paths.map(path => <Link key={path} to={path} onClick={onItemClick}
-            aria-current={current?.path === path ? 'page' : undefined}>{labelFor(path)}</Link>)}
+          {links}
         </details>;
         return <div className="ws-group" key={group.label}>
           <span>{group.label}</span>
-          {group.tasks.map(task => {
-            const path = task.paths[0];
-            if (!canOpen(path, admin)) return null;
-            const EntryIcon = iconMap[routesByPath.get(path)?.menu?.icon || ''] ?? Icon;
-            return <Link key={path} to={path} onClick={onItemClick}
-              aria-current={current?.task === task ? 'location' : undefined}>
-              <EntryIcon />{task.label}
-            </Link>;
-          })}
+          {links}
         </div>;
       })}
     </nav>
@@ -400,6 +423,7 @@ export default function AppLayout() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const location = useLocation();
+  useWorkspaceActivity(location.pathname);
   // Open the shared sheet without covering the current page’s controls.
   const openAISheet = useAIChatSheetStore((s) => s.openSheet);
 

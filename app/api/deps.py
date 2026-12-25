@@ -37,6 +37,7 @@ from app.services.risk_analysis_service import RiskAnalysisService
 from app.services.scoring_service import ScoringService
 from app.services.screening_service import ScreeningService
 from app.services.sector_rotation_service import SectorRotationService
+from app.services.session_policy import deadline
 from app.services.signal_service import SignalService
 from app.services.stock_fundamental_service import StockFundamentalService
 from app.services.strategy_comparison_service import StrategyComparisonService
@@ -268,8 +269,8 @@ def _authenticate_current_user(
         raise HTTPException(status_code=401, detail="Token has been revoked")
 
     with SessionLocal() as db:
-        user = (
-            db.query(User)
+        row = (
+            db.query(User, RefreshToken)
             .join(RefreshToken, RefreshToken.user_id == User.id)
             .filter(
                 User.id == user_id,
@@ -280,7 +281,10 @@ def _authenticate_current_user(
             )
             .first()
         )
-        if not user or not user.opening_allowed:
+        if not row or deadline(row[1], row[0].role) <= datetime.now(UTC):
+            raise HTTPException(status_code=401, detail="Invalid or inactive session")
+        user = row[0]
+        if not user.opening_allowed:
             raise HTTPException(status_code=401, detail="Invalid or inactive session")
         # The handover also permits this dedicated account to log in via
         # JWT when the key is unavailable. Apply the same data contract.

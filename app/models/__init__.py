@@ -51,6 +51,7 @@ from app.models.trading import (
     RiskRule,
 )
 from app.models.user import User
+from app.models.user_activity import UserActivity
 from app.models.web_vitals import WebVitalsLog
 
 __all__ = [
@@ -77,6 +78,7 @@ __all__ = [
     "User",
     # Audit log
     "AuditLog",
+    "UserActivity",
     # 资讯源内容性质元数据（学习中心）
     "NewsSourceMeta",
     # Frontend performance telemetry (Core Web Vitals)

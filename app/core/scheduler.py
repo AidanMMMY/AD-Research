@@ -3040,6 +3040,16 @@ def init_scheduler():
         replace_existing=True,
         max_instances=1,
     )
+    from app.services.user_activity import purge_expired
+
+    scheduler.add_job(
+        purge_expired,
+        trigger=CronTrigger(minute=37, timezone="Asia/Shanghai"),
+        id="purge_user_activity",
+        name="清理过期用户活动样本",
+        replace_existing=True,
+        max_instances=1,
+    )
     # ── Stuck ETL cleanup ── hourly, so a killed job never blocks the
     # next scheduled run for more than an hour.
     scheduler.add_job(

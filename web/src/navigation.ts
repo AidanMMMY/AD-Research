@@ -46,7 +46,7 @@ export const auxiliary: WorkspaceGroup[] = [
     {label:'数据运行', paths:['/etl-status','/admin/etl-status','/news/health','/scanner']},
   ]},
   {label:'管理', short:'管理', icon:'SafetyCertificateOutlined', auxiliary:true, tasks:[
-    {label:'平台管理', paths:['/admin/users','/admin/data-usage','/admin/deployments']},
+    {label:'平台管理', paths:['/admin/users','/admin/activity','/admin/data-usage','/admin/deployments']},
   ]},
 ];
 export const workspaceGroups = [...primary, ...auxiliary];

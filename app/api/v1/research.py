@@ -24,6 +24,7 @@ from app.services.chat_service import ChatGenerationError, ChatService
 from app.services.llm import trial
 from app.services.research_service import ResearchService
 from app.services.sentiment_service import SentimentFetchError, SentimentService
+from app.services.user_activity import record
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +235,7 @@ def generate_research_note(
                 "error_message": result.error_message,
             },
         )
+    record(db, current_user.id, "note_generated", "工作台")
     instrument = db.query(ETFInfo).filter(ETFInfo.code == result.note.instrument_code).first()
     return _note_to_response(
         result.note,
@@ -303,6 +305,7 @@ def delete_research_note(
     ok = service.delete_note(note_id, user_id=current_user.id)
     if not ok:
         raise HTTPException(status_code=404, detail="Note not found")
+    record(db, current_user.id, "note_deleted", "工作台")
     return {"deleted": True}
 
 

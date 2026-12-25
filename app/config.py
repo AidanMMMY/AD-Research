@@ -329,6 +329,10 @@ class AuthSettings(BaseSettings):
     """
 
     SECRET_KEY: _SensitiveStr = ""
+    SESSION_IDLE_MINUTES: int = Field(default=120, ge=5, le=1440)
+    SESSION_MAX_HOURS: int = Field(default=168, ge=1, le=720)
+    ADMIN_IDLE_MINUTES: int = Field(default=30, ge=5, le=1440)
+    ADMIN_MAX_HOURS: int = Field(default=12, ge=1, le=720)
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
     ADMIN_USERNAME: str = "admin"
     ADMIN_PASSWORD: _SensitiveStr = ""

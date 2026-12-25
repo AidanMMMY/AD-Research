@@ -50,11 +50,13 @@
 .ws-nav a[aria-current] { background: var(--nav-selected); color: var(--nav-selected-text); font-weight: 650; }
 .ws-nav :focus-visible { outline: 2px solid var(--nav-brand); outline-offset: 2px; }
 .ws-extra:first-of-type { border-top: 1px solid var(--border-default); padding-top: 8px; margin-top: 6px; }
-.ws-extra summary { list-style: none; color: var(--nav-muted); }
+.ws-extra summary { list-style: none; }
+.ws-nav .ws-utility:not([aria-current]), .ws-extra summary { color: var(--nav-muted); }
 .ws-extra summary::-webkit-details-marker { display: none; }
 .ws-extra summary .anticon:last-child { margin-left: auto; font-size: 12px; }
 .ws-extra[open] summary .anticon:last-child { transform: rotate(180deg); }
 .ws-extra a { padding-left: 40px; }
+.ws-extra:not([open]):has(a[aria-current]) summary { color: var(--nav-selected-text); background: var(--nav-selected); }
 .app-nav-drawer .app-layout__mobile-drawer { display: flex; flex-direction: column; height: 100%; }
 .app-nav-drawer .ws-nav :is(a, summary) { min-height: 44px; }
 

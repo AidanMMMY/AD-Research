@@ -255,6 +255,8 @@ def update_user(
         new_is_active=update_data.get("is_active"),
     )
 
+    if "role" in update_data and update_data["role"] != user.role:
+        _revoke_all_refresh_tokens(db, user.id)
     if move:
         user.email_verified_at = None
         _revoke_proofs(db, user.id)

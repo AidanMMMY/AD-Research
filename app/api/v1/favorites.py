@@ -12,6 +12,7 @@ from app.schemas.favorite import (
     FavoriteToggleResponse,
 )
 from app.services.favorite_service import FavoriteService
+from app.services.user_activity import record
 
 router = APIRouter()
 
@@ -55,6 +56,7 @@ def toggle_favorite(
 ):
     """Toggle favorite status for an ETF."""
     added = service.toggle_favorite(username=service.owner_name(user.id), etf_code=etf_code)
+    record(service.db, user.id, "favorite_add" if added else "favorite_remove", "工作台")
     return FavoriteToggleResponse(
         etf_code=etf_code,
         is_favorite=added,
@@ -70,6 +72,8 @@ def add_favorite(
 ):
     """Add an ETF to favorites."""
     added = service.add_favorite(username=service.owner_name(user.id), etf_code=etf_code)
+    if added:
+        record(service.db, user.id, "favorite_add", "工作台")
     return FavoriteToggleResponse(
         etf_code=etf_code,
         is_favorite=added,
@@ -85,6 +89,8 @@ def remove_favorite(
 ):
     """Remove an ETF from favorites."""
     removed = service.remove_favorite(username=service.owner_name(user.id), etf_code=etf_code)
+    if removed:
+        record(service.db, user.id, "favorite_remove", "工作台")
     return FavoriteToggleResponse(
         etf_code=etf_code,
         is_favorite=not removed,

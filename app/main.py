@@ -17,6 +17,7 @@ from starlette.types import Scope
 # Import strategy modules so all built-in strategies self-register.
 import app.strategies  # noqa: F401
 from app.api.v1 import (
+    activity,
     admin_data_usage,
     admin_users,
     analysis,
@@ -241,6 +242,7 @@ app.include_router(
     prefix=f"{settings.api_v1_prefix}/research-reports",
     tags=["Research Reports"],
 )
+app.include_router(activity.router, prefix=settings.api_v1_prefix, tags=["Activity"])
 app.include_router(auth.router, prefix=f"{settings.api_v1_prefix}/auth", tags=["auth"])
 app.include_router(
     cninfo_reports.router,
