@@ -30,6 +30,7 @@ from app.models.scoring import ReportMetadata
 from app.services.digest.collector import DigestDataCollector
 from app.services.digest.context import PUBLIC_SCOPE, DigestContext
 from app.services.digest.generator import DigestGenerator, DigestResult
+from app.services.llm import trial
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,17 @@ REPORT_TYPE = "daily_digest"
 def public_digest_filter():
     """Legacy reports may contain private portfolio details in any section."""
     return DailyDigest.data_snapshot_json["scope"].as_string() == PUBLIC_SCOPE
+
+
+def trial_replay_blocked(db: Session, target: date) -> bool:
+    """A personal trial cannot regenerate a shared report.
+
+    Even a failed run has diagnostic value. Never replace it with a second
+    placeholder or repeat notification fanout while this restriction applies.
+    """
+    if not trial.enabled():
+        return False
+    return db.scalar(select(DailyDigest.id).where(DailyDigest.report_date == target)) is not None
 
 
 class DailyDigestService:

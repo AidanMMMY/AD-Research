@@ -361,3 +361,53 @@ def test_unreviewed_digests_are_hidden_from_every_read(client, db_session, snaps
     assert page["total"] == 1
     assert page["items"][0]["id"] == public.id
     assert client.get(f"{BASE}/latest").json()["id"] == public.id
+
+
+@pytest.mark.parametrize("status", ["partial", "success", "running", "failed"])
+def test_trial_preserves_existing_report_at_both_entry_points(
+    admin_client, db_session, monkeypatch, status
+):
+    from contextlib import nullcontext
+    from datetime import datetime as dt
+
+    from app.core import scheduler
+    from app.services.digest.collector import SHANGHAI
+    from app.services.digest.service import DailyDigestService
+
+    today = dt.now(SHANGHAI).date()
+    report = _digest(today, status=status, content_md="saved content")
+    db_session.add(report)
+    db_session.commit()
+    monkeypatch.setenv("M3_TRIAL_USER_ID", "1")
+    dispatch = MagicMock()
+    monkeypatch.setattr("app.api.v1.digest.run_daily_digest", dispatch)
+    monkeypatch.setattr("app.api.v1.digest.threading.Thread", _SyncThread)
+    response = admin_client.post(f"{BASE}/regenerate")
+    assert response.status_code == 409
+    dispatch.assert_not_called()
+    monkeypatch.setattr(scheduler, "SessionLocal", lambda: nullcontext(db_session))
+    with patch.object(DailyDigestService, "generate") as generate:
+        result = scheduler._run_daily_digest_locked.__wrapped__()
+        assert result == {
+            "skipped": True,
+            "written": 0,
+            "skip_reason": "personal_trial_existing_digest",
+        }
+        generate.assert_not_called()
+    db_session.refresh(report)
+    assert report.content_md == "saved content"
+    assert report.status == status
+
+
+def test_trial_replay_check_scoped_to_same_date_and_trial(db_session, monkeypatch):
+    from datetime import timedelta
+
+    from app.services.digest.service import trial_replay_blocked
+
+    day = date(2026, 12, 25)
+    db_session.add(_digest(day))
+    db_session.commit()
+    monkeypatch.setenv("M3_TRIAL_USER_ID", "1")
+    assert not trial_replay_blocked(db_session, day + timedelta(days=1))
+    monkeypatch.delenv("M3_TRIAL_USER_ID")
+    assert not trial_replay_blocked(db_session, day)

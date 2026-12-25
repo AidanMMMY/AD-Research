@@ -1179,11 +1179,16 @@ def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
       记 partial；
     - 否则 success，records_count=1（全局一份报告）。
     """
-    from app.services.digest.service import DailyDigestService
+    from app.services.digest.collector import SHANGHAI
+    from app.services.digest.service import DailyDigestService, trial_replay_blocked
 
     with SessionLocal() as db:
         try:
-            digest = DailyDigestService(db).generate(target_date)
+            # Recheck under the shared daily lock, including scheduler/admin replays.
+            day = target_date or datetime.now(SHANGHAI).date()
+            if trial_replay_blocked(db, day):
+                return {"written": 0, "skipped": True, "skip_reason": "personal_trial_existing_digest"}
+            digest = DailyDigestService(db).generate(day)
             status = digest.status
             failed_sections = [
                 s.get("key", "?")

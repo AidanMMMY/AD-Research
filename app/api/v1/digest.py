@@ -36,7 +36,7 @@ from app.schemas.digest import (
     DigestSummary,
 )
 from app.services.digest.collector import SHANGHAI
-from app.services.digest.service import public_digest_filter
+from app.services.digest.service import public_digest_filter, trial_replay_blocked
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +188,7 @@ def get_digest_by_date(date_str: str, db: Session = Depends(get_db)):
 def regenerate_digest(
     request: DigestRegenerateRequest | None = None,
     _: UserResponse = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     """后台线程异步重生成当天（Asia/Shanghai）的研报。
 
@@ -203,6 +204,11 @@ def regenerate_digest(
     )
     if target != datetime.now(SHANGHAI).date():
         raise HTTPException(status_code=422, detail="只支持重生成今日晨报，历史快照不完整")
+    if trial_replay_blocked(db, target):
+        raise HTTPException(
+            status_code=409,
+            detail="今日已有研报记录。个人试用期间不重复生成公共研报，原记录已保留。",
+        )
     threading.Thread(
         target=run_daily_digest,
         kwargs={"target_date": target},
