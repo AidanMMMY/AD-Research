@@ -1,10 +1,10 @@
 import { useChartPalette } from '@/hooks/useChartPalette';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import './styles.css';
 import {
-  Table, List, Input, Select, Button, Space, Tag, message, Tabs, Alert,
+  Table, List, Input, Select, Button, Space, message, Tabs,
 } from 'antd';
-import { ReloadOutlined, SearchOutlined, FireOutlined, GoogleOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import ReactECharts from 'echarts-for-react/lib/core';
 import echarts from '@/utils/echarts';
@@ -15,7 +15,11 @@ import FilterToolbar from '@/components/FilterToolbar';
 import Panel from '@/components/Panel';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
 import EmptyState from '@/components/EmptyState';
-import StatCard from '@/components/StatCard';
+import MarketSummary from '@/components/MarketSummary';
+import ErrorState from '@/components/ErrorState';
+import { useAuthStore } from '@/stores/auth';
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import { relativeHeat, usableHeat } from '@/utils/market';
 import LastUpdated from '@/components/LastUpdated';
 import ThemeTag from '@/components/ThemeTag';
 import LoadingBlock from '@/components/LoadingBlock';
@@ -111,17 +115,21 @@ const CATEGORIES = [
  * Baidu caps its index at 9999 — values ≥ 9999 are sentinel placeholders
  * for saturated rankings, not real heat, so render them as the null dash.
  */
-function fmtTrendValue(v: number): string {
-  return v >= 9999 ? NULL_PLACEHOLDER : v.toLocaleString();
+function fmtTrendValue(v: number, source: string): string {
+  return !Number.isFinite(v) || (source === 'baidu' && v >= 9999) ? NULL_PLACEHOLDER : v.toLocaleString();
 }
 
 export default function SearchTrendsPage() {
-  const [tab, setTab] = useState('dashboard');
-  const [source, setSource] = useState<string | undefined>();
-  const [category, setCategory] = useState<string | undefined>();
-  const [searchText, setSearchText] = useState<string>('');
-  const [page, setPage] = useState(1);
-  const [compareKeyword, setCompareKeyword] = useState<string | null>(null);
+  const { params, update, choice, positive } = useMarketQuery();
+  const tab = choice('tab', ['dashboard','list','compare'], 'dashboard');
+  const source = SOURCES.find(s => s.value === params.get('source'))?.value;
+  const category = CATEGORIES.find(s => s.value === params.get('category'))?.value;
+  const searchText = params.get('q') ?? '';
+  const page = positive('page');
+  const setPage = (page: number) => update({page});
+  const compareKeyword = params.get('keyword') || null;
+  const compare = (keyword: string) => update({ tab: 'compare', keyword }, true);
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const isMobile = useIsMobile();
 
   // Debounce the text inputs that flow into React Query keys. Each input
@@ -141,9 +149,12 @@ export default function SearchTrendsPage() {
     [page, source, category, debouncedSearchText],
   );
 
-  const { data: dashboard, dataUpdatedAt, isLoading: dashLoading } = useSearchTrendDashboard();
-  const { data: listData, isLoading: listLoading } = useSearchTrendList(listParams);
-  const { data: compareData, isLoading: compareLoading } = useSearchTrendCompare(debouncedCompareKeyword, 30);
+  const { data: dashboard, dataUpdatedAt, isLoading: dashLoading, isError: dashError, refetch: retryDash } = useSearchTrendDashboard();
+  const { data: listData, isLoading: listLoading, isError: listError, refetch: retryList } = useSearchTrendList(listParams, tab === 'list');
+  const { data: compareData, isLoading: compareLoading, isError: compareError, refetch: retryCompare } =
+    useSearchTrendCompare(tab === 'compare' ? debouncedCompareKeyword : null, 30);
+  const sample = [...dashboard?.baidu?.top_keywords ?? [], ...dashboard?.google?.top_keywords ?? []];
+  const usable = sample.filter(usableHeat);
   const refreshMutation = useRefreshSearchTrends();
 
   const handleRefresh = async () => {
@@ -160,34 +171,32 @@ export default function SearchTrendsPage() {
     { title: '日期', dataIndex: 'trade_date', key: 'trade_date', width: 110 },
     { title: '来源', dataIndex: 'source', key: 'source', width: 80, render: (v: string) => <ThemeTag variant={v === 'baidu' ? 'accent' : 'success'}>{v}</ThemeTag> },
     { title: '区域', dataIndex: 'region', key: 'region', width: 80 },
-    { title: '关键词', dataIndex: 'keyword', key: 'keyword', render: (v: string) => <Tag>{v}</Tag> },
+    { title: '关键词', dataIndex: 'keyword', key: 'keyword', render: (v: string) => <button type="button" className="market-name" onClick={() => compare(v)}>{v}</button> },
     { title: '分类', dataIndex: 'category', key: 'category', width: 80, render: (v: string | null) => v ? <ThemeTag variant="neutral">{v}</ThemeTag> : '-' },
-    { title: '指数值', dataIndex: 'value', key: 'value', render: (v: number) => fmtTrendValue(v) },
+    { title: '指数值', dataIndex: 'value', key: 'value', align: 'right', render: (v: number, row) => fmtTrendValue(v, row.source) },
     { title: '是否完整', dataIndex: 'is_partial', key: 'is_partial', width: 100, render: (v: boolean) => v ? <ThemeTag variant="warning">部分</ThemeTag> : <ThemeTag variant="success">完整</ThemeTag> },
   ];
 
-  const compareColumns: ColumnsType<SearchTrend> = [
-    { title: '日期', dataIndex: 'trade_date', key: 'trade_date', width: 110 },
-    { title: '来源', dataIndex: 'source', key: 'source', width: 80, render: (v: string) => <ThemeTag variant={v === 'baidu' ? 'accent' : 'success'}>{v}</ThemeTag> },
-    { title: '区域', dataIndex: 'region', key: 'region', width: 80 },
-    { title: '指数值', dataIndex: 'value', key: 'value', render: (v: number) => fmtTrendValue(v) },
-  ];
-
-  /* 移动端历史明细行式降级（2026-08-03 移动端审计）：7 列宽表 → 行卡片。
-     无跳转目标，静态行；「是否完整」并入 tags 行。 */
+  const compareColumns: ColumnsType<SearchTrend> = isMobile ? [
+    {title:'日期', dataIndex:'trade_date', width:108},
+    {title:'来源与地区', key:'region', render:(_,row) =>
+      <span>{row.source}<br/><small>{row.region}</small></span>},
+    {title:'原值', key:'value', align:'right', render:(_,row) =>
+      <span className="tabular-nums">{fmtTrendValue(row.value,row.source)}<br/><small>{row.is_partial ? '部分' : '完整'}</small></span>},
+  ] : listColumns.filter(c => c.key !== 'keyword' && c.key !== 'category');
   const renderTrendMobileRow = (r: SearchTrend) => (
     <div key={r.id} className="mobile-list-item mobile-list-item--static">
       <div className="mobile-list-item__row">
         <div className="mobile-list-item__main ad-flex ad-items-center ad-gap-2">
-          <span className="mobile-list-item__value search-trends__keyword-ellipsis">
+          <button type="button" onClick={() => compare(r.keyword)} className="market-name search-trends__keyword-ellipsis">
             {r.keyword}
-          </span>
+          </button>
           <ThemeTag variant={r.source === 'baidu' ? 'accent' : 'success'}>{r.source}</ThemeTag>
         </div>
         <div className="mobile-list-item__metrics">
           <span className="mobile-list-item__metric">
             <span className="mobile-list-item__metric-label">指数值</span>
-            <span className="tabular-nums">{fmtTrendValue(r.value)}</span>
+            <span className="tabular-nums">{fmtTrendValue(r.value, r.source)}</span>
           </span>
         </div>
       </div>
@@ -209,13 +218,13 @@ export default function SearchTrendsPage() {
   const palette = useChartPalette();
   const compareChartOption: EChartsOption | null = useMemo(() => {
     if (!compareData || compareData.series.length === 0) return null;
-    const dates = Array.from(new Set(compareData.series.map((s) => s.trade_date))).sort();
-    const sources = Array.from(new Set(compareData.series.map((s) => s.source)));
+    const { dates, lines } = relativeHeat(compareData.series);
+    if (lines.length === 0) return null;
     return {
       color: palette.series,
       textStyle: palette.textStyle,
       tooltip: { ...palette.tooltip, trigger: 'axis' },
-      legend: { data: sources, textStyle: palette.textStyle },
+      legend: { type: 'scroll', data: lines.map(l => l.name), textStyle: palette.textStyle },
       grid: { left: 60, right: 20, top: 40, bottom: 50 },
       xAxis: {
         type: 'category',
@@ -224,20 +233,12 @@ export default function SearchTrendsPage() {
       },
       yAxis: {
         type: 'value',
-        name: '指数值',
+        min: 0, max: 100,
         axisLabel: { fontSize: 11, color: palette.label },
         nameTextStyle: palette.textStyle,
         splitLine: palette.splitLine,
       },
-      series: sources.map((src) => ({
-        name: src,
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        data: dates.map(
-          (d) => compareData.series.find((s) => s.source === src && s.trade_date === d)?.value ?? null,
-        ),
-      })),
+      series: lines.map(line => ({ ...line, type: 'line', smooth: false, connectNulls: false, symbolSize: 5 })),
     };
   }, [compareData, palette]);
 
@@ -246,69 +247,47 @@ export default function SearchTrendsPage() {
       <PageShell maxWidth="wide">
         <PageHeader
           title="搜索热度"
-        description="百度热搜 + Google Trends 每日观察值。覆盖指数 / 个股 / 宏观关键词。每日 03:00 Asia/Shanghai 自动刷新。"
+        description="百度排名映射与 Google 相对热度采用不同量纲。选词查看同一来源和地区的变化。"
         extra={
           <Space>
             <LastUpdated at={dataUpdatedAt} />
-            <Button
+            {isAdmin && <Button
               type="primary"
               icon={<ReloadOutlined />}
               loading={refreshMutation.isPending}
               onClick={handleRefresh}
             >
               全量刷新
-            </Button>
+            </Button>}
           </Space>
         }
       />
 
-      <Alert
-        type="info"
-        showIcon
-        message="数据仅供参考，非精确值"
-        description="百度指数为搜索排名映射, Google Trends 为相对热度得分, 不同来源不可直接对比, 仅供趋势观察。"
-        className="ad-mb-4"
-      />
-
-      <div className="ad-mb-4">
-        <ResponsiveGrid cols={3} gap="md">
-          <StatCard
-            title="百度当日条目"
-            value={dashboard?.baidu?.count ?? 0}
-            icon={<FireOutlined />}
-            loading={dashLoading}
-          />
-          <StatCard
-            title="Google 当日条目"
-            value={dashboard?.google?.count ?? 0}
-            icon={<GoogleOutlined />}
-            loading={dashLoading}
-          />
-          <StatCard
-            title="最新观察日期"
-            value={dashboard?.as_of ?? '-'}
-            loading={dashLoading}
-          />
-        </ResponsiveGrid>
-      </div>
-
-      <Panel title="搜索热度">
+      {dashboard && tab === 'dashboard' && <MarketSummary items={[
+        { label:'百度样本', value:dashboard.baidu?.count, hint:dashboard.baidu?.trade_date },
+        { label:'Google 样本', value:dashboard.google?.count, hint:dashboard.google?.trade_date },
+        { label:'展示中完整有效', value:`${usable.length} / ${sample.length}` },
+        { label:'其中非零', value:usable.filter(r => r.value > 0).length },
+      ]} note={sample.length && !usable.some(r => r.value > 0)
+        ? '当前展示的样本没有完整的正值，无法判断热度排名。部分数据中的 0 也可能代表采集缺口。'
+        : '仅展示来源返回的样本。部分数据保留原值，排除在相对走势之外。'} />}
+      <Panel padding="sm">
         <Tabs
           activeKey={tab}
-          onChange={setTab}
+          onChange={tab => update({ tab })}
           items={[
             {
               key: 'dashboard',
-              label: 'Top 关键词',
-              children: dashLoading ? (
+              label: '关键词观察',
+              children: dashError ? <ErrorState onRetry={() => void retryDash()} /> : dashLoading ? (
                 <LoadingBlock size="md" />
               ) : (
                 <ResponsiveGrid cols={2} gap="md">
-                  <Panel title="百度热搜 Top 10" padding="sm">
-                    <TopKeywordList items={dashboard?.baidu?.top_keywords ?? []} />
+                  <Panel title="百度热搜" padding="sm">
+                    <TopKeywordList onSelect={compare} items={dashboard?.baidu?.top_keywords ?? []} />
                   </Panel>
-                  <Panel title="Google Trends Top 10" padding="sm">
-                    <TopKeywordList items={dashboard?.google?.top_keywords ?? []} />
+                  <Panel title="Google Trends" padding="sm">
+                    <TopKeywordList onSelect={compare} items={dashboard?.google?.top_keywords ?? []} />
                   </Panel>
                 </ResponsiveGrid>
               ),
@@ -322,26 +301,26 @@ export default function SearchTrendsPage() {
                     <Select
                       placeholder="来源"
                       value={source}
-                      onChange={setSource}
+                      onChange={source => update({ source, page:null })}
                       allowClear
                       options={SOURCES}
                     />
                     <Select
                       placeholder="分类"
                       value={category}
-                      onChange={setCategory}
+                      onChange={category => update({ category, page:null })}
                       allowClear
                       options={CATEGORIES}
                     />
                     <Input
                       placeholder="搜索关键词"
                       value={searchText}
-                      onChange={(e) => setSearchText(e.target.value)}
+                      onChange={(e) => update({ q:e.target.value, page:null })}
                       prefix={<SearchOutlined />}
                       allowClear
                     />
                   </FilterToolbar>
-                  {listLoading ? (
+                  {listError ? <ErrorState onRetry={() => void retryList()} /> : listLoading ? (
                     <LoadingBlock size="md" />
                   ) : !listData || listData.items.length === 0 ? (
                     <EmptyState title="暂无搜索热度数据" />
@@ -372,7 +351,7 @@ export default function SearchTrendsPage() {
                           current: page,
                           pageSize: 20,
                           total: listData.total,
-                          onChange: setPage,
+                          showSizeChanger:false, onChange: setPage,
                         }}
                       />
                     </div>
@@ -389,19 +368,26 @@ export default function SearchTrendsPage() {
                     <Input
                       placeholder="输入关键词 (如 上证指数)"
                       value={compareKeyword ?? ''}
-                      onChange={(e) => setCompareKeyword(e.target.value || null)}
+                      onChange={(e) => update({ keyword:e.target.value })}
                       prefix={<SearchOutlined />}
                       allowClear
                     />
                   </FilterToolbar>
                   {!compareKeyword ? (
                     <EmptyState title="请输入关键词以查看对比" />
-                  ) : compareLoading ? (
+                  ) : compareError ? <ErrorState onRetry={() => void retryCompare()} /> : compareLoading || compareKeyword !== debouncedCompareKeyword ? (
                     <LoadingBlock size="md" />
                   ) : !compareData || compareData.series.length === 0 ? (
                     <EmptyState title="暂无该关键词数据" />
                   ) : (
                     <>
+                      <p className="market-note">
+                        {compareData.keyword} · 近 30 天返回 {compareData.series.length} 条，
+                        完整有效 {compareData.series.filter(usableHeat).length} 条。
+                        {compareChartOption
+                          ? '各来源及地区以窗口内自身峰值为 100。缺失和部分数据留空，无有效正值的序列仅见原始明细。'
+                          : '缺少完整的正值，无法绘制相对走势。以下为来源原始明细。'}
+                      </p>
                       {compareChartOption && (
                         <div className="ad-chart-container">
                           <ReactECharts echarts={echarts} option={compareChartOption} notMerge />
@@ -410,10 +396,10 @@ export default function SearchTrendsPage() {
                       <div className="ad-table-scroll ad-table-sticky">
                         <Table
                           rowKey="id"
-                          dataSource={compareData.series}
+                          dataSource={[...compareData.series].sort((a,b) => b.trade_date.localeCompare(a.trade_date))}
                           columns={compareColumns}
                           size="small"
-                          scroll={{ x: 'max-content' }}
+                          scroll={isMobile ? undefined : { x: 'max-content' }}
                           pagination={false}
                         />
                       </div>
@@ -430,28 +416,18 @@ export default function SearchTrendsPage() {
   );
 }
 
-function TopKeywordList({ items }: { items: SearchTrend[] }) {
-  if (items.length === 0) {
-    return <EmptyState title="暂无数据" />;
-  }
-  return (
-    <div>
-      {items.map((item, idx) => (
-        <div
-          key={item.id}
-          className={`ad-list-row search-trends__keyword-row--${item.source}`}
-        >
-          <Space>
-            {/* Rank badge stays neutral; the source colour is the left bar. */}
-            <ThemeTag variant="neutral">#{idx + 1}</ThemeTag>
-            <span className="ad-font-medium">{item.keyword}</span>
-            {item.category && <ThemeTag variant="neutral">{item.category}</ThemeTag>}
-          </Space>
-          <span className="font-mono">
-            {fmtTrendValue(item.value)}
-          </span>
-        </div>
-      ))}
+function TopKeywordList({ items, onSelect }: { items: SearchTrend[]; onSelect: (keyword: string) => void }) {
+  if (!items.length) return <EmptyState title="暂无样本" />;
+  return <div>{items.map(item => (
+    <div key={item.id} className="search-trends__keyword-row">
+      <button type="button" className="market-name" onClick={() => onSelect(item.keyword)}>
+        {item.keyword}
+        <small>{item.region} · {CATEGORIES.find(c => c.value === item.category)?.label ?? item.category ?? '未分类'}</small>
+      </button>
+      <Space className="tabular-nums">
+        <span>{fmtTrendValue(item.value, item.source)}</span>
+        <ThemeTag variant={item.is_partial ? 'neutral' : 'success'}>{item.is_partial ? '部分' : '完整'}</ThemeTag>
+      </Space>
     </div>
-  );
+  ))}</div>;
 }

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Input, Button, Slider, Tooltip, Tag, message } from 'antd';
 import { SmileOutlined, FrownOutlined, MehOutlined, SyncOutlined } from '@ant-design/icons';
@@ -123,22 +123,25 @@ const HOT_CODES = ['510300.SH', '159915.SZ', 'SPY.US', 'BTC.US'];
  * 单标情绪分析面板（审计 P1-5，2026-08-02）：
  * 原 /instrument-sentiment 独立页并入 /sentiment 页内「单标情绪」Tab，
  * 本组件作为内嵌面板使用（PageShell/PageHeader 由宿主页提供）。
- * initialCode 用于从标的详情页等入口带 code 跳入时预填并自动分析一次。
+ * initialCode 用于从标的详情页等入口带 code 跳入时仅预填并读取已有结果。
  */
 export default function InstrumentSentimentPanel({ initialCode }: { initialCode?: string }) {
   const [code, setCode] = useState(initialCode ?? '');
-  const [selectedCode, setSelectedCode] = useState<string | null>(null);
-  const [days, setDays] = useState(7);
+  const selectedCode = initialCode?.trim().toUpperCase() || null;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawWindow = Number(searchParams.get('window'));
+  const days = Number.isInteger(rawWindow) && rawWindow > 0 && rawWindow <= 30 ? rawWindow : 7;
+  const setDays = (value: number) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('window', String(value));
+    setSearchParams(next, {replace:true});
+  };
   // Slider draft value: the thumb tracks the pointer 1:1 via local state and
   // only commits to the query-driving `days` on release (velocity-free snap).
-  const [daysDraft, setDaysDraft] = useState(7);
+  const [daysDraft, setDaysDraft] = useState(days);
 
-  // 分析成功后把当前标的回写 ?code=（replace，不污染历史栈），让地址栏可分享。
-  // 与宿主 /sentiment 页共用同一个 useSearchParams 实例（react-router v6 同一份），
-  // 保留 tab=instrument 及其余既有参数。
-  const [searchParams, setSearchParams] = useSearchParams();
   const syncCodeToUrl = (c: string) => {
-    if (searchParams.get('code') === c) return; // 已同步（含带 code 跳入的自动分析）
+    if (searchParams.get('code') === c) return;
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -162,13 +165,15 @@ export default function InstrumentSentimentPanel({ initialCode }: { initialCode?
   });
 
   const ingestMutation = useMutation({
-    mutationFn: (code: string) => researchApi.ingestSentiment(code, days),
-    onSuccess: (_res, ingestedCode) => {
-      syncCodeToUrl(ingestedCode);
-      refetch();
+    mutationFn: (code: string) => researchApi.ingestSentiment(code, Math.min(days, 7)),
+    onSuccess: (res, ingestedCode) => {
+      const n = res?.data?.articles_ingested;
+      if (typeof n === 'number') message.info(n === 0 ? '未获取到新样本' : `已处理 ${n} 条资讯`);
+      if (selectedCode === ingestedCode) void refetch();
     },
     onError: (err: any) => {
-      message.error(err?.response?.data?.detail ?? '情绪分析失败，请稍后重试');
+      const detail = err?.response?.data?.detail;
+      message.error(typeof detail === 'string' ? detail : detail?.error_message ?? '情绪分析失败，请稍后重试');
     },
   });
 
@@ -176,19 +181,9 @@ export default function InstrumentSentimentPanel({ initialCode }: { initialCode?
     const c = (target ?? code).trim().toUpperCase();
     if (!c) return;
     setCode(c);
-    setSelectedCode(c);
-    ingestMutation.mutate(c);
+    if (selectedCode === c) void refetch();
+    else syncCodeToUrl(c);
   };
-
-  // 带 code 参数跳入时（如详情页空态「前往分析」）自动跑一次分析，仅首次
-  const autoRanRef = useRef(false);
-  useEffect(() => {
-    if (!autoRanRef.current && initialCode) {
-      autoRanRef.current = true;
-      handleLookup(initialCode);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialCode]);
 
   return (
     <AdxShell>
@@ -217,15 +212,17 @@ export default function InstrumentSentimentPanel({ initialCode }: { initialCode?
             tooltip={{ formatter: (v) => `${v}天` }}
           />
         </div>
-        <Button
-          type="primary"
-          icon={<SyncOutlined spin={ingestMutation.isPending} />}
-          loading={ingestMutation.isPending}
-          onClick={() => handleLookup()}
-        >
-          分析情绪
-        </Button>
+        <Button type="primary" onClick={() => handleLookup()}>查询已有结果</Button>
       </FilterToolbar>
+      {selectedCode && <div className="market-tools">
+        <Link state={{fromList:'/sentiment'}} to={'/instruments/'+encodeURIComponent(selectedCode)}>{selectedCode} 行情 →</Link>
+        <Link to={'/news?symbol='+encodeURIComponent(selectedCode)}>相关资讯 →</Link>
+        <Button icon={<SyncOutlined spin={ingestMutation.isPending}/>} disabled={ingestMutation.isPending || code.trim().toUpperCase() !== selectedCode}
+          loading={ingestMutation.isPending} onClick={() => ingestMutation.mutate(selectedCode)}>
+          手动分析近 {Math.min(days,7)} 天
+        </Button>
+        <span className="market-note">查询窗口 {days} 天。仅手动分析会请求处理新数据，最多 7 天，可能消耗模型额度。</span>
+      </div>}
 
       <div className="ad-mt-5">
         {isLoading ? (
@@ -234,7 +231,7 @@ export default function InstrumentSentimentPanel({ initialCode }: { initialCode?
           <EmptyState
             className="ad-mt-9"
             title="开始情绪分析"
-            description="输入标的代码，选择回溯天数，点击分析按钮；或直接挑一个热门标的"
+            description="输入代码或点选标的，先查看已有情绪样本。"
             action={
               <>
                 {HOT_CODES.map((c) => (

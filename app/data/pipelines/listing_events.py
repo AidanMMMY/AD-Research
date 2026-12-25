@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
+from sqlalchemy import case, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -67,8 +68,15 @@ def _to_upsert_dict(record: dict[str, Any], today: date) -> dict[str, Any] | Non
     if not ts_code or not name:
         return None
 
-    issue_date = _coerce_date(record.get("issue_date") or record.get("ipo_date"))
+    # Tushare new_share uses ipo_date for offering and issue_date for listing.
+    # https://tushare.pro/document/2?doc_id=123
+    # The fallback and legacy normalized inputs carry an explicit list_date.
+    issue_date = _coerce_date(record.get("ipo_date"))
     list_date = _coerce_date(record.get("list_date"))
+    if list_date is None:
+        list_date = _coerce_date(record.get("issue_date"))
+    elif "ipo_date" not in record:
+        issue_date = _coerce_date(record.get("issue_date"))
     status = compute_listing_status(issue_date, list_date, today=today)
 
     return {
@@ -166,21 +174,24 @@ class ListingEventsPipeline(ETLPipeline):
         stmt = stmt.on_conflict_do_update(
             index_elements=["ts_code"],
             set_={
-                "sub_code": excluded.sub_code,
+                "sub_code": func.coalesce(excluded.sub_code, ListingEvent.sub_code),
                 "name": excluded.name,
                 "market": excluded.market,
                 "board": excluded.board,
-                "industry": excluded.industry,
-                "issue_date": excluded.issue_date,
-                "list_date": excluded.list_date,
-                "issue_price": excluded.issue_price,
-                "pe_ratio": excluded.pe_ratio,
-                "limit_amount": excluded.limit_amount,
-                "funds_raised": excluded.funds_raised,
-                "market_amount": excluded.market_amount,
-                "sponsor": excluded.sponsor,
-                "underwriter": excluded.underwriter,
-                "status": excluded.status,
+                "industry": func.coalesce(excluded.industry, ListingEvent.industry),
+                "issue_date": func.coalesce(excluded.issue_date, ListingEvent.issue_date),
+                "list_date": func.coalesce(excluded.list_date, ListingEvent.list_date),
+                "issue_price": func.coalesce(excluded.issue_price, ListingEvent.issue_price),
+                "pe_ratio": func.coalesce(excluded.pe_ratio, ListingEvent.pe_ratio),
+                "limit_amount": func.coalesce(excluded.limit_amount, ListingEvent.limit_amount),
+                "funds_raised": func.coalesce(excluded.funds_raised, ListingEvent.funds_raised),
+                "market_amount": func.coalesce(excluded.market_amount, ListingEvent.market_amount),
+                "sponsor": func.coalesce(excluded.sponsor, ListingEvent.sponsor),
+                "underwriter": func.coalesce(excluded.underwriter, ListingEvent.underwriter),
+                "status": case(
+                    (func.coalesce(excluded.list_date, ListingEvent.list_date) <= func.current_date(), "listed"),
+                    else_=excluded.status,
+                ),
                 "raw_payload": excluded.raw_payload,
                 "fetched_at": excluded.fetched_at,
             },

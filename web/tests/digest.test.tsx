@@ -56,6 +56,10 @@ if (!Element.prototype.scrollIntoView) {
 
 const mocked = vi.mocked(digestApi);
 
+beforeEach(() => {
+  mocked.getList.mockResolvedValue({data:{items:[],total:0}} as never);
+});
+
 const SUMMARY: DigestLatestSummary = {
   id: 7,
   report_date: '2026-08-02',
@@ -238,4 +242,16 @@ it('distinguishes total generation failure even when metadata reports partial', 
   const view = renderWithProviders(<Digest />);
   expect(await view.findByText('全部 3 节生成失败，暂无有效正文')).toBeTruthy();
   expect(view.queryByText(/未使用自动模型撰稿/)).toBeNull();
+});
+
+it('前后篇按照实际归档跨过缺报日期', async () => {
+  mocked.getLatest.mockResolvedValue({data:REPORT} as never);
+  mocked.getByDate.mockResolvedValue({data:{...REPORT,report_date:'2026-07-30'}} as never);
+  mocked.getList.mockResolvedValue({data:{items:[{report_date:'2026-08-02'},{report_date:'2026-07-30'}],total:2}} as never);
+  const view = renderWithProviders(<Digest />);
+  const previous = await view.findByLabelText('上一篇');
+  await waitFor(() => expect(previous).toHaveProperty('disabled',false));
+  expect(view.getByLabelText('下一篇')).toHaveProperty('disabled',true);
+  fireEvent.click(previous);
+  await waitFor(() => expect(mocked.getByDate).toHaveBeenCalledWith('2026-07-30'));
 });

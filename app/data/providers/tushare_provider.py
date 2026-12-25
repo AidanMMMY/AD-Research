@@ -473,9 +473,7 @@ class TushareProvider(DataProvider):
     def _fallback_recent_listings(self, lookback_days: int = 30) -> list[dict[str, Any]]:
         """Fallback: fetch recently-listed stocks from stock_basic.
 
-        Returns rows with the same shape as ``new_share`` so the pipeline
-        can process them uniformly. ``issue_date`` and ``list_date`` are
-        set to the same value (the actual list_date).
+        Only the listing date is known. Keep the subscription date unknown.
         """
         try:
             self._limiter.acquire()
@@ -509,9 +507,9 @@ class TushareProvider(DataProvider):
                 "ts_code": row.get("ts_code"),
                 "sub_code": None,
                 "name": row.get("name"),
-                "ipo_date": parsed,
-                "issue_date": parsed,
-                "list_date": parsed,
+                "ipo_date": None,
+                "issue_date": None,
+                "list_date": parsed.isoformat(),
                 "price": None,
                 "pe": None,
                 "limit_amount": None,

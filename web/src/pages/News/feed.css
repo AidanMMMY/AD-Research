@@ -1,0 +1,18 @@
+.market-news .ad-news-card { display: flex; flex-direction: column; gap: 5px; }
+.market-news .ad-news-card__title {
+  order: -1;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 650;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+.market-news .ad-news-card__meta { margin: 0; gap: 6px 10px; color: var(--text-secondary); }
+.market-news .ad-news-card__body { margin: 0; color: var(--text-secondary); }
+.market-news .ad-news-card__footer { margin-top: 0; }
+@media (width <= 767px) {
+  .market-news .ad-news-card { padding: 12px 10px; }
+  .market-news .ad-news-card__title { font-size: 15px; -webkit-line-clamp: 3; }
+}

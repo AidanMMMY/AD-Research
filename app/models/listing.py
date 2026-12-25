@@ -45,9 +45,9 @@ class ListingEvent(Base):
     list_date = Column(Date, comment="上市日期")
     issue_price = Column(Numeric(12, 4), comment="发行价 (元)")
     pe_ratio = Column(Numeric(10, 4), comment="发行市盈率")
-    limit_amount = Column(Numeric(18, 4), comment="申购上限 (万元)")
-    funds_raised = Column(Numeric(20, 4), comment="募集资金 (万元)")
-    market_amount = Column(Numeric(20, 4), comment="发行后总股本 (万股)")
+    limit_amount = Column(Numeric(18, 4), comment="个人申购上限 (万股)")
+    funds_raised = Column(Numeric(20, 4), comment="募集资金 (亿元)")
+    market_amount = Column(Numeric(20, 4), comment="上网发行总量 (万股)")
     sponsor = Column(String(128), comment="保荐机构")
     underwriter = Column(String(256), comment="承销商")
     status = Column(

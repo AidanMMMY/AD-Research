@@ -7,10 +7,11 @@ populating dropdowns.
 from datetime import date
 from typing import Any
 
-from sqlalchemy import distinct, func, select
+from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_get, cache_set
+from app.models.etf import ETFInfo
 from app.models.listing import ListingEvent
 
 DATE_FIELDS = ("list_date", "issue_date")
@@ -22,6 +23,35 @@ SORTABLE_FIELDS = (
     "pe_ratio",
     "updated_at",
 )
+
+
+def _listing_view():
+    # A-share discovery stores Tushare stock_basic.list_date in inception_date.
+    # Match the issuer too. Never infer a listing day from the first bar.
+    match = and_(
+        ETFInfo.code == ListingEvent.ts_code,
+        ETFInfo.instrument_type == "STOCK",
+        ETFInfo.market == "A股",
+        ETFInfo.name == ListingEvent.name,
+    )
+    known = func.coalesce(ETFInfo.list_date, ETFInfo.inception_date)
+    valid = and_(
+        known <= func.current_date(),
+        or_(ListingEvent.issue_date.is_(None), known >= ListingEvent.issue_date),
+    )
+    effective = func.coalesce(ListingEvent.list_date, case((valid, known)))
+    stmt = select(ListingEvent, effective, ETFInfo.code).outerjoin(ETFInfo, match)
+    return stmt, effective
+
+
+def _present(event, listing_day, instrument, *, detail=False):
+    result = _to_detail(event) if detail else _to_out(event)
+    result["instrument_available"] = instrument is not None
+    result["list_date"] = listing_day.isoformat() if listing_day else None
+    result["list_date_source"] = (
+        "event" if event.list_date else "stock_basic" if listing_day else None
+    )
+    return result
 
 
 class ListingEventService:
@@ -57,52 +87,45 @@ class ListingEventService:
             sort_by = "list_date"
         sort_dir_norm = sort_dir.lower() if sort_dir.lower() in ("asc", "desc") else "desc"
 
-        stmt = select(ListingEvent)
-        count_stmt = select(func.count(ListingEvent.id))
+        stmt, effective = _listing_view()
+        col = effective if date_field == "list_date" else ListingEvent.issue_date
 
         if boards:
             stmt = stmt.where(ListingEvent.board.in_(boards))
-            count_stmt = count_stmt.where(ListingEvent.board.in_(boards))
         if markets:
             stmt = stmt.where(ListingEvent.market.in_(markets))
-            count_stmt = count_stmt.where(ListingEvent.market.in_(markets))
         if statuses:
             stmt = stmt.where(ListingEvent.status.in_(statuses))
-            count_stmt = count_stmt.where(ListingEvent.status.in_(statuses))
         if industry:
             stmt = stmt.where(ListingEvent.industry == industry)
-            count_stmt = count_stmt.where(ListingEvent.industry == industry)
         if start_date:
-            col = getattr(ListingEvent, date_field)
             stmt = stmt.where(col >= start_date)
-            count_stmt = count_stmt.where(col >= start_date)
         if end_date:
-            col = getattr(ListingEvent, date_field)
             stmt = stmt.where(col <= end_date)
-            count_stmt = count_stmt.where(col <= end_date)
         if q:
             pattern = f"%{q}%"
             stmt = stmt.where(
                 (ListingEvent.name.ilike(pattern)) | (ListingEvent.ts_code.ilike(pattern))
             )
-            count_stmt = count_stmt.where(
-                (ListingEvent.name.ilike(pattern)) | (ListingEvent.ts_code.ilike(pattern))
-            )
 
-        sort_col = getattr(ListingEvent, sort_by)
-        stmt = stmt.order_by(sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc())
+        count_stmt = select(func.count()).select_from(
+            stmt.with_only_columns(ListingEvent.id).subquery()
+        )
+        sort_col = effective if sort_by == "list_date" else getattr(ListingEvent, sort_by)
+        order = sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc()
+        stmt = stmt.order_by(order.nulls_last(), ListingEvent.id.asc())
 
         total = self.db.execute(count_stmt).scalar() or 0
         rows = self.db.execute(
             stmt.offset((page - 1) * page_size).limit(page_size)
-        ).scalars().all()
+        ).all()
 
         latest = self.db.execute(
             select(func.max(ListingEvent.updated_at))
         ).scalar()
 
         return {
-            "items": [_to_out(row) for row in rows],
+            "items": [_present(*row) for row in rows],
             "total": int(total),
             "page": page,
             "page_size": page_size,
@@ -111,15 +134,16 @@ class ListingEventService:
 
     def get_event(self, event_id: int) -> dict[str, Any] | None:
         """Return a single listing event detail by id."""
-        cache_key = f"listing_events:detail:{event_id}"
+        cache_key = f"listing_events:detail:v2:{event_id}"
         cached = cache_get(cache_key)
         if cached is not None:
             return cached
-        event = self.db.get(ListingEvent, event_id)
-        if event is None:
+        stmt, _ = _listing_view()
+        row = self.db.execute(stmt.where(ListingEvent.id == event_id)).one_or_none()
+        if row is None:
             cache_set(cache_key, None, ttl=60)
             return None
-        detail = _to_detail(event)
+        detail = _present(*row, detail=True)
         cache_set(cache_key, detail, ttl=300)
         return detail
 

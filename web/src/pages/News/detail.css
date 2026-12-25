@@ -63,3 +63,15 @@
 .news-detail .ad-detail-title { max-width: 29em; font-weight: 720; letter-spacing: -.02em; }
 .news-detail .news-detail__reading { padding: 12px 0; overflow-wrap: anywhere; }
 .app-layout__content .news-detail { max-width: 1280px; margin-inline: auto; }
+
+.news-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-block: 10px;
+  padding-block: 8px;
+  border-block: 1px solid var(--border-default);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}

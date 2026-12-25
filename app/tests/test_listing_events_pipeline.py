@@ -306,3 +306,31 @@ def test_pipeline_run_handles_partial_invalid_records(db_session):
     rows = db_session.query(ListingEvent).all()
     assert len(rows) == 1
     assert rows[0].ts_code == "001289.SZ"
+
+
+
+def test_native_new_share_dates_and_units():
+    row = _to_upsert_dict(
+        {"ts_code": "001289.SZ", "name": "Co", "ipo_date": "20261201",
+         "issue_date": "20261214", "funds": 7.32, "limit_amount": 1.4, "market_amount": 108},
+        today=date(2026, 12, 25),
+    )
+    assert row["issue_date"] == date(2026, 12, 1)
+    assert row["list_date"] == date(2026, 12, 14)
+    assert row["status"] == "listed"
+    assert (row["funds_raised"], row["limit_amount"], row["market_amount"]) == (7.32, 1.4, 108)
+
+
+def test_stock_basic_only_supplies_listing_day_and_preserves_terms(db_session):
+    pipeline = ListingEventsPipeline(db_session)
+    first = {"ts_code": "001289.SZ", "name": "Co", "ipo_date": "20260102",
+             "issue_date": None, "funds": 7.32}
+    sparse = {"ts_code": "001289.SZ", "name": "Co", "list_date": "2026-01-19",
+              "issue_date": None, "ipo_date": None}
+    assert pipeline.transform([sparse])[0]["issue_date"] is None
+    pipeline.load(pipeline.transform([first]))
+    pipeline.load(pipeline.transform([sparse]))
+    event = db_session.query(ListingEvent).one()
+    assert event.issue_date == date(2026, 1, 2)
+    assert event.list_date == date(2026, 1, 19)
+    assert float(event.funds_raised) == 7.32

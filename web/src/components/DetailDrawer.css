@@ -38,6 +38,15 @@
 }
 
 .ad-detail-drawer {
+  /* The dialog and backdrop are siblings. Keep both anchored to the viewport. */
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 1001;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
   transform-origin: right center;
   /* stylelint-disable-next-line ad-research/no-bare-color-values -- directional left-cast drawer shadow; --shadow-lg is downward-only */
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.24);
@@ -88,6 +97,13 @@
 
 .ad-detail-drawer__close {
   flex-shrink: 0;
+}
+
+.ad-detail-drawer__content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
 }
 
 .ad-detail-drawer__footer {

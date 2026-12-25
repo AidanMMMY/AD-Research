@@ -358,3 +358,27 @@ def test_refresh_returns_500_when_pipeline_fails(admin_client):
         resp = admin_client.post("/api/v1/listing-events/refresh")
     assert resp.status_code == 500
     assert "boom" in resp.json()["detail"]
+
+
+
+def test_verified_master_listing_day_is_available_to_sort_filter_and_detail(client, db_session):
+    from app.models.etf import ETFInfo
+
+    for i, name in enumerate(["Match", "Other", "Early"], start=1):
+        db_session.add(ETFInfo(
+            code=f"00000{i}.SZ", name=name, instrument_type="STOCK", market="A股",
+            inception_date=date(2024, 1, 12 if i != 3 else 1),
+        ))
+    _seed_events(db_session, [
+        _listing_row(f"00000{i}.SZ", name, issue_date=date(2024, 1, 2), list_date=None)
+        for i, name in enumerate(["Match", "Changed", "Early"], start=1)
+    ])
+    rows = client.get("/api/v1/listing-events").json()["items"]
+    assert [row["list_date"] for row in rows] == ["2024-01-12", None, None]
+    assert rows[0]["list_date_source"] == "stock_basic"
+    assert rows[0]["instrument_available"] and not rows[1]["instrument_available"]
+    detail = client.get(f"/api/v1/listing-events/{rows[0]['id']}").json()
+    assert detail["list_date"] == rows[0]["list_date"]
+    result = client.get("/api/v1/listing-events?start_date=2024-01-03").json()
+    assert result["total"] == len(result["items"]) == 1
+    assert db_session.query(ListingEvent).filter(ListingEvent.list_date.isnot(None)).count() == 0

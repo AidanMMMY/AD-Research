@@ -1,6 +1,15 @@
 import client from './client';
 import type { NewsMarket, SentimentAggregateItem } from '@/types/news';
 
+type SentimentRow = Omit<SentimentAggregateItem, 'symbol'> & { symbol?: string | null };
+
+export function normalizeAggregateRows(rows: SentimentRow[]): SentimentAggregateItem[] {
+  return rows.flatMap(row => {
+    const symbol = row.symbol?.trim() || row.instrument_code?.trim();
+    return symbol ? [{ ...row, symbol }] : [];
+  });
+}
+
 export interface AIStatus {
   available: boolean;
   provider: string;
@@ -75,6 +84,6 @@ export const researchApi = {
     min_articles?: number;
   }) =>
     client
-      .get<{ items: SentimentAggregateItem[] }>('/research/sentiment-data/aggregate', { params })
-      .then((resp) => ({ data: resp.data.items })),
+      .get<{ items: SentimentRow[] }>('/research/sentiment-data/aggregate', { params })
+      .then((resp) => ({ data: normalizeAggregateRows(resp.data.items) })),
 };

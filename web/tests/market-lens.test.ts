@@ -1,5 +1,6 @@
+import { normalizeAggregateRows } from '@/api/research';
 import { describe, expect, it } from 'vitest';
-import { breadth, numericOrder, relativeMove } from '../src/utils/market';
+import { listingPhase, ipoFunds, shanghaiDate, relativeHeat, breadth, numericOrder, relativeMove } from '../src/utils/market';
 import { marketParams } from '../src/hooks/useMarketQuery';
 
 describe('market sample semantics', () => {
@@ -23,4 +24,31 @@ describe('market sample semantics', () => {
     expect(marketParams(p,{page:null, tab:'sector'}).toString()).toBe('date=2026-12-24&tab=sector');
     expect(p.get('page')).toBe('8');
   });
+});
+
+it('uses Shanghai dates and preserves funds in 亿元', () => {
+  const today = shanghaiDate(new Date('2026-12-24T16:15:00Z'));
+  expect(today).toBe('2026-12-25');
+  expect(listingPhase({issue_date:'2026-06-01',list_date:null},today)).toBe('上市日待核');
+  expect(listingPhase({issue_date:'2026-12-31',list_date:null},today)).toBe('计划发行');
+  expect(ipoFunds(7.32)).toBe('7.32 亿元');
+  expect(ipoFunds(0)).toBe('待核');
+});
+
+it('does not rank partial zeros or compare raw scores across regions', () => {
+  const base = {source:'baidu', region:'CN', trade_date:'2026-12-21', value:0, is_partial:true};
+  expect(relativeHeat([base]).lines).toEqual([]);
+  const a = {...base, is_partial:false, value:15};
+  const chart = relativeHeat([a,{...a, region:'HK',value:3},
+    {...a, trade_date:'2026-12-23',value:30}, {...base,trade_date:'2026-12-24',value:90}]);
+  expect(chart.lines).toEqual([
+    {name:'baidu · CN',data:[50,null,100,null]},
+    {name:'baidu · HK',data:[100,null,null,null]},
+  ]);
+});
+
+it('keeps the backend instrument code for search and navigation', () => {
+  const base = {count:2,avg_score:0,label:'neutral' as const,bull:1,bear:1,neutral:0,sparkline:[]};
+  const rows = normalizeAggregateRows([{...base, instrument_code:'GOOGL.US'}, {...base, symbol:'TM.US'}, base]);
+  expect(rows.map(row => row.symbol)).toEqual(['GOOGL.US','TM.US']);
 });

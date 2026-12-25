@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -167,8 +167,14 @@ function RetailSentimentPanel({ symbol }: { symbol: string }) {
 
 export default function NewsDetail() {
   const { id } = useParams<{ id: string }>();
+  return <ArticleView key={id} articleId={Number(id)} />;
+}
+
+function ArticleView({ articleId }: {articleId:number}) {
   const navigate = useNavigate();
-  const articleId = Number(id);
+  const { state } = useLocation();
+  const origin = typeof state?.fromList === 'string' ? state.fromList : '';
+  const back = () => ['/global','/news','/','/digest','/sentiment'].includes(origin) || /^\/news\/\d+$/.test(origin) ? navigate(-1) : navigate('/news');
   const queryClient = useQueryClient();
   const mode = useSettingsStore((s) => s?.mode ?? 'novice');
 
@@ -183,11 +189,6 @@ export default function NewsDetail() {
   // Markdown without forcing a full refetch of the article.
   const [renderedFullContent, setRenderedFullContent] =
     useState<string | null>(null);
-
-  // Reset the override when navigating between articles.
-  useEffect(() => {
-    setRenderedFullContent(null);
-  }, [articleId]);
 
   // Fetch related articles for each mentioned symbol.
   const symbols = data?.symbols ?? [];
@@ -239,13 +240,6 @@ export default function NewsDetail() {
     [],
   );
   const isNonChinese = !CHINESE_LANGS.has((data?.language || '').toLowerCase());
-
-  // Reset the view + override when navigating between articles so a
-  // fresh article doesn't inherit the previous one's translation.
-  useEffect(() => {
-    setViewMode('zh');
-    setTranslationOverride(null);
-  }, [articleId]);
 
   const translateArticle = useMutation({
     mutationFn: (): Promise<NewsTranslateResponse> =>
@@ -304,7 +298,7 @@ export default function NewsDetail() {
         <Button
           className="ad-mt-4"
           icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/news')}
+          onClick={back}
         >
           返回资讯列表
         </Button>
@@ -373,11 +367,12 @@ export default function NewsDetail() {
         <Button
           type="text"
           icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/news')}
+          onClick={back}
           className="ad-mb-3"
         >
-          返回资讯
+          {origin === '/sentiment' ? '返回市场情绪' : origin === '/global' ? '返回全球速览' : origin === '/' ? '返回首页' : origin?.startsWith('/news/') ? '返回上一篇资讯' : '返回资讯'}
         </Button>
+        <h1 className="ad-detail-title">{showChinese ? (data.title_zh ?? data.title) : data.title}</h1>
         <div className="ad-detail-meta">
           {/* ND2（2026-08-03）：来源裸 key → SOURCE_LABELS 中文名。 */}
           <span>{SOURCE_LABELS[data.source]?.label ?? data.source}</span>
@@ -394,9 +389,12 @@ export default function NewsDetail() {
           <ImportanceStars level={data.importance} />
         </div>
 
-        <h1 className="ad-detail-title">
-          {showChinese ? (data.title_zh ?? data.title) : data.title}
-        </h1>
+        <div className="news-readout">
+          <span>{data.full_content?.trim() ? '已收录正文' : '仅有来源摘要或标题'}</span>
+          <span>{data.importance != null ? '重要度 ' + data.importance + ' / 5' : '尚未评级'}</span>
+          <span>{data.sentiment_score == null ? '暂无情绪分' : '情绪分 ' + data.sentiment_score.toFixed(2)}</span>
+          {primarySymbol && <Link to={'/sentiment?tab=instrument&code=' + encodeURIComponent(primarySymbol)}>核对关联 · {primarySymbol} 情绪 →</Link>}
+        </div>
         {/* Original-title subtitle: when the Chinese rendering leads,
             keep the source title one glance away — quieter, smaller,
             so it reads as provenance rather than a second headline. */}
@@ -410,6 +408,7 @@ export default function NewsDetail() {
               {symbols.map((s) => (
                 <Link
                   key={`${s.symbol}-${s.match_type ?? 'symbol'}`}
+                  state={{fromList:'/news'}}
                   to={`/instruments/${encodeURIComponent(s.symbol)}`}
                 >
                   <InstrumentCodeTag
@@ -701,7 +700,8 @@ export default function NewsDetail() {
                 {otherSymbols.map((s) => (
                   <Link
                     key={`${s.symbol}-${s.match_type ?? 'symbol'}`}
-                    to={`/instruments/${encodeURIComponent(s.symbol)}`}
+                    state={{fromList:'/news'}}
+                  to={`/instruments/${encodeURIComponent(s.symbol)}`}
                   >
                     <InstrumentCodeTag
                       code={s.symbol}

@@ -7,6 +7,8 @@ export type ListingStatus = 'upcoming' | 'subscribing' | 'listed' | 'unknown';
 
 export interface ListingEvent {
   id: number;
+  instrument_available?: boolean;
+  list_date_source?: 'event' | 'stock_basic' | null;
   ts_code: string;
   sub_code: string | null;
   name: string;

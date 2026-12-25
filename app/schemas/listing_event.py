@@ -19,9 +19,9 @@ class ListingEventBase(BaseModel):
     list_date: date | None = None
     issue_price: float | None = None
     pe_ratio: float | None = None
-    limit_amount: float | None = None
-    funds_raised: float | None = None
-    market_amount: float | None = None
+    limit_amount: float | None = Field(None, description="个人申购上限（万股）")
+    funds_raised: float | None = Field(None, description="募集资金（亿元）")
+    market_amount: float | None = Field(None, description="上网发行总量（万股）")
     sponsor: str | None = None
     underwriter: str | None = None
 
@@ -32,6 +32,8 @@ class ListingEventOut(ListingEventBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    instrument_available: bool = False
+    list_date_source: str | None = None
     status: str
     source: str
     fetched_at: datetime | None = None

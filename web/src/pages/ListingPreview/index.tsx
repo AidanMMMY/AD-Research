@@ -1,16 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
-  Table, Input, Select, DatePicker, Button, Space, Tag, message, Row, Col, List,
+  Segmented, Table, Input, Select, DatePicker, Button, Space, Tag, message, Row, Col, List,
 } from 'antd';
 import { SearchOutlined, ReloadOutlined, CalendarOutlined, FileTextOutlined } from '@ant-design/icons';
-import { type Dayjs } from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import PageShell from '@/components/PageShell';
 import Panel from '@/components/Panel';
 import LoadingBlock from '@/components/LoadingBlock';
-import FilterToolbar from '@/components/FilterToolbar';
+import { FilterSheetButton } from '@/components/BottomSheet';
+import MarketSummary from '@/components/MarketSummary';
+import ErrorState from '@/components/ErrorState';
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import { useAuthStore } from '@/stores/auth';
+import { ipoFunds, listingPhase, shanghaiDate } from '@/utils/market';
+import { formatDateTimeCompact } from '@/utils/datetime';
 import PageHeader from '@/components/PageHeader';
-import SectionHeading from '@/components/SectionHeading';
+
 import EmptyState from '@/components/EmptyState';
 import HelpTrigger from '@/components/HelpTrigger';
 import ThemeTag from '@/components/ThemeTag';
@@ -70,51 +76,17 @@ const LISTING_PAGE_STYLE = `
 }
 `;
 
-const STATUS_COLOR: Record<ListingStatus, string> = {
-  upcoming: 'blue',
-  subscribing: 'orange',
-  listed: 'green',
-  unknown: 'default',
-};
-
 const formatDate = (v: string | null | undefined): string => v ?? '-';
 
-const formatMoney = (v: number | null | undefined): string => {
-  if (!v) return '-';
-  // funds_raised is in 万元 → display in 亿元
-  if (Math.abs(v) >= 1e4) return `${(v / 1e4).toFixed(2)} 亿`;
-  return `${v.toFixed(2)} 万`;
-};
-
 const formatPrice = (v: number | null | undefined): string => {
-  if (!v) return '-';
+  if (v == null || v === 0) return '—';
   return v.toFixed(2);
 };
 
 const formatPe = (v: number | null | undefined): string => {
-  if (!v) return '-';
+  if (v == null || v === 0) return '—';
   return `${v.toFixed(2)} 倍`;
 };
-
-interface StatusChipProps {
-  status: ListingStatus;
-  active: boolean;
-  onClick: () => void;
-}
-
-function StatusChip({ status, active, onClick }: StatusChipProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`ad-status-chip ${active ? 'ad-status-chip--active' : ''}`}
-    >
-      <Tag color={STATUS_COLOR[status]} className="ad-detail-tag">
-        {STATUS_LABEL[status]}
-      </Tag>
-    </button>
-  );
-}
 
 export default function ListingPreview() {
   const { open } = useAIHelp();
@@ -122,16 +94,26 @@ export default function ListingPreview() {
   /* 2026-07-29 mobile feed-ification: ≤767px swaps the wide table for
      hairline feed rows (Direction A, same pattern as InstrumentList). */
   const isMobile = useIsMobile();
-  const [search, setSearch] = useState('');
-  const [statuses, setStatuses] = useState<ListingStatus[]>([]);
-  const [boards, setBoards] = useState<string[]>([]);
-  const [markets, setMarkets] = useState<string[]>([]);
-  const [industry, setIndustry] = useState<string | undefined>();
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
-  const [page, setPage] = useState(1);
-  const [pageSize] = useState(20);
-  const [detailId, setDetailId] = useState<number | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const { params, choice, positive, update } = useMarketQuery();
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
+  const today = shanghaiDate();
+  const search = params.get('q') ?? '';
+  const multi = (key: string) => params.get(key)?.split(',').filter(Boolean) ?? [];
+  const statuses = multi('status').filter((v): v is ListingStatus => Object.prototype.hasOwnProperty.call(STATUS_LABEL, v));
+  const boards = multi('board');
+  const markets = multi('market');
+  const industry = params.get('industry') || undefined;
+  const dateRange = ['from', 'to'].map(key => {
+    const value = params.get(key);
+    return value && dayjs(value).format('YYYY-MM-DD') === value ? dayjs(value) : null;
+  }) as [Dayjs | null, Dayjs | null];
+  const field = choice('field', ['issue_date', 'list_date'], 'issue_date');
+  const dir = choice('dir', ['desc', 'asc'], 'desc');
+  const page = positive('page');
+  const pageSize = 20;
+  const setPage = (value: number) => update({ page: value });
+  const filter = (fields: Record<string, string | undefined>) => update({ ...fields, page: null });
+  const detailId = positive('event', 0, Number.MAX_SAFE_INTEGER) || null;
   /* Anchor for the detail modal (Apple "Spatial consistency") — the
      modal scales out from the row that opened it instead of popping
      in centered. The transform-origin is also passed to <Modal>
@@ -141,38 +123,21 @@ export default function ListingPreview() {
      debounce the typed value (300ms) before it reaches the query. */
   const debouncedSearch = useDebounce(search, 300);
 
-  const listParams = useMemo(
-    () => ({
-      page,
-      page_size: pageSize,
-      boards: boards.length > 0 ? boards : undefined,
-      markets: markets.length > 0 ? markets : undefined,
-      statuses: statuses.length > 0 ? statuses : undefined,
-      industry,
-      start_date: dateRange?.[0]?.format('YYYY-MM-DD'),
-      end_date: dateRange?.[1]?.format('YYYY-MM-DD'),
-      date_field: 'list_date' as const,
-      q: debouncedSearch || undefined,
-      sort_by: 'list_date' as const,
-      sort_dir: 'desc' as const,
-    }),
-    [page, pageSize, boards, markets, statuses, industry, dateRange, debouncedSearch],
-  );
-
-  const { data, isLoading, refetch, dataUpdatedAt, isFetching } = useListingEventList(listParams);
+  const { data, isLoading, refetch, dataUpdatedAt, isFetching, isError } = useListingEventList({
+    page, page_size: pageSize, boards, markets, statuses, industry,
+    start_date: dateRange[0]?.format('YYYY-MM-DD'),
+    end_date: dateRange[1]?.format('YYYY-MM-DD'),
+    date_field: field, sort_by: field, sort_dir: dir,
+    q: debouncedSearch || undefined,
+  });
   const { data: facets } = useListingEventFacets();
-  const { data: detail, isLoading: detailLoading } = useListingEventDetail(detailId);
+  const { data: detail, isLoading: detailLoading, isError: detailError, refetch: retryDetail } = useListingEventDetail(detailId);
   const refreshMutation = useRefreshListingEvents();
 
-  const handleReset = () => {
-    setSearch('');
-    setStatuses([]);
-    setBoards([]);
-    setMarkets([]);
-    setIndustry(undefined);
-    setDateRange(null);
-    setPage(1);
-  };
+  const handleReset = () => update({
+    q: null, status: null, board: null, market: null, industry: null,
+    from: null, to: null, field: null, dir: null, page: null,
+  });
 
   const handleOpenDetail = (id: number, anchorEl?: HTMLElement | null) => {
     if (anchorEl) {
@@ -186,13 +151,11 @@ export default function ListingPreview() {
     } else {
       setDetailAnchor(null);
     }
-    setDetailId(id);
-    setDetailOpen(true);
+    update({ event: id });
   };
 
   const handleCloseDetail = () => {
-    setDetailOpen(false);
-    setDetailId(null);
+    update({ event: null });
     setDetailAnchor(null);
   };
 
@@ -228,7 +191,7 @@ export default function ListingPreview() {
       title: '证券代码',
       dataIndex: 'ts_code',
       width: 110,
-      render: (v: string) => (
+      render: (v: string, record: ListingEvent) => !record.instrument_available ? <InstrumentCodeTag variant="static" code={v} /> : (
         /* 平台统一语义：点代码 = 跳标的详情；上市预告弹窗入口交给整行点击。
            stopPropagation 防止冒泡到 onRow 打开弹窗。 */
         <span
@@ -236,7 +199,7 @@ export default function ListingPreview() {
           {...clickableProps(
             (e) => {
               e.stopPropagation();
-              navigate(`/instruments/${encodeURIComponent(v)}`);
+              navigate(`/instruments/${encodeURIComponent(v)}`, { state: {fromList:'/listing-preview'} });
             },
             { role: 'link' },
           )}
@@ -248,6 +211,51 @@ export default function ListingPreview() {
     {
       title: '简称',
       dataIndex: 'name',
+      width: 93,
+    },
+    {
+      title: '日程',
+      width: 110,
+      render: (_: unknown, item: ListingEvent) => <Tag>{listingPhase(item, today)}</Tag>,
+    },
+    {
+      title: '发行日期',
+      dataIndex: 'issue_date',
+      width: 120,
+      render: formatDate,
+    },
+    {
+      title: '上市日期',
+      dataIndex: 'list_date',
+      width: 122,
+      render: (v: string | null, item: ListingEvent) => v ? v + (item.list_date_source === 'stock_basic' ? ' *' : '') : '待核',
+    },
+    {
+      title: '发行价 (元)',
+      align: 'right' as const,
+      dataIndex: 'issue_price',
+      width: 80,
+      render: (v: number | null) => (
+        <span className="tabular-nums">{formatPrice(v)}</span>
+      ),
+    },
+    {
+      title: '发行市盈率',
+      align: 'right' as const,
+      dataIndex: 'pe_ratio',
+      width: 90,
+      render: (v: number | null) => (
+        <span className="tabular-nums">{formatPe(v)}</span>
+      ),
+    },
+    {
+      title: '募集资金',
+      align: 'right' as const,
+      dataIndex: 'funds_raised',
+      width: 110,
+      render: (v: number | null) => (
+        <span className="tabular-nums">{ipoFunds(v)}</span>
+      ),
     },
     {
       title: '板块',
@@ -262,58 +270,81 @@ export default function ListingPreview() {
       render: (v: string | null) => v ?? '-',
     },
     {
-      title: '发行日期',
-      dataIndex: 'issue_date',
-      width: 120,
-      render: formatDate,
-    },
-    {
-      title: '上市日期',
-      dataIndex: 'list_date',
-      width: 110,
-      render: formatDate,
-    },
-    {
-      title: '发行价',
-      dataIndex: 'issue_price',
-      width: 80,
-      render: (v: number | null) => (
-        <span className="tabular-nums">{formatPrice(v)}</span>
-      ),
-    },
-    {
-      title: '市盈率',
-      dataIndex: 'pe_ratio',
-      width: 90,
-      render: (v: number | null) => (
-        <span className="tabular-nums">{formatPe(v)}</span>
-      ),
-    },
-    {
-      title: '募集资金',
-      dataIndex: 'funds_raised',
-      width: 110,
-      render: (v: number | null) => (
-        <span className="tabular-nums">{formatMoney(v)}</span>
-      ),
-    },
-    {
       title: '保荐机构',
       dataIndex: 'sponsor',
       width: 180,
       ellipsis: true,
       render: (v: string | null) => v ?? '-',
     },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 100,
-      render: (v: ListingStatus) => <Tag color={STATUS_COLOR[v]}>{STATUS_LABEL[v]}</Tag>,
-    },
   ];
 
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
+
+  const latest = items.flatMap(i => i.fetched_at ? [i.fetched_at] : []).sort().pop();
+  const activeFilters = [...boards, ...markets, ...statuses.map(s => '入库标记 ' + STATUS_LABEL[s]), industry,
+    params.get('from') && '起 ' + params.get('from'), params.get('to') && '止 ' + params.get('to')].filter(Boolean);
+  const activeCount = activeFilters.length;
+  const filters = (
+        <Row gutter={[12, 8]} className="ad-w-full ad-mb-3">
+          <Col xs={12} md={6} lg={4}>
+            <Select
+              mode="multiple"
+              placeholder="入库状态"
+              allowClear
+              className="ad-w-full"
+              value={statuses}
+              onChange={v => filter({ status: v.join(',') })}
+              options={(['upcoming', 'subscribing', 'listed', 'unknown'] as ListingStatus[]).map((s) => ({
+                label: '入库标记 · ' + STATUS_LABEL[s],
+                value: s,
+              }))}
+            />
+          </Col>
+          <Col xs={12} md={6} lg={4}>
+            <Select
+              mode="multiple"
+              placeholder="板块"
+              allowClear
+              className="ad-w-full"
+              value={boards}
+              onChange={v => filter({ board: v.join(',') })}
+              options={(facets?.boards ?? []).map((b) => ({ label: b, value: b }))}
+            />
+          </Col>
+          <Col xs={12} md={6} lg={4}>
+            <Select
+              mode="multiple"
+              placeholder="交易所"
+              allowClear
+              className="ad-w-full"
+              value={markets}
+              onChange={v => filter({ market: v.join(',') })}
+              options={(facets?.markets ?? []).map((m) => ({ label: m, value: m }))}
+            />
+          </Col>
+          <Col xs={12} md={6} lg={4}>
+            <Select
+              placeholder="行业"
+              allowClear
+              className="ad-w-full"
+              value={industry}
+              onChange={v => filter({ industry: v })}
+              options={(facets?.industries ?? []).map((i) => ({ label: i, value: i }))}
+            />
+          </Col>
+          <Col xs={24} lg={8}>
+            <DatePicker.RangePicker
+              value={dateRange as [Dayjs, Dayjs] | null}
+              onChange={v => filter({ from: v?.[0]?.format('YYYY-MM-DD'), to: v?.[1]?.format('YYYY-MM-DD') })}
+              allowEmpty={[true, true]}
+              placeholder={field === 'list_date' ? ['上市起始', '上市截止'] : ['发行起始', '发行截止']}
+              suffixIcon={<CalendarOutlined />}
+              className="ad-w-full"
+            />
+          </Col>
+        </Row>
+  );
 
   return (
     <PageShell maxWidth="wide">
@@ -321,133 +352,45 @@ export default function ListingPreview() {
       <PageHeader
         eyebrow="新股"
         title="上市预告"
-        description="A 股近期上市与即将上市新股追踪，覆盖主板 / 创业板 / 科创板 / 北交所"
+        description="按发行或上市日期查找 A 股新股，核对申购条款与来源。"
         extra={
           <Space size="middle">
             <LastUpdated at={dataUpdatedAt} loading={isFetching && !data} />
             <HelpTrigger tooltip="AI 解读上市预告数据" onClick={handleOpenHelp} />
             <Button
               icon={<ReloadOutlined />}
-              loading={refreshMutation.isPending}
-              onClick={handleRefresh}
+              loading={isAdmin ? refreshMutation.isPending : isFetching}
+              onClick={isAdmin ? handleRefresh : () => void refetch()}
             >
-              刷新
+              {isAdmin ? '同步来源' : '刷新'}
             </Button>
           </Space>
         }
       />
 
-      <FilterToolbar total={total} className="listing-filter-toolbar">
-        {/* Section 1: Status quick chips - all on one line */}
-        <div className="ad-flex ad-flex-wrap ad-gap-2 ad-mb-3 ad-w-full listing-status-chips">
-          {(['upcoming', 'subscribing', 'listed'] as ListingStatus[]).map((s) => (
-            <StatusChip
-              key={s}
-              status={s}
-              active={statuses.includes(s)}
-              onClick={() => {
-                setPage(1);
-                setStatuses((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
-              }}
-            />
-          ))}
-        </div>
-
-        {/* Section 2: Filter inputs in a Row/Col grid */}
-        <Row gutter={[12, 8]} className="ad-w-full">
-          <Col xs={24} sm={12} md={8} lg={5}>
-            <Input
-              placeholder="搜索代码或简称"
-              allowClear
-              prefix={<SearchOutlined />}
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              className="ad-w-full"
-            />
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={5}>
-            <Select
-              mode="multiple"
-              placeholder="状态"
-              allowClear
-              className="ad-w-full"
-              value={statuses}
-              onChange={(v) => {
-                setStatuses(v);
-                setPage(1);
-              }}
-              options={(['upcoming', 'subscribing', 'listed', 'unknown'] as ListingStatus[]).map((s) => ({
-                label: STATUS_LABEL[s],
-                value: s,
-              }))}
-            />
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={5}>
-            <Select
-              mode="multiple"
-              placeholder="板块"
-              allowClear
-              className="ad-w-full"
-              value={boards}
-              onChange={(v) => {
-                setBoards(v);
-                setPage(1);
-              }}
-              options={(facets?.boards ?? []).map((b) => ({ label: b, value: b }))}
-            />
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={5}>
-            <Select
-              mode="multiple"
-              placeholder="交易所"
-              allowClear
-              className="ad-w-full"
-              value={markets}
-              onChange={(v) => {
-                setMarkets(v);
-                setPage(1);
-              }}
-              options={(facets?.markets ?? []).map((m) => ({ label: m, value: m }))}
-            />
-          </Col>
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <Select
-              placeholder="行业"
-              allowClear
-              className="ad-w-full"
-              value={industry}
-              onChange={(v) => {
-                setIndustry(v);
-                setPage(1);
-              }}
-              options={(facets?.industries ?? []).map((i) => ({ label: i, value: i }))}
-            />
-          </Col>
-          <Col xs={24} sm={12} md={12} lg={18}>
-            <DatePicker.RangePicker
-              value={dateRange as [Dayjs, Dayjs] | null}
-              onChange={(v) => {
-                setDateRange(v);
-                setPage(1);
-              }}
-              placeholder={['上市日期 起', '上市日期 止']}
-              suffixIcon={<CalendarOutlined />}
-              className="ad-w-full"
-            />
-          </Col>
-          <Col xs={24} sm={12} md={4} lg={6}>
-            <Button onClick={handleReset}>重置</Button>
-          </Col>
-        </Row>
-      </FilterToolbar>
-
-      <SectionHeading title="上市预告列表" />
+      {data && <MarketSummary items={[
+        { label: '匹配事件', value: total, hint: `本页 ${items.length} 条` },
+        { label: '本页已提供上市日', value: `${items.filter(i => i.list_date).length} / ${items.length}` },
+        { label: '本页来源', value: [...new Set(items.map(i => i.source))].join(' · ') || '—' },
+        { label: '本页最近采集', value: latest ? formatDateTimeCompact(latest) : '—' },
+      ]} note="* 上市日由同代码同名的 A 股主数据补充。入库标记可能滞后，零值发行条款待核。"/>}
+      <div className="market-tools">
+        <Input aria-label="代码或简称" placeholder="搜索代码或简称" allowClear prefix={<SearchOutlined />}
+          value={search} onChange={e => filter({ q: e.target.value })} />
+        <Segmented value={field} options={[{label:'发行日', value:'issue_date'}, {label:'上市日', value:'list_date'}]}
+          onChange={v => filter({field:v})} />
+        <Segmented value={dir} options={[{label:'日期降序', value:'desc'}, {label:'日期升序', value:'asc'}]}
+          onChange={v => filter({dir:v})} />
+        <Button type={params.get('from') === today ? 'primary' : 'default'}
+          onClick={() => filter({ from: today, to: undefined, dir:'asc' })}>今日起</Button>
+        {isMobile && <FilterSheetButton onReset={handleReset} activeCount={activeCount}>{filters}</FilterSheetButton>}
+        {(!isMobile || search || activeCount > 0 || field !== 'issue_date' || dir !== 'desc') && <Button onClick={handleReset}>重置</Button>}
+      </div>
+      {!isMobile && filters}
+      {isMobile && activeCount > 0 && <p className="market-note">{activeFilters.join(' · ')}</p>}
 
       <Panel variant="default" padding="none" className="listing-table-panel">
-        {isLoading ? (
+        {isError ? <ErrorState title="上市事件读取失败" onRetry={() => void refetch()} /> : isLoading ? (
           <LoadingBlock size="lg" />
         ) : items.length === 0 ? (
           <div className="ad-p-5">
@@ -495,9 +438,9 @@ export default function ListingPreview() {
                   </div>
                   <div className="mobile-list-item__metrics">
                     <span className="tabular-nums mobile-list-item__value listing-mobile-feed__date">
-                      {formatDate(item.list_date)}
+                      {field === 'issue_date' ? '发行 ' + formatDate(item.issue_date) : '上市 ' + formatDate(item.list_date) + (item.list_date_source === 'stock_basic' ? ' *' : '')}
                     </span>
-                    <Tag color={STATUS_COLOR[item.status]}>{STATUS_LABEL[item.status]}</Tag>
+                    <Tag>{listingPhase(item, today)}</Tag>
                   </div>
                 </div>
                 <div className="mobile-list-item__tags">
@@ -505,14 +448,14 @@ export default function ListingPreview() {
                   {item.industry && (
                     <span className="mobile-list-item__meta">{item.industry}</span>
                   )}
-                  {item.issue_price != null && (
+                  {item.issue_price != null && item.issue_price > 0 && (
                     <span className="mobile-list-item__meta tabular-nums">
                       发行价 {formatPrice(item.issue_price)}
                     </span>
                   )}
-                  {item.funds_raised != null && (
+                  {item.funds_raised != null && item.funds_raised > 0 && (
                     <span className="mobile-list-item__meta tabular-nums">
-                      募资 {formatMoney(item.funds_raised)}
+                      募资 {ipoFunds(item.funds_raised)}
                     </span>
                   )}
                 </div>
@@ -556,7 +499,8 @@ export default function ListingPreview() {
       </Panel>
 
       <ListingEventDetailModal
-        open={detailOpen}
+        open={detailId != null}
+        onRetry={detailError ? () => void retryDetail() : undefined}
         loading={detailLoading}
         event={detail ?? null}
         anchor={detailAnchor}

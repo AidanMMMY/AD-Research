@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import { Button } from 'antd';
+import { Button, DatePicker } from 'antd';
 import { LeftOutlined, RightOutlined, ReadOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import './styles.css';
 import { digestApi, isDigestNotFound, digestRetry, DIGEST_STALE_TIME } from '@/api/digest';
@@ -17,6 +17,7 @@ import type { ThemeTagVariant } from '@/components/ThemeTag';
 import EmptyState from '@/components/EmptyState';
 import LoadingBlock from '@/components/LoadingBlock';
 import Markdown from '@/components/Markdown';
+import { shanghaiDate } from '@/utils/market';
 import { formatDateTime } from '@/utils/datetime';
 
 /**
@@ -28,7 +29,7 @@ import { formatDateTime } from '@/utils/datetime';
  *   本页内联实现，因为还需要给目录留侧栏列）。
  * - 目录从 content_md 的 `##` 标题提取锚点；sections_json 仅用于
  *   给对应章节标注失败状态（按 title 匹配，分节只有 success/failed）。
- * - 历史导航：上一篇/下一篇 = by-date ±1 天，URL ?date= 直达。
+ * - 历史导航：上一篇/下一篇读取实际历史目录，URL ?date= 直达。
  */
 
 const STATUS_META: Record<DigestStatus, { label: string; variant: ThemeTagVariant }> = {
@@ -82,7 +83,7 @@ export function splitContent(md: string): { intro: string; sections: ContentSect
 }
 
 function todayStr(): string {
-  return dayjs().format('YYYY-MM-DD');
+  return shanghaiDate();
 }
 
 function scrollToAnchor(anchor: string) {
@@ -156,13 +157,14 @@ export default function Digest() {
   const goLatest = () => setSearchParams({});
 
   const currentDate = dateParam ?? report?.report_date ?? null;
-  const shiftDate = (days: number) => {
-    const base = currentDate ?? todayStr();
-    goToDate(dayjs(base).add(days, 'day').format('YYYY-MM-DD'));
-  };
-  // 「下一篇」：已在最新（无 date 参数）或当前日期 >= 今天时不可点
-  const nextDisabled = !dateParam || (currentDate != null && currentDate >= todayStr());
-
+  const archive = useQuery({
+    queryKey:['digest','archive',100],
+    queryFn: async () => (await digestApi.getList({page:1,page_size:100})).data,
+    enabled: !!report, staleTime:DIGEST_STALE_TIME, retry:false,
+  });
+  const dates = (archive.data?.items ?? []).map(r => r.report_date).sort();
+  const previous = dates.filter(d => currentDate && d < currentDate).pop();
+  const next = dates.find(d => currentDate && d > currentDate);
   const statusMeta = report ? STATUS_META[report.status] ?? STATUS_META.pending : null;
 
   return (
@@ -201,21 +203,26 @@ export default function Digest() {
         </Panel>
       ) : report ? (
         <>
+          {archive.isError && <p role="status">历史目录读取失败，可按日期查找。<Button size="small" onClick={() => void archive.refetch()}>重试目录</Button></p>}
+          {(archive.data?.total ?? 0) > 100 && <p>前后篇导航覆盖最近 100 份，早期资料请按日期查找。</p>}
           {/* 历史导航 */}
           <div className="digest-nav">
             <Button
               size="small"
               icon={<LeftOutlined />}
-              onClick={() => shiftDate(-1)}
+              disabled={!previous}
+              onClick={() => previous && goToDate(previous)}
               aria-label="上一篇"
             >
               上一篇
             </Button>
-            <span className="digest-nav__date tabular-nums">{currentDate}</span>
+            <DatePicker size="small" aria-label="研报日期" allowClear={false}
+              value={currentDate ? dayjs(currentDate) : null} disabledDate={d => d.format('YYYY-MM-DD') > todayStr()}
+              onChange={v => v && goToDate(v.format('YYYY-MM-DD'))}/>
             <Button
               size="small"
-              onClick={() => shiftDate(1)}
-              disabled={nextDisabled}
+              onClick={() => next && goToDate(next)}
+              disabled={!next}
               aria-label="下一篇"
             >
               下一篇

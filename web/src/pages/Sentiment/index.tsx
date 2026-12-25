@@ -1,5 +1,9 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import MarketSummary from '@/components/MarketSummary';
+import { formatDateTimeCompact } from '@/utils/datetime';
 import { useState, useMemo, useEffect, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Input,
@@ -32,7 +36,7 @@ import type {
   ImportanceLevel,
   SentimentAggregateItem,
 } from '@/types/news';
-import { SENTIMENT_LABELS } from '@/utils/sentiment';
+import { normalizeSentimentScore, SENTIMENT_LABELS } from '@/utils/sentiment';
 import { clickableProps } from '@/utils/a11y';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
@@ -123,7 +127,10 @@ function aggregateBySymbol(articles: NewsArticle[]): SymbolAggregate[] {
 
   const buckets = new Map<string, Bucket>();
   for (const a of articles) {
-    for (const s of a.symbols) {
+    const seen = new Set<string>();
+    for (const s of a.symbols ?? []) {
+      if (!s.symbol || seen.has(s.symbol)) continue;
+      seen.add(s.symbol);
       const cur = buckets.get(s.symbol) ?? {
         symbol: s.symbol,
         market: s.market,
@@ -139,12 +146,12 @@ function aggregateBySymbol(articles: NewsArticle[]): SymbolAggregate[] {
       cur.articles.push(a);
       const w = a.importance ?? 3;
       if (a.sentiment_score != null) {
-        cur.scoreSum += a.sentiment_score * w;
+        cur.scoreSum += normalizeSentimentScore(a.sentiment_score) * w;
         cur.weightSum += w;
       }
       if (a.sentiment_label === 'positive') cur.bull += w;
       else if (a.sentiment_label === 'negative') cur.bear += w;
-      else cur.neutral += w;
+      else if (a.sentiment_label === 'neutral') cur.neutral += w;
       buckets.set(s.symbol, cur);
     }
   }
@@ -165,7 +172,7 @@ function aggregateBySymbol(articles: NewsArticle[]): SymbolAggregate[] {
       if (!day) continue;
       const cur = byDay.get(day) ?? { sum: 0, w: 0 };
       const w = a.importance ?? 3;
-      cur.sum += a.sentiment_score * w;
+      cur.sum += normalizeSentimentScore(a.sentiment_score) * w;
       cur.w += w;
       byDay.set(day, cur);
     }
@@ -394,6 +401,7 @@ function SentimentAggregateTable({
   onSymbolClick,
 }: SentimentAggregateTableProps) {
   const navigate = useNavigate();
+  const small = useIsMobile();
   const columns: ColumnsType<SentimentAggregateItem> = [
     {
       title: '标的',
@@ -485,7 +493,7 @@ function SentimentAggregateTable({
                 className="ad-sentiment-latest-title"
                 onClick={() => {
                   if (row.latest_id) {
-                    navigate(`/news/${row.latest_id}`);
+                    navigate(`/news/${row.latest_id}`, {state:{fromList:'/sentiment'}});
                   } else if (row.latest_url) {
                     window.open(row.latest_url, '_blank', 'noopener,noreferrer');
                   }
@@ -502,6 +510,20 @@ function SentimentAggregateTable({
         );
       },
     },
+  ];
+
+  const compact: ColumnsType<SentimentAggregateItem> = [
+    {
+      title:'标的', key:'instrument', width:'44%',
+      render:(_,row) => <button type="button" className="market-name" onClick={() => onSymbolClick(row.symbol)}>
+        {row.symbol}<small>{row.name_zh || row.name}</small>
+      </button>,
+    },
+    {
+      ...columns[2], title:'均分', render:(_,row) =>
+        <span className="tabular-nums">{row.avg_score.toFixed(2)}<br/><small>{SENTIMENT_LABELS[row.label]}</small></span>,
+    },
+    {...columns[3], title:'篇数'},
   ];
 
   return (
@@ -523,14 +545,27 @@ function SentimentAggregateTable({
           description={`${market === 'all' ? '全部市场' : MARKET_OPTIONS.find((o) => o.value === market)?.label} · 近 ${days} 天`}
         />
       ) : (
+        <>
+        <p className="market-note">近 {days} 天 · {data.length} 个标的。14 日小图的零点可能包含缺样日。{small && '展开查看构成与最新资讯。'}</p>
         <Table
           dataSource={data}
-          columns={columns}
+          columns={small ? compact : columns}
+          size="small"
           rowKey="symbol"
-          pagination={{ pageSize: 50, hideOnSinglePage: true }}
-          scroll={{ x: 720 }}
+          pagination={{ pageSize: small ? 20 : 50, showSizeChanger:false, hideOnSinglePage: true }}
+          expandable={small ? {columnWidth:32, expandedRowRender:row => <>
+            <div className="market-tools">
+              <span>多 {row.bull} · 空 {row.bear} · 中 {row.neutral}</span>
+              <Sparkline data={row.sparkline} width={110} height={30} />
+            </div>
+            <div>{row.latest_id ? <Link state={{fromList:'/sentiment'}} to={'/news/'+row.latest_id}>{row.latest_title}</Link>
+              : row.latest_url ? <a target="_blank" rel="noopener noreferrer" href={row.latest_url}>{row.latest_title}</a> : row.latest_title}</div>
+            <Link to={'/sentiment?tab=instrument&code='+encodeURIComponent(row.symbol)}>查看单标历史</Link>
+          </>} : undefined}
+          scroll={small ? undefined : { x: 1020 }}
           className="ad-sentiment-aggregate-table"
         />
+        </>
       )}
     </Panel>
   );
@@ -541,14 +576,16 @@ export default function SentimentOverview() {
   const mode = useSettingsStore((s) => s.mode);
   const colorConvention = useSettingsStore((s) => s.colorConvention);
   // Tab 状态入 URL query（审计 P1-5）：?tab=market|instrument，?code= 预填单标
-  const [searchParams, setSearchParams] = useSearchParams();
+  const {params: searchParams, update, choice} = useMarketQuery();
   const tab = searchParams.get('tab') === 'instrument' ? 'instrument' : 'market';
   const codeParam = searchParams.get('code') ?? undefined;
-  const [view, setView] = useState<ViewMode>('news');
-  const [days, setDays] = useState<number>(14);
+  const view = choice('view',['news','aggregate'] as const,'news');
+  const setView = (view:ViewMode) => update({view});
+  const days = Number(choice('days',['7','14','30'] as const,'14'));
+  const setDays = (days:number) => update({days});
   // Restore the last market filter via lazy init so the page resumes
   // where the user left off (keeps setState out of effects).
-  const [market, setMarket] = useState<NewsMarket | 'all'>(() => {
+  const [savedMarket] = useState<NewsMarket | 'all'>(() => {
     try {
       const saved = localStorage.getItem('sentiment-market');
       if (saved && MARKET_OPTIONS.find((o) => o.value === saved)) {
@@ -559,12 +596,17 @@ export default function SentimentOverview() {
     }
     return 'all';
   });
-  const [importanceMin, setImportanceMin] = useState<number>(1);
-  const [search, setSearch] = useState('');
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+  const market = choice('market', MARKET_OPTIONS.map(o => o.value), savedMarket);
+  const setMarket = (market:NewsMarket|'all') => update({market,pick:null});
+  const importanceMin = Number(choice('importance',['1','2','3','4','5'] as const,'1'));
+  const setImportanceMin = (importance:number) => update({importance,pick:null});
+  const search = searchParams.get('q') ?? '';
+  const setSearch = (q:string) => update({q,pick:null});
+  const selectedSymbol = searchParams.get('pick');
+  const setSelectedSymbol = (pick:string) => update({pick});
 
   // Pull a large enough sample so heatmap is meaningful.
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError,refetch:retryNews } = useQuery({
     queryKey: ['sentiment-feed', market, importanceMin],
     queryFn: () =>
       newsApi
@@ -582,7 +624,7 @@ export default function SentimentOverview() {
   const {
     data: aggData,
     isLoading: aggLoading,
-    isError: aggError,
+    isError: aggError, refetch:retryAgg,
   } = useQuery({
     queryKey: ['sentiment-aggregate', market, days],
     queryFn: () =>
@@ -600,7 +642,7 @@ export default function SentimentOverview() {
   const aggregates = useMemo(() => aggregateBySymbol(data ?? []), [data]);
   const filtered = useMemo(() => {
     const q = search.trim().toUpperCase();
-    const list = q ? aggregates.filter((a) => a.symbol.toUpperCase().includes(q)) : aggregates;
+    const list = q ? aggregates.filter((a) => a.symbol.toUpperCase().includes(q)) : [...aggregates];
     return list.sort((a, b) => b.count - a.count);
   }, [aggregates, search]);
 
@@ -644,15 +686,17 @@ export default function SentimentOverview() {
   const pageHeader = (
     <PageHeader
       title="市场情绪"
-      description="全市场情绪横截面 + 单标情绪深挖 · 按市场聚合的新闻情绪分布"
+      description="从已评级资讯定位标的，再查聚合记录与原始证据"
     />
   );
 
+  const sample = data ?? [];
+  const stamps = sample.flatMap(a => a.published_at ? [a.published_at] : []).sort();
   const tabBar = (
     <Tabs
       activeKey={tab}
       onChange={(k) =>
-        setSearchParams(k === 'instrument' ? { tab: 'instrument' } : {})
+        update({tab:k,code:k === 'instrument' ? selectedSymbol : null})
       }
       items={[
         {
@@ -677,13 +721,13 @@ export default function SentimentOverview() {
     />
   );
 
-  // 单标情绪 Tab：内嵌原 /instrument-sentiment 面板，支持 ?code= 预填自动分析
+  // 单标情绪 Tab：内嵌原 /instrument-sentiment 面板，支持 ?code= 只读查询
   if (tab === 'instrument') {
     return (
       <PageShell maxWidth="wide" className="sentiment-page">
         {pageHeader}
         {tabBar}
-        <InstrumentSentimentPanel initialCode={codeParam} />
+        <InstrumentSentimentPanel key={codeParam} initialCode={codeParam} />
       </PageShell>
     );
   }
@@ -751,16 +795,35 @@ export default function SentimentOverview() {
         </span>
       </FilterToolbar>
 
-      {isError || aggError ? (
+      {view === 'news' && !!sample.length && <MarketSummary items={[
+        {label:'评级样本', value:sample.length + ' 篇',hint:'最高取最近 '+PAGE_SIZE+' 篇'},
+        {label:'有情绪分',value:sample.filter(a => a.sentiment_score != null).length + ' 篇'},
+        {label:'关联标的',value:aggregates.length},
+        {label:'最新发布',value:stamps.length ? formatDateTimeCompact(stamps[stamps.length-1]) : null},
+      ]} note="按重要度加权，每个标的仅计有情绪分的样本。无评级资讯未纳入，单篇可关联多个标的。"/>}
+      {(view === 'news' ? isError : aggError) ? (
         <Alert
           type="error"
           message="加载情绪数据失败"
+          action={<button type="button" onClick={() => view === 'news' ? void retryNews() : void retryAgg()}>重试</button>}
           showIcon
           className="ad-mb-5"
         />
       ) : null}
 
-      {view === 'news' ? (
+      {(view === 'news' ? isError : aggError) ? null :
+        view === 'news' && !isLoading && !aggregates.length && !!sample.length ? (
+          <Panel title="本批资讯未关联标的" padding="md">
+            <p className="market-note">当前样本无法生成标的热力图。可切换到按标的聚合，或直接核对下方已评级资讯。</p>
+            <div className="market-tools"><Button onClick={() => setView('aggregate')}>查看标的汇总</Button>
+              <Link to="/news">全部资讯</Link></div>
+            {sample.slice(0,10).map(article =>
+              <Link key={article.id} to={`/news/${article.id}`} state={{fromList:'/sentiment'}} className="ad-list-row">
+                <span>{article.title_zh || article.title}</span>
+                <span className="tabular-nums">{article.sentiment_score == null ? '—' : normalizeSentimentScore(article.sentiment_score).toFixed(2)}</span>
+              </Link>)}
+          </Panel>
+        ) : view === 'news' ? (
         <div className="ad-news-layout">
         {/* Heatmap */}
         <Panel
@@ -768,7 +831,7 @@ export default function SentimentOverview() {
           title={
             <span>
               <HeartOutlined className="phase5c-icon-title" />
-              全市场情绪热力图
+              已评级样本热力图
             </span>
           }
           padding="md"
@@ -782,8 +845,7 @@ export default function SentimentOverview() {
               action={
                 <Button
                   onClick={() => {
-                    setImportanceMin(1);
-                    setSearch('');
+                    update({importance:null,q:null,pick:null});
                   }}
                 >
                   放宽筛选
@@ -896,10 +958,14 @@ export default function SentimentOverview() {
             {!selected ? (
               <EmptyState
                 className="empty-state--in-card"
-                title="在左侧热力图选择一个标的"
+                title="点选热力图中的标的查看证据"
               />
             ) : (
               <div>
+                <div className="market-tools">
+                  <Link to={'/sentiment?tab=instrument&code=' + encodeURIComponent(selected.symbol)}>单标历史 →</Link>
+                  <Link state={{fromList:'/sentiment'}} to={'/instruments/'+encodeURIComponent(selected.symbol)}>查看行情 →</Link>
+                </div>
                 <div className="ad-detail-score-header">
                   <span
                     className={`ad-detail-score-value ${selected.label ? `ad-detail-score-value--${selected.label}` : 'ad-detail-score-value--neutral'}`}
@@ -920,7 +986,7 @@ export default function SentimentOverview() {
                 </div>
 
                 <div className="ad-text-small ad-text-tertiary ad-mb-2">
-                  14 日情绪曲线
+                  最近 14 个有评分的观测日
                 </div>
                 <div className="ad-mb-4 ad-w-full" style={{ width: '100%' }}>
                   <Sparkline
@@ -1021,7 +1087,7 @@ export default function SentimentOverview() {
           loading={aggLoading}
           market={market}
           days={days}
-          onSymbolClick={(symbol) => navigate(`/instruments/${encodeURIComponent(symbol)}`)}
+          onSymbolClick={(symbol) => navigate(`/instruments/${encodeURIComponent(symbol)}`, {state:{fromList:'/sentiment'}})}
         />
       )}
     </PageShell>

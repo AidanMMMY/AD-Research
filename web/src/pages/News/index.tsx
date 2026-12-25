@@ -1,5 +1,5 @@
 import './styles.css';
-import { SENTIMENT_COLORS, SENTIMENT_LABELS } from '@/utils/sentiment';
+import { normalizeSentimentScore, SENTIMENT_COLORS, SENTIMENT_LABELS } from '@/utils/sentiment';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -21,7 +21,12 @@ import {
   FilterOutlined,
   FireOutlined,
 } from '@ant-design/icons';
-import { type Dayjs } from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
+import { Button } from 'antd';
+import { Link } from 'react-router-dom';
+import { formatDateTimeCompact } from '@/utils/datetime';
+import './feed.css';
+import '@/components/market-summary.css';
 import { newsApi } from '@/api/news';
 import type {
   NewsArticle,
@@ -229,7 +234,10 @@ export default function NewsFeed() {
     (searchParams.get('market') as NewsMarket | 'all' | null) ?? 'all'
   );
   const [source, setSource] = useState<string | undefined>(searchParams.get('source') ?? undefined);
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
+  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() => {
+    const dates = ['from','to'].map(k => searchParams.get(k)).map(d => d && dayjs(d).format('YYYY-MM-DD') === d ? dayjs(d) : null);
+    return dates[0] || dates[1] ? [dates[0],dates[1]] : null;
+  });
   const [searchInput, setSearchInput] = useState<string>(searchParams.get('q') ?? '');
   const [activeSymbol, setActiveSymbol] = useState<string | undefined>(
     searchParams.get('symbol') ?? undefined
@@ -253,6 +261,7 @@ export default function NewsFeed() {
   // Empty array = no filter (show all categories).
   const [eventCategories, setEventCategories] = useState<string[]>(() => {
     const raw = searchParams.get('event_category');
+    if (raw === 'all') return [];
     if (raw) return raw.split(',').filter(Boolean);
     // M22-2 (2026-07-04): when the URL already pins the page to
     // ``market=global``, pre-light the political / macro chip strip
@@ -283,14 +292,17 @@ export default function NewsFeed() {
   useEffect(() => {
     const next: Record<string, string> = {};
     if (market !== 'all') next.market = market;
+    if (dateRange?.[0]) next.from = dateRange[0].format('YYYY-MM-DD');
+    if (dateRange?.[1]) next.to = dateRange[1].format('YYYY-MM-DD');
     if (source) next.source = source;
     if (activeSymbol) next.symbol = activeSymbol;
     if (debouncedSearchInput) next.q = debouncedSearchInput;
     if (watchlistMode) next.watchlist = '1';
     if (importantOnly && !watchlistMode) next.important = '1';
     if (eventCategories.length > 0) next.event_category = eventCategories.join(',');
+    else if (market === 'global') next.event_category = 'all';
     setSearchParams(next, { replace: true });
-  }, [market, source, activeSymbol, debouncedSearchInput, watchlistMode, importantOnly, eventCategories, setSearchParams]);
+  }, [market, source, activeSymbol, debouncedSearchInput, watchlistMode, importantOnly, eventCategories, dateRange, setSearchParams]);
 
   // Source list for the dropdown.
   const { data: sourceStats, isLoading: sourceStatsLoading } = useQuery({
@@ -312,7 +324,7 @@ export default function NewsFeed() {
     data,
     fetchNextPage,
     hasNextPage,
-    isFetchingNextPage,
+    isFetchingNextPage, isFetchNextPageError,
     isLoading,
     isError,
     refetch,
@@ -373,7 +385,7 @@ export default function NewsFeed() {
   const sentinelNodeRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const node = sentinelNodeRef.current;
-    if (!node || !hasNextPage || isFetchingNextPage) return;
+    if (!node || !hasNextPage || isFetchingNextPage || isFetchNextPageError) return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
@@ -384,12 +396,18 @@ export default function NewsFeed() {
     );
     obs.observe(node);
     return () => obs.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   const articles = useMemo(() => {
+    const seen = new Set<number>();
     return (data?.pages ?? [])
       .flatMap((p) => p?.items ?? [])
-      .filter((a): a is NewsArticle => a != null && typeof a === 'object');
+      .filter((a): a is NewsArticle => a != null && typeof a === 'object')
+      .filter(a => {
+        if (seen.has(a.id)) return false;
+        seen.add(a.id);
+        return true;
+      });
   }, [data]);
 
   // Aggregate top-10 symbols by importance-weighted sentiment for sidebar.
@@ -423,11 +441,13 @@ export default function NewsFeed() {
         };
         cur.count += 1;
         const w = a.importance ?? 3;
-        cur.weighted += w;
-        if (a.sentiment_score != null) cur.scoreSum += a.sentiment_score * w;
+        if (a.sentiment_score != null) {
+          cur.weighted += w;
+          cur.scoreSum += normalizeSentimentScore(a.sentiment_score) * w;
+        }
         if (a.sentiment_label === 'positive') cur.positive += 1;
         else if (a.sentiment_label === 'negative') cur.negative += 1;
-        else cur.neutral += 1;
+        else if (a.sentiment_label === 'neutral') cur.neutral += 1;
         bucket.set(s.symbol, cur);
       }
     }
@@ -452,13 +472,14 @@ export default function NewsFeed() {
   };
 
   const handlePickSymbol = (sym: string) => {
+    setWatchlistMode(false);
     setActiveSymbol(sym);
     message.info(`已筛选标的: ${sym}`);
   };
 
   const totalLabel = watchlistMode && watchlistMeta
     ? `自选标的 ${watchlistMeta.symbols.length} 个 · 相关资讯 ${watchlistMeta.total_articles} 条`
-    : `共 ${data?.pages?.[0]?.total ?? 0} 条`;
+    : `共 ${data?.pages?.[0]?.total ?? '—'} 条`;
 
   // Active filter count for the mobile 筛选 badge (P3).
   const activeFilterCount =
@@ -610,11 +631,12 @@ export default function NewsFeed() {
   );
 
   return (
-    <PageShell maxWidth="wide">
+    <PageShell maxWidth="wide" className="market-news">
       <style>{NEWS_PAGE_STYLE}</style>
       <PageHeader
         title="资讯"
-        description="多市场新闻聚合 · 情绪与重要性实时标注"
+        description="按发布时间浏览 · 重要度和情绪随处理进度更新"
+        extra={<Link to={'/sentiment' + (activeSymbol ? '?tab=instrument&code=' + encodeURIComponent(activeSymbol) : '')}>{activeSymbol ? '查看单标情绪' : '查看情绪样本'} →</Link>}
       />
 
       {isMobile ? (
@@ -640,10 +662,15 @@ export default function NewsFeed() {
         </>
       )}
 
+      <div className="market-tools">
+        {!!articles.length && <span className="market-note">最新发布 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 有评级 {articles.filter(a => a.importance != null).length} · 有情绪分 {articles.filter(a => a.sentiment_score != null).length}</span>}
+        {importantOnly && !watchlistMode && <span className="market-note">仅显示已评级且 ≥ 4 的资讯，可能缺少新稿。</span>}
+        {activeFilterCount > 0 && <Button type="link" size="small" onClick={handleResetFilters}>重置筛选</Button>}
+      </div>
       <div className="ad-news-layout">
         {/* Feed */}
         <div className="ad-news-feed">
-          {isError ? (
+          {isError && !articles.length ? (
             /* N1（2026-08-03）：加载失败给出明确的重试出口，
                不再只能整页刷新。2026-10-25 收敛到统一 ErrorState。 */
             <ErrorState
@@ -674,7 +701,7 @@ export default function NewsFeed() {
                 ref={sentinelNodeRef}
                 className="ad-news-sentinel"
               >
-                {isFetchingNextPage ? (
+                {isFetchNextPageError ? <Button onClick={() => void fetchNextPage()}>继续加载失败，点击重试</Button> : isFetchingNextPage ? (
                   <Spin />
                 ) : hasNextPage ? (
                   '加载更多…'

@@ -86,8 +86,9 @@ export const searchTrendsApi = {
     ),
 };
 
-export function useSearchTrendList(params?: SearchTrendListParams) {
+export function useSearchTrendList(params?: SearchTrendListParams, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['search-trends', 'list', params],
     queryFn: async () => (await searchTrendsApi.list(params)).data,
     staleTime: 60_000,

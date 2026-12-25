@@ -1,5 +1,6 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { Badge, Button, Segmented, Space, Tooltip } from 'antd';
 import {
   LinkOutlined,
@@ -65,12 +66,15 @@ export default function NewsDetailDrawer({
   onRead?: (a: NewsArticle) => void;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   // Keep the last non-null article so the exit animation still has
   // content to render after ``onClose`` clears the selection.
   const [lastArticle, setLastArticle] = useState<NewsArticle | null>(null);
-  useEffect(() => {
-    if (article) setLastArticle(article);
-  }, [article]);
+  const [viewMode, setViewMode] = useState<'zh' | 'original'>('zh');
+  if (article && article !== lastArticle) {
+    setLastArticle(article);
+    if (article.id !== lastArticle?.id) setViewMode('zh');
+  }
   // 打开即视为已读：article 由 null → 非空时回调一次（父组件幂等，
   // 重复打开同一篇不会刷新后端首次时间戳）。
   useEffect(() => {
@@ -79,12 +83,6 @@ export default function NewsDetailDrawer({
   }, [article, onRead]);
   const shown = article ?? lastArticle;
 
-  // Bilingual state (mirrors pages/News/detail.tsx, 2026-07-26 pattern).
-  const [viewMode, setViewMode] = useState<'zh' | 'original'>('zh');
-  // Reset to the Chinese view whenever a different article is opened.
-  useEffect(() => {
-    setViewMode('zh');
-  }, [shown?.id]);
   const CHINESE_LANGS = ['zh', 'cn', 'zh-cn', 'zh-hans', 'zh-hant', 'zh-tw', 'zh-hk'];
   const isNonChinese = shown
     ? !CHINESE_LANGS.includes((shown.language || '').toLowerCase())
@@ -105,7 +103,7 @@ export default function NewsDetailDrawer({
       engagement.shares != null ||
       engagement.views != null);
 
-  return (
+  return createPortal(
     <DetailDrawer
       open={!!article}
       onClose={onClose}
@@ -123,7 +121,7 @@ export default function NewsDetailDrawer({
             >
               查看原文
             </Button>
-            <Button onClick={() => navigate(`/news/${shown.id}`)}>
+            <Button onClick={() => navigate(`/news/${shown.id}`, {state:{fromList:location.pathname}})}>
               打开完整页面
             </Button>
           </Space>
@@ -293,6 +291,7 @@ export default function NewsDetailDrawer({
           )}
         </>
       )}
-    </DetailDrawer>
+    </DetailDrawer>,
+    document.body,
   );
 }
