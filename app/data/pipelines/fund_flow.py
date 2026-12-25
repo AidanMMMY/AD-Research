@@ -293,8 +293,7 @@ class FundFlowPipeline(ETLPipeline):
             self._ff_provider.fetch_individual_rank(indicator="今日"), "individual"
         )
         if not rows:
-            # akshare 东财接口失败 (生产 ECS 被封 / 接口失效) 时降级：
-            # EastMoney push2 直连拉候选集的实时资金流。
+            # Only a dated, validated fallback can contribute to the daily series.
             rows = self._matching_date(self._fetch_individual_fallback(), "eastmoney")
         if not rows:
             return 0
@@ -309,6 +308,11 @@ class FundFlowPipeline(ETLPipeline):
         |main_net_inflow| 最高的 N 只；行标记 ``source="eastmoney"``
         并在 sub_task_warnings 里记录降级事实。
         """
+        if not EastMoneyFundFlowProvider.supports_dated_realtime_flow:
+            self.sub_task_warnings.append(
+                "individual: real-time backup lacks verified trade date and flow fields"
+            )
+            return []
         candidates = self._fetch_fallback_candidates(self._FALLBACK_CANDIDATE_LIMIT)
         if not candidates:
             return []
@@ -316,7 +320,14 @@ class FundFlowPipeline(ETLPipeline):
         out: list[dict[str, Any]] = []
         for ts_code in candidates:
             quote = provider.fetch_realtime_quote(ts_code)
-            if not quote or quote.get("main_net_inflow") is None:
+            if not quote:
+                continue
+            # stock/get does not provide a verifiable trade date in this adapter.
+            # Never assign today's date to that snapshot or fan out the same bad feed.
+            if _coerce_date(quote.get("trade_date")) is None:
+                self.sub_task_warnings.append("individual: undated quote rejected; batch stopped")
+                break
+            if quote.get("main_net_inflow") is None:
                 continue
             out.append({
                 "ts_code": ts_code,
@@ -327,7 +338,7 @@ class FundFlowPipeline(ETLPipeline):
                 "medium_net": quote.get("medium_net"),
                 "small_net": quote.get("small_net"),
                 "source": "eastmoney",
-                "trade_date": quote.get("trade_date", _shanghai_today()),
+                "trade_date": quote["trade_date"],
             })
         if out:
             self.sub_task_warnings.append(
@@ -495,7 +506,10 @@ class FundFlowPipeline(ETLPipeline):
         """从 individual_fund_flow 读当日的 main_net_inflow 字典。"""
         stmt = select(
             IndividualFundFlow.ts_code, IndividualFundFlow.main_net_inflow
-        ).where(IndividualFundFlow.trade_date == target_date)
+        ).where(
+            IndividualFundFlow.trade_date == target_date,
+            ~IndividualFundFlow.unverified_snapshot(),
+        )
         out: dict[str, float] = {}
         for row in self.db.execute(stmt).all():
             ts, main = row

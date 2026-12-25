@@ -10,13 +10,16 @@ import client from './client';
 export type SortDir = 'asc' | 'desc';
 
 export interface MarketFundFlow {
-  trade_date: string;
-  sh_main_net_inflow: number;
-  sz_main_net_inflow: number;
-  sh_main_net_pct: number;
-  sz_main_net_pct: number;
-  total_main_net_inflow?: number;
-  total_main_net_pct?: number;
+  trade_date: string | null;
+  excluded_count?: number;
+  sh_sample_count?: number | null;
+  sz_sample_count?: number | null;
+  sh_main_net_inflow: number | null;
+  sz_main_net_inflow: number | null;
+  sh_main_net_pct: number | null;
+  sz_main_net_pct: number | null;
+  total_main_net_inflow?: number | null;
+  total_main_net_pct?: number | null;
 }
 
 export type FundFlowSource = 'akshare' | 'eastmoney';

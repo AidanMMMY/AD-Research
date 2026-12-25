@@ -45,6 +45,21 @@ class IndividualFundFlow(Base):
 
     __tablename__ = "individual_fund_flow"
 
+    @classmethod
+    def unverified_snapshot(cls):
+        """Old stock/get fallback used quote fields as amounts.
+
+        Isolate only this specific signature. Never delete or overwrite raw
+        rows, or reject a real 2/3-yuan amount from an unrelated source.
+        """
+        return (
+            (cls.source == "eastmoney")
+            & cls.main_net_inflow.is_not(None)
+            & cls.main_net_inflow.in_((2, 3))
+            & cls.super_large_net.is_(None)
+            & cls.large_net.is_(None)
+        )
+
     id = Column(Integer, primary_key=True, autoincrement=True, comment="ID")
 
     ts_code = Column(

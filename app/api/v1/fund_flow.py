@@ -177,21 +177,13 @@ def list_market_fund_flow(
 ) -> MarketFundFlowOut:
     """大盘整体资金流。
 
-    返回 ``market_fund_flow`` 表中 ``market='ALL'``（沪深整体）以及
-    ``market='SH'`` / ``market='SZ'`` 的主力净流入。
+    沪深整体取汇总源，分市场派生金额和非空个股数使用同日同批样本。
     未指定 ``trade_date`` 时默认取最新交易日。
     """
     result = svc.list_market(db, trade_date=trade_date, days=days)
     items = result.get("items", []) if isinstance(result, dict) else []
     if not items:
-        from datetime import date as _date
-        return MarketFundFlowOut(
-            trade_date=_date.today().isoformat(),
-            sh_main_net_inflow=None,
-            sz_main_net_inflow=None,
-            sh_main_net_pct=None,
-            sz_main_net_pct=None,
-        )
+        return MarketFundFlowOut()
     return items[0]
 
 
