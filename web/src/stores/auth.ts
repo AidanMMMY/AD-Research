@@ -6,6 +6,7 @@ import { usePoolStore } from './pool';
 
 interface User {
   id: number;
+  nickname?: string | null;
   username: string;
   role: 'admin' | 'user';
   /** True ⇒ RequireAuth forces a redirect to /change-password */

@@ -12,20 +12,25 @@ from sqlalchemy.orm import Session
 
 from app.api.account_route import AccountRoute
 from app.api.deps import assert_would_keep_at_least_one_admin, get_db, require_admin
+from app.config import auth_settings
 from app.core.audit import client_ip_from_headers, record_audit
 from app.core.log_sanitize import sanitize
+from app.models.email_verification import EmailVerification
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.schemas.auth import UserResponse
 from app.schemas.user import (
+    MailSampleRequest,
     OpeningResendRequest,
     PasswordResetRequest,
     UserAdminResponse,
     UserCreateRequest,
     UserUpdateRequest,
 )
+from app.services import mail_samples
 from app.services.account_opening import send_notice
-from app.services.password_policy import generate_random_password, validate_password
+from app.services.mail_samples import SampleKind
+from app.services.password_policy import generate_random_password
 from app.services.registration_service import revoke_password_reset_proofs
 
 logger = logging.getLogger(__name__)
@@ -38,19 +43,24 @@ def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
-def _resolve_initial_password(raw: str | None) -> str:
-    """Validate an explicit password or generate a random one.
+def _revoke_proofs(db: Session, user_id: int) -> None:
+    db.query(EmailVerification).filter(
+        EmailVerification.user_id == user_id,
+        EmailVerification.consumed_at.is_(None),
+    ).update({"consumed_at": datetime.now(UTC)}, synchronize_session=False)
 
-    Returns the plaintext to be hashed and echoed once in the response.
-    Raises 422 with a Chinese detail when the explicit password violates
-    the shared policy (see app.services.password_policy).
-    """
-    if raw is None or raw == "":
-        return generate_random_password()
-    error = validate_password(raw)
-    if error:
-        raise HTTPException(status_code=422, detail=error)
-    return raw
+
+def _identity_available(db: Session, username: str, email: str | None, uid: int | None = None):
+    others = db.query(User.id).filter(User.id != uid)
+    if others.filter(User.username == username).first():
+        raise HTTPException(409, "用户名已被使用，请核对用户列表")
+    if (
+        email
+        and others.filter(
+            (func.lower(func.trim(User.email)) == email) | (func.lower(User.username) == email)
+        ).first()
+    ):
+        raise HTTPException(409, "邮箱已被使用，请核对用户列表")
 
 
 def _revoke_all_refresh_tokens(db: Session, user_id: int) -> None:
@@ -90,6 +100,7 @@ def _deliver(
     db: Session, user: User, credential: str, actor: UserResponse, request: Request, *, create: bool
 ) -> UserAdminResponse:
     """Commit the unique account and delivery lease before external I/O."""
+    reset = bool(user.reset_notice)
     try:
         db.flush()
         uid, version = user.id, user.opening_version
@@ -101,7 +112,15 @@ def _deliver(
 
     record_audit(
         db,
-        action="POST /admin/users" if create else "POST /admin/users/{id}/resend-opening",
+        action=(
+            "POST /admin/users"
+            if create
+            else (
+                "POST /admin/users/{id}/reset-password"
+                if reset
+                else "POST /admin/users/{id}/resend-opening"
+            )
+        ),
         actor_user_id=actor.id,
         actor_username=actor.username,
         target_type="user",
@@ -111,13 +130,18 @@ def _deliver(
         payload={"version": version, "delivery": "sending" if sending else "pending"},
     )
     if sending:
-        outcome = send_notice(email, username, credential)
+        outcome = (
+            send_notice(email, username, credential, reset=True)
+            if reset
+            else send_notice(email, username, credential)
+        )
         # A delayed SMTP response cannot promote a superseded or disabled invite.
         changed = (
             db.query(User)
             .filter(
                 User.id == uid,
                 User.email == email,
+                User.username == username,
                 User.opening_version == version,
                 User.opening_status == "sending",
                 User.is_active.is_(True),
@@ -129,7 +153,7 @@ def _deliver(
             raise HTTPException(409, "账号状态已变更，请刷新用户列表")
         record_audit(
             db,
-            action="SMTP account opening",
+            action="SMTP password reset" if reset else "SMTP account opening",
             actor_user_id=actor.id,
             actor_username=actor.username,
             target_type="user",
@@ -147,12 +171,11 @@ def create_user(
     db: Session = Depends(get_db),
     actor: UserResponse = Depends(require_admin),
 ):
-    """Create once, with server-generated credentials and a bound, immutable recipient."""
-    if db.query(User.id).filter(User.username == data.username).first():
-        raise HTTPException(409, "用户名已被使用，请核对用户列表")
-    if db.query(User.id).filter(func.lower(func.trim(User.email)) == data.email).first():
-        raise HTTPException(409, "邮箱已被使用，请核对用户列表")
-    user = User(username=data.username, email=data.email, role=data.role, is_active=data.is_active)
+    """Create one account with a server-generated credential."""
+    if data.username == auth_settings.DATA_API_USERNAME:
+        raise HTTPException(409, "该用户名为数据服务保留")
+    _identity_available(db, data.username, data.email)
+    user = User(**data.model_dump())
     credential = _new_opening(user)
     db.add(user)
     return _deliver(db, user, credential, actor, request, create=True)
@@ -175,7 +198,7 @@ def resend_opening(
         or not user.opening_pending
         or not user.must_change_password
         or not user.email
-        or user.email_verified_at is not None
+        or (user.email_verified_at is not None and not user.reset_notice)
     ):
         raise HTTPException(409, "仅能为已启用、尚未完成首次改密的受邀账号发送开户信")
     if user.opening_version != data.version:
@@ -199,12 +222,29 @@ def update_user(
     db: Session = Depends(get_db),
     actor: UserResponse = Depends(require_admin),
 ):
-    """Update user role and active status (admin only)."""
+    """Edit a stable identity and invalidate mail proofs bound to superseded data."""
     user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(404, "User not found")
+    if data.expected_updated_at and user.updated_at:
 
-    update_data = data.model_dump(exclude_unset=True)
+        def utc(value):
+            return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+        if utc(data.expected_updated_at) != utc(user.updated_at):
+            raise HTTPException(409, "用户资料已变更，请刷新后重试")
+
+    update_data = data.model_dump(exclude_unset=True, exclude={"expected_updated_at"})
+    rename = data.username is not None and data.username != user.username
+    move = data.email is not None and data.email != user.email
+    if rename and auth_settings.DATA_API_USERNAME in (user.username, data.username):
+        raise HTTPException(409, "数据服务账号不能改名或复用")
+    if rename or move:
+        _identity_available(db, data.username or user.username, data.email or user.email, user.id)
+        if user.opening_status == "sending":
+            retry = UserAdminResponse.model_validate(user).resend_after
+            if retry and retry > datetime.now(UTC):
+                raise HTTPException(409, "邮件提交中，请稍后再修改用户资料")
 
     # P0-2: last-admin protection — block writes that would leave zero
     # active admins in the system.
@@ -215,7 +255,10 @@ def update_user(
         new_is_active=update_data.get("is_active"),
     )
 
-    if update_data.get("is_active") is False:
+    if move:
+        user.email_verified_at = None
+        _revoke_proofs(db, user.id)
+    if ((rename or move) and user.opening_pending) or update_data.get("is_active") is False:
         if user.opening_pending:
             user.opening_status = "pending"
             user.opening_version += 1
@@ -224,10 +267,14 @@ def update_user(
         revoke_password_reset_proofs(db, user.id)
 
     for key, value in update_data.items():
-        if value is not None and hasattr(user, key):
+        if (value is not None or key == "nickname") and hasattr(user, key):
             setattr(user, key, value)
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "用户名或邮箱已被使用，请刷新后重试") from exc
     db.refresh(user)
 
     record_audit(
@@ -237,7 +284,7 @@ def update_user(
         actor_username=actor.username,
         target_type="user",
         target_id=user.id,
-        payload=update_data,
+        payload={"changed_fields": sorted(update_data)},
         ip=client_ip_from_headers(dict(request.headers)),
         status_code=200,
         detail=f"Updated user '{user.username}'",
@@ -245,7 +292,7 @@ def update_user(
     return user
 
 
-@router.post("/{user_id}/reset-password", response_model=dict)
+@router.post("/{user_id}/reset-password", response_model=UserAdminResponse)
 def reset_password(
     user_id: int,
     data: PasswordResetRequest,
@@ -253,47 +300,36 @@ def reset_password(
     db: Session = Depends(get_db),
     actor: UserResponse = Depends(require_admin),
 ):
-    """Reset a user's password (admin only).
-
-    ``new_password`` optional — omitted means a random password is
-    generated. The target user is flagged ``must_change_password=True``
-    and all of their refresh tokens are revoked. The plaintext is
-    returned once in ``initial_password``.
-    """
+    """Issue a fresh, expiring credential only to the confirmed account address."""
     user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
+        raise HTTPException(404, "User not found")
+    if (
+        actor.id == user.id
+        or not user.is_active
+        or user.username == auth_settings.DATA_API_USERNAME
+    ):
+        raise HTTPException(409, "请为其他已启用的个人账号重置密码")
     if user.opening_pending:
-        raise HTTPException(409, "请通过开户信重发入口更新临时密码")
-    initial_password = _resolve_initial_password(data.new_password)
-
-    user.password_hash = _hash_password(initial_password)
-    user.must_change_password = True
-    revoke_password_reset_proofs(db, user.id)
+        raise HTTPException(409, "请在原账号下重发通知邮件")
+    if not user.email:
+        raise HTTPException(409, "请先编辑用户并补全邮箱")
+    if (
+        data.email != user.email
+        or data.username != user.username
+        or data.version != (user.opening_version or 0)
+    ):
+        raise HTTPException(409, "请刷新后重新核对用户名及收件邮箱")
+    try:
+        UserCreateRequest.valid_address(user.email)
+    except ValueError as exc:
+        raise HTTPException(409, "请先修正用户邮箱") from exc
+    assert_would_keep_at_least_one_admin(db, target_user_id=user.id, new_is_active=False)
+    user.reset_notice = True
+    credential = _new_opening(user)
+    _revoke_proofs(db, user.id)
     _revoke_all_refresh_tokens(db, user.id)
-    db.commit()
-
-    logger.info(
-        "Admin %s reset password for user_id=%s (%s)",
-        sanitize(actor.username),
-        user_id,
-        sanitize(user.username),
-    )
-
-    record_audit(
-        db,
-        action="POST /admin/users/{user_id}/reset-password",
-        actor_user_id=actor.id,
-        actor_username=actor.username,
-        target_type="user",
-        target_id=user.id,
-        payload={"new_password": "***"},  # never log the actual password
-        ip=client_ip_from_headers(dict(request.headers)),
-        status_code=200,
-        detail=f"Reset password for user '{user.username}'",
-    )
-    return {"message": "Password reset successfully", "initial_password": initial_password}
+    return _deliver(db, user, credential, actor, request, create=False)
 
 
 @router.delete("/{user_id}", status_code=204)
@@ -339,3 +375,45 @@ def delete_user(
         detail=f"Deleted user '{deleted_username}'",
     )
     return None
+
+
+@router.get("/mail/preview/{kind}")
+def preview_sample(kind: SampleKind, _: UserResponse = Depends(require_admin)):
+    return mail_samples.preview(kind)
+
+
+@router.post("/mail/sample/{kind}")
+def send_sample(
+    kind: SampleKind,
+    data: MailSampleRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: UserResponse = Depends(require_admin),
+):
+    target = db.get(User, data.user_id)
+    if (
+        not target
+        or not target.is_active
+        or not (target.id == actor.id or target.mail_tester)
+        or not target.email
+        or target.email != data.email
+    ):
+        raise HTTPException(409, "请核对本人或指定样信账号的绑定邮箱")
+    try:
+        UserCreateRequest.valid_address(target.email)
+    except ValueError as exc:
+        raise HTTPException(409, "请先修正用户邮箱") from exc
+    uid, address = target.id, target.email
+    db.rollback()
+    accepted = mail_samples.deliver(kind, address, actor.id)
+    record_audit(
+        db,
+        action="SMTP sample",
+        actor_user_id=actor.id,
+        actor_username=actor.username,
+        target_type="user",
+        target_id=uid,
+        ip=client_ip_from_headers(dict(request.headers)),
+        payload={"kind": kind, "accepted": accepted},
+    )
+    return {"accepted": accepted}

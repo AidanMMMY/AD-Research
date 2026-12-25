@@ -120,6 +120,29 @@ def test_empty_upgrade_legacy_data_and_restore(postgres):
     assert sql(legacy, "restored") == "old|1|sent"
     sql("SELECT * FROM etf_holding_stats LIMIT 1", "restored")
 
+    postgres(*alembic, "downgrade", "e5b671c712a0")
+    sql(
+        "INSERT INTO users(username,role,password_hash,is_active,must_change_password) VALUES ('Aidan','user','fixture',true,false)"
+    )
+    postgres(*alembic, "upgrade", "head")
+    assert sql("SELECT mail_tester FROM users WHERE username='Aidan'") == "t"
+    sql("INSERT INTO etf_info(code, name) VALUES ('TEST.XX', 'fixture')")
+    sql(
+        "INSERT INTO user_favorite(id,username,etf_code) VALUES ('Aidan_TEST.XX','Aidan','TEST.XX')"
+    )
+    sql("UPDATE users SET username='renamed' WHERE username='Aidan'")
+    assert sql("SELECT username FROM user_favorite WHERE etf_code='TEST.XX'") == "renamed"
+    sql(
+        "INSERT INTO users(username,role,password_hash,is_active,must_change_password) VALUES ('Aidan','user','fixture',true,false)"
+    )
+    assert sql("SELECT username FROM users WHERE mail_tester") == "renamed"
+    assert (
+        sql("SELECT confupdtype FROM pg_constraint WHERE conname='fk_user_favorite_owner'") == "c"
+    )
+    assert sql("SELECT count(*) FROM user_favorite WHERE username='Aidan'") == "0"
+    sql("DELETE FROM etf_info WHERE code='TEST.XX'")
+    sql("DELETE FROM users WHERE username IN ('renamed','Aidan')")
+
     # Existing accounts must keep their credentials, even when email is NULL.
     previous = "d4acb92018a1"
     postgres(*alembic, "downgrade", previous)
@@ -144,6 +167,11 @@ def test_empty_upgrade_legacy_data_and_restore(postgres):
     assert blocked.returncode != 0 and "Resolve pending invitations" in blocked.stderr
     assert sql("SELECT version_num FROM alembic_version") == head
     assert sql("SELECT opening_status FROM users WHERE username='legacy_migration'") == "failed"
+
+    sql("UPDATE users SET reset_notice=true WHERE username='legacy_migration'")
+    blocked = postgres(*alembic, "downgrade", "e5b671c712a0", check=False)
+    assert blocked.returncode != 0 and "Resolve pending reset notices" in blocked.stderr
+    assert sql("SELECT version_num FROM alembic_version") == head
 
     # Never convert an unexpected migration state into a successful install.
     sql("UPDATE alembic_version SET version_num='unknown_revision'")

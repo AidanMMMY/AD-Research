@@ -2,10 +2,29 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class DisplayName(BaseModel):
+    nickname: str | None = Field(None, max_length=32)
+
+    @field_validator("nickname")
+    @classmethod
+    def clean_nickname(cls, value):
+        if value is None:
+            return None
+        if not value.isprintable():
+            raise ValueError("昵称不能包含控制字符")
+        return value.strip() or None
+
+
+class ProfileUpdate(DisplayName):
+    model_config = ConfigDict(extra="forbid")
+    nickname: str | None = Field(..., max_length=32)
 
 
 class UserResponse(BaseModel):
+    nickname: str | None = None
     id: int
     username: str
     role: str

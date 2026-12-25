@@ -14,11 +14,11 @@ class UserFavorite(Base):
     id = Column(
         String(50),
         primary_key=True,
-        comment="Composite key: username_etf_code",
+        comment="Opaque ID, stable across login changes",
     )
     username = Column(
         String(50),
-        ForeignKey("users.username", ondelete="CASCADE"),
+        ForeignKey("users.username", ondelete="CASCADE", onupdate="CASCADE"),
         nullable=False,
         comment="Username from JWT token",
     )

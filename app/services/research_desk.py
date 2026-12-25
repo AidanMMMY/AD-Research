@@ -197,9 +197,13 @@ def daily_mail(db: Session):
         db.commit()
         if not claimed:
             continue
-        text = "有研究事项等待核对。请登录 AlloyResearch，打开「研究跟踪」查看。可在该页关闭提醒。"
-        if send_email(address, "AlloyResearch · 研究提醒", f"<p>{text}</p>", text):
+        if send_email(address, *render_desk_reminder()):
             db.query(DeskPreference).filter_by(user_id=uid).update({"last_success": day})
             db.commit()
             sent += 1
     return sent
+
+
+def render_desk_reminder() -> tuple[str, str, str]:
+    text = "有研究事项等待核对。请登录 AlloyResearch，打开「研究跟踪」查看。可在该页关闭提醒。"
+    return "AlloyResearch · 研究提醒", f"<p>{text}</p>", text

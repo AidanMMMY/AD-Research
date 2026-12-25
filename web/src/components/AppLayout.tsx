@@ -54,6 +54,7 @@ import {
   SmileOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
+import AccountProfile from './AccountProfile';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import { menuRoutes } from '@/routes';
@@ -376,6 +377,8 @@ function DensityToggle() {
  * ============================================================ */
 export default function AppLayout() {
   const { user, logout } = useAuthStore();
+  const [profileOpen, setProfileOpen] = useState(false);
+  const displayName = user?.nickname || user?.username || '用户';
   const {
     colorConvention,
     mode,
@@ -820,6 +823,12 @@ export default function AppLayout() {
                     ],
                   },
                   {
+                    key: 'profile',
+                    icon: <SmileOutlined />,
+                    label: '个人资料',
+                    onClick: () => setProfileOpen(true),
+                  },
+                  {
                     key: 'notifications',
                     icon: <NotificationOutlined />,
                     label: '推送配置',
@@ -854,12 +863,12 @@ export default function AppLayout() {
                 ],
               }}
             >
-              <button type="button" className="app-layout__user" aria-label={`${user?.username || '用户'}菜单`}>
+              <button type="button" className="app-layout__user" aria-label={`${displayName}菜单`}>
                 <span className="app-layout__avatar" aria-hidden="true">
-                  {(user?.username || 'U')[0].toUpperCase()}
+                  {Array.from(displayName)[0].toUpperCase()}
                 </span>
                 {!isMobile && (
-                  <span className="app-layout__username">{user?.username || '用户'}</span>
+                  <span className="app-layout__username">{displayName}</span>
                 )}
               </button>
             </Dropdown>
@@ -882,6 +891,7 @@ export default function AppLayout() {
       {isMobile && !hideFooter && <MobileDock onOpen={() => setDrawerOpen(true)} />}
 
       {/* K14: global onboarding tour, mounts only when not completed. */}
+      {profileOpen && <AccountProfile onClose={() => setProfileOpen(false)} />}
       <OnboardingTour />
 
       {isMobile && <AIChatSheet />}

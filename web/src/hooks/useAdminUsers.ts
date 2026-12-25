@@ -55,7 +55,8 @@ export function useAdminUsers() {
   const resetPasswordMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: PasswordResetRequest }) =>
       adminUsersApi.resetPassword(id, data),
-    // Reset responses can contain the same one-time plaintext secret.
+    retry: false,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
     gcTime: 0,
   });
 

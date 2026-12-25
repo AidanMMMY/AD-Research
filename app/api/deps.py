@@ -232,6 +232,7 @@ def _authenticate_data_api_key(api_key: str, request: Request) -> UserResponse:
         return UserResponse(
             id=user.id,
             username=user.username,
+            nickname=user.nickname,
             role=user.role,
             must_change_password=False,
         )
@@ -298,6 +299,7 @@ def _authenticate_current_user(
         return UserResponse(
             id=user.id,
             username=user.username,
+            nickname=user.nickname,
             role=user.role,
             must_change_password=user.must_change_password,
         )

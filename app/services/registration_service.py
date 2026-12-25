@@ -351,7 +351,7 @@ def _render_template(name: str, **values: str) -> str:
     return template
 
 
-def send_verification_email(to: str, code: str, magic_link: str) -> bool:
+def render_verification_email(code: str, magic_link: str) -> tuple[str, str, str]:
     html = _render_template("verify_registration.html", code=code, magic_link=magic_link)
     text = (
         "AlloyResearch 邮箱验证 / Verify your email\n\n"
@@ -361,10 +361,14 @@ def send_verification_email(to: str, code: str, magic_link: str) -> bool:
         "如果这不是你的操作，请忽略本邮件 / If this wasn't you, ignore this email.\n\n"
         "—— AlloyResearch"
     )
-    return send_email(to, "AlloyResearch 邮箱验证 / Verify your email", html, text)
+    return ("AlloyResearch 邮箱验证 / Verify your email", html, text)
 
 
-def send_password_reset_email(to: str, code: str, reset_link: str) -> bool:
+def send_verification_email(to: str, code: str, magic_link: str) -> bool:
+    return send_email(to, *render_verification_email(code, magic_link))
+
+
+def render_password_reset_email(code: str, reset_link: str) -> tuple[str, str, str]:
     html = _render_template("reset_password.html", code=code, reset_link=reset_link)
     text = (
         "AlloyResearch 重置密码 / Reset your password\n\n"
@@ -376,10 +380,14 @@ def send_password_reset_email(to: str, code: str, reset_link: str) -> bool:
         "mailbox.\n\n"
         "—— AlloyResearch"
     )
-    return send_email(to, "AlloyResearch 重置密码 / Reset your password", html, text)
+    return ("AlloyResearch 重置密码 / Reset your password", html, text)
 
 
-def send_already_registered_notice(to: str) -> bool:
+def send_password_reset_email(to: str, code: str, reset_link: str) -> bool:
+    return send_email(to, *render_password_reset_email(code, reset_link))
+
+
+def render_already_registered_notice() -> tuple[str, str, str]:
     """Anti-enumeration notice for a registration attempt on an existing email."""
     base = get_settings().frontend_base_url.rstrip("/")
     html = _render_template("already_registered.html", login_link=f"{base}/login")
@@ -391,4 +399,8 @@ def send_already_registered_notice(to: str) -> bool:
         "请直接用你的用户名登录 / Please sign in with your existing username.\n\n"
         "—— AlloyResearch"
     )
-    return send_email(to, "AlloyResearch 账号提醒 / You already have an account", html, text)
+    return ("AlloyResearch 账号提醒 / You already have an account", html, text)
+
+
+def send_already_registered_notice(to: str) -> bool:
+    return send_email(to, *render_already_registered_notice())

@@ -7,6 +7,7 @@ export interface LoginRequest {
 
 export interface UserProfile {
   id: number;
+  nickname?: string | null;
   username: string;
   role: 'admin' | 'user';
   /** True ⇒ the app forces a redirect to /change-password */
@@ -76,6 +77,11 @@ export interface DeviceInfo {
 
 export const authApi = {
   login: (data: LoginRequest) => client.post<LoginResponse>('/auth/login', data),
+  profile: () =>
+    client.get<{ username: string; email: string | null; nickname: string | null }>(
+      '/auth/profile',
+    ),
+  saveNickname: (nickname: string | null) => client.patch<UserProfile>('/auth/me', { nickname }),
   me: () => client.get<UserProfile>('/auth/me'),
   refresh: (refreshToken: string) =>
     client.post<RefreshResponse>('/auth/refresh', { refresh_token: refreshToken }),
@@ -89,8 +95,7 @@ export const authApi = {
     }>('/auth/change-password', data),
   registerDevice: (data: { device_name: string; platform: string; push_token?: string }) =>
     client.post<DeviceInfo>('/auth/devices', data),
-  register: (data: RegisterRequest) =>
-    client.post<{ detail: string }>('/auth/register', data),
+  register: (data: RegisterRequest) => client.post<{ detail: string }>('/auth/register', data),
   verifyRegistration: (data: { email: string; code: string }) =>
     client.post<VerifyRegistrationResponse>('/auth/verify-registration', data),
   resendVerification: (email: string) =>

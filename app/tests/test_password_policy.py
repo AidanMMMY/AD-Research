@@ -2,8 +2,7 @@
 
 Covers the 2026-10-24 user-management enhancement:
   * shared policy: >=8 chars, at least one letter and one digit, <=64 chars
-  * opening credentials are delivered by email only; legacy password resets
-    remain separate and force a password change
+  * opening and reset credentials are delivered by email only and require a password change
   * POST /auth/change-password verifies the old password, clears the flag,
     revokes old refresh tokens and returns a usable replacement session
   * login / /auth/me expose the ``must_change_password`` flag
@@ -397,6 +396,7 @@ def test_opening_routes_reject_members(db_session, seeded_users):
 
 def test_reset_password_auto_generates_and_flags(db_session, seeded_users):
     member = seeded_users["member"]
+    member.email = "reader@example.org"
     # Give the member an active refresh token to prove revocation.
     db_session.add(
         RefreshToken(
@@ -407,12 +407,25 @@ def test_reset_password_auto_generates_and_flags(db_session, seeded_users):
     )
     db_session.commit()
 
-    with _AdminClient(db_session, seeded_users["admin"]) as client:
-        resp = client.post(f"/api/v1/admin/users/{member.id}/reset-password", json={})
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.admin_users.send_notice", return_value="sent") as send,
+    ):
+        path = f"/api/v1/admin/users/{member.id}/reset-password"
+        body = {"email": member.email, "username": member.username, "version": 0}
+        assert client.post(path, json={**body, "email": "wrong@example.org"}).status_code == 409
+        assert (
+            client.post(path, json={**body, "new_password": generate_random_password()}).status_code
+            == 422
+        )
+        resp = client.post(path, json=body)
+        assert client.post(path, json=body).status_code == 409
     assert resp.status_code == 200, resp.text
-    initial = resp.json()["initial_password"]
+    assert send.call_count == 1 and send.call_args.kwargs["reset"]
+    initial = send.call_args.args[2]
     assert initial and validate_password(initial) is None
-
+    assert resp.json()["reset_notice"] and initial not in resp.text
+    assert not {"password", "initial_password", "password_hash"} & resp.json().keys()
     db_session.refresh(member)
     assert member.must_change_password is True
     assert auth_module._verify_password(initial, member.password_hash)
@@ -878,3 +891,151 @@ def test_interrupted_opening_can_recover_after_the_lease(db_session, seeded_user
         assert client.post(endpoint, json={"version": 1}).json()["delivery"] == "sent"
         assert client.post(endpoint, json={"version": 1}).status_code == 409
         assert send.call_count == 1
+
+
+def test_admin_identity_change_email_proofs_and_login(db_session, seeded_users):
+    from app.models.email_verification import PURPOSE_PASSWORD_RESET, EmailVerification
+    from app.services.registration_service import issue_verification_code
+
+    member = seeded_users["member"]
+    member.email = "old@example.org"
+    member.email_verified_at = auth_module.datetime.now(auth_module.UTC)
+    issue_verification_code(db_session, member)
+    issue_verification_code(db_session, member, purpose=PURPOSE_PASSWORD_RESET)
+    db_session.commit()
+    old_hash = member.password_hash
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.auth.check_login_rate_limit", return_value=(True, 1)) as limited,
+        patch("app.api.v1.auth.clear_login_attempts"),
+        patch.object(auth_module.auth_settings, "REGISTRATION_ENABLED", False),
+    ):
+        app.dependency_overrides[auth_module._get_db] = _override_db(db_session)
+        path = f"/api/v1/admin/users/{member.id}"
+        assert client.put(path, json={"nickname": "   "}).status_code == 200
+        assert client.put(path, json={"username": "pw_admin"}).status_code == 409
+        assert client.put(path, json={"email": "bad"}).status_code == 422
+        assert client.put(path, json={"mail_tester": True}).status_code == 422
+        initial = client.get("/api/v1/admin/users").json()[1]
+        edited = client.put(
+            path,
+            json={
+                "email": " New@Example.org ",
+                "username": "reader",
+                "nickname": "  星河  ",
+                "expected_updated_at": initial["updated_at"],
+            },
+        )
+        assert edited.status_code == 200
+        assert edited.json()["nickname"] == "星河"
+        assert member.email == "new@example.org" and not member.email_verified_at
+        assert member.password_hash == old_hash
+        assert not db_session.query(EmailVerification).filter_by(consumed_at=None).count()
+
+        def login(name):
+            return client.post(
+                "/api/v1/auth/login", json={"username": name, "password": USER_PASSWORD}
+            )
+
+        for name in ("pw_member", "old@example.org", "星河"):
+            assert login(name).status_code == 401
+        for name in ("reader", " New@Example.ORG "):
+            result = login(name)
+            assert result.status_code == 200 and result.json()["user"]["nickname"] == "星河"
+            assert limited.call_args.args[1] == "reader"
+        app.dependency_overrides[deps_module.get_current_user] = _admin_override(member)
+        assert client.get("/api/v1/auth/profile").json()["email"] == "new@example.org"
+        assert (
+            client.patch("/api/v1/auth/me", json={"role": "admin", "nickname": "test"}).status_code
+            == 422
+        )
+        assert client.patch("/api/v1/auth/me", json={"nickname": None}).json()["nickname"] is None
+
+
+def test_reset_mail_failure_change_recipient_and_resend(db_session, seeded_users):
+    member = seeded_users["member"]
+    path = f"/api/v1/admin/users/{member.id}"
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.admin_users.send_notice", side_effect=["failed", "sent"]) as send,
+    ):
+        assert client.post(path + "/reset-password", json={}).status_code == 409
+        assert client.put(path, json={"email": "one@example.org"}).status_code == 200
+        confirmed = {"email": member.email, "username": member.username, "version": 0}
+        response = client.post(path + "/reset-password", json=confirmed)
+        assert response.json()["delivery"] == "failed" and not member.opening_allowed
+        assert client.put(path, json={"email": "two@example.org"}).json()["delivery"] == "pending"
+        assert client.post(path + "/resend-opening", json={"version": 1}).status_code == 409
+        result = client.post(path + "/resend-opening", json={"version": 2})
+        assert result.json()["delivery"] == "sent" and result.json()["reset_notice"]
+        assert send.call_count == 2 and send.call_args.kwargs["reset"]
+        assert send.call_args.args[0] == "two@example.org"
+        assert send.call_args.args[2] != send.call_args_list[0].args[2]
+        assert send.call_args.args[2] not in result.text
+
+
+def test_samples_fixed_recipients_and_no_live_credentials(db_session, seeded_users):
+    member = seeded_users["member"]
+    member.email = "friend@example.org"
+    db_session.commit()
+    path = "/api/v1/admin/users/mail"
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.services.mail_samples.deliver", return_value=True) as send,
+    ):
+        for kind in (
+            "opening",
+            "reset",
+            "verify",
+            "recover",
+            "registered",
+            "desk_verify",
+            "reminder",
+            "digest",
+        ):
+            res = client.get(path + "/preview/" + kind)
+            assert res.status_code == 200 and res.json()["html"] and res.json()["text"]
+            assert member.email not in res.text and "token=" not in res.text
+            if kind in ("opening", "reset"):
+                assert "DEMO-ONLY" in res.json()["text"]
+                assert "data:image/png;base64," in res.json()["html"]
+        send.assert_not_called()
+        body = {"user_id": member.id, "email": member.email}
+        endpoint = path + "/sample/reset"
+        assert client.post(endpoint, json=body).status_code == 409
+        member.mail_tester = True
+        db_session.commit()
+        assert client.post(endpoint, json={**body, "email": "other@example.org"}).status_code == 409
+        assert client.post(endpoint, json=body).json() == {"accepted": True}
+        send.assert_called_once()
+        assert not member.must_change_password
+    with TestClient(app) as client:
+        assert client.get(path + "/preview/reset").status_code in (401, 403)
+
+
+def test_mail_sample_is_separate_and_rate_limited(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import mail_samples
+
+    config = SimpleNamespace(
+        smtp_host="mail.invalid",
+        smtp_port=465,
+        smtp_user="no-reply@example.org",
+        smtp_password="fixture",
+        frontend_base_url="https://www.alloyresearch.net",
+    )
+    monkeypatch.setattr(mail_samples, "get_settings", lambda: config)
+    with (
+        patch.object(mail_samples, "send_email", return_value=True) as send,
+        patch.object(mail_samples, "get_redis_client") as redis,
+    ):
+        redis.return_value.set.side_effect = [True, False]
+        assert mail_samples.deliver("reset", "viewer@example.org", 1)
+        (to, subject, html, plain), kwargs = send.call_args
+        assert to == "viewer@example.org" and "样信" in subject and "密码已重置" in subject
+        assert all("DEMO-ONLY" in body and "SampleReader" in body for body in (html, plain))
+        assert kwargs == {"retry_once": False}
+        with pytest.raises(HTTPException) as err:
+            mail_samples.deliver("opening", "viewer@example.org", 1)
+        assert err.value.status_code == 429 and send.call_count == 1

@@ -41,8 +41,7 @@ def issue(db: Session, uid: int, address: str) -> bool:
     pref.remaining_attempts = 5
     db.add(pref)
     db.commit()
-    text = f"研究提醒邮箱验证码为 {code}，10 分钟内有效。仅用于验证提醒邮箱。请勿转发。如非本人操作请忽略。"
-    return send_email(address, "AlloyResearch · 验证提醒邮箱", f"<p>{text}</p>", text)
+    return send_email(address, *render_desk_verification(code))
 
 
 def clear_proof(pref):
@@ -71,3 +70,8 @@ def verify(db: Session, uid: int, address: str, code: str) -> bool:
             clear_proof(pref)
     db.commit()
     return valid
+
+
+def render_desk_verification(code: str) -> tuple[str, str, str]:
+    text = f"研究提醒邮箱验证码为 {code}，10 分钟内有效。仅用于验证提醒邮箱。请勿转发。如非本人操作请忽略。"
+    return "AlloyResearch · 验证提醒邮箱", f"<p>{text}</p>", text

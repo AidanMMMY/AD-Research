@@ -77,7 +77,7 @@ async function openCreateModal(username = 'newuser') {
 }
 
 function modalOkButton(dialog: HTMLElement) {
-  return within(dialog).getByRole('button', { name: /确\s*定|OK|创建账号/ });
+  return within(dialog).getByRole('button', { name: /确\s*定|OK|创建账号|重置并发送邮件/ });
 }
 
 function expectPlaintextAbsentFromMutationCache(queryClient: QueryClient, plaintext: string) {
@@ -99,6 +99,7 @@ describe('AdminUsers 自动密码流程', () => {
         {
           id: 2,
           username: 'target',
+          email: 'target@example.org',
           role: 'user',
           is_active: true,
           created_at: '2026-10-24T00:00:00Z',
@@ -245,7 +246,34 @@ describe('AdminUsers 自动密码流程', () => {
     expect(api.resendOpening).not.toHaveBeenCalled();
   });
 
-  it('重置密码同样防止重复请求并清除响应中的明文', async () => {
+  it('编辑账号可同时修改昵称、用户名、邮箱', async () => {
+    api.update.mockResolvedValue({ data: { id: 2, username: 'reader' } });
+    renderAdminUsers();
+    fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByPlaceholderText('用户名'), {
+      target: { value: 'reader' },
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText('friend@example.com'), {
+      target: { value: 'Friend@Example.com' },
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText('留空时显示用户名'), {
+      target: { value: '星河' },
+    });
+    fireEvent.click(modalOkButton(dialog));
+    await waitFor(() =>
+      expect(api.update).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({
+          nickname: '星河',
+          email: 'friend@example.com',
+          username: 'reader',
+        }),
+      ),
+    );
+  });
+
+  it('重置密码不展示明文并防止重复请求', async () => {
     const pending = deferred<unknown>();
     api.resetPassword.mockReturnValue(pending.promise);
     const { queryClient } = renderAdminUsers();
@@ -257,10 +285,17 @@ describe('AdminUsers 自动密码流程', () => {
     fireEvent.click(modalOkButton(dialog));
     expect(api.resetPassword).toHaveBeenCalledTimes(1);
 
-    pending.resolve({
-      data: { message: 'ok', initial_password: 'ResetOneTime123' },
+    expect(dialog.querySelector('input')).toBeNull();
+    expect(api.resetPassword).toHaveBeenCalledWith(2, {
+      username: 'target',
+      email: 'target@example.org',
+      version: 0,
     });
-    expect(await screen.findByText('ResetOneTime123')).toBeInTheDocument();
+    pending.resolve({
+      data: { delivery: 'sent', reset_notice: true },
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText('ResetOneTime123')).toBeNull();
     await waitFor(() => {
       expectPlaintextAbsentFromMutationCache(queryClient, 'ResetOneTime123');
     });

@@ -29,7 +29,7 @@ import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from jose import jwt
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.api.account_route import AccountRoute
@@ -61,6 +61,7 @@ from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
     LoginResponse,
+    ProfileUpdate,
     RefreshRequest,
     RefreshResponse,
     RegisterDeviceRequest,
@@ -186,11 +187,26 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     a ``Retry-After`` header.
     """
     client_ip = _client_ip(http_request)
-    allowed, retry_after = check_login_rate_limit(client_ip, request.username)
+    identity = request.username.strip()
+    # Email and login name consume the same per-account allowance. Exact legacy
+    # names containing @ retain precedence over new email aliases.
+    account = db.query(User).filter(User.username == identity)
+    limiter_name = identity
+    if "@" in identity:
+        exact = db.query(User.id).filter(User.username == identity).first()
+        if not exact:
+            account = db.query(User).filter(func.lower(User.email) == identity.lower())
+            matches = account.with_entities(User.username).limit(2).all()
+            if len(matches) == 1:
+                limiter_name = matches[0][0]
+                account = account.filter(User.username == limiter_name)
+            else:
+                account = account.filter(False)
+    allowed, retry_after = check_login_rate_limit(client_ip, limiter_name)
     if not allowed:
         logger.warning(
             "Login rate-limited: %s",
-            sanitize(f"username={request.username} ip={client_ip}"),
+            sanitize(f"ip={client_ip}"),
         )
         raise HTTPException(
             status_code=429,
@@ -198,11 +214,11 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.query(User).filter(User.username == request.username).with_for_update().first()
+    user = account.with_for_update().first()
     if not user or not _verify_password(request.password, user.password_hash):
         logger.warning(
             "Failed login attempt: %s",
-            sanitize(f"username={request.username} ip={client_ip}"),
+            sanitize(f"ip={client_ip}"),
         )
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:
@@ -223,7 +239,7 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     ):
         logger.warning(
             "Login blocked, email not verified: %s",
-            sanitize(f"username={request.username} ip={client_ip}"),
+            sanitize(f"ip={client_ip}"),
         )
         raise HTTPException(status_code=403, detail="email not verified")
 
@@ -241,6 +257,7 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
         user=UserResponse(
             id=user.id,
             username=user.username,
+            nickname=user.nickname,
             role=user.role,
             must_change_password=user.must_change_password,
         ),
@@ -382,6 +399,7 @@ def verify_registration(
         user=UserResponse(
             id=user.id,
             username=user.username,
+            nickname=user.nickname,
             role=user.role,
             must_change_password=user.must_change_password,
         ),
@@ -633,6 +651,7 @@ def reset_password(
         user=UserResponse(
             id=user.id,
             username=user.username,
+            nickname=user.nickname,
             role=user.role,
             must_change_password=user.must_change_password,
         ),
@@ -668,6 +687,31 @@ def reset_link(token: str, db: Session = Depends(_get_db)):
 def me(current_user: UserResponse = Depends(get_current_user_allow_password_change)):
     """Return the current authenticated user."""
     return current_user
+
+
+@router.get("/profile")
+def read_profile(
+    current_user: UserResponse = Depends(get_current_user),
+    db: Session = Depends(_get_db),
+):
+    user = db.get(User, current_user.id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    return {"username": user.username, "nickname": user.nickname, "email": user.email}
+
+
+@router.patch("/me", response_model=UserResponse)
+def edit_profile(
+    data: ProfileUpdate,
+    current_user: UserResponse = Depends(get_current_user),
+    db: Session = Depends(_get_db),
+):
+    user = db.query(User).filter_by(id=current_user.id).with_for_update().first()
+    if not user or not user.is_active or user.must_change_password:
+        raise HTTPException(403, "账号状态已变更")
+    user.nickname = data.nickname
+    db.commit()
+    return UserResponse.model_validate(user, from_attributes=True)
 
 
 @router.post("/change-password", response_model=ChangePasswordResponse)
@@ -823,7 +867,7 @@ def register_device(
     db: Session = Depends(_get_db),
 ):
     """Register a device for push notifications and multi-device tracking."""
-    user = db.query(User).filter(User.username == current_user.username).first()
+    user = db.get(User, current_user.id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -845,7 +889,7 @@ def list_devices(
     db: Session = Depends(_get_db),
 ):
     """List all registered devices for the current user."""
-    user = db.query(User).filter(User.username == current_user.username).first()
+    user = db.get(User, current_user.id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -864,7 +908,7 @@ def remove_device(
     db: Session = Depends(_get_db),
 ):
     """Remove a device registration."""
-    user = db.query(User).filter(User.username == current_user.username).first()
+    user = db.get(User, current_user.id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 

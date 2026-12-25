@@ -57,12 +57,12 @@ export default function Login() {
 
   const handleSubmit = async () => {
     if (!form.username || !form.password) {
-      message.error('请输入用户名和密码');
+      message.error('请输入用户名或邮箱和密码');
       return;
     }
     setLoading(true);
     try {
-      await login(form.username, form.password);
+      await login(form.username.trim(), form.password);
       message.success('登录成功');
       navigate(destination, { replace: true });
     } catch (err) {
@@ -75,7 +75,7 @@ export default function Login() {
       // 未完成邮箱验证（自助注册 2026-10-25）：明确指出下一步，而不是笼统的
       // 「登录失败」，验证页里可以重发验证邮件。
       if (status === 403 && detail === 'opening credential unavailable') {
-        message.warning('临时密码尚未生效或已过期，请联系管理员重新发送开户信');
+        message.warning('临时密码尚未生效或已过期，请联系管理员重新发送临时密码');
         return;
       }
       if (status === 403 && detail === 'email not verified') {
@@ -84,7 +84,7 @@ export default function Login() {
         return;
       }
       if (status === 401) {
-        message.error('用户名或密码错误');
+        message.error('登录账号或密码错误');
       } else if (status && status >= 500) {
         message.error('服务器错误，请稍后再试');
       } else if (!status) {
@@ -139,13 +139,13 @@ export default function Login() {
             is not a sufficient label for screen readers
             (review-a11y-mobile P0-1). */}
         <label htmlFor="login-username" className="ad-sr-only">
-          用户名
+          用户名或邮箱
         </label>
         <input
           id="login-username"
           type="text"
-          placeholder="用户名"
-          aria-label="用户名"
+          placeholder="用户名或邮箱"
+          aria-label="用户名或邮箱"
           aria-required="true"
           value={form.username}
           onChange={(e) => setForm({ ...form, username: e.target.value })}

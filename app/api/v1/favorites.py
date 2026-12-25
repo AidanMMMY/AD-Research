@@ -23,7 +23,7 @@ def list_favorites(
     user=Depends(get_current_user),
 ):
     """Get current user's favorite ETFs."""
-    return service.list_favorites(username=user.username, limit=limit)
+    return service.list_favorites(username=service.owner_name(user.id), limit=limit)
 
 
 @router.get("/selected")
@@ -33,7 +33,7 @@ def selected_favorites(
     user=Depends(get_current_user),
 ) -> list[str]:
     """Return only the requested codes in the current user's watchlist."""
-    return service.selected_codes(user.username, codes.split(",")[:200])
+    return service.selected_codes(service.owner_name(user.id), codes.split(",")[:200])
 
 
 @router.get("/{etf_code}/status", response_model=FavoriteStatusResponse)
@@ -43,7 +43,7 @@ def check_favorite(
     user=Depends(get_current_user),
 ):
     """Check if an ETF is in user's favorites."""
-    is_fav = service.is_favorite(username=user.username, etf_code=etf_code)
+    is_fav = service.is_favorite(username=service.owner_name(user.id), etf_code=etf_code)
     return FavoriteStatusResponse(etf_code=etf_code, is_favorite=is_fav)
 
 
@@ -54,7 +54,7 @@ def toggle_favorite(
     user=Depends(get_current_user),
 ):
     """Toggle favorite status for an ETF."""
-    added = service.toggle_favorite(username=user.username, etf_code=etf_code)
+    added = service.toggle_favorite(username=service.owner_name(user.id), etf_code=etf_code)
     return FavoriteToggleResponse(
         etf_code=etf_code,
         is_favorite=added,
@@ -69,7 +69,7 @@ def add_favorite(
     user=Depends(get_current_user),
 ):
     """Add an ETF to favorites."""
-    added = service.add_favorite(username=user.username, etf_code=etf_code)
+    added = service.add_favorite(username=service.owner_name(user.id), etf_code=etf_code)
     return FavoriteToggleResponse(
         etf_code=etf_code,
         is_favorite=added,
@@ -84,7 +84,7 @@ def remove_favorite(
     user=Depends(get_current_user),
 ):
     """Remove an ETF from favorites."""
-    removed = service.remove_favorite(username=user.username, etf_code=etf_code)
+    removed = service.remove_favorite(username=service.owner_name(user.id), etf_code=etf_code)
     return FavoriteToggleResponse(
         etf_code=etf_code,
         is_favorite=not removed,

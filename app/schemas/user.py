@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from app.schemas.auth import DisplayName
 from app.services.registration_service import normalize_email, validate_email_format
 
 
@@ -15,6 +16,7 @@ class UserAdminResponse(BaseModel):
 
     id: int
     username: str
+    nickname: str | None = None
     role: str
     is_active: bool
     must_change_password: bool = False
@@ -22,6 +24,8 @@ class UserAdminResponse(BaseModel):
     updated_at: datetime | None = None
 
     email: str | None = None
+    mail_tester: bool = False
+    reset_notice: bool = False
     delivery: Literal["pending", "sending", "sent", "failed", "completed"] | None = Field(
         None, validation_alias="opening_status"
     )
@@ -47,7 +51,7 @@ class UserAdminResponse(BaseModel):
         )
 
 
-class UserCreateRequest(BaseModel):
+class UserCreateRequest(DisplayName):
     """The server owns credential creation. Accept the old email field for stale tabs."""
 
     model_config = ConfigDict(extra="forbid")
@@ -59,7 +63,7 @@ class UserCreateRequest(BaseModel):
     @field_validator("username")
     @classmethod
     def valid_username(cls, value: str) -> str:
-        if not value.isprintable() or value.strip() != value or not value:
+        if not value.isprintable() or value.strip() != value or not value or "@" in value:
             raise ValueError("请核对用户名")
         return value
 
@@ -91,17 +95,41 @@ class OpeningResendRequest(BaseModel):
     version: int = Field(ge=1)
 
 
-class UserUpdateRequest(BaseModel):
+class UserUpdateRequest(DisplayName):
     """Request to update an existing user."""
 
-    role: str | None = Field(None, pattern="^(admin|user)$")
+    model_config = ConfigDict(extra="forbid")
+    username: str | None = Field(None, min_length=1, max_length=50)
+    email: str | None = None
+    role: Literal["admin", "user"] | None = None
     is_active: bool | None = None
+    expected_updated_at: datetime | None = None
+
+    @field_validator("username")
+    @classmethod
+    def valid_username(cls, value):
+        if value is None:
+            raise ValueError("请输入用户名")
+        return UserCreateRequest.valid_username(value)
+
+    @field_validator("email")
+    @classmethod
+    def valid_address(cls, value):
+        if value is None:
+            raise ValueError("请输入邮箱")
+        return UserCreateRequest.valid_address(value)
 
 
 class PasswordResetRequest(BaseModel):
-    """Request to reset a user's password.
+    """Bind confirmation to the identity shown by the administrator's browser."""
 
-    ``new_password`` optional — omitted means "generate a random one".
-    """
+    model_config = ConfigDict(extra="forbid")
+    email: str | None = None
+    username: str | None = None
+    version: int | None = Field(None, ge=0)
 
-    new_password: str | None = Field(default=None)
+
+class MailSampleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: int
+    email: str

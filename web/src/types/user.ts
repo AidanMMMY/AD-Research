@@ -1,10 +1,13 @@
 export interface UserAdminItem {
   id: number;
   username: string;
+  nickname?: string | null;
   role: 'admin' | 'user';
   is_active: boolean;
   must_change_password?: boolean;
   email?: string | null;
+  mail_tester?: boolean;
+  reset_notice?: boolean;
   delivery?: 'pending' | 'sending' | 'sent' | 'failed' | 'completed' | null;
   opening_version?: number | null;
   opening_attempted_at?: string | null;
@@ -17,22 +20,24 @@ export interface UserAdminItem {
 export interface UserCreateRequest {
   email: string;
   username: string;
+  nickname?: string | null;
   role: 'admin' | 'user';
   is_active: boolean;
 }
 
 export interface UserUpdateRequest {
+  username?: string;
+  nickname?: string | null;
+  email?: string;
+  expected_updated_at?: string;
   role?: 'admin' | 'user';
   is_active?: boolean;
 }
 
 export interface PasswordResetRequest {
-  /** Optional — omitted means the server generates a random password */
-  new_password?: string;
+  username: string;
+  email: string;
+  version: number;
 }
 
-export interface PasswordResetResponse {
-  message: string;
-  /** One-time plaintext password, only present in the reset response */
-  initial_password?: string | null;
-}
+export type PasswordResetResponse = UserAdminItem;

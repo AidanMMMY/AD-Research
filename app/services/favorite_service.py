@@ -21,6 +21,7 @@ Scope & boundaries (K16, 2026-07-04)
 或 **PaperTradingService** 中新增专门的"导入"端点，不要在本服务里堆砌。
 """
 
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import desc
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.models.etf import ETFInfo
 from app.models.favorite import UserFavorite
+from app.models.user import User
 from app.schemas.favorite import FavoriteItem, FavoriteListResponse
 
 
@@ -37,9 +39,21 @@ class FavoriteService:
     def __init__(self, db: Session):
         self.db = db
 
-    def _make_id(self, username: str, etf_code: str) -> str:
-        """Generate composite primary key."""
-        return f"{username}_{etf_code}"
+    def owner_name(self, user_id: int) -> str:
+        # Resolve by immutable subject, holding a shared lock through this
+        # transaction so a renamed/reused login cannot inherit a pending write.
+        row = (
+            self.db.query(User.username)
+            .filter(User.id == user_id)
+            .with_for_update(read=True)
+            .first()
+        )
+        if row is None:
+            raise HTTPException(401, "User no longer available")
+        return row[0]
+
+    def _favorite(self, username: str, etf_code: str) -> UserFavorite | None:
+        return self.db.query(UserFavorite).filter_by(username=username, etf_code=etf_code).first()
 
     def selected_codes(self, username: str, codes: list[str]) -> list[str]:
         rows = (
@@ -75,24 +89,11 @@ class FavoriteService:
 
     def is_favorite(self, username: str, etf_code: str) -> bool:
         """Check if an ETF is in user's favorites."""
-        exists = (
-            self.db.query(UserFavorite)
-            .filter(
-                UserFavorite.id == self._make_id(username, etf_code),
-                UserFavorite.username == username,
-            )
-            .first()
-        )
-        return exists is not None
+        return self._favorite(username, etf_code) is not None
 
     def toggle_favorite(self, username: str, etf_code: str) -> bool:
         """Toggle favorite status. Returns True if added, False if removed."""
-        fav_id = self._make_id(username, etf_code)
-        existing = (
-            self.db.query(UserFavorite)
-            .filter(UserFavorite.id == fav_id)
-            .first()
-        )
+        existing = self._favorite(username, etf_code)
 
         if existing:
             self.db.delete(existing)
@@ -100,7 +101,7 @@ class FavoriteService:
             return False
         else:
             fav = UserFavorite(
-                id=fav_id,
+                id=uuid4().hex,
                 username=username,
                 etf_code=etf_code,
             )
@@ -115,17 +116,12 @@ class FavoriteService:
         if not etf:
             raise HTTPException(status_code=404, detail="ETF not found")
 
-        fav_id = self._make_id(username, etf_code)
-        existing = (
-            self.db.query(UserFavorite)
-            .filter(UserFavorite.id == fav_id)
-            .first()
-        )
+        existing = self._favorite(username, etf_code)
         if existing:
             return False
 
         fav = UserFavorite(
-            id=fav_id,
+            id=uuid4().hex,
             username=username,
             etf_code=etf_code,
         )
@@ -135,12 +131,7 @@ class FavoriteService:
 
     def remove_favorite(self, username: str, etf_code: str) -> bool:
         """Remove an ETF from favorites. Returns True if removed, False if not found."""
-        fav_id = self._make_id(username, etf_code)
-        existing = (
-            self.db.query(UserFavorite)
-            .filter(UserFavorite.id == fav_id)
-            .first()
-        )
+        existing = self._favorite(username, etf_code)
         if existing:
             self.db.delete(existing)
             self.db.commit()

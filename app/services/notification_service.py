@@ -703,7 +703,11 @@ class NotificationService:
         if digest is None:
             return None
 
-        mmdd = report.report_date.strftime("%m-%d")
+        return self.render_digest_email(report.report_date, digest)
+
+    @staticmethod
+    def render_digest_email(report_date, digest) -> tuple[str, str, str]:
+        mmdd = report_date.strftime("%m-%d")
         # 标题缺失时退化为 summary 首句，再退化为固定文案
         fallback_title = (digest.summary_md or "").strip().split("\n")[0].strip() or "全球市场一日纵览"
         title = (digest.title or "").strip() or fallback_title

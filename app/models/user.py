@@ -18,6 +18,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True, comment="User ID")
     username = Column(String(50), nullable=False, unique=True, comment="Login username")
+    nickname = Column(String(32), nullable=True)
     password_hash = Column(String(255), nullable=False, comment="Bcrypt password hash")
     role = Column(String(20), nullable=False, default="user", comment="User role")
     is_active = Column(Boolean, default=True, nullable=False, comment="Is active")
@@ -56,8 +57,10 @@ class User(Base):
         comment="Last update time",
     )
 
-    # Null identifies pre-existing and self-registered users. Version is only
-    # an optimistic concurrency marker, never a credential or a login proof.
+    mail_tester = Column(Boolean, nullable=False, server_default=false(), default=False)
+    reset_notice = Column(Boolean, nullable=False, server_default=false(), default=False)
+    # Null identifies accounts without an invitation or reset. Version is
+    # an optimistic concurrency marker, never a login proof.
     opening_status = Column(String(16), nullable=True)
     opening_version = Column(Integer, nullable=True)
     opening_attempted_at = Column(DateTime(timezone=True), nullable=True)
