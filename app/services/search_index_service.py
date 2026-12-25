@@ -26,9 +26,9 @@ but the pipeline historically referred to ``baidu`` / ``google`` — the
 ``_SOURCE_ALIASES`` map accepts both spellings so old callers (and the
 one-off backfill script) continue to work.
 
-Both Xueqiu fetchers share an in-process cache (one HTTP call per slot
-per pipeline run) and retry 3x with exponential backoff so a transient
-flake never blanks out the daily refresh.
+The two ranking fetchers cache a snapshot per slot. Each logical fetch
+may include multiple HTTP requests inside AkShare. A failure aborts the
+slot. Missing keywords and unavailable feeds produce no new observations.
 """
 
 import json
@@ -122,13 +122,15 @@ _RETRY_ATTEMPTS = 3
 _RETRY_BACKOFF = (1.5, 3.0, 6.0)
 
 
+class RankingUnavailable(RuntimeError):
+    """An unavailable feed must not be stored as zero heat for every keyword."""
+
+
 def _fetch_xueqiu_df(slot: str) -> Any:
     """Fetch a Xueqiu hot-rank DataFrame once per pipeline run per slot.
 
     ``slot`` is either ``"follow"`` (``ak.stock_hot_follow_xq``) or
-    ``"deal"`` (``ak.stock_hot_deal_xq``).  Returns ``None`` if
-    akshare is missing or every retry fails — callers degrade to a
-    zero-valued row.
+    ``"deal"`` (``ak.stock_hot_deal_xq``). Raise a non-sensitive reason on failure.
     """
     if slot not in ("follow", "deal"):
         raise ValueError(f"unknown xueqiu slot: {slot!r}")
@@ -140,13 +142,12 @@ def _fetch_xueqiu_df(slot: str) -> Any:
 
     try:
         import akshare as ak  # type: ignore
-    except ImportError:
-        logger.warning("akshare not installed; _fetch_xueqiu_df(%s) returns None", slot)
-        return None
+    except ImportError as exc:
+        raise RankingUnavailable("missing_dependency") from exc
 
     fn = ak.stock_hot_follow_xq if slot == "follow" else ak.stock_hot_deal_xq
 
-    last_exc: Exception | None = None
+    reason = "unavailable"
     for attempt in range(1, _RETRY_ATTEMPTS + 1):
         try:
             df = fn(symbol="最热门")
@@ -156,15 +157,15 @@ def _fetch_xueqiu_df(slot: str) -> Any:
             cache["ts"] = now
             return df
         except Exception as exc:
-            last_exc = exc
-            logger.warning(
-                "xq slot=%s attempt %d failed: %s", slot, attempt, exc
-            )
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            reason = f"http_{status}" if isinstance(status, int) else type(exc).__name__
+            logger.warning("xq slot=%s attempt=%d error=%s", slot, attempt, reason)
+            if status in {401, 403, 429}:
+                raise RankingUnavailable(reason) from exc
             if attempt < _RETRY_ATTEMPTS:
                 time.sleep(_RETRY_BACKOFF[attempt - 1])
 
-    logger.warning("xq slot=%s exhausted retries; last error: %s", slot, last_exc)
-    return None
+    raise RankingUnavailable(reason)
 
 
 def _match_keyword(df: Any, keyword: str) -> dict[str, Any] | None:
@@ -195,8 +196,7 @@ def _match_keyword(df: Any, keyword: str) -> dict[str, Any] | None:
     try:
         records = df.replace({float("nan"): None}).to_dict("records")
     except Exception as exc:
-        logger.warning("xq match: dataframe → records failed: %s", exc)
-        return None
+        raise RankingUnavailable("invalid_table") from exc
 
     for idx, row in enumerate(records, start=1):
         name = row.get(name_col)
@@ -218,120 +218,41 @@ def _match_keyword(df: Any, keyword: str) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------------
-# Baidu slot → Xueqiu hot-follow
+# Legacy slot keys are part of the API and the unique key in search_trends.
 # ---------------------------------------------------------------------------
+
+
+def _snapshot(slot: str, keyword: str, region: str) -> list[dict[str, Any]]:
+    df = _fetch_xueqiu_df(slot)
+    if df is None or df.empty:
+        raise RankingUnavailable("empty_table")
+    if not {"股票简称", "name"}.intersection(df.columns):
+        raise RankingUnavailable("missing_name_column")
+    matched = _match_keyword(df, keyword)
+    if not matched or not 0 < matched["rank"] < 10000:
+        return []
+    return [{
+        "trade_date": date.today(),
+        "value": 10000 - matched["rank"],
+        "is_partial": True,
+        "rank": matched["rank"],
+        "follow_count": matched.get("follow"),
+        "region": region,
+    }]
 
 
 def fetch_baidu_index(
-    keyword: str,
-    days: int = 30,
-    *,
-    region: str = "CN",
+    keyword: str, days: int = 30, *, region: str = "CN"
 ) -> list[dict[str, Any]]:
-    """Return ``[{trade_date, value, is_partial, ...}]`` for ``keyword``.
-
-    Backed by ``ak.stock_hot_follow_xq`` (雪球关注排行榜) since the real
-    Baidu 指数 upstream is blocked from the ECS IP.  The hot-follow
-    rank is mapped to a search-index proxy
-    ``value = max(0, 10000 - rank)`` so the top-ranked stock scores
-    9999 and anything below rank 10,000 scores 0.
-
-    The ``days`` argument is preserved for backwards compatibility
-    (other callers pass it) but ignored — Xueqiu only exposes the
-    current snapshot, so the pipeline records a single observation per
-    keyword per day.  When the keyword isn't in today's ranking we
-    still emit a zero-valued row so the daily series stays continuous.
-    """
-    if days < 1 or days > 365:
-        days = 30
-
-    df = _fetch_xueqiu_df("follow")
-    today = date.today()
-    is_partial = True  # intraday snapshot
-
-    matched = _match_keyword(df, keyword)
-    if matched is None:
-        out: list[dict[str, Any]] = [
-            {
-                "trade_date": today,
-                "value": 0,
-                "is_partial": is_partial,
-                "rank": None,
-                "follow_count": None,
-                "region": region,
-            }
-        ]
-        return out
-
-    value = max(0, 10000 - int(matched["rank"]))
-    out = [
-        {
-            "trade_date": today,
-            "value": int(value),
-            "is_partial": is_partial,
-            "rank": int(matched["rank"]),
-            "follow_count": matched.get("follow"),
-            "region": region,
-        }
-    ]
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Google slot → Xueqiu hot-deal
-# ---------------------------------------------------------------------------
+    """Legacy alias for Xueqiu's follow ranking. Only current snapshots are available."""
+    return _snapshot("follow", keyword, region)
 
 
 def fetch_google_trends(
-    keyword: str,
-    days: int = 30,
-    *,
-    region: str = "GLOBAL",
+    keyword: str, days: int = 30, *, region: str = "GLOBAL"
 ) -> list[dict[str, Any]]:
-    """Return ``[{trade_date, value, is_partial, ...}]`` for ``keyword``.
-
-    Backed by ``ak.stock_hot_deal_xq`` (雪球分享交易排行榜) since the
-    real Google Trends / pytrends upstream returns 429 from the ECS IP.
-    Rank is mapped to ``value = max(0, 10000 - rank)`` to keep the
-    scale consistent with the baidu slot.
-
-    The ``days`` argument is preserved for backwards compatibility but
-    ignored — Xueqiu only exposes the current snapshot, so a single
-    observation per keyword per day is recorded.
-    """
-    if days < 1 or days > 365:
-        days = 30
-
-    df = _fetch_xueqiu_df("deal")
-    today = date.today()
-    is_partial = True
-
-    matched = _match_keyword(df, keyword)
-    if matched is None:
-        out: list[dict[str, Any]] = [
-            {
-                "trade_date": today,
-                "value": 0,
-                "is_partial": is_partial,
-                "rank": None,
-                "follow_count": None,
-                "region": region,
-            }
-        ]
-        return out
-
-    value = max(0, 10000 - int(matched["rank"]))
-    out = [
-        {
-            "trade_date": today,
-            "value": int(value),
-            "is_partial": is_partial,
-            "rank": int(matched["rank"]),
-            "follow_count": matched.get("follow"),
-            "region": region,
-        }
-    ]
-    return out
+    """Legacy alias for Xueqiu's shared-trades ranking."""
+    return _snapshot("deal", keyword, region)
 
 
 # ---------------------------------------------------------------------------
@@ -370,8 +291,8 @@ def refresh_all(
                     fetched = fetch_google_trends(kw, days=days)
                     region = "GLOBAL"
             except Exception as exc:
-                logger.warning("refresh_all %s %s failed: %s", src, kw, exc)
-                continue
+                logger.warning("search snapshot slot %s failed: %s", source, type(exc).__name__)
+                break
 
             for entry in fetched:
                 rows_by_source[src].append(

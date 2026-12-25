@@ -1,7 +1,7 @@
 """Search-trends Pydantic schemas.
 
 Used by the API layer to serialize ORM rows for the ``search_trends``
-table (Baidu + Google Trends observations).
+table (Xueqiu ranking snapshots).
 """
 
 from datetime import date, datetime
@@ -15,7 +15,7 @@ class SearchTrendBase(BaseModel):
 
     keyword: str
     region: str = "CN"
-    source: str = Field(..., description="数据来源: baidu / google")
+    source: str = Field(..., description="兼容字段 baidu 对应雪球关注榜，google 对应雪球分享交易榜")
     trade_date: date
     value: int
     is_partial: bool = False
@@ -52,11 +52,11 @@ class SearchTrendDashboardResponse(BaseModel):
     as_of: date | None = Field(None, description="最新观察日期")
     baidu: dict[str, Any] = Field(
         default_factory=dict,
-        description="百度: { trade_date, count, top_keywords }",
+        description="雪球关注榜 { trade_date, count, top_keywords }",
     )
     google: dict[str, Any] = Field(
         default_factory=dict,
-        description="Google: { trade_date, count, top_keywords }",
+        description="雪球分享交易榜 { trade_date, count, top_keywords }",
     )
 
 

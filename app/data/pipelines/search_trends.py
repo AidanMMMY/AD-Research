@@ -21,8 +21,7 @@ Idempotency: composite unique constraint
 ``(keyword, region, source, trade_date)`` — on conflict we **overwrite**
 ``value`` / ``fetched_at`` so the latest observation wins.
 
-Scheduled at 03:00 Asia/Shanghai (after the search-index sources have
-finished refreshing their intraday data).
+Scheduled at 03:00 Asia/Shanghai. Sample time is not the upstream trading date.
 """
 
 import logging
@@ -36,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.models.search_trends import SearchTrend
 from app.services.search_index_service import (
+    RankingUnavailable,
     fetch_baidu_index,
     fetch_google_trends,
     flatten_keywords,
@@ -101,43 +101,31 @@ class SearchTrendsPipeline(ETLPipeline):
         result = ETLResult()
         self._create_log()
 
-        baidu_written = 0
-        google_written = 0
-        warnings: list[str] = []
-
-        try:
+        failures = 0
+        for slot, source in (("baidu", "follow"), ("google", "deal")):
             try:
-                baidu_written = self._refresh_slot("baidu")
-                logger.info("SearchTrendsPipeline[baidu]: upserted %d rows", baidu_written)
+                written = self._refresh_slot(slot)
+                result.records += written
+                if not written:
+                    result.warnings.append(f"xueqiu_{source}_no_matches")
             except Exception as exc:
-                msg = f"baidu refresh failed: {exc}"
-                logger.exception("SearchTrendsPipeline %s", msg)
-                warnings.append(msg)
+                self.db.rollback()
+                failures += 1
+                reason = str(exc) if isinstance(exc, RankingUnavailable) else type(exc).__name__
+                result.warnings.append(f"xueqiu_{source}: {reason}")
+                logger.warning("search slot=%s unavailable: %s", source, reason)
 
-            try:
-                google_written = self._refresh_slot("google")
-                logger.info("SearchTrendsPipeline[google]: upserted %d rows", google_written)
-            except Exception as exc:
-                msg = f"google refresh failed: {exc}"
-                logger.exception("SearchTrendsPipeline %s", msg)
-                warnings.append(msg)
-
-            result.records = baidu_written + google_written
-            result.warnings.extend(warnings)
-            # Best-effort: any sub-task succeeding → success.
-            result.success = result.records > 0 or not warnings
-            self._update_log(
-                status="success" if result.success else "partial",
-                records=result.records,
-                error=None if result.success else "; ".join(warnings),
-            )
-        except Exception as exc:
-            error_msg = str(exc)
-            result.success = False
-            result.error = error_msg
-            self._update_log(status="failed", error=error_msg)
-            logger.exception("SearchTrendsPipeline crashed: %s", exc)
-
+        result.success = result.records > 0
+        if failures == 2:
+            status = "failed"
+        elif result.warnings:
+            status = "partial"
+        else:
+            status = "success"
+        summary = "; ".join(result.warnings) or None
+        if not result.success:
+            result.error = summary
+        self._update_log(status=status, records=result.records, error=summary)
         return result
 
     # The base class declares extract()/load() as abstract — we override
@@ -167,23 +155,25 @@ class SearchTrendsPipeline(ETLPipeline):
             kw for (kw, _cat, _src) in flatten_keywords(registry, slot)
         ]
         keywords = keywords[: self.daily_limit]
+        if not keywords:
+            raise RankingUnavailable("missing_keyword_registry")
         region = "CN" if slot == "baidu" else "GLOBAL"
 
         fetch_fn = fetch_baidu_index if slot == "baidu" else fetch_google_trends
 
         rows: list[dict[str, Any]] = []
         for kw in keywords:
-            try:
-                fetched = fetch_fn(kw, days=self.lookback_days)
-            except Exception as exc:
-                logger.warning("SearchTrendsPipeline[%s] %s failed: %s", slot, kw, exc)
-                continue
-            for entry in fetched:
+            # A failed fetch already exhausted its bounded retry policy.
+            # End this slot once, rather than requesting it again for every word.
+            for entry in fetch_fn(kw, days=self.lookback_days):
+                if not entry.get("value") or entry["value"] < 0:
+                    continue
                 rows.append(
                     {
                         "keyword": kw,
                         "region": entry.get("region", region),
                         "source": slot,
+                        "proxy_quality": "low",
                         "trade_date": entry.get("trade_date"),
                         "value": int(entry.get("value") or 0),
                         "is_partial": bool(entry.get("is_partial", False)),
@@ -247,6 +237,7 @@ class SearchTrendsPipeline(ETLPipeline):
                 constraint="uq_search_trends_keyword_region_source_date",
                 set_={
                     "value": stmt.excluded.value,
+                    "proxy_quality": stmt.excluded.proxy_quality,
                     "is_partial": stmt.excluded.is_partial,
                     "category": stmt.excluded.category,
                     "fetched_at": stmt.excluded.fetched_at,
@@ -258,6 +249,7 @@ class SearchTrendsPipeline(ETLPipeline):
                 index_elements=["keyword", "region", "source", "trade_date"],
                 set_={
                     "value": stmt.excluded.value,
+                    "proxy_quality": stmt.excluded.proxy_quality,
                     "is_partial": stmt.excluded.is_partial,
                     "category": stmt.excluded.category,
                     "fetched_at": stmt.excluded.fetched_at,

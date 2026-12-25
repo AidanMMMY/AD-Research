@@ -106,7 +106,6 @@ def get_search_trends_dashboard(
     db: Session = Depends(get_db),
 ) -> SearchTrendDashboardResponse:
     """Return latest-day summary for the dashboard."""
-    date.today()
     summary: dict[str, Any] = {"as_of": None}
 
     for source in ("baidu", "google"):
@@ -120,7 +119,7 @@ def get_search_trends_dashboard(
             top_rows = db.execute(
                 select(SearchTrend)
                 .where(SearchTrend.source == source, SearchTrend.trade_date == latest_day)
-                .order_by(desc(SearchTrend.value))
+                .order_by(desc(SearchTrend.value), SearchTrend.id.asc())
                 .limit(10)
             ).scalars().all()
             count = db.execute(
@@ -128,7 +127,13 @@ def get_search_trends_dashboard(
                     SearchTrend.source == source, SearchTrend.trade_date == latest_day
                 )
             ).scalar() or 0
+            last_positive = db.scalar(
+                select(func.max(SearchTrend.trade_date)).where(
+                    SearchTrend.source == source, SearchTrend.value > 0
+                )
+            )
             summary[source] = {
+                "last_positive_date": last_positive.isoformat() if last_positive else None,
                 "trade_date": latest_day.isoformat(),
                 "count": int(count),
                 "top_keywords": [_to_out(r) for r in top_rows],
@@ -138,9 +143,12 @@ def get_search_trends_dashboard(
             if cur is None or latest_day > cur:
                 summary["as_of"] = latest_day
         except Exception as exc:  # noqa: BLE001
-            logger.warning("search_trends.dashboard %s failed: %s", source, exc)
-            summary[source] = {}
+            logger.warning("search_trends.dashboard %s failed: %s", source, type(exc).__name__)
+            db.rollback()
+            summary[source] = {"unavailable": True}
 
+    if all(summary[key].get("unavailable") for key in ("baidu", "google")):
+        raise HTTPException(status_code=503, detail="关注热度暂时无法读取")
     return SearchTrendDashboardResponse(**summary)
 
 
@@ -170,7 +178,7 @@ def refresh_search_trends(
     _admin: UserResponse = Depends(require_admin),
 ) -> dict[str, Any]:
     """Trigger a full search-trends refresh (admin only)."""
-    with redis_lock("search_trends_refresh", expire_seconds=1800) as acquired:
+    with redis_lock("search_trends_daily", expire_seconds=1800) as acquired:
         if not acquired:
             raise HTTPException(
                 status_code=409,
@@ -183,10 +191,10 @@ def refresh_search_trends(
             if not result.success:
                 raise HTTPException(
                     status_code=500,
-                    detail=f"Search-trends refresh failed: {result.error}",
+                    detail="未取得有效的雪球榜单匹配，已保留原记录。",
                 )
             return {
-                "status": "ok",
+                "status": "partial" if result.warnings else "ok",
                 "records": str(result.records),
                 "warnings": result.warnings,
             }
@@ -203,7 +211,7 @@ def _to_out(row: SearchTrend) -> SearchTrendOut:
         trade_date=row.trade_date,
         value=int(row.value or 0),
         is_partial=bool(row.is_partial),
-        proxy_quality=row.proxy_quality,
+        proxy_quality="low" if row.source in ("baidu", "google") else row.proxy_quality,
         category=row.category,
         fetched_at=row.fetched_at,
         created_at=row.created_at,

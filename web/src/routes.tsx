@@ -194,7 +194,7 @@ export const routes: RouteConfig[] = [
   { path: '/sentiment', element: wrap(SentimentOverview), auth: true, menu: { name: '市场情绪', icon: 'HeartOutlined', group: 'macro' } },
   // 2026-08-02 IA 调整（审计 P1-5）：单标情绪并入 /sentiment 页内 Tab，本路由仅作深链重定向，不再上菜单
   { path: '/instrument-sentiment', element: <InstrumentSentimentRedirect />, auth: true },
-  { path: '/search-trends', element: wrap(SearchTrends), auth: true, menu: { name: '搜索热度', icon: 'FireOutlined', group: 'macro' } },
+  { path: '/search-trends', element: wrap(SearchTrends), auth: true, menu: { name: '关注热度', icon: 'FireOutlined', group: 'macro' } },
   // === 量化与回测 ===
   { path: '/strategies', element: wrap(StrategyList), auth: true, menu: { name: '策略管理', icon: 'SettingOutlined', group: 'quant' } },
   { path: '/strategy-library', element: wrap(StrategyLibrary), auth: true, menu: { name: '策略库', icon: 'BookOutlined', group: 'quant' } },

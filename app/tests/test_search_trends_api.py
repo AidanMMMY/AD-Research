@@ -268,3 +268,24 @@ def test_unauthenticated_request_rejected():
     with TestClient(app) as c:
         resp = c.get("/api/v1/search-trends")
         assert resp.status_code in (401, 403)
+
+
+def test_dashboard_last_match_excludes_placeholders(client, db_session):
+    today = date.today()
+    previous = today - timedelta(days=2)
+    _seed(db_session, [
+        _row(keyword="A", source="baidu", value=9999, trade_date=previous),
+        _row(keyword="A", source="baidu", value=0, trade_date=today),
+    ])
+    summary = client.get("/api/v1/search-trends/dashboard").json()["baidu"]
+    assert summary["trade_date"] == today.isoformat()
+    assert summary["last_positive_date"] == previous.isoformat()
+    assert summary["top_keywords"][0]["proxy_quality"] == "low"
+
+
+
+def test_dashboard_reports_query_errors_without_faking_empty_history(client, db_session):
+    with patch.object(db_session, "execute", side_effect=RuntimeError("offline")):
+        response = client.get("/api/v1/search-trends/dashboard")
+    assert response.status_code == 503
+    assert "offline" not in response.text

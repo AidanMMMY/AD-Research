@@ -43,11 +43,15 @@ export interface SearchTrendDashboard {
   as_of?: string | null;
   baidu: {
     trade_date?: string;
+    last_positive_date?: string | null;
+    unavailable?: boolean;
     count?: number;
     top_keywords?: SearchTrend[];
   };
   google: {
     trade_date?: string;
+    last_positive_date?: string | null;
+    unavailable?: boolean;
     count?: number;
     top_keywords?: SearchTrend[];
   };

@@ -39,12 +39,15 @@ type Observation = {
 };
 
 export function usableHeat(row: Observation) {
-  return !row.is_partial && Number.isFinite(row.value) && row.value >= 0
-    && !(row.source === 'baidu' && row.value >= 9999);
+  return Number.isInteger(row.value) && row.value > 0 && row.value < 10000;
 }
 
-/** Compare within each series only. Never bridge a missing day or a partial observation. */
-export function relativeHeat(rows: Observation[]) {
+export function rankingName(source: string) {
+  return source === 'baidu' ? '关注榜' : source === 'google' ? '分享交易榜' : source;
+}
+
+/** The upstream stores 10000 minus the Xueqiu rank. A historical zero has no rank. */
+export function observedRanks(rows: Observation[]) {
   const groups = new Map<string, Map<string, number>>();
   const observed = rows.map(row => row.trade_date).sort();
   const start = Date.parse(observed[0]);
@@ -55,20 +58,18 @@ export function relativeHeat(rows: Observation[]) {
   }
   for (const row of rows) {
     if (!usableHeat(row)) continue;
-    const name = `${row.source} · ${row.region}`;
+    const name = rankingName(row.source);
     const points = groups.get(name) ?? new Map<string, number>();
     points.set(row.trade_date, row.value);
     groups.set(name, points);
   }
-  const lines = Array.from(groups).flatMap(([name, points]) => {
-    const peak = Math.max(...points.values());
-    if (peak <= 0) return [];
-    const data = dates.map(day => {
+  const lines = Array.from(groups, ([name, points]) => ({
+    name,
+    data: dates.map(day => {
       const value = points.get(day);
-      return value == null ? null : Number((value / peak * 100).toFixed(1));
-    });
-    return [{ name, data }];
-  });
+      return value == null ? null : 10000 - value;
+    }),
+  }));
   return { dates, lines };
 }
 

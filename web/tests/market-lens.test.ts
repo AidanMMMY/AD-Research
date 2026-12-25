@@ -1,6 +1,6 @@
 import { normalizeAggregateRows } from '@/api/research';
 import { describe, expect, it } from 'vitest';
-import { listingPhase, ipoFunds, shanghaiDate, relativeHeat, breadth, numericOrder, relativeMove } from '../src/utils/market';
+import { listingPhase, ipoFunds, shanghaiDate, observedRanks, breadth, numericOrder, relativeMove } from '../src/utils/market';
 import { marketParams } from '../src/hooks/useMarketQuery';
 
 describe('market sample semantics', () => {
@@ -35,15 +35,15 @@ it('uses Shanghai dates and preserves funds in 亿元', () => {
   expect(ipoFunds(0)).toBe('待核');
 });
 
-it('does not rank partial zeros or compare raw scores across regions', () => {
-  const base = {source:'baidu', region:'CN', trade_date:'2026-12-21', value:0, is_partial:true};
-  expect(relativeHeat([base]).lines).toEqual([]);
-  const a = {...base, is_partial:false, value:15};
-  const chart = relativeHeat([a,{...a, region:'HK',value:3},
-    {...a, trade_date:'2026-12-23',value:30}, {...base,trade_date:'2026-12-24',value:90}]);
+it('shows the leading Xueqiu rank, leaves holes, and preserves both slot aliases', () => {
+  const base = {source:'baidu', region:'CN',trade_date:'2026-12-21',value:0,is_partial:true};
+  expect(observedRanks([base]).lines).toEqual([]);
+  const a = {...base, value:9999};
+  const chart = observedRanks([a,{...a,source:'google',region:'GLOBAL',value:9997},
+    {...a,trade_date:'2026-12-23',value:9998}, {...base,trade_date:'2026-12-24'}]);
   expect(chart.lines).toEqual([
-    {name:'baidu · CN',data:[50,null,100,null]},
-    {name:'baidu · HK',data:[100,null,null,null]},
+    {name:'关注榜',data:[1,null,2,null]},
+    {name:'分享交易榜',data:[3,null,null,null]},
   ]);
 });
 

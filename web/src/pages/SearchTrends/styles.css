@@ -39,18 +39,9 @@
   color: var(--text-secondary);
 }
 
-/* ── Source colour cue: 2px left bar on the top-keyword rows ──
-   (rank badge itself stays neutral). Specificity is doubled to beat the
-   shared `.ad-list-row` padding rule in global.css. */
-
-.ad-list-row.search-trends__keyword-row--baidu {
-  border-left: 2px solid var(--accent);
-  padding-left: var(--space-2);
-}
-
-.ad-list-row.search-trends__keyword-row--google {
-  border-left: 2px solid var(--color-success);
-  padding-left: var(--space-2);
+.search-trends__keyword-row .market-note {
+  margin: 0;
+  white-space: nowrap;
 }
 
 /* 移动端历史明细：关键词过长时省略号收缩，不挤掉右侧指数值 */
