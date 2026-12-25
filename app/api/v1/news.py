@@ -571,6 +571,9 @@ class NewsWorkerStatus(BaseModel):
     last_status: str
     last_records: int | None
     last_error: str | None
+    last_reason: str | None = None
+    last_fetched: int | None = None
+    source_mapped: bool = False
     articles_24h: int
 
 
@@ -631,9 +634,18 @@ _WORKER_KEYWORDS: tuple[str, ...] = (
     "aicn_",
     "aius_",
     "summarize",
+    "news_translate_",
+    "news_sec_edgar_",
+    "news_yahoo_",
+    "news_cninfo_",
+    "news_wechat_zeping_",
 )
 
 _WORKER_META: dict[str, dict[str, str]] = {
+    "news_sec_edgar_30m": {"label": "SEC 公告资讯", "schedule": "每 30 分钟"},
+    "news_yahoo_5m": {"label": "Yahoo · Finnhub", "schedule": "每 5 分钟"},
+    "news_cninfo_10m": {"label": "已核实披露转资讯", "schedule": "每 10 分钟"},
+    "news_wechat_zeping_15m": {"label": "公众号订阅", "schedule": "每 15 分钟"},
     "news_reddit_5m": {"label": "Reddit 散户讨论", "schedule": "每 5 分钟"},
     "news_wallstreetcn_5m": {"label": "华尔街见闻 7x24", "schedule": "每 5 分钟"},
     "news_coindesk_5m": {"label": "CoinDesk RSS", "schedule": "每 5 分钟"},
@@ -810,6 +822,8 @@ _WORKER_META: dict[str, dict[str, str]] = {
 # source-type crawlers have this mapping; sentiment-only jobs have none.
 _WORKER_JOB_TO_SOURCE: dict[str, str] = {
     "news_reddit_5m": "reddit",
+    "news_yahoo_5m": "yahoo_finance",
+    "news_sec_edgar_30m": "sec_edgar",
     "news_coindesk_5m": "coindesk",
     "news_wallstreetcn_5m": "wallstreetcn",
     "news_cointelegraph_5m": "cointelegraph",
@@ -861,6 +875,13 @@ def _worker_articles_24h(db: Session, job_id: str) -> int:
     )
 
 
+_WORKER_REASONS = {
+    "no_articles", "missing_credentials", "invalid_credentials", "auth_unavailable",
+    "personal_trial", "provider_unavailable", "http_403_cooldown", "connection_cooldown",
+    "lock_in_use", "no_recent_verified_filings", "write_error", "symbol_error",
+}
+
+
 def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any]:
     """Build a ``NewsWorkerStatus`` dict for a single scheduler job."""
     meta = _WORKER_META.get(
@@ -869,7 +890,7 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
     last_run = (
         db.query(ETLLog)
         .filter(ETLLog.job_name == job_id)
-        .order_by(desc(ETLLog.created_at))
+        .order_by(desc(ETLLog.created_at), desc(ETLLog.id))
         .first()
     )
     if last_run is None:
@@ -878,6 +899,7 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
             "label": meta["label"],
             "schedule": meta["schedule"],
             "last_run": None,
+            "source_mapped": job_id in _WORKER_JOB_TO_SOURCE,
             "last_status": "never_run",
             "last_records": None,
             "last_error": None,
@@ -885,7 +907,10 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
         }
 
     status = last_run.status
-    if status not in ("success", "failed"):
+    metadata = last_run.extra_data if isinstance(last_run.extra_data, dict) else {}
+    reason = metadata.get("reason") or metadata.get("skip_reason")
+    fetched = metadata.get("fetched")
+    if status not in ("success", "failed", "running", "skipped", "partial"):
         status = "unknown"
 
     error = last_run.error_msg
@@ -896,7 +921,10 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
         "name": job_id,
         "label": meta["label"],
         "schedule": meta["schedule"],
-        "last_run": _iso_utc(last_run.end_time),
+        "last_run": _iso_utc(last_run.end_time or last_run.start_time),
+        "source_mapped": job_id in _WORKER_JOB_TO_SOURCE,
+        "last_reason": reason if isinstance(reason, str) and reason in _WORKER_REASONS else None,
+        "last_fetched": fetched if type(fetched) is int and fetched >= 0 else None,
         "last_status": status,
         "last_records": last_run.records_count,
         "last_error": error,
@@ -994,7 +1022,7 @@ def _source_health_row(db: Session, source: str) -> dict[str, Any]:
         last_run = (
             db.query(ETLLog)
             .filter(ETLLog.job_name == job_id)
-            .order_by(desc(ETLLog.created_at))
+            .order_by(desc(ETLLog.created_at), desc(ETLLog.id))
             .first()
         )
         if last_run is not None:

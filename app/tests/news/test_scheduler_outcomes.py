@@ -100,3 +100,76 @@ def test_failed_article_commit_is_not_a_successful_empty_poll(monkeypatch, db_se
     assert jobs.run_coindesk_crawl() == {"fetched": 0, "written": 0}
     row = db_session.query(ETLLog).one()
     assert (row.status, row.error_msg) == ("failed", "RuntimeError")
+
+
+@pytest.mark.parametrize(
+    ("job", "err", "reason"),
+    [
+        ("news_coindesk_5m", "HTTP 403", "http_403_cooldown"),
+        ("news_wallstreetcn_5m", "ConnectError", "connection_cooldown"),
+    ],
+)
+def test_refusals_only_slow_known_sources_until_next_probe(db_session, job, err, reason):
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    for mins in [15, 10, 5]:
+        db_session.add(
+            ETLLog(
+                job_name=job,
+                start_time=now - timedelta(minutes=mins),
+                status="failed",
+                error_msg=err,
+            )
+        )
+    db_session.commit()
+    calls = []
+
+    @jobs._record_etl(job)
+    def poll():
+        calls.append(True)
+        return {"fetched": 3, "written": 0}
+
+    assert poll()["skip_reason"] == reason
+    status = news._worker_status_row(db_session, job, "")
+    assert status["last_status"] == "skipped"
+    assert status["last_reason"] == reason
+    assert not calls
+    for row in db_session.query(ETLLog).filter_by(status="failed"):
+        row.start_time = now - timedelta(minutes=31)
+    db_session.commit()
+    assert poll()["fetched"] == 3
+    assert poll()["written"] == 0
+    assert len(calls) == 2
+
+
+def test_summary_skipped_articles_do_not_hide_writes(monkeypatch, db_session):
+    from app.services.news import scheduler_summarize_news as summary
+
+    monkeypatch.delenv("M3_TRIAL_USER_ID", raising=False)
+    monkeypatch.setattr(
+        summary, "run_summarize_pending", lambda: {"fetched": 4, "written": 2, "skipped": 2}
+    )
+    jobs.run_summarize_pending_job()
+    row = db_session.query(ETLLog).one()
+    assert (row.status, row.records_count, row.extra_data["skip_count"]) == ("success", 2, 2)
+
+
+def test_ai_drains_skip_before_model_access(monkeypatch, db_session):
+    monkeypatch.setenv("M3_TRIAL_USER_ID", "77")
+    jobs.run_summarize_pending_job()
+    assert (
+        news._worker_status_row(db_session, "news_summarize_10m", "")["last_reason"]
+        == "personal_trial"
+    )
+
+
+def test_xueqiu_skip_and_written_counts(db_session):
+    from app.services.news.scheduler_xueqiu_sync import _record_etl
+
+    _record_etl("missing")(lambda: {"skip_reason": "missing_credentials"})()
+    _record_etl("valid")(lambda: {"posts": 5, "written": 2})()
+    row = news._worker_status_row(db_session, "missing", "")
+    assert (row["last_status"], row["last_reason"]) == ("skipped", "missing_credentials")
+    row = news._worker_status_row(db_session, "valid", "")
+    assert (row["last_records"], row["last_fetched"]) == (2, 5)

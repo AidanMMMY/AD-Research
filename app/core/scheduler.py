@@ -21,6 +21,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
 from app.core.redis_client import get_redis_client, redis_lock
+from app.core.scheduler_activity import activity
 from app.data.pipelines.a_share import AShareETLPipeline
 from app.data.pipelines.a_share_stock_daily import AStockDailyPipeline
 from app.data.pipelines.a_share_stock_discovery import AShareStockDiscoveryPipeline
@@ -1259,21 +1260,24 @@ def run_us_stock_enrichment():
             )
 
 
+@record_etl("etf_market_scan")
 def run_etf_scan():
-    """Run the ETF market scan (Sunday 03:00)."""
+    """Track scheduler execution separately from ETFScanLog change details."""
     with redis_lock("etf_scan", expire_seconds=7200) as acquired:
         if not acquired:
-            print("⚠️ [SCHEDULER_WARN] ETF scan skipped: lock in use")
-            return
+            return {"skipped": True, "skip_reason": "lock_in_use", "written": 0}
         with SessionLocal() as db:
             service = ETFScannerService(db)
             result = service.scan_market()
+            if not result.get("success"):
+                reason = "empty_universe" if result.get("error") == "empty_universe" else "scan_failed"
+                return {"written": 0, "error": reason}
             total = (
                 len(result.get("new", []))
                 + len(result.get("delisted", []))
                 + len(result.get("changed", []))
             )
-            print(f"[Scheduler] ETF scan: {total} changes found")
+            return {"written": total}
 
 
 def run_etf_metadata_enrichment():
@@ -1907,6 +1911,15 @@ def _stagger_interval_jobs(window_seconds: int = 600) -> None:
     )
 
 
+def _reddit_scheduled() -> bool:
+    import os
+
+    # Use the same runtime inputs as RedditCrawler. Never try anonymous access.
+    return os.getenv("REDDIT_SCHEDULER_ENABLED", "true").strip().lower() in {
+        "1", "true", "yes", "on",
+    } and all(os.getenv(key, "").strip() for key in ("REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET"))
+
+
 def init_scheduler():
     """Initialize and start the background scheduler.
 
@@ -2407,15 +2420,18 @@ def init_scheduler():
             max_instances=1,
             coalesce=True,
         )
-        scheduler.add_job(
-            run_reddit_crawl,
-            trigger=IntervalTrigger(minutes=5),
-            id="news_reddit_5m",
-            name="Reddit 散户讨论",
-            replace_existing=True,
-            max_instances=1,
-            coalesce=True,
-        )
+        if _reddit_scheduled():
+            scheduler.add_job(
+                run_reddit_crawl,
+                trigger=IntervalTrigger(minutes=5),
+                id="news_reddit_5m",
+                name="Reddit 散户讨论",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+        else:
+            logging.getLogger(__name__).info("Reddit poll disabled or OAuth credentials missing")
         scheduler.add_job(
             run_coindesk_crawl,
             trigger=IntervalTrigger(minutes=5),
@@ -3043,6 +3059,10 @@ def init_scheduler():
         replace_existing=True,
         max_instances=1,
     )
+    try:
+        activity.attach(scheduler)
+    except Exception:
+        logging.getLogger(__name__).warning("Scheduler observation unavailable")
     _scheduler_heartbeat()
     scheduler.start()
 
@@ -3100,6 +3120,10 @@ def _scheduler_heartbeat():
                 _SCHEDULER_HEARTBEAT_TTL_SECONDS,
                 json.dumps(jobs),
             )
+            try:
+                activity.flush(client)
+            except Exception:
+                logging.getLogger(__name__).warning("Scheduler activity sample dropped")
     except Exception:
         logging.getLogger(__name__).exception("Scheduler heartbeat failed")
 

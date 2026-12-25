@@ -59,7 +59,7 @@ def _ai_is_available() -> bool:
 
 
 def _require_ai():
-    if not _ai_is_available() or (trial.enabled() and trial.state()):
+    if not _ai_is_available() or (trial.enabled() and trial.preflight_blocked()):
         raise HTTPException(status_code=503, detail="AI 生成暂不可用，稍后再试。历史资料仍可查阅。")
 
 

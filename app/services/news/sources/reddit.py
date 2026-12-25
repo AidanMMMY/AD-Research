@@ -2,8 +2,8 @@
 
 Pulls posts from finance-related subreddits using Reddit's public
 JSON endpoints. Authentication is OAuth2 (``client_credentials`` grant)
-via ``https://www.reddit.com/api/v1/access_token``; without credentials
-the crawler still works but is capped at 30 req/min by Reddit.
+via ``https://www.reddit.com/api/v1/access_token``; without both credentials
+the scheduler omits the poll and manual calls skip network access.
 
 Endpoints
 ---------

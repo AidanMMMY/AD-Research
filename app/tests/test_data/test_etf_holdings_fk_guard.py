@@ -104,3 +104,26 @@ def test_load_returns_zero_when_no_code_matches(pipeline):
 
     assert pipe.load(df) == 0
     assert captured == []  # no upsert attempted
+
+
+@pytest.mark.parametrize("bad", [10001, -0.01, 3.6, float("inf"), "bad"])
+def test_quarantine_invalid_snapshot_preserves_other_dates(pipeline, bad):
+    pipe, captured = pipeline
+    df = _holdings_df(["510300.SH"] * 3)
+    df["weight"] = [bad, 0.1, 0.05]
+    df.loc[1, "holding_code"] = "600519"
+    df.loc[2, "snapshot_date"] = date(2026, 3, 31)
+    assert pipe.load(df) == 1
+    assert pipe._rejected_snapshots == 1
+    assert captured[0].rows[0]["snapshot_date"] == date(2026, 3, 31)
+    assert pipe.load(_holdings_df(["510300.SH"])) == 1
+    assert pipe._rejected_snapshots == 0
+
+
+def test_only_invalid_basket_never_published(pipeline):
+    pipe, captured = pipeline
+    df = _holdings_df(["510300.SH"])
+    df["weight"] = [12345.6789]
+    assert pipe.load(df) == 0
+    assert pipe._rejected_snapshots == 1
+    assert captured == []

@@ -196,6 +196,21 @@ def _budget(r, kind, q):
         pipe.execute()
 
 
+def _blocked(reason):
+    """Count local gate refusals only. Telemetry failures must never allow a request."""
+    with contextlib.suppress(Exception):
+        _append(get_redis_client(), "blocked", {"at": int(time.time()), "reason": reason}, 1000)
+
+
+def preflight_blocked():
+    """Only for explicit actions. Health checks must continue to use state()."""
+    current = state()
+    if current and permitted():
+        code = current.get("state")
+        _blocked("preflight_" + (code if code in {"cooldown", "quota"} else "unknown"))
+    return bool(current)
+
+
 @contextlib.contextmanager
 def reservation():
     if not enabled():
@@ -204,6 +219,7 @@ def reservation():
     if not permitted():
         raise TrialPaused("M3 restricted")
     kind = _KIND.get()
+    event = None
     try:
         r = get_redis_client()
         # One generation slot. Only interactive tasks may wait briefly for it.
@@ -234,9 +250,22 @@ def reservation():
                 _append(r, "events", event, 500)
         finally:
             lock.release()
-    except TrialPaused:
+    except TrialPaused as exc:
+        if event is None:
+            _blocked(
+                {
+                    "M3 busy": "busy",
+                    "M3 cooling down": "cooldown",
+                    "M3 recovery": "recovery",
+                    "M3 reserve protected": "watermark",
+                    "M3 local budget": "local_budget",
+                    "M3 interactive reserve": "interactive_reserve",
+                }.get(str(exc), "usage_check")
+            )
         raise
     except Exception:
+        if event is None:
+            _blocked("control")
         raise TrialPaused("M3 control unavailable") from None
 
 
@@ -268,6 +297,7 @@ def report():
     """No credentials, prompts, IDs, content or upstream messages in output."""
     r = get_redis_client()
     now = time.time()
+    blocked = [json.loads(s) for s in r.lrange(PREFIX + "blocked", 0, -1)]
     events = [json.loads(s) for s in r.lrange(PREFIX + "events", 0, -1)]
     samples = [json.loads(s) for s in r.lrange(PREFIX + "samples", 0, -1)]
     result = {
@@ -283,6 +313,9 @@ def report():
         result[label] = {
             "attempts": r.zcount(PREFIX + "attempts", now - period, "+inf"),
             "results": dict(Counter(e["result"] for e in rows)),
+            "provider_http": dict(Counter(str(e["http"]) for e in rows if e.get("http"))),
+            "local_blocks": dict(Counter(e["reason"] for e in blocked if e["at"] > now - period)),
+            "block_history_capped": len(blocked) >= 1000 and blocked[-1]["at"] > now - period,
             "actions": dict(Counter(e["kind"] for e in rows)),
             "tokens": {k: sum(e.get(k, 0) for e in rows) for k in ("input", "output")},
             "samples": len(checks),

@@ -257,7 +257,10 @@ export interface NewsWorkerStatus {
   label: string;
   schedule: string;
   last_run: string | null;
-  last_status: 'success' | 'failed' | 'never_run' | 'unknown';
+  last_status: 'success' | 'failed' | 'running' | 'partial' | 'skipped' | 'never_run' | 'unknown';
+  source_mapped?: boolean;
+  last_reason?: string | null;
+  last_fetched?: number | null;
   last_records: number | null;
   last_error: string | null;
   articles_24h: number;

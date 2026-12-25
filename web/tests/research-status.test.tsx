@@ -108,3 +108,14 @@ it('converts the summary amount in yuan into the displayed hundred-million yuan 
   expect(await screen.findByText('5.00')).toBeInTheDocument();
   expect(screen.getByText('亿元')).toBeInTheDocument();
 });
+
+it('separates an intentional skip, a successful empty write and an unmapped source', async () => {
+  vi.mocked(client.get).mockResolvedValue({ data: { sources: [], scheduler_running: true, workers: [
+    { name: 'news_xueqiu_5m', label: '雪球', last_status: 'skipped', last_reason: 'missing_credentials', source_mapped: true, articles_24h: 0 },
+    { name: 'news_indie_n_60m', label: '独立订阅', last_status: 'success', last_fetched: 13, last_records: 0, source_mapped: false, articles_24h: 0 },
+  ] } });
+  page(<NewsHealth />);
+  await screen.findByText('未配置访问凭据');
+  expect(screen.getByText('取回 13 条 · 写入 0 条')).toBeTruthy();
+  expect(screen.getByText('已跳过')).toBeTruthy();
+});

@@ -23,6 +23,7 @@ import logging
 import time
 from datetime import UTC, datetime
 from functools import wraps
+from typing import Any
 
 from app.models.etl import ETLLog
 from app.services.news.scheduler_xueqiu import run_xueqiu_crawl
@@ -36,7 +37,7 @@ def _record_etl(job_id: str):
     Mirrors the equivalent decorator in ``scheduler_jobs.py`` so the
     xueqiu tick shows up the same way on the news-health page as the
     other sources. ``run_xueqiu_crawl_sync`` always returns a dict
-    with integer counters — we forward ``written`` (via posts) as the
+    with counters — we forward committed ``written`` as the
     record count when present.
     """
     def decorator(fn):
@@ -55,7 +56,6 @@ def _record_etl(job_id: str):
                 )
                 db.add(log_row)
                 db.commit()
-                db.refresh(log_row)
             except Exception as exc:  # pragma: no cover - best effort
                 logger.debug("etl_log start insert failed for %s: %s", job_id, exc)
 
@@ -67,7 +67,7 @@ def _record_etl(job_id: str):
                         log_row.status = "failed"
                         log_row.end_time = datetime.now(UTC)
                         log_row.records_count = 0
-                        log_row.error_msg = str(exc)[:1000]
+                        log_row.error_msg = type(exc).__name__
                         db.commit()
                 except Exception:  # pragma: no cover - defensive
                     with contextlib.suppress(Exception):
@@ -80,7 +80,13 @@ def _record_etl(job_id: str):
                 if log_row is not None and isinstance(result, dict):
                     log_row.status = "success"
                     log_row.end_time = datetime.now(UTC)
-                    records = int(result.get("posts") or 0)
+                    reason = result.get("skip_reason")
+                    records = int(result.get("written") or 0)
+                    if reason:
+                        log_row.status = "skipped"
+                    elif result.get("write_errors") or result.get("symbols_failed"):
+                        log_row.status = "partial" if records or result.get("symbols_ok") else "failed"
+                        reason = "write_error" if result.get("write_errors") else "symbol_error"
                     log_row.records_count = records
                     log_row.extra_data = {
                         "duration_seconds": round(time.monotonic() - started, 3),
@@ -88,6 +94,8 @@ def _record_etl(job_id: str):
                         "symbols_ok": result.get("symbols_ok", 0),
                         "symbols_failed": result.get("symbols_failed", 0),
                         "auth_ok": result.get("auth_ok", 0),
+                        "fetched": result.get("posts", 0),
+                        "reason": reason,
                         "users_refreshed": result.get("users_refreshed", 0),
                     }
                     db.commit()
@@ -107,66 +115,40 @@ def _record_etl(job_id: str):
 def _make_write_posts():
     """Build a closure that persists Xueqiu posts via ``NewsNormalizer``.
 
-    Each call to this function returns a fresh callback that owns its
-    own DB session / normalizer pair. The callback returns the number
+    The callback opens a session only for nonempty batches and returns the number
     of rows that were actually upserted (duplicates count as zero).
     """
     from app.core.database import SessionLocal
     from app.services.news.normalizer import NewsNormalizer
     from app.services.news.sources.xueqiu import posts_to_articles
 
-    db = SessionLocal()
-    normalizer = NewsNormalizer(db)
-
     def _write_posts(_db, posts):
-        # ``_db`` is the SessionLocal-managed session owned by the
-        # caller (the scheduler's per-symbol loop). We use the
-        # closure-owned normalizer's session for the actual writes so
-        # the calling session can stay focused on fetch-state rows.
-        try:
-            articles = posts_to_articles(posts)
-            if not articles:
-                return 0
-            written = 0
-            new_ids: list[int] = []
+        # Allocate a session only when we have posts. Never retain one per tick.
+        articles = posts_to_articles(posts)
+        if not articles:
+            return 0
+        with SessionLocal() as db:
+            normalizer = NewsNormalizer(db)
+            new_ids = []
             for art in articles:
                 article = normalizer.normalize(art)
                 if article is not None:
-                    written += 1
                     new_ids.append(article.id)
             db.commit()
-            if new_ids:
-                # Ingest-time full-content fetch (bounded, fail-safe);
-                # the 10-minute scheduler job drains any remainder.
-                from app.services.news.scheduler_fetch_full_content import (
-                    fetch_full_content_for_ids,
-                )
+        if new_ids:
+            from app.services.news.scheduler_fetch_full_content import fetch_full_content_for_ids
 
+            try:
                 fetch_full_content_for_ids(new_ids)
-            return written
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("xueqiu write_posts raised: %s", exc)
-            with contextlib.suppress(Exception):
-                db.rollback()
-            return 0
-        finally:
-            # Re-open the session for the next tick (commit() keeps it
-            # usable, but a rollback after an error would leave the
-            # normalizer in a bad state).
-            pass
+            except Exception:
+                logger.warning("Xueqiu full content deferred")
+        return len(new_ids)
 
-    # Best-effort cleanup when the process exits (module-level db is
-    # closed by the normalizer on each commit, but if the crawler
-    # raised before any write we'd still want to release the
-    # connection).
-    import atexit
-
-    atexit.register(lambda: db.close())
     return _write_posts
 
 
 @_record_etl("news_xueqiu_5m")
-def run_xueqiu_crawl_sync() -> dict[str, int]:
+def run_xueqiu_crawl_sync() -> dict[str, Any]:
     """Synchronous entry point for APScheduler. Reuses one event loop
     per process to avoid recreating it on every tick.
 
@@ -195,10 +177,4 @@ def run_xueqiu_crawl_sync() -> dict[str, int]:
         finally:
             loop.close()
 
-    try:
-        stats = loop.run_until_complete(run_xueqiu_crawl(write_posts=write_posts))
-        return stats
-    except Exception as exc:  # pragma: no cover - scheduler path
-        logger.exception("Xueqiu crawl failed: %s", exc)
-        return {"symbols_total": 0, "symbols_ok": 0, "symbols_failed": 0,
-                "posts": 0, "users_refreshed": 0, "auth_ok": 0}
+    return loop.run_until_complete(run_xueqiu_crawl(write_posts=write_posts))

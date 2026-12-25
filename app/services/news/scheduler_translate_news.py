@@ -221,7 +221,7 @@ def run_translate_pending(batch_size: int | None = None) -> dict[str, Any]:
 
     settings = get_settings()
     if trial.enabled():
-        return {"fetched": 0, "written": 0, "skipped": "personal_trial"}
+        return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "personal_trial"}
     limit = batch_size or settings.news_translation_batch_size
 
     db = SessionLocal()

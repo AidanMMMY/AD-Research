@@ -19,7 +19,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from typing import Any
 
@@ -41,6 +41,43 @@ def _run_async(coro: Any) -> Any:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
     return loop.run_until_complete(coro)
+
+
+_POLL_FAILURES = {
+    "news_coindesk_5m": ("HTTP 403", "http_403_cooldown"),
+    "news_wallstreetcn_5m": ("ConnectError", "connection_cooldown"),
+}
+
+
+def _poll_cooldown(db, job_id: str) -> str | None:
+    """Defer only known repeated failures. Skips never extend the cooldown."""
+    if job_id not in _POLL_FAILURES:
+        return None
+    error, reason = _POLL_FAILURES[job_id]
+    now = datetime.now(UTC)
+    try:
+        recent = (
+            db.query(ETLLog.status, ETLLog.error_msg, ETLLog.start_time)
+            .filter(
+                ETLLog.job_name == job_id,
+                ETLLog.status.in_(("success", "failed", "partial")),
+                ETLLog.start_time >= now - timedelta(hours=2),
+            )
+            .order_by(ETLLog.start_time.desc(), ETLLog.id.desc())
+            .limit(3)
+            .all()
+        )
+        if len(recent) == 3 and all(s == "failed" and msg == error for s, msg, _ in recent):
+            last = recent[0].start_time
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            if last + timedelta(minutes=30) > now:
+                return reason
+    except Exception:
+        logger.warning("Poll history unavailable for %s", job_id)
+    finally:
+        db.rollback()  # release SELECT before network I/O
+    return None
 
 
 def _record_etl(
@@ -78,7 +115,11 @@ def _record_etl(
                     db.rollback()
 
             try:
-                result = fn(*args, **kwargs)
+                cooldown = _poll_cooldown(db, job_id)
+                if cooldown:
+                    result = {"skipped": True, "skip_reason": cooldown, "written": 0}
+                else:
+                    result = fn(*args, **kwargs)
             except Exception as exc:
                 reason = (
                     f"HTTP {exc.response.status_code}"
@@ -126,6 +167,10 @@ def _record_etl(
                         log_row.extra_data = {
                             "duration_seconds": round(time.monotonic() - started, 3),
                         }
+                    if isinstance(result, dict):
+                        counts = {k: result[k] for k in ("fetched", "skip_count", "rejected_marketing")
+                                  if type(result.get(k)) is int and result[k] >= 0}
+                        log_row.extra_data = {**log_row.extra_data, **counts}
                     db.commit()
             except Exception as exc:  # pragma: no cover - best effort
                 logger.debug("etl_log finish update failed for %s: %s", job_id, exc)
@@ -1470,16 +1515,24 @@ def run_translate_pending_job() -> dict[str, int]:
 # ── AI summary drain (added 2026-07-29, 方向 D) ──
 
 @_record_etl("news_summarize_10m", fail_soft=True)
-def run_summarize_pending_job() -> dict[str, int]:
+def run_summarize_pending_job() -> dict[str, Any]:
     """Drain articles at/above ``news_summary_min_importance`` (default 3)
     that still lack a Chinese AI summary.
 
     Fully fail-safe — an LLM outage records a skipped/failed run instead
     of crashing the scheduler; untouched rows retry on the next tick.
     """
+    from app.services.llm import trial
     from app.services.news.scheduler_summarize_news import run_summarize_pending
 
-    return run_summarize_pending()
+    if trial.enabled():
+        return {"skipped": True, "skip_reason": "personal_trial", "written": 0}
+    result = dict(run_summarize_pending())
+    if result.get("reason") == "provider_unavailable":
+        return {"skipped": True, "skip_reason": "provider_unavailable", "written": 0}
+    # A number of skipped articles is not a job-level skip.
+    result["skip_count"] = result.pop("skipped", 0)
+    return result
 
 
 # ── Retry-counter self-heal (added 2026-08-17) ──

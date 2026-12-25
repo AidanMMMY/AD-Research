@@ -317,7 +317,7 @@ class ResearchReportService:
         from app.services.llm import trial
 
         if trial.enabled():
-            if report.summary or not trial.permitted() or trial.state():
+            if report.summary or not trial.permitted() or trial.preflight_blocked():
                 return report.summary or ""
 
         # Attempt bookkeeping: count every LLM-bound try up front and

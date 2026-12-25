@@ -53,6 +53,11 @@ class ETFScannerService:
         for etf in latest_etfs:
             latest_map[etf.code] = etf
 
+        # A missing universe is not evidence that all ETFs were delisted.
+        if not latest_map:
+            return {"success": False, "error": "empty_universe",
+                    "new": [], "delisted": [], "changed": []}
+
         # Only compare against A-share ETFs — the akshare provider only returns
         # A-share ETFs. Filter by instrument_type to avoid marking A-share
         # individual STOCKs (from Tushare discovery) as "delisted".

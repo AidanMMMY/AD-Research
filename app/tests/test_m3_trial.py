@@ -31,6 +31,7 @@ def gate(monkeypatch):
         "samples",
         "quota",
         "events",
+        "blocked",
         "read",
     ):
         r.delete(trial.PREFIX + name)
@@ -112,3 +113,8 @@ def test_cooldown_no_provider_fallback_or_sensitive_telemetry(gate):
         pytest.fail()
     assert "sensitive" not in str(trial.report())
     assert trial.report()["5h"]["results"] == {"throttle": 1}
+    assert trial.report()["5h"]["provider_http"] == {"429": 1}
+    assert trial.report()["5h"]["local_blocks"] == {"cooldown": 1}
+    with trial.scope(OWNER, "chat"):
+        assert trial.preflight_blocked()
+    assert trial.report()["5h"]["local_blocks"] == {"cooldown": 1, "preflight_cooldown": 1}

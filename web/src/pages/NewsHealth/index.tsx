@@ -94,9 +94,30 @@ function ageTone(minutes: number | null): string {
 function workerStatusProps(status: string): { variant: ThemeTagVariant; label: string } {
   const s = status?.toLowerCase();
   if (s === 'success') return { variant: 'success', label: '正常' };
+  if (s === 'running') return { variant: 'neutral', label: '执行中' };
+  if (s === 'partial') return { variant: 'warning', label: '部分完成' };
+  if (s === 'skipped') return { variant: 'neutral', label: '已跳过' };
   if (s === 'failed') return { variant: 'error', label: '失败' };
-  if (s === 'never_run') return { variant: 'neutral', label: '未运行' };
+  if (s === 'never_run') return { variant: 'neutral', label: '无同名记录' };
   return { variant: 'warning', label: status || '未知' };
+}
+
+const reasonLabels: Record<string, string> = {
+  no_articles: '本次未取回文章', missing_credentials: '未配置访问凭据',
+  invalid_credentials: '访问凭据无效', auth_unavailable: '暂时无法验证凭据',
+  personal_trial: '个人试用期间暂停后台生成', provider_unavailable: '模型暂不可用',
+  http_403_cooldown: '上游拒绝访问（403），每 30 分钟复查',
+  connection_cooldown: '连接失败，每 30 分钟复查', lock_in_use: '已有任务在执行',
+  no_recent_verified_filings: '近期无已核实披露', write_error: '写入异常', symbol_error: '部分标的获取失败',
+};
+
+function workerOutcome(row: NewsWorkerStatus) {
+  if (row.last_reason && reasonLabels[row.last_reason]) return reasonLabels[row.last_reason];
+  if (row.last_error) return row.last_error;
+  if (row.last_status === 'success' && row.last_fetched != null && row.last_records != null) {
+    return `取回 ${row.last_fetched} 条 · 写入 ${row.last_records} 条`;
+  }
+  return '';
 }
 
 export default function NewsHealth() {
@@ -314,17 +335,17 @@ export default function NewsHealth() {
       },
     },
     {
-      title: '24h 记录数',
+      title: '24h 来源收录',
       dataIndex: 'articles_24h',
       key: 'articles_24h',
       width: 120,
-      render: (v: number) => v?.toLocaleString() ?? '—',
+      render: (v: number, row) => row.source_mapped === false ? '—' : v?.toLocaleString() ?? '—',
     },
     {
-      title: '最近错误',
+      title: '最近结果',
       key: 'last_error',
       render: (_v, row) => {
-        const v = row.last_error;
+        const v = workerOutcome(row);
         if (!v) return <span>—</span>;
         return (
           <Tooltip title={v}>
@@ -581,7 +602,7 @@ export default function NewsHealth() {
                         <div className="mobile-list-item__metrics">
                           <ThemeTag variant={variant}>{label}</ThemeTag>
                           <span className="tabular-nums mobile-list-item__meta">
-                            24h {row.articles_24h?.toLocaleString() ?? '—'} 条
+                            {row.source_mapped === false ? '' : `24h ${row.articles_24h?.toLocaleString() ?? '—'} 条`}
                           </span>
                         </div>
                       </div>
@@ -594,6 +615,7 @@ export default function NewsHealth() {
                           {minutes !== null && ` (${minutes}m 前)`}
                         </span>
                       </div>
+                      {workerOutcome(row) && <div className="mobile-list-item__meta">{workerOutcome(row)}</div>}
                     </div>
                   );
                 }}

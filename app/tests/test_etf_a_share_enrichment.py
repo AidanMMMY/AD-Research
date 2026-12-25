@@ -393,3 +393,13 @@ def test_tushare_fetch_etf_metadata_renames_columns():
     assert result.iloc[0]["category"] == "股票型"
     assert result.iloc[0]["manager"] == "华夏基金管理有限公司"
     assert result.iloc[0]["underlying_index"] == "上证50指数"
+
+
+def test_empty_etf_universe_cannot_delist_the_entire_market(db_session):
+    db_session.add(ETFInfo(code="510050.SH", name="Test", market="A股", exchange="SH",
+                           instrument_type="ETF", status="active"))
+    db_session.commit()
+    with patch("app.data.providers.akshare_provider.AkshareProvider.fetch_etf_list", return_value=[]):
+        result = ETFScannerService(db_session).scan_market()
+    assert not result["success"] and result["error"] == "empty_universe"
+    assert db_session.get(ETFInfo, "510050.SH").status == "active"

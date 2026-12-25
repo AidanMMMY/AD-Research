@@ -53,6 +53,7 @@ class ETFHoldingsPipeline(ETLPipeline):
     """Collect top-10 A-share ETF holdings: Eastmoney F10 → Tushare (bulk) → cninfo PDF → Akshare."""
 
     job_name = "etf_holdings"
+    _rejected_snapshots = 0
 
     def __init__(self, db: Session):
         super().__init__(provider=AkshareProvider(), db=db)
@@ -73,8 +74,17 @@ class ETFHoldingsPipeline(ETLPipeline):
 
             records = self.load(raw_df)
             result.records = records
-            result.success = True
-            self._update_log(status="success", records=records)
+            result.success = bool(records) or not self._rejected_snapshots
+            status = "success"
+            if self._rejected_snapshots:
+                status = "partial" if records else "failed"
+                result.quality = status
+                result.warnings.append("Invalid weight: withheld entire ETF snapshot")
+                self._log.extra_data = {"rejected_snapshots": self._rejected_snapshots,
+                                        "reason": "invalid_weight"}
+                if not records:
+                    result.error = "No valid snapshots after weight checks"
+            self._update_log(status=status, records=records, error=result.error)
         except Exception as exc:
             error_msg = str(exc)
             result.success = False
@@ -424,6 +434,7 @@ class ETFHoldingsPipeline(ETLPipeline):
         base code, the weight from the better source wins; when only
         one source covers a stock that entry is preserved untouched.
         """
+        self._rejected_snapshots = 0
         if df is None or df.empty:
             return 0
 
@@ -460,6 +471,23 @@ class ETFHoldingsPipeline(ETLPipeline):
             )
         if df.empty:
             return 0
+
+        # Weight is a fraction. Reject ambiguous units before sorting/dedup.
+        # Keep the prior snapshot intact, never publish a partial basket or
+        # let one corrupt weight abort inserts for unrelated ETFs.
+        if "weight" in df:
+            weights = pd.to_numeric(df["weight"], errors="coerce")
+            invalid = df["weight"].notna() & ~weights.between(0, 1).fillna(False)
+            if invalid.any():
+                keys = [df["etf_code"], pd.to_datetime(df["snapshot_date"]).dt.date]
+                discard = invalid.groupby(keys, dropna=False).transform("any")
+                self._rejected_snapshots = int(invalid.groupby(keys, dropna=False).any().sum())
+                logger.warning("ETF snapshots withheld for invalid weight: %d", self._rejected_snapshots)
+                weights = weights.loc[~discard]
+                df = df.loc[~discard].copy()
+                if df.empty:
+                    return 0
+            df["weight"] = weights
 
         # 2026-07-26 (cont'd): after normalisation the same stock may
         # appear twice within a single extract batch (Eastmoney entry

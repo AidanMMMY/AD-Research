@@ -160,7 +160,7 @@ def _user_cache_is_fresh(db: Session, user_id: int, *, ttl_days: int) -> bool:
 async def run_xueqiu_crawl(
     *,
     write_posts: Callable[[Session, list[RawXueqiuPost]], int] | None = None,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Run a single Xueqiu fetch tick.
 
     Returns a small dict of counters for the scheduler log. Designed to
@@ -172,28 +172,32 @@ async def run_xueqiu_crawl(
     per_minute = max(1, int(settings.xueqiu_per_minute or 30))
     user_ttl_days = max(1, int(settings.xueqiu_user_cache_ttl_days or 7))
 
-    stats: dict[str, int] = {
+    stats: dict[str, Any] = {
         "symbols_total": 0,
         "symbols_ok": 0,
         "symbols_failed": 0,
         "posts": 0,
+        "written": 0,
         "users_refreshed": 0,
         "auth_ok": 0,
     }
 
     with redis_lock(_LOCK_NAME, expire_seconds=600) as acquired:
         if not acquired:
+            stats["skip_reason"] = "lock_in_use"
             logger.info("Xueqiu crawler skipped: lock in use")
             return stats
 
         # 1) Probe cookie before doing any real work.
         try:
             auth = XueqiuAuth(settings.xueqiu_cookie or "")
-        except XueqiuAuthError as exc:
-            logger.warning("Xueqiu auth unavailable, skipping tick: %s", exc)
+        except XueqiuAuthError:
+            stats["skip_reason"] = "invalid_credentials" if settings.xueqiu_cookie else "missing_credentials"
+            logger.info("Xueqiu auth unavailable, skipping tick")
             return stats
 
         if not await auth.wait_until_valid(attempts=1, backoff_seconds=0):
+            stats["skip_reason"] = "auth_unavailable"
             logger.warning("Xueqiu cookie invalid; skipping tick")
             return stats
         stats["auth_ok"] = 1
@@ -256,9 +260,10 @@ async def run_xueqiu_crawl(
                 # Persist raw posts via the writer callback (Agent B).
                 if write_posts is not None and posts:
                     try:
-                        write_posts(db, posts)
+                        stats["written"] += write_posts(db, posts) or 0
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("Post writer raised for %s: %s", symbol, exc)
+                        stats["write_errors"] = stats.get("write_errors", 0) + 1
+                        logger.warning("Post writer raised (%s)", type(exc).__name__)
 
                 # Update fetch-state with the new cursor.
                 newest_id = _safe_int(posts[0].source_id) if posts else None
