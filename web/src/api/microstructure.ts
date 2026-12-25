@@ -152,32 +152,36 @@ export const microstructureApi = {
     ),
 };
 
-export function useMicrostructureLhb(params: Record<string, unknown> = {}) {
+export function useMicrostructureLhb(params: Record<string, unknown> = {}, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['microstructure', 'lhb', params],
     queryFn: async () => (await microstructureApi.listLhb(params)).data,
     staleTime: 60_000,
   });
 }
 
-export function useMicrostructureHsgt(params: Record<string, unknown> = {}) {
+export function useMicrostructureHsgt(params: Record<string, unknown> = {}, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['microstructure', 'hsgt', params],
     queryFn: async () => (await microstructureApi.listHsgt(params)).data,
     staleTime: 60_000,
   });
 }
 
-export function useMicrostructureMargin(params: Record<string, unknown> = {}) {
+export function useMicrostructureMargin(params: Record<string, unknown> = {}, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['microstructure', 'margin', params],
     queryFn: async () => (await microstructureApi.listMargin(params)).data,
     staleTime: 60_000,
   });
 }
 
-export function useMicrostructureReleases(params: Record<string, unknown> = {}) {
+export function useMicrostructureReleases(params: Record<string, unknown> = {}, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['microstructure', 'releases', params],
     queryFn: async () => (await microstructureApi.listReleases(params)).data,
     staleTime: 120_000,

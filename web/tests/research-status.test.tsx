@@ -119,3 +119,24 @@ it('separates an intentional skip, a successful empty write and an unmapped sour
   expect(screen.getByText('取回 13 条 · 写入 0 条')).toBeTruthy();
   expect(screen.getByText('已跳过')).toBeTruthy();
 });
+
+it('opens the latest LHB disclosure before historical ranks and defers hidden tabs', async () => {
+  const get = vi.mocked(client.get);
+  get.mockClear();
+  get.mockImplementation(async path => ({
+    data: path.includes('/summary') ? {lhb:{trade_date:'2026-12-24',count:76}} : {items:[],total:0},
+  }) as Awaited<ReturnType<typeof client.get>>);
+  page(<Microstructure />);
+  await screen.findByText('最新交易日');
+  const urls = () => get.mock.calls.map(([url]) => url);
+  expect(urls().filter(x => x.includes('/lhb?'))).toEqual([
+    expect.stringContaining('start_date=2026-12-24&end_date=2026-12-24'),
+  ]);
+  expect(urls().some(x => /margin|hsgt|releases/.test(x))).toBe(false);
+  fireEvent.click(screen.getByText('全部记录'));
+  await screen.findByText(/全部历史/);
+  expect(urls()).toContain('/microstructure/lhb?page=1&page_size=20');
+  fireEvent.click(screen.getByRole('tab',{name:/融资融券/}));
+  await screen.findByText('暂无融资融券数据');
+  expect(urls().some(x => x.includes('margin'))).toBe(true);
+});

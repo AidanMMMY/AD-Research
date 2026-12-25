@@ -53,3 +53,10 @@
 
 /* 2026-08-25：KPI 区已从裸 antd Statistic 换为共享 StatCard，
    原 .ant-statistic-content-suffix 覆盖随之删除（StatCard 自带 suffix 样式）。 */
+
+@media (width <= 767px) {
+  .microstructure .microstructure__tab-badge { display: none; }
+  .microstructure .microstructure__tab-label { font-size: 13px; }
+  .microstructure .responsive-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .microstructure .ant-tabs-tab { padding-inline: 0; }
+}

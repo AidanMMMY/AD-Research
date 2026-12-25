@@ -343,3 +343,15 @@ def test_prev_returns_sentinel_excluded_from_rotation_ranking(service, sr_sessio
     # IT: prev ranks among sane sectors are FIN=1, IT=2 → current ranks
     # IT=1, HC=2, FIN=3 → change = 2 - 1 = +1, below the ±3 threshold.
     assert "Information Technology" not in signals
+
+
+def test_latest_scope_date_excludes_newer_foreign_rows(service, sr_session):
+    assert service._latest_scope_date() is None
+    d = date(2026, 12, 23)
+    _seed_universe(sr_session, [_InstrumentProfile("CN1", "Energy")], d)
+    _seed_universe(sr_session, [_InstrumentProfile("US1", "Energy")], date(2026, 12, 24))
+    sr_session.query(ETFInfo).filter_by(code="US1").update({"market": "美股"})
+    sr_session.commit()
+    assert service._latest_scope_date() == d
+    assert service.analyze_sectors()["trade_date"] == d.isoformat()
+    assert service.get_sector_constituents("Energy")["trade_date"] == d.isoformat()

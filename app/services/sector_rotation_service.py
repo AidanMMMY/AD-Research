@@ -60,7 +60,6 @@ so the user can see composition without splitting the aggregation.
 from datetime import date, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.data.indicators.a_share_sw_mapping import ETF_SW_HINTS
@@ -234,6 +233,21 @@ class SectorRotationService:
     def __init__(self, db: Session):
         self.db = db
 
+    def _latest_scope_date(self) -> date | None:
+        """Stop at the first in-scope date on the descending date index."""
+        return (
+            self.db.query(ETFIndicator.trade_date)
+            .join(ETFInfo, ETFIndicator.etf_code == ETFInfo.code)
+            .filter(
+                ETFInfo.market == self._SCOPE_MARKET,
+                ETFInfo.instrument_type.in_(self._SCOPE_INSTRUMENT_TYPES),
+                ETFIndicator.trade_date.isnot(None),
+            )
+            .order_by(ETFIndicator.trade_date.desc())
+            .limit(1)
+            .scalar()
+        )
+
     def get_sector_list(
         self, classification: Classification = "GICS"
     ) -> list[dict[str, Any]]:
@@ -344,15 +358,7 @@ class SectorRotationService:
 
         # Resolve trade_date (default = latest indicator date).
         if trade_date is None:
-            latest = (
-                self.db.query(func.max(ETFIndicator.trade_date))
-                .join(ETFInfo, ETFIndicator.etf_code == ETFInfo.code)
-                .filter(
-                    ETFInfo.market == self._SCOPE_MARKET,
-                    ETFInfo.instrument_type.in_(self._SCOPE_INSTRUMENT_TYPES),
-                )
-                .scalar()
-            )
+            latest = self._latest_scope_date()
             trade_date = latest
 
         # Step 1: enumerate every ETF/STOCK in the A-share universe and
@@ -539,15 +545,7 @@ class SectorRotationService:
             ranking, and rotation signals.
         """
         if trade_date is None:
-            latest = (
-                self.db.query(func.max(ETFIndicator.trade_date))
-                .join(ETFInfo, ETFIndicator.etf_code == ETFInfo.code)
-                .filter(
-                    ETFInfo.market == self._SCOPE_MARKET,
-                    ETFInfo.instrument_type.in_(self._SCOPE_INSTRUMENT_TYPES),
-                )
-                .scalar()
-            )
+            latest = self._latest_scope_date()
             if latest is None:
                 return self._empty_result(classification=classification)
             trade_date = latest

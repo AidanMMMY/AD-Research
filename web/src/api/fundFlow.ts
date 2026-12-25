@@ -97,6 +97,8 @@ export function sortField(field: string, dir: SortDir = 'desc'): string {
 // ---------------------------------------------------------------------------
 
 export interface IndividualListParams {
+  page?: number;
+  page_size?: number;
   trade_date?: string;
   sort?: string;
   limit?: number;
@@ -104,12 +106,15 @@ export interface IndividualListParams {
 }
 
 export interface SectorListParams {
+  page?: number;
+  page_size?: number;
   trade_date?: string;
   sector_type?: SectorType;
   sort?: string;
 }
 
 export interface EtfListParams {
+  page?: number;
   page_size?: number;
   trade_date?: string;
   sort?: string;
@@ -117,6 +122,7 @@ export interface EtfListParams {
 }
 
 export interface SignalListParams {
+  page?: number;
   page_size?: number;
   trade_date?: string;
   sort?: string;
@@ -124,7 +130,7 @@ export interface SignalListParams {
 }
 
 /** Backend list endpoints wrap rows in an envelope `{items, total, ...}`. */
-export type ListEnvelope<T> = T[] | { items: T[] };
+export type ListEnvelope<T> = T[] | { items: T[]; total?: number };
 
 /** Unwrap a list endpoint body into a plain row array, tolerating both shapes. */
 function unwrapList<T>(data: ListEnvelope<T> | null | undefined): T[] {
@@ -200,6 +206,22 @@ const SHARED_OPTIONS = {
 } as const;
 
 /** Today's main-fund exchange-level flow. Optional `trade_date` for history. */
+export function useFlowPage<T, P extends object>(
+  kind: string, load: (p: P) => Promise<{data: ListEnvelope<T>}>,
+  params: P, enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ['fund-flow', 'paged', kind, params],
+    queryFn: async () => {
+      const {data} = await load(params);
+      const items = unwrapList(data);
+      return {items, total: Array.isArray(data) ? items.length : data.total ?? items.length};
+    },
+    enabled,
+    ...SHARED_OPTIONS,
+  });
+}
+
 export function useFundFlowMarket(trade_date?: string) {
   return useQuery({
     queryKey: ['fund-flow', 'market', trade_date ?? 'today'],

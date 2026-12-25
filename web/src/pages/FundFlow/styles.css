@@ -346,3 +346,5 @@
     -webkit-backdrop-filter: none !important;
   }
 }
+#flow-detail { scroll-margin-top: 94px; }
+.fund-flow__tabs + .ant-pagination { padding: 10px; justify-content: end; }

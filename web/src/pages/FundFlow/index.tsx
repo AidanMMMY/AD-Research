@@ -1,13 +1,16 @@
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import ErrorState from '@/components/ErrorState';
+import MarketSummary from '@/components/MarketSummary';
 import './styles.css';
 
 import { useMemo, useState } from 'react';
-import dayjs, { type Dayjs } from 'dayjs';
+import dayjs from 'dayjs';
 import {
   Table,
   List,
   Tabs,
   Button,
-  DatePicker,
+  DatePicker, Pagination, Segmented,
   Space,
   Collapse,
   Tooltip,
@@ -44,12 +47,8 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { clickableRow } from '@/utils/a11y';
 import { NULL_PLACEHOLDER, formatNumber } from '@/utils/format';
 import {
-  useFundFlowMarket,
-  useFundFlowIndividual,
+  useFundFlowMarket, fundFlowApi, useFlowPage,
   useFundFlowIndividualHistory,
-  useFundFlowSector,
-  useFundFlowEtf,
-  useFundFlowSignals,
   useRefreshFundFlow,
   sortField,
   type IndividualFundFlow,
@@ -107,14 +106,17 @@ function premiumClass(v: number | null | undefined): 'rise' | 'fall' | 'neutral'
  * =========================================================================== */
 
 /** Sparkline cell that lazily fetches the individual-flow history. */
-function FlowSparklineCell({ tsCode, days = 30 }: { tsCode: string; days?: number }) {
-  const { data, isLoading } = useFundFlowIndividualHistory(tsCode, days);
+function FlowSparklineCell({tsCode, asOf}: {tsCode:string; asOf:string}) {
+  const { data, isLoading, isError, refetch } = useFundFlowIndividualHistory(tsCode, 7);
   if (isLoading) {
     return <LoadingBlock size="sm" style={{ width: 80, height: 20 }} />;
   }
-  const series = (data ?? []).map((p) => p.main_net_inflow);
-  if (!series.length) return <span className="ad-text-tertiary">—</span>;
-  return <Sparkline data={series} width={80} height={20} />;
+  if (isError) return <Button size="small" onClick={() => void refetch()}>趋势读取失败，重试</Button>;
+  const usable = (data ?? []).filter(row => row.trade_date <= asOf && row.main_net_inflow != null)
+    .sort((a,b) => a.trade_date.localeCompare(b.trade_date));
+  if (usable.length < 2) return <span className="market-note">可比观测不足</span>;
+  return <span className="market-note">{usable[0].trade_date} 至 {usable[usable.length-1].trade_date} · {usable.length} 期
+    <Sparkline data={usable.map(r => r.main_net_inflow)} width={116} height={24}/></span>;
 }
 
 /** Composite-score breakdown (rendered inside the signals expandable row). */
@@ -199,34 +201,34 @@ export default function FundFlowPage() {
   const isMobile = useIsMobile();
 
   // Single shared date — drives market, individual, sector, etf, signals tables.
-  const [date, setDate] = useState<Dayjs | null>(null);
+  const {params, update, choice, positive} = useMarketQuery();
+  const dateText = params.get('date');
+  const date = dateText && dayjs(dateText).format('YYYY-MM-DD') === dateText ? dayjs(dateText) : null;
+  const tab = choice('tab',['individual','sector','etf'] as const,'individual');
+  const page = positive('page');
+  const signalPage = positive('signalPage');
+  const signalOrder = choice('score',['asc','desc'] as const,'desc');
+  const order = params.get('order');
+  const sortKey = order && /^-?(main_net_inflow|price|premium_rate|shares_change|inferred_net_inflow)$/.test(order) ? order : null;
+  const setOrder = (key:string | null) => update({order:key,page:null});
   const dateParam = date ? date.format('YYYY-MM-DD') : undefined;
 
   // Header refresh — invalidate all fund-flow keys.
   const refreshAll = useRefreshFundFlow();
 
   /* --- Section 1: market KPIs --- */
-  const { data: market, isLoading: marketLoading } = useFundFlowMarket(dateParam);
-
-  /* --- Section 2: composite signals Top 20 --- */
-  const signalParams = useMemo(
-    () => ({
-      trade_date: dateParam,
-      sort: sortField('composite_score'),
-      limit: 20,
-    }),
-    [dateParam],
-  );
-  const { data: signalRows = [], isLoading: signalLoading } =
-    useFundFlowSignals(signalParams);
+  const marketQuery = useFundFlowMarket(dateParam);
+  const { data:market, isLoading:marketLoading } = marketQuery;
+  const signalQuery = useFlowPage('signals', fundFlowApi.signalsList, {
+    trade_date:dateParam, sort:sortField('composite_score',signalOrder), page:signalPage,page_size:20,
+  }, true);
+  const signalRows = useMemo(() => signalQuery.data?.items ?? [],[signalQuery.data]);
+  const signalLoading = signalQuery.isLoading;
 
   // 移动端信号行点击 → 速览 BottomSheet（细分在移动端原本不可达：
   // 桌面靠 expandable 行展开 ScoreBreakdown，移动列表没有展开交互，
   // 改为把综合得分 + 细分前几项塞进 QuickSheet 的 metrics）
   const [quickSignal, setQuickSignal] = useState<FlowSignal | null>(null);
-
-  /* --- Tab state (个股 / 板块 / ETF) --- */
-  const [tab, setTab] = useState<'individual' | 'sector' | 'etf'>('individual');
 
   // Individual: per-board sub-tabs.
   const INDIVIDUAL_BOARDS = ['全部', '沪市', '深市', '创业板', '科创板', '北交所'] as const;
@@ -239,47 +241,32 @@ export default function FundFlowPage() {
     科创板: 'KCB',
     北交所: 'BJ',
   };
-  const [board, setBoard] = useState<IndividualBoard>('全部');
-  const marketFilter = BOARD_TO_MARKET[board];
-
-  const [individualSortField, setIndividualSortField] = useState<string | null>(null);
-  const individualParams = useMemo(
-    () => ({
-      trade_date: dateParam,
-      sort: individualSortField ?? sortField('main_net_inflow'),
-      limit: 50,
-      market: marketFilter,
-    }),
-    [dateParam, individualSortField, marketFilter],
-  );
-  const { data: individualRows = [], isLoading: individualLoading } =
-    useFundFlowIndividual(individualParams);
-
-  // Sector: per-type sub-tabs.
+  const board = choice('board', INDIVIDUAL_BOARDS,'全部');
   const SECTOR_TYPES: SectorType[] = ['行业', '概念', '地域'];
-  const [sectorType, setSectorType] = useState<SectorType>('行业');
-  const sectorParams = useMemo(
-    () => ({
-      trade_date: dateParam,
-      sector_type: sectorType,
-      sort: sortField('main_net_inflow'),
-    }),
-    [dateParam, sectorType],
-  );
-  const { data: sectorRows = [], isLoading: sectorLoading } =
-    useFundFlowSector(sectorParams);
-
-  // ETF list.
-  const [etfSortField, setEtfSortField] = useState<string | null>(null);
-  const etfParams = useMemo(
-    () => ({
-      trade_date: dateParam,
-      sort: etfSortField ?? sortField('inferred_net_inflow'),
-      limit: 50,
-    }),
-    [dateParam, etfSortField],
-  );
-  const { data: etfRows = [], isLoading: etfLoading } = useFundFlowEtf(etfParams);
+  const sectorType = choice('type',SECTOR_TYPES,'行业');
+  const base = {trade_date:dateParam, page, page_size:20};
+  const fundsOrder = sortKey?.includes('main_net_inflow') ? sortKey : '-main_net_inflow';
+  const etfOrder = sortKey && !sortKey.includes('main_net_inflow') ? sortKey : '-inferred_net_inflow';
+  const individualQuery = useFlowPage('individual', fundFlowApi.individualList,
+    {...base, sort: fundsOrder, market: BOARD_TO_MARKET[board]}, tab === 'individual');
+  const sectorQuery = useFlowPage('sector', fundFlowApi.sectorList,
+    {...base, sector_type:sectorType,sort:fundsOrder},tab === 'sector');
+  const etfQuery = useFlowPage('etf', fundFlowApi.etfList, {...base, sort:etfOrder}, tab === 'etf');
+  const active = {individual:individualQuery, sector:sectorQuery, etf:etfQuery}[tab];
+  const individualRows = individualQuery.data?.items ?? [];
+  const sectorRows = sectorQuery.data?.items ?? [];
+  const etfRows = etfQuery.data?.items ?? [];
+  const individualLoading = individualQuery.isLoading;
+  const sectorLoading = sectorQuery.isLoading;
+  const etfLoading = etfQuery.isLoading;
+  const etfMissing = tab === 'etf' && etfRows.length > 0 && etfRows.every(row => row.inferred_net_inflow == null);
+  const detailDate = active.data?.items[0]?.trade_date;
+  const signalDate = signalRows[0]?.trade_date;
+  const signalPager = {current:signalPage,pageSize:20,total:signalQuery.data?.total,showSizeChanger:false,hideOnSinglePage:true,simple:isMobile,
+    onChange:(signalPage:number) => update({signalPage})};
+  const detailPager = {current:page,pageSize:20,total:active.data?.total,showSizeChanger:false,hideOnSinglePage:true,simple:isMobile,
+    onChange:(page:number) => update({page})};
+  const showSort = (field:string, key:string) => field === key ? 'ascend' : field === '-' + key ? 'descend' : null;
 
   /* ============================================================
    * Columns
@@ -301,7 +288,7 @@ export default function FundFlowPage() {
       dataIndex: 'composite_score',
       key: 'composite_score',
       width: 110,
-      sorter: (a, b) => a.composite_score - b.composite_score,
+
       render: (v: number) => {
         const cls = scoreClass(v);
         return (
@@ -369,12 +356,6 @@ export default function FundFlowPage() {
       width: 120,
       render: (v: number | null) => moneyCell(v),
     },
-    {
-      title: '7日趋势',
-      key: 'sparkline',
-      width: 120,
-      render: (_, record) => <FlowSparklineCell tsCode={record.ts_code} days={7} />,
-    },
     ];
     /* Hide disclosure-driven columns (融资变化 / 股东户数变化 / AH 溢价 /
        大宗交易净买 …) when every row is null — a column of em-dashes is
@@ -406,7 +387,7 @@ export default function FundFlowPage() {
       dataIndex: 'main_net_inflow',
       key: 'main_net_inflow',
       width: 130,
-      sorter: (a, b) => a.main_net_inflow - b.main_net_inflow,
+      sorter: true, sortOrder: showSort(fundsOrder, 'main_net_inflow'),
       render: (v: number) => (
         <span className={`fund-flow__money fund-flow__money--${signClass(v)}`}>
           {formatMoney(v)}
@@ -499,7 +480,7 @@ export default function FundFlowPage() {
       dataIndex: 'main_net_inflow',
       key: 'main_net_inflow',
       width: 130,
-      sorter: (a, b) => a.main_net_inflow - b.main_net_inflow,
+      sorter: true, sortOrder: showSort(fundsOrder, 'main_net_inflow'),
       render: (v: number) => (
         <span className={`fund-flow__money fund-flow__money--${signClass(v)}`}>
           {formatMoney(v)}
@@ -560,7 +541,7 @@ export default function FundFlowPage() {
       dataIndex: 'price',
       key: 'price',
       width: 100,
-      sorter: (a, b) => a.price - b.price,
+      sorter: true, sortOrder: showSort(etfOrder, 'price'),
       render: (v: number) => (v != null ? v.toFixed(3) : NULL_PLACEHOLDER),
     },
     {
@@ -575,7 +556,7 @@ export default function FundFlowPage() {
       dataIndex: 'premium_rate',
       key: 'premium_rate',
       width: 110,
-      sorter: (a, b) => a.premium_rate - b.premium_rate,
+      sorter: true, sortOrder: showSort(etfOrder, 'premium_rate'),
       render: (v: number) => (
         <span className={`fund-flow__premium fund-flow__premium--${premiumClass(v)}`}>
           {formatPct(v)}
@@ -587,7 +568,7 @@ export default function FundFlowPage() {
       dataIndex: 'shares_change',
       key: 'shares_change',
       width: 140,
-      sorter: (a, b) => a.shares_change - b.shares_change,
+      sorter: true, sortOrder: showSort(etfOrder, 'shares_change'),
       render: (v: number) => formatNumber((v ?? 0) / 10000, 0),
     },
     {
@@ -602,7 +583,7 @@ export default function FundFlowPage() {
       dataIndex: 'inferred_net_inflow',
       key: 'inferred_net_inflow',
       width: 140,
-      sorter: (a, b) => a.inferred_net_inflow - b.inferred_net_inflow,
+      sorter: true, sortOrder: showSort(etfOrder, 'inferred_net_inflow'),
       render: (v: number) => (
         <span className={`fund-flow__money fund-flow__money--${signClass(v)}`}>
           {formatMoney(v)}
@@ -636,11 +617,11 @@ export default function FundFlowPage() {
     tabIndex: 0,
     'aria-label': `查看 ${name ?? code} 详情`,
     className: 'mobile-list-item',
-    onClick: () => navigate(`/instruments/${code}`),
+    onClick: () => navigate(`/instruments/${code}`, {state:{fromList:'/fund-flow'}}),
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        navigate(`/instruments/${code}`);
+        navigate(`/instruments/${code}`, {state:{fromList:'/fund-flow'}});
       }
     },
   });
@@ -676,6 +657,7 @@ export default function FundFlowPage() {
         ),
       },
       { label: '主力净流入', value: moneyCell(quickSignal.main_net_inflow) },
+      { label: '资金趋势', value: <FlowSparklineCell tsCode={quickSignal.ts_code} asOf={quickSignal.trade_date}/> },
     ];
     const breakdown = Object.entries(quickSignal.score_breakdown ?? {})
       .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
@@ -885,14 +867,14 @@ export default function FundFlowPage() {
         <PageHeader
           eyebrow="市场脉搏"
           title="资金流监控"
-          description="分位 · 板块 · ETF 资金流向，及综合资金信号排名。数据每日收盘后由 akshare / 东方财富同步。"
+          description="个股、板块与 ETF 资金流向 · 来源为 AKShare 与东方财富，按表核对实际交易日。"
           extra={
             <Space>
               <DatePicker
                 className="fund-flow__date-picker"
                 placeholder="请选择日期"
                 value={date}
-                onChange={(v) => setDate(v)}
+                onChange={v => update({date:v?.format('YYYY-MM-DD'),page:null,signalPage:null})}
                 allowClear
               />
               <Tooltip title="刷新本页所有资金流缓存">
@@ -911,6 +893,17 @@ export default function FundFlowPage() {
         {/* ─────────────────────────────────────────────────────────
             Section 1 — exchange-level KPIs
            ───────────────────────────────────────────────────────── */}
+        <MarketSummary items={[
+          {label:'沪深整体 · 交易日',value:market?.trade_date},
+          {label:'信号样本',value:signalQuery.data?.total,hint:signalDate},
+          {label:'当前明细',value:active.data?.total,hint:detailDate},
+          {label:'分市场可用',value:market ? [market.sh_main_net_inflow,market.sz_main_net_inflow].filter(v => v != null).length + ' / 2' : null},
+        ]} note="默认各表取最近交易日。分市场金额可能只覆盖部分个股，沪深整体直接取汇总源，不用样本相加估算。"/>
+        <div className="market-tools">
+          <Button href="#flow-detail">查看个股、板块与 ETF ↓</Button>
+          <Button onClick={() => navigate('/microstructure?tab=lhb')}>核对龙虎榜</Button>
+          <Button onClick={() => navigate('/sector-rotation' + (detailDate ? '?date=' + detailDate : ''))}>对照板块轮动</Button>
+        </div>
         <SectionHeading
           eyebrow="大盘资金流"
           title="沪深主力资金概览"
@@ -924,7 +917,7 @@ export default function FundFlowPage() {
         <Panel padding="md">
           {marketLoading ? (
             <LoadingBlock size="md" />
-          ) : !market ? (
+          ) : marketQuery.isError ? <ErrorState title="大盘资金读取失败" onRetry={() => void marketQuery.refetch()}/> : !market ? (
             <EmptyState
               title="暂无大盘资金流数据"
               description={dateParam ? `日期：${dateParam}` : '请等待后台刷新'}
@@ -932,7 +925,7 @@ export default function FundFlowPage() {
           ) : (
             <div className="fund-flow__kpi-grid responsive-grid responsive-grid--gap-md">
               <StatCard
-                title="沪市主力净流入"
+                title="沪市样本净流入"
                 value={
                   <>
                     <span className="tabular-nums">{formatMoney(market.sh_main_net_inflow)}</span>
@@ -941,7 +934,7 @@ export default function FundFlowPage() {
                 }
               />
               <StatCard
-                title="深市主力净流入"
+                title="深市样本净流入"
                 value={
                   <>
                     <span className="tabular-nums">{formatMoney(market.sz_main_net_inflow)}</span>
@@ -950,15 +943,12 @@ export default function FundFlowPage() {
                 }
               />
               <StatCard
-                title="沪深合计净流入"
+                title="沪深整体净流入"
                 value={
                   <>
                     <span className="tabular-nums">
                       {formatMoney(
-                        market.total_main_net_inflow ??
-                          (market.sh_main_net_inflow != null && market.sz_main_net_inflow != null
-                            ? market.sh_main_net_inflow + market.sz_main_net_inflow
-                            : null),
+                        market.total_main_net_inflow,
                       )}
                     </span>
                     <PctChip
@@ -981,7 +971,7 @@ export default function FundFlowPage() {
            ───────────────────────────────────────────────────────── */}
         <SectionHeading
           eyebrow="综合信号"
-          title="资金信号榜 Top 20"
+          title="资金信号榜"
           action={
             <ThemeTag variant="accent">
               <FireOutlined /> 跨源打分
@@ -989,7 +979,12 @@ export default function FundFlowPage() {
           }
           className="ad-mt-5"
         />
-        <Panel
+        <div className="market-tools">
+          <Segmented options={[{label:'高分优先',value:'desc'},{label:'低分优先',value:'asc'}]} value={signalOrder}
+            onChange={score => update({score,signalPage:null})}/>
+          <span className="market-note">{signalDate || '—'} · 跨源评分，缺失因子见明细 · 导出当前页</span>
+        </div>
+        {signalQuery.isError ? <ErrorState title="资金信号读取失败" onRetry={() => void signalQuery.refetch()}/> : <Panel
           padding="none"
           extra={
             <ExportButton
@@ -1028,25 +1023,20 @@ export default function FundFlowPage() {
             scroll={{ x: 1100 }}
             pagination={false}
             onRow={(record) => ({
-              ...clickableRow(() => navigate(`/instruments/${record.ts_code}`)),
+              ...clickableRow(() => navigate(`/instruments/${record.ts_code}`, {state:{fromList:'/fund-flow'}})),
               style: { cursor: 'pointer' },
             })}
             expandable={{
               expandedRowRender: (record) => (
-                <ScoreBreakdown breakdown={record.score_breakdown ?? {}} />
+                <>
+                  <FlowSparklineCell tsCode={record.ts_code} asOf={record.trade_date}/>
+                  <ScoreBreakdown breakdown={record.score_breakdown ?? {}} />
+                </>
               ),
-              rowExpandable: (record) =>
-                !!record.score_breakdown &&
-                Object.keys(record.score_breakdown).length > 0,
-              expandIcon: ({ expanded, onExpand, record }) => (
-                // 展开后旋转 90° 作收起图标，保证可再次收起（沿用 CaretRightOutlined rotate 写法）
-                <CaretRightOutlined
-                  rotate={expanded ? 90 : 0}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onExpand(record, e);
-                  }}
-                />
+              expandIcon: ({expanded,onExpand,record}) => (
+                <Button type="text" size="small" aria-label={'资金趋势与评分细分 ' + record.ts_code}
+                  aria-expanded={expanded} icon={<CaretRightOutlined rotate={expanded ? 90 : 0}/>}
+                  onKeyDown={e => e.stopPropagation()} onClick={e => {e.stopPropagation();onExpand(record,e);}}/>
               ),
             }}
             locale={{
@@ -1061,8 +1051,10 @@ export default function FundFlowPage() {
             }}
           />
           )}
-        </Panel>
+          <Pagination {...signalPager}/>
+        </Panel>}
 
+        <div id="flow-detail"/>
         {/* ─────────────────────────────────────────────────────────
             Section 3 — tabbed individual / sector / ETF tables
            ───────────────────────────────────────────────────────── */}
@@ -1071,10 +1063,19 @@ export default function FundFlowPage() {
           title="个股 · 板块 · ETF 资金流向"
           className="ad-mt-5"
         />
+        <p className="market-note">{detailDate || '—'} · 当前匹配 {active.data?.total ?? '—'} 条 · ETF 净流入按份额变动推算，缺失时不作零处理</p>
+        {etfMissing && <p className="market-note" role="status">本页没有可用的净流入估算。请核对份额变化，或按溢价率查看。</p>}
+        <div className="market-tools">
+          <Segmented value={tab === 'etf' ? etfOrder : fundsOrder}
+            options={tab === 'etf' ? [{label:'净流入',value:'-inferred_net_inflow'},{label:'溢价优先',value:'-premium_rate'},{label:'折价优先',value:'premium_rate'}]
+              : [{label:'净流入优先',value:'-main_net_inflow'},{label:'净流出优先',value:'main_net_inflow'}]}
+            onChange={setOrder}/>
+        </div>
         <Panel padding="none">
+          {active.isError && <ErrorState title="资金明细读取失败" onRetry={() => void active.refetch()}/>}
           <Tabs
             activeKey={tab}
-            onChange={(k) => setTab(k as 'individual' | 'sector' | 'etf')}
+            onChange={(k) => update({tab:k,page:null,order:null})}
             className="fund-flow__tabs"
             items={[
               {
@@ -1082,8 +1083,8 @@ export default function FundFlowPage() {
                 label: (
                   <span className="fund-flow__tab-label">
                     <StockOutlined /> 个股资金流
-                    {individualRows.length > 0 ? (
-                      <span className="fund-flow__tab-badge">{individualRows.length}</span>
+                    {tab === 'individual' && individualQuery.data ? (
+                      <span className="fund-flow__tab-badge">{individualQuery.data.total}</span>
                     ) : null}
                   </span>
                 ),
@@ -1091,7 +1092,7 @@ export default function FundFlowPage() {
                   <div className="fund-flow__tab-panel">
                     <Tabs
                       activeKey={board}
-                      onChange={(k) => setBoard(k as IndividualBoard)}
+                      onChange={(k) => update({board:k,page:null})}
                       size="small"
                       className="fund-flow__sub-tabs"
                       items={INDIVIDUAL_BOARDS.map((b) => ({
@@ -1114,11 +1115,7 @@ export default function FundFlowPage() {
                         dataSource={individualRows}
                         loading={individualLoading}
                         renderItem={renderIndividualMobileRow}
-                        pagination={{
-                          pageSize: 20,
-                          showSizeChanger: false,
-                          className: 'mobile-list-pagination',
-                        }}
+                        pagination={false}
                         locale={{
                           emptyText: (
                             <EmptyState
@@ -1136,12 +1133,12 @@ export default function FundFlowPage() {
                       dataSource={individualRows}
                       loading={individualLoading}
                       onChange={(_p, _f, sorter) =>
-                        applySortChange(sorter, setIndividualSortField)
+                        applySortChange(sorter, setOrder)
                       }
-                      pagination={{ pageSize: 20, showSizeChanger: false }}
+                      pagination={false}
                       scroll={{ x: 900 }}
                       onRow={(record) => ({
-                        ...clickableRow(() => navigate(`/instruments/${record.ts_code}`)),
+                        ...clickableRow(() => navigate(`/instruments/${record.ts_code}`, {state:{fromList:'/fund-flow'}})),
                         style: { cursor: 'pointer' },
                       })}
                       locale={{
@@ -1162,8 +1159,8 @@ export default function FundFlowPage() {
                 label: (
                   <span className="fund-flow__tab-label">
                     <AppstoreOutlined /> 板块资金流
-                    {sectorRows.length > 0 ? (
-                      <span className="fund-flow__tab-badge">{sectorRows.length}</span>
+                    {tab === 'sector' && sectorQuery.data ? (
+                      <span className="fund-flow__tab-badge">{sectorQuery.data.total}</span>
                     ) : null}
                   </span>
                 ),
@@ -1171,7 +1168,7 @@ export default function FundFlowPage() {
                   <div className="fund-flow__tab-panel">
                     <Tabs
                       activeKey={sectorType}
-                      onChange={(k) => setSectorType(k as SectorType)}
+                      onChange={(k) => update({type:k,page:null})}
                       size="small"
                       className="fund-flow__sub-tabs"
                       items={SECTOR_TYPES.map((t) => ({
@@ -1194,11 +1191,7 @@ export default function FundFlowPage() {
                         dataSource={sectorRows}
                         loading={sectorLoading}
                         renderItem={renderSectorMobileRow}
-                        pagination={{
-                          pageSize: 20,
-                          showSizeChanger: false,
-                          className: 'mobile-list-pagination',
-                        }}
+                        pagination={false}
                         locale={{
                           emptyText: (
                             <EmptyState
@@ -1213,9 +1206,10 @@ export default function FundFlowPage() {
                       rowKey={(r) => `${r.trade_date}-${r.sector_name}`}
                       size="small"
                       columns={sectorColumns}
+                      onChange={(_p,_f,sorter) => applySortChange(sorter,setOrder)}
                       dataSource={sectorRows}
                       loading={sectorLoading}
-                      pagination={{ pageSize: 20, showSizeChanger: false }}
+                      pagination={false}
                       scroll={{ x: 800 }}
                       locale={{
                         emptyText: (
@@ -1235,8 +1229,8 @@ export default function FundFlowPage() {
                 label: (
                   <span className="fund-flow__tab-label">
                     <FundOutlined /> ETF 资金流
-                    {etfRows.length > 0 ? (
-                      <span className="fund-flow__tab-badge">{etfRows.length}</span>
+                    {tab === 'etf' && etfQuery.data ? (
+                      <span className="fund-flow__tab-badge">{etfQuery.data.total}</span>
                     ) : null}
                   </span>
                 ),
@@ -1257,11 +1251,7 @@ export default function FundFlowPage() {
                         dataSource={etfRows}
                         loading={etfLoading}
                         renderItem={renderEtfMobileRow}
-                        pagination={{
-                          pageSize: 20,
-                          showSizeChanger: false,
-                          className: 'mobile-list-pagination',
-                        }}
+                        pagination={false}
                         locale={{
                           emptyText: (
                             <EmptyState
@@ -1278,11 +1268,11 @@ export default function FundFlowPage() {
                       columns={etfColumns}
                       dataSource={etfRows}
                       loading={etfLoading}
-                      onChange={(_p, _f, sorter) => applySortChange(sorter, setEtfSortField)}
-                      pagination={{ pageSize: 20, showSizeChanger: false }}
+                      onChange={(_p, _f, sorter) => applySortChange(sorter, setOrder)}
+                      pagination={false}
                       scroll={{ x: 900 }}
                       onRow={(record) => ({
-                        ...clickableRow(() => navigate(`/instruments/${record.ts_code}`)),
+                        ...clickableRow(() => navigate(`/instruments/${record.ts_code}`, {state:{fromList:'/fund-flow'}})),
                         style: { cursor: 'pointer' },
                       })}
                       locale={{
@@ -1300,6 +1290,7 @@ export default function FundFlowPage() {
               },
             ]}
           />
+          <Pagination {...detailPager}/>
         </Panel>
 
         {/* ─────────────────────────────────────────────────────────
@@ -1364,6 +1355,7 @@ export default function FundFlowPage() {
         {/* 移动端信号速览 Sheet：行点击打开，附综合得分细分前几项；
             「查看详情」再跳完整标的页 */}
         <InstrumentQuickSheet
+          fromList="/fund-flow"
           open={!!quickSignal}
           onClose={() => setQuickSignal(null)}
           code={quickSignal?.ts_code ?? null}

@@ -1,7 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMarketQuery } from '@/hooks/useMarketQuery';
+import { Link } from 'react-router-dom';
+import '@/components/market-summary.css';
+import { type ReactNode } from 'react';
 import './styles.css';
 import {
-  Table, List, Input, Select, Button, Space, Tag, message, Tabs,
+  Table, List, Input, Select, Button, Segmented, Space, Tag, message, Tabs,
 } from 'antd';
 import { ReloadOutlined, SearchOutlined, FundOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -118,44 +121,35 @@ function formatRatioPct(v: number | null | undefined): string {
 
 export default function MicrostructurePage() {
   const isAdmin = useAuthStore(s => s.user?.role === 'admin');
-  const [tab, setTab] = useState('lhb');
+  const {params,update,choice,positive} = useMarketQuery();
+  const tab = choice('tab',['lhb','hsgt','margin','releases'] as const,'lhb');
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-
-  // Filters
-  const [ticker, setTicker] = useState<string | undefined>();
-  const [lhbPage, setLhbPage] = useState(1);
-  const [marginExchange, setMarginExchange] = useState<string | undefined>();
-  const [releasePage, setReleasePage] = useState(1);
-
-  // Debounce the ticker so each keystroke does not fan out into 3 parallel
-  // network requests (lhb / margin / release share the same ts_code param).
-  // 250 ms is below the "feels laggy" threshold while still coalescing
-  // burst typing into a single fetch cycle.
+  const ticker = params.get('code') || undefined;
+  const lhbPage = positive('page');
+  const releasePage = lhbPage;
+  const setLhbPage = (page:number) => update({page});
+  const setReleasePage = setLhbPage;
+  const marginExchange = choice('exchange',['SSE','SZSE',''] as const,'') || undefined;
   const debouncedTicker = useDebounce(ticker, 250);
-
-  const lhbParams = useMemo(
-    () => ({ page: lhbPage, page_size: 20, ts_code: debouncedTicker }),
-    [lhbPage, debouncedTicker],
-  );
-  const marginParams = useMemo(
-    () => ({ page: 1, page_size: 20, ts_code: debouncedTicker, exchange: marginExchange }),
-    [debouncedTicker, marginExchange],
-  );
-  const releaseParams = useMemo(
-    () => ({ page: releasePage, page_size: 20, ts_code: debouncedTicker }),
-    [releasePage, debouncedTicker],
-  );
 
   const overview = useMicrostructureSummary();
   const summary = readableData(overview);
-  const lhb = useMicrostructureLhb(lhbParams);
+  const allDates = params.get('scope') === 'history';
+  const day = !allDates && !debouncedTicker ? summary?.lhb?.trade_date ?? undefined : undefined;
+  const from = !allDates ? new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date()) : undefined;
+  const filters = {page:lhbPage, page_size:20, ts_code:debouncedTicker};
+  const lhbParams = {...filters, start_date:day, end_date:day};
+  const marginParams = {...filters, exchange:marginExchange};
+  const releaseParams = {...filters, start_date:from};
+
+  const lhb = useMicrostructureLhb(lhbParams, tab === 'lhb' && (!!day || !!debouncedTicker || allDates || !overview.isPending));
   const lhbData = readableData(lhb);
-  const hsgt = useMicrostructureHsgt({ days: 30 });
+  const hsgt = useMicrostructureHsgt({ days: 30 }, tab === 'hsgt');
   const hsgtData = readableData(hsgt);
-  const margin = useMicrostructureMargin(marginParams);
+  const margin = useMicrostructureMargin(marginParams, tab === 'margin');
   const marginData = readableData(margin);
-  const release = useMicrostructureReleases(releaseParams);
+  const release = useMicrostructureReleases(releaseParams, tab === 'releases');
   const releaseData = readableData(release);
   const refreshMutation = useRefreshMicrostructure();
 
@@ -207,8 +201,8 @@ export default function MicrostructurePage() {
   ];
 
   // A filtered empty result must not remove the active view or its filters.
-  const hideMargin = tab !== 'margin' && !debouncedTicker && !marginExchange
-    && marginData?.total === 0 && !summary?.margin?.trade_date && !margin.isError;
+  const hideMargin = !!summary?.margin && !summary.margin.trade_date && summary.margin.total_financing_balance == null;
+  const marginPager = {current: lhbPage, pageSize:20, total:marginData?.total, onChange:setLhbPage, showSizeChanger:false, simple:isMobile};
   const activeQuery = {
     lhb: { label: '龙虎榜', query: lhb, total: lhbData?.total },
     hsgt: { label: '沪深港通', query: hsgt, total: hsgtData?.total },
@@ -228,11 +222,11 @@ export default function MicrostructurePage() {
     tabIndex: 0,
     'aria-label': `查看 ${name ?? code} 详情`,
     className: 'mobile-list-item',
-    onClick: () => navigate(`/instruments/${code}`),
+    onClick: () => navigate(`/instruments/${code}`, {state:{fromList:'/microstructure'}}),
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        navigate(`/instruments/${code}`);
+        navigate(`/instruments/${code}`, {state:{fromList:'/microstructure'}});
       }
     },
   });
@@ -379,20 +373,20 @@ export default function MicrostructurePage() {
       </ResponsiveGrid>
 
       <FilterToolbar total={activeQuery?.total} className="ad-mb-5">
-        <Input
+        {tab !== 'hsgt' && <Input
           aria-label="证券代码"
           placeholder="证券代码 (000001.SZ)"
           value={ticker ?? ''}
-          onChange={(e) => { setTicker(e.target.value.toUpperCase() || undefined); setLhbPage(1); setReleasePage(1); }}
+          onChange={(e) => { update({code:e.target.value.toUpperCase().trim(),page:null}); }}
           className="microstructure__filter-input"
           prefix={<SearchOutlined />}
           allowClear
-        />
+        />}
         {tab === 'margin' && <Select
           aria-label="交易所"
           placeholder="交易所"
           value={marginExchange}
-          onChange={(v) => setMarginExchange(v)}
+          onChange={(v) => update({exchange:v,page:null})}
           allowClear
           className="microstructure__filter-select"
           options={[
@@ -402,11 +396,24 @@ export default function MicrostructurePage() {
         />}
       </FilterToolbar>
 
-      <Panel title="明细列表">
+      <div className="market-tools">
+        {((tab === 'lhb' && !ticker && summary?.lhb?.trade_date) || tab === 'releases') &&
+          <Segmented options={[{label:tab === 'lhb' ? '最新交易日' : '今日起',value:'latest'},{label:'全部记录',value:'history'}]}
+            value={allDates ? 'history':'latest'} onChange={v => update({scope:v,page:null})}/>}
+        <span className="market-note">{{
+          lhb:(day || '全部历史') + ' · 按净买额排序，同一标的可多次上榜。',
+          hsgt:'互联互通按市场披露，展示近 30 天。证券代码筛选仅对个股明细生效。',
+          margin:'融资余额为存量，缺失记录无法推断余额为零。',
+          releases:'按解禁日核对计划，解禁数量与实际减持量口径不同。',
+        }[tab]}</span>
+        <Link to="/fund-flow">查看资金信号 →</Link>
+      </div>
+      <Panel padding={isMobile ? 'none' : 'md'}>
         {activeQuery && <QueryStatusAlert {...activeQuery} />}
         <Tabs
+          tabBarGutter={isMobile ? 12 : 26}
           activeKey={tab}
-          onChange={setTab}
+          onChange={next => update({tab:next,page:null,scope:null})}
           items={[
             {
               key: 'lhb',
@@ -445,7 +452,7 @@ export default function MicrostructurePage() {
                     columns={lhbColumns}
                     size="small"
                     scroll={{ x: 'max-content' }}
-                    onRow={(r) => clickableRow(() => navigate(`/instruments/${r.ts_code}`))}
+                    onRow={(r) => clickableRow(() => navigate(`/instruments/${r.ts_code}`, {state:{fromList:'/microstructure'}}))}
                     pagination={{
                       current: lhbPage,
                       pageSize: 20,
@@ -509,6 +516,7 @@ export default function MicrostructurePage() {
                 <List
                   className="ad-list-compact mobile-list"
                   dataSource={marginData.items}
+                  pagination={marginPager}
                   renderItem={renderMarginMobileRow}
                 />
               ) : (
@@ -519,8 +527,8 @@ export default function MicrostructurePage() {
                     columns={marginColumns}
                     size="small"
                     scroll={{ x: 'max-content' }}
-                    onRow={(r) => clickableRow(() => navigate(`/instruments/${r.ts_code}`))}
-                    pagination={false}
+                    onRow={(r) => clickableRow(() => navigate(`/instruments/${r.ts_code}`, {state:{fromList:'/microstructure'}}))}
+                    pagination={marginPager}
                   />
                 </div>
               ),
@@ -562,7 +570,7 @@ export default function MicrostructurePage() {
                     columns={releaseColumns}
                     size="small"
                     scroll={{ x: 'max-content' }}
-                    onRow={(r) => clickableRow(() => navigate(`/instruments/${r.ts_code}`))}
+                    onRow={(r) => clickableRow(() => navigate(`/instruments/${r.ts_code}`, {state:{fromList:'/microstructure'}}))}
                     pagination={{
                       current: releasePage,
                       pageSize: 20,
@@ -573,7 +581,7 @@ export default function MicrostructurePage() {
                 </div>
               ),
             },
-          ].filter(item => !hideMargin || item.key !== 'margin')}
+          ]}
         />
       </Panel>
       </PageShell>
