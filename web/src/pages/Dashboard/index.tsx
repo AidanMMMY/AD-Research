@@ -157,9 +157,9 @@ function Briefing() {
         <div className="desk-scroll" role="region" aria-label={`近 24 小时资讯，${items.length} 条`}>
           {items.map(article => (
             <Link className="desk-article" key={article.id} to={`/news/${article.id}`}>
+              <b title={article.title}>{article.title}</b>
               <small><time title={formatDateTime(article.published_at)}>{formatDateTime(article.published_at, 'MM/DD HH:mm')}</time>
                 {article.kind === 'rated' ? '要闻' : article.kind === 'hint' ? article.topic + '线索' : '最新'} · {article.source}</small>
-              <b>{article.title}</b>
               {article.symbols.length > 0 && <span>{article.symbols.join('  ')}</span>}
             </Link>
           ))}

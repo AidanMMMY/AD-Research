@@ -7,7 +7,7 @@ import {
   Time,
   ColorType,
 } from 'lightweight-charts';
-import { readCssVar } from '@/utils/cssVar';
+import { resolveChartColor, subscribeChartThemeCache } from '@/utils/chartColors';
 import { chartA11yProps } from '@/utils/a11y';
 
 interface MacroLineChartProps {
@@ -23,7 +23,7 @@ interface MacroLineChartProps {
  * MacroLineChart — 宏观序列折线/面积图（lightweight-charts v4 AreaSeries）。
  *
  * 用于全球速览指数详情页中无 OHLC 的序列（FRED 利率/汇率等只有收盘值）。
- * 模式与 KLineChart 一致：主题色走 readCssVar（lightweight-charts 不认
+ * 模式与 KLineChart 一致：主题色走 resolveChartColor（lightweight-charts 不认
  * CSS 变量）、ResizeObserver 容器自适应、数据变化时 setData + fitContent。
  */
 export default function MacroLineChart({ points, unit, height = 420 }: MacroLineChartProps) {
@@ -33,17 +33,20 @@ export default function MacroLineChart({ points, unit, height = 420 }: MacroLine
   const [initError, setInitError] = useState<string | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
 
-  // 初始化图表（高度变化时重建）
+  const [themeTick, setThemeTick] = useState(0);
+  useEffect(() => subscribeChartThemeCache(() => setThemeTick(t => t+1)), []);
+
   useEffect(() => {
-    if (!chartContainerRef.current) return;
+    const container = chartContainerRef.current;
+    if (!container) return;
 
     try {
       const c = {
-        bgBase: readCssVar('--bg-base', '#FAFBFC'),
-        textSecondary: readCssVar('--text-secondary', '#5B6778'),
-        borderDefault: readCssVar('--border-default', '#e5e7eb'),
-        accent: readCssVar('--accent', '#2563EB'),
-        accentDim: readCssVar('--accent-dim', 'rgba(37, 99, 235, 0.08)'),
+        bgBase: resolveChartColor('--bg-base', '#FAFBFC'),
+        textSecondary: resolveChartColor('--text-secondary', '#5B6778'),
+        borderDefault: resolveChartColor('--border-default', '#e5e7eb'),
+        accent: resolveChartColor('--accent', '#2563EB'),
+        accentDim: resolveChartColor('--accent-dim', 'rgba(37, 99, 235, 0.08)'),
       };
 
       const chart = createChart(chartContainerRef.current, {
@@ -92,13 +95,17 @@ export default function MacroLineChart({ points, unit, height = 420 }: MacroLine
 
       return () => {
         ro.disconnect();
-        chartContainerRef.current?.removeEventListener('dblclick', handleDoubleClick);
+        container.removeEventListener('dblclick', handleDoubleClick);
         chart.remove();
+        areaRef.current = null;
+        chartRef.current = null;
       };
     } catch (e: any) {
-      setInitError(e?.message || String(e));
+      const reason = e?.message || String(e);
+      const frame = requestAnimationFrame(() => setInitError(reason));
+      return () => cancelAnimationFrame(frame);
     }
-  }, [height]);
+  }, [height, themeTick]);
 
   // 数据更新：排序去重（lightweight-charts 要求时间严格升序且唯一）
   useEffect(() => {
@@ -120,9 +127,11 @@ export default function MacroLineChart({ points, unit, height = 420 }: MacroLine
       areaRef.current.setData(areaData);
       chartRef.current?.timeScale().fitContent();
     } catch (e: any) {
-      setDataError(e?.message || String(e));
+      const reason = e?.message || String(e);
+      const frame = requestAnimationFrame(() => setDataError(reason));
+      return () => cancelAnimationFrame(frame);
     }
-  }, [points]);
+  }, [points, height, themeTick]);
 
   if (initError) {
     return (

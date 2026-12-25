@@ -56,6 +56,12 @@ export interface DigestReport {
   summary_md: string | null;
   content_md: string | null;
   sections_json: DigestSection[];
+  data_snapshot_json?: {
+    edition?: string;
+    snapshot_at?: string;
+    degraded?: string[];
+    package_rows?: Record<string, number>;
+  } | null;
   llm_model: string | null;
   finished_at: string | null;
 }

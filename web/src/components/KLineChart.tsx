@@ -20,6 +20,7 @@ interface KLineChartProps {
   data: OHLCV[];
   overlays?: IndicatorOverlay;
   adjusted?: boolean;
+  precision?: number;
 }
 
 function calcSMA(data: { close: number }[], period: number): (number | null)[] {
@@ -136,7 +137,7 @@ export default class KLineChart extends Component<KLineChartProps, {failed:boole
   }
 }
 
-function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KLineChartProps) {
+function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, precision = 2 }: KLineChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candlestickRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -170,7 +171,9 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
       textTertiary: resolveChartColor('--text-tertiary', '#8894A4'),
       borderDefault: resolveChartColor('--border-default', '#e5e7eb'),
       accent: resolveChartColor('--accent', '#2563EB'),
-      accentDim: resolveChartColor('--accent-dim', 'rgba(37, 99, 235, 0.08)'),
+      mid: resolveChartColor('--chart-series-3'),
+      long: resolveChartColor('--chart-series-4'),
+      short: resolveChartColor('--chart-series-7'),
     };
 
     const chart = createChart(container, {
@@ -191,6 +194,7 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
     chartRef.current = chart;
 
     const candlestick = chart.addCandlestickSeries({
+      priceFormat: { type:'price', precision, minMove: 10 ** -precision },
       upColor: resolvedUpColor,
       downColor: resolvedDownColor,
       borderUpColor: resolvedUpColor,
@@ -201,24 +205,24 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
     candlestickRef.current = candlestick;
 
     const volume = chart.addHistogramSeries({
-      color: c.accentDim,
+      color: c.mid,
       priceFormat: { type: 'volume' },
-      priceScaleId: '',
+      priceScaleId: 'volume',
+      priceLineVisible: false, lastValueVisible: false,
     });
-    volume.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     volumeRef.current = volume;
 
     const maOptions = { lastValueVisible: false, priceLineVisible: false, priceScaleId: 'right' };
     ma5Ref.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, ...maOptions });
-    ma10Ref.current = chart.addLineSeries({ color: c.textSecondary, lineWidth: 1, ...maOptions });
-    ma20Ref.current = chart.addLineSeries({ color: c.accentDim, lineWidth: 1, ...maOptions });
-    ma60Ref.current = chart.addLineSeries({ color: c.textTertiary, lineWidth: 1, ...maOptions });
+    ma10Ref.current = chart.addLineSeries({ color: c.short, lineWidth: 1, ...maOptions });
+    ma20Ref.current = chart.addLineSeries({ color: c.mid, lineWidth: 1, ...maOptions });
+    ma60Ref.current = chart.addLineSeries({ color: c.long, lineWidth: 1, ...maOptions });
 
     bbUpperRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
     bbLowerRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
 
     rsiRef.current = chart.addLineSeries({
-      color: c.textTertiary,
+      color: c.long,
       lineWidth: 1,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -253,7 +257,7 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
       container.removeEventListener('dblclick', handleDoubleClick);
       chart.remove();
     };
-  }, [containerHeight, themeTick]);
+  }, [containerHeight, precision, themeTick]);
 
   // Refill the series on a theme or breakpoint change, even with the same data.
   useEffect(() => {
@@ -270,6 +274,14 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
       return;
     }
 
+    // Independent overlay scales share a canvas. Reserve a band for each lower study.
+    const macdBand = overlays.macd ? 0.16 : 0;
+    const rsiBand = overlays.rsi ? 0.15 : 0;
+    const studies = macdBand + rsiBand;
+    candlestickRef.current.priceScale().applyOptions({scaleMargins:{top:0.06, bottom:0.18+studies}});
+    volumeRef.current.priceScale().applyOptions({scaleMargins:{top:0.86-studies, bottom:0.015+studies}});
+    if (rsiBand) rsiRef.current?.priceScale().applyOptions({scaleMargins:{top:1-studies, bottom:macdBand+0.025}});
+    if (macdBand) macdHistRef.current?.priceScale().applyOptions({scaleMargins:{top:1-macdBand, bottom:0.02}});
     const adjustedData = adjusted ? adjustOHLC(validData) : validData;
 
     const toTime = (d: { trade_date: string }) => d.trade_date as Time;
@@ -283,9 +295,9 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
       close: d.close,
     }));
 
-    const volumeData: HistogramData[] = adjustedData.map((d) => ({
+    const volumeData: HistogramData[] = adjustedData.filter(d => Number.isFinite(d.volume)).map((d) => ({
       time: toTime(d),
-      value: d.volume ?? 0,
+      value: d.volume!,
       color: d.close >= d.open ? resolvedUpColor : resolvedDownColor,
     }));
 
@@ -351,7 +363,7 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false }: KL
     }
 
     chartRef.current?.timeScale().fitContent();
-  }, [data, overlays, adjusted, containerHeight, themeTick]);
+  }, [data, overlays, adjusted, containerHeight, precision, themeTick]);
 
   return <div ref={chartContainerRef} className="kline-chart" style={{ height: containerHeight }} {...chartA11yProps('K 线图')} />;
 }

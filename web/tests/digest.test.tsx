@@ -6,8 +6,8 @@
  *
  * 覆盖：
  *  - DigestSummaryCard：有报告（标题+日期+摘要+查看研报）/ 404 空态；
- *  - Digest 页：partial 徽章「部分章节数据缺失」+ markdown 章节冒烟 + 目录锚点；
- *  - Digest 页：?date= 404 空态「今日研报生成中」+「查看最近一篇」回落到 latest。
+ *  - Digest 页：partial 徽章「部分完成」+ markdown 章节冒烟 + 目录锚点；
+ *  - Digest 页：?date= 404 空态「暂无该日研报」+「查看最近一篇」回落到 latest。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
@@ -175,11 +175,11 @@ describe('Digest 页', () => {
     expect(document.querySelector('.digest-body__intro')).toBeNull();
   });
 
-  it('partial 报告：徽章「部分章节数据缺失」+ markdown 章节 + 目录锚点', async () => {
+  it('partial 报告：徽章「部分完成」+ markdown 章节 + 目录锚点', async () => {
     mocked.getLatest.mockResolvedValue({ data: REPORT } as any);
     const { getByText, getAllByText } = renderWithProviders(<Digest />);
     await waitFor(() => {
-      expect(getByText('部分章节数据缺失')).toBeTruthy();
+      expect(getByText('部分完成')).toBeTruthy();
     });
     // 标题与摘要
     expect(getByText('隔夜美股创新高，A 股关注北向回流')).toBeTruthy();
@@ -195,7 +195,7 @@ describe('Digest 页', () => {
     expect(document.querySelector('.digest-toc__dot--failed')).toBeTruthy();
   });
 
-  it('?date= 404：空态「今日研报生成中」+「查看最近一篇」回落 latest', async () => {
+  it('?date= 404：空态「暂无该日研报」+「查看最近一篇」回落 latest', async () => {
     mocked.getByDate.mockRejectedValue(notFoundError());
     mocked.getLatest.mockResolvedValue({ data: REPORT } as any);
     const { getByText, findByText } = renderWithProviders(
@@ -203,13 +203,39 @@ describe('Digest 页', () => {
       '/digest?date=2026-08-01',
     );
     // 空态（PageHeader 描述也含「每日 6:30 发布」，用 getAllByText）
-    expect(await findByText('今日研报生成中')).toBeTruthy();
+    expect(await findByText('暂无该日研报')).toBeTruthy();
     expect(getByText(/请稍后再来/)).toBeTruthy();
     // 点击「查看最近一篇」→ 清掉 date 参数 → 走 latest
     fireEvent.click(getByText('查看最近一篇'));
     await waitFor(() => {
       expect(mocked.getLatest).toHaveBeenCalled();
     });
-    await findByText('部分章节数据缺失');
+    await findByText('部分完成');
   });
+});
+
+it('separates coverage from successful editorial sections and renders Beijing cutoff', async () => {
+  const report = { ...REPORT, llm_model: null,
+    sections_json: REPORT.sections_json.map(s => ({ ...s, status: 'success' as const })),
+    data_snapshot_json: {
+      edition: 'public_data_review', snapshot_at: '2026-12-25 13:57:51.423827+08:00',
+      package_rows: { news: 0, sentiment: 0, sellside: 0 },
+      degraded: ['rated_news','sentiment','sellside'],
+    } };
+  mocked.getLatest.mockResolvedValue({ data: report } as never);
+  const view = renderWithProviders(<Digest />);
+  expect(await view.findByText('部分完成')).toBeTruthy();
+  expect(view.getByText('3 节正文齐全')).toBeTruthy();
+  expect(view.getByText('数据覆盖不足 · 重要度 ≥ 3 的资讯、公开样本近 3 日情绪、券商研报')).toBeTruthy();
+  expect(view.getByText('数据截至北京时间 2026-12-25 13:57')).toBeTruthy();
+  expect(view.getByText(/未使用自动模型撰稿/)).toBeTruthy();
+  expect(view.queryByText(/生成失败/)).toBeNull();
+});
+
+it('distinguishes total generation failure even when metadata reports partial', async () => {
+  mocked.getLatest.mockResolvedValue({ data: { ...REPORT, llm_model: null,
+    sections_json: REPORT.sections_json.map(s => ({ ...s, status: 'failed' })) } } as never);
+  const view = renderWithProviders(<Digest />);
+  expect(await view.findByText('全部 3 节生成失败，暂无有效正文')).toBeTruthy();
+  expect(view.queryByText(/未使用自动模型撰稿/)).toBeNull();
 });

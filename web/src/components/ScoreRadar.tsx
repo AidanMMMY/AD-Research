@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useChartPalette } from '@/hooks/useChartPalette';
 import ReactECharts from 'echarts-for-react/lib/core';
 import echarts from '@/utils/echarts';
 import type { EChartsOption } from 'echarts';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { resolveChartColors } from '@/utils/chartColors';
 
 interface ScoreRadarProps {
   data: {
@@ -17,45 +16,12 @@ interface ScoreRadarProps {
 
 export default function ScoreRadar({ data }: ScoreRadarProps) {
   const isMobile = useIsMobile();
-  const [themeTick, setThemeTick] = useState(0);
-  useEffect(() => {
-    const handler = () => setThemeTick((t) => t + 1);
-    document.addEventListener('themechange', handler);
-    return () => document.removeEventListener('themechange', handler);
-  }, []);
-
-  const accent = useMemo(
-    () => resolveChartColors(['--accent'], ['#2563EB'])[0],
-    [themeTick],
-  );
-  const accentDim = useMemo(
-    () => resolveChartColors(['--accent-dim'], ['rgba(37, 99, 235, 0.08)'])[0],
-    [themeTick],
-  );
-  const textTertiary = useMemo(
-    () => resolveChartColors(['--text-tertiary'], ['#8894A4'])[0],
-    [themeTick],
-  );
-  const textSecondary = useMemo(
-    () => resolveChartColors(['--text-secondary'], ['#5B6778'])[0],
-    [themeTick],
-  );
-  const borderDefault = useMemo(
-    () => resolveChartColors(['--border-default'], ['#e5e7eb'])[0],
-    [themeTick],
-  );
-  const bgElevated = useMemo(
-    () => resolveChartColors(['--bg-elevated'], ['#F3F5F7'])[0],
-    [themeTick],
-  );
-  const textPrimary = useMemo(
-    () => resolveChartColors(['--text-primary'], ['#0F1115'])[0],
-    [themeTick],
-  );
-
+  const palette = useChartPalette();
+  const accent = palette.series[0];
+  const borderDefault = palette.tooltip.borderColor;
   const option: EChartsOption = {
     backgroundColor: 'transparent',
-    textStyle: { fontFamily: '--font-sans' },
+    textStyle: palette.textStyle,
     radar: {
       indicator: [
         { name: '收益能力', max: 100 },
@@ -66,12 +32,12 @@ export default function ScoreRadar({ data }: ScoreRadarProps) {
       ],
       radius: isMobile ? '55%' : '65%',
       axisName: {
-        color: textSecondary,
-        fontSize: isMobile ? 10 : 12,
+        color: palette.label,
+        fontSize: 12,
       },
       splitArea: {
         areaStyle: {
-          color: [accentDim, textTertiary, accentDim, textTertiary],
+          color: ['transparent', palette.tooltip.backgroundColor],
         },
       },
       splitLine: {
@@ -103,9 +69,7 @@ export default function ScoreRadar({ data }: ScoreRadarProps) {
     }],
     tooltip: {
       trigger: 'item',
-      backgroundColor: bgElevated,
-      borderColor: borderDefault,
-      textStyle: { color: textPrimary },
+      ...palette.tooltip,
     },
   };
 

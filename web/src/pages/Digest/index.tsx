@@ -1,3 +1,4 @@
+import Coverage from './Coverage';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -34,7 +35,7 @@ const STATUS_META: Record<DigestStatus, { label: string; variant: ThemeTagVarian
   pending: { label: '生成中', variant: 'default' },
   running: { label: '生成中', variant: 'accent' },
   success: { label: '完整', variant: 'success' },
-  partial: { label: '部分章节数据缺失', variant: 'warning' },
+  partial: { label: '部分完成', variant: 'warning' },
   failed: { label: '生成失败', variant: 'error' },
 };
 
@@ -169,7 +170,7 @@ export default function Digest() {
       <PageHeader
         eyebrow="资讯与研究"
         title="每日研报"
-        description="AI 综合全球市场、宏观与资讯的夜间研报，每日 6:30 发布"
+        description="汇总市场、宏观和资讯，计划于每日北京时间 06:30 生成"
         data-onboard="digest"
       />
 
@@ -179,8 +180,8 @@ export default function Digest() {
         <Panel variant="default">
           <EmptyState
             icon={<ReadOutlined />}
-            title="今日研报生成中"
-            description="每日 6:30 发布，请稍后再来"
+            title="暂无该日研报"
+            description="当前日期没有可阅读的报告，请稍后再来"
             action={
               dateParam ? (
                 <Button type="primary" onClick={goLatest}>
@@ -237,15 +238,16 @@ export default function Digest() {
               <span className="digest-hero__date tabular-nums">{report.report_date}</span>
             </div>
             <h2 className="digest-hero__title">{report.title}</h2>
+            <Coverage report={report} />
             {report.summary_md && (
               <div className="digest-hero__summary prose-reading">
                 <Markdown source={report.summary_md} />
               </div>
             )}
             <div className="digest-hero__foot">
-              {report.llm_model && <span>模型 {report.llm_model}</span>}
+              {report.llm_model && report.data_snapshot_json?.edition !== 'public_data_review' && <span>模型 {report.llm_model}</span>}
               {report.finished_at && (
-                <span>完成于 {formatDateTime(report.finished_at, 'YYYY-MM-DD HH:mm', '')}</span>
+                <span>更新于 {formatDateTime(report.finished_at, 'YYYY-MM-DD HH:mm', '')}</span>
               )}
             </div>
           </Panel>

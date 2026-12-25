@@ -1,116 +1,93 @@
-/* ==========================================================================
-   InstrumentDetail — page-level styles
-   ==========================================================================
-   Most shared detail styles live in src/styles/global.css (detail-hero,
-   detail-toolbar, detail-indicator-grid, ai-note-*, sentiment-*, etc.).
-   This file contains only InstrumentDetail-specific overrides and
-   organizational notes.
-
-   Dynamic inline styles preserved in the TSX:
-   - Hero KPI value color: computed via getReturnColor()
-   - Sentiment score color:  computed via SENTIMENT_COLORS[label]
-   - Sentiment bar width/background: computed from avg_score
-   ========================================================================== */
-
-/* ---- Type-Aware Modules wrapper ---- */
-.instrument-detail__type-aware {
-  margin-bottom: var(--space-5);
-}
-
-/* ---- Tab 容器（2026-08-02 审计 P1-6：纵向 Panel 堆叠改 tab 结构） ---- */
-.instrument-detail__tabs {
-  margin-top: var(--space-5);
-}
-
-/* ---- Sentiment conditional label ---- */
-.instrument-detail__sentiment-tag {
-  margin-top: var(--space-3);
-}
-
-.detail-chart-stack {
-  position: relative;
-  min-height: 320px;
-}
-
-/* ============================================================
-   去卡片化 B 组（2026-08-01）：行情核心区双列 + 分区合并
-   - 原「K线 / 关键数据 / 技术指标」三段纵向堆叠 → K线 + 关键数据
-     右栏（StatCard 去边框 + 增量指标合并进同一 Panel）。
-   - 桌面 ≥1200px：K线 主列 + 360px 指标右栏，首屏同时见到行情
-     与核心指标；窄屏自动回落单列（顺序保持 K线 → 关键数据）。
-   - 综合评分内的「评分详情」卡中卡拍平为小标题 + hairline。
-   ============================================================ */
-
 .instrument-detail__market-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
   gap: var(--space-panel-gap);
-  align-items: start;
 }
 
-@media (min-width: 1200px) {
-  .instrument-detail__market-row {
-    grid-template-columns: minmax(0, 1fr) 360px;
-  }
-
-  /* 右栏收窄：4 列网格回落 2 列，避免单元格过窄 */
-  .instrument-detail__market-kpi .responsive-grid--cols-4,
-  .instrument-detail__market-kpi .detail-indicator-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
+.instrument-detail .instrument-detail__market-row > .ad-panel {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-/* 合并分区：StatCard 行与增量指标行同属一个 Panel，行间留白 */
-.instrument-detail__indicator-grid {
-  margin-top: var(--space-4);
+.instrument-detail__market-row .ad-panel__header { min-height: 46px; box-sizing: border-box; }
+.instrument-detail__market-row .ad-panel__body { min-width: 0; flex: 1; }
+.instrument-detail__market-kpi .ad-panel__body { display: flex; flex-direction: column; }
+.instrument-detail__market-row .ad-panel__body > :is(.ant-alert, .empty-state, .loading-block) { margin-block: auto; }
+.detail-chart-stack { min-width: 0; position: relative; }
+.daily-ohlc, .daily-legend, .score-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
 }
 
-/* 评分详情：标题层级代替容器层级（原 minimal Panel 卡中卡） */
-.instrument-detail__score-detail-title {
-  margin: 0 0 var(--space-3);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-default);
-  font-size: var(--text-h3-size);
-  font-weight: 500;
+.daily-ohlc b { color: var(--text-primary); margin-left: 5px; font-weight: 620; }
+.daily-legend { gap: 4px 12px; font-size: 12px; padding: 6px 0 8px; }
+.daily-legend [data-line]::before {
+  content: "";
+  display: inline-block;
+  border-top: 2px solid var(--line-color, var(--accent));
+  margin-right: 4px;
+  width: 10px;
+  vertical-align: middle;
+}
+.daily-legend [data-line="ma10"] { --line-color: var(--chart-series-7); }
+.daily-legend [data-line="ma20"] { --line-color: var(--chart-series-3); }
+.daily-legend :is([data-line="ma60"], [data-line="rsi"]) { --line-color: var(--chart-series-4); }
+.daily-legend [data-line="bb"]::before { border-top-style: dashed; }
+.detail-metrics { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+.metric-asof { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.metric-asof[data-mismatch="true"] { color: var(--accent); font-weight: 600; }
+.detail-metrics h3 { margin: 0 0 4px; padding-top: 10px; border-top: 1px solid var(--border-default); font-size: 14px; color: var(--text-primary); }
+.detail-metrics dl, .score-breakdown dl { margin: 0; }
+.detail-metrics dl > div, .score-breakdown dl > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
+.detail-metrics dt, .score-top dt, .score-breakdown dt { color: var(--text-secondary); font-weight: 400; font-size: 14px; }
+.detail-metrics dd, .score-top dd, .score-breakdown dd {
+  text-align: right;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
   color: var(--text-primary);
 }
+.score-context .ant-select { min-width: 140px; max-width: 100%; }
+.score-top { margin: 16px 0; padding-block: 16px; border-block: 1px solid var(--border-default); display: grid; grid-template-columns: repeat(3, 1fr); }
+.score-top dd { text-align: left; font-size: clamp(20px, 2vw, 29px); }
+.score-top div:first-child dd { color: var(--accent); }
+.score-breakdown { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: center; }
+.score-breakdown dl > div { min-height: 42px; }
+.score-breakdown dd { min-width: 62px; }
+.score-breakdown meter { flex: 1; min-width: 0; background: none; }
+.score-breakdown meter::-webkit-meter-optimum-value { background: var(--accent); }
+.score-breakdown meter::-webkit-meter-bar { background: var(--bg-hover); border: 0; }
 
-/* ============================================================
-   P4 双轨排版（方向 B 数据轨，2026-07-29）
-   价格 hero 与 KPI 数值应用数字阶梯；label 走 label 规范。
-   仅字号/字距级调整，布局不动。token 定义见 theme.css 尾部。
-   ============================================================ */
-
-/* 价格 hero：最新价走 xl 档（全局 detail-hero__kpi-value 为 lg 档） */
-.instrument-detail .detail-hero__kpi-value {
-  font-size: var(--data-num-xl);
-  letter-spacing: var(--data-num-tracking);
+@media (width >= 1200px) {
+  .instrument-detail__market-row { grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 386px); }
+  .instrument-detail__market-kline .ad-panel__body { display: flex; flex-direction: column; }
+  .instrument-detail__market-kline .ad-panel__body > .ant-alert { margin-block: auto; }
 }
-
-/* hero 期次 label（最新价（2026-07-28））走 label 规范字号 */
-.instrument-detail .detail-hero__kpi-label {
-  font-size: var(--data-label-size);
+@media (width >= 830px) {
+  .score-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
-/* 关键数据 KPI strip：数值走 lg 档 + tabular-nums；标题走 label 规范 */
-.instrument-detail__kpi-strip .stat-card__value {
-  font-size: var(--data-num-lg);
-  letter-spacing: var(--data-num-tracking);
+@media (width < 1200px) {
+  .detail-metrics dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(144px, 1fr)); column-gap: 24px; }
 }
-.instrument-detail__kpi-strip .stat-card__title {
-  font-size: var(--data-label-size);
-  letter-spacing: var(--data-label-tracking);
-}
-
-/* 技术指标面板数值：token 化 lg 档 + tabular-nums（列对齐防抖动） */
-.instrument-detail .detail-indicator-item .ant-statistic-content {
-  font-size: var(--data-num-lg);
-  letter-spacing: var(--data-num-tracking);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-}
-.instrument-detail .detail-indicator-item .ant-statistic-title {
-  font-size: var(--data-label-size);
+@media (width <= 767px) {
+  .detail-metrics dl { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .detail-metrics dl > div { gap: 4px; flex-wrap: wrap; }
+  .detail-metrics dt { font-size: 13px; }
+  .detail-metrics dd { font-size: 14px; }
+  .detail-metrics section:nth-of-type(2) dl { grid-template-columns: 1fr; }
+  .daily-ohlc { gap: 3px 8px; font-size: 12px; justify-content: space-between; }
+  .daily-ohlc b { margin-left: 3px; }
+  .daily-legend { gap: 4px 8px; }
 }
 
 .symbol-nav, .symbol-actions, .symbol-meta, .evidence-links, .evidence-grid footer {
@@ -173,4 +150,15 @@
   .instrument-detail .instrument-detail__tabs > .ant-tabs-nav .ant-tabs-nav-list { min-width: 100%; justify-content: space-between; }
   .instrument-detail .instrument-detail__market-kline > .ad-panel__header { padding-block: 6px; border: none; }
   .instrument-detail .instrument-detail__market-kline > .ad-panel__body { padding-block: 4px; }
+}
+
+@media (width >= 1200px) {
+  .evidence-grid[data-mainland="true"] { grid-template-columns: minmax(0, 1.6fr) minmax(290px, 1fr); }
+}
+.evidence-grid .evidence-links { flex-wrap: wrap; justify-content: end; }
+.evidence-grid .evidence-row strong { font-size: 15px; font-weight: 600; }
+@media (width <= 767px) {
+  .evidence-grid .evidence-row { align-items: flex-start; flex-wrap: wrap; }
+  .evidence-grid .evidence-links { justify-content: start; gap: 16px; }
+  .evidence-grid .evidence-links a { padding-block: 5px; }
 }

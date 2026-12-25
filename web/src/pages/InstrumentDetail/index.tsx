@@ -2,7 +2,8 @@ import { closingQuote } from '@/utils/priceBars';
 import { useState, useEffect } from 'react';
 import { Link, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import './styles.css';
-import { Row, Col, Statistic, Descriptions, Radio, Checkbox, Popover, Alert, Button, message, Tabs } from 'antd';
+import { isAxiosError } from 'axios';
+import { Row, Col, Select, Radio, Checkbox, Popover, Alert, Button, message, Tabs } from 'antd';
 import { StarOutlined, StarFilled, RobotOutlined, ReadOutlined, SmileOutlined, ArrowLeftOutlined, SearchOutlined } from '@ant-design/icons';
 import { useInstrumentDetail } from '@/hooks/useInstrumentList';
 import LastUpdated from '@/components/LastUpdated';
@@ -16,8 +17,7 @@ import KLineChart, { DEFAULT_OVERLAYS } from '@/components/KLineChart';
 import ScoreRadar from '@/components/ScoreRadar';
 import Panel from '@/components/Panel';
 import PageShell from '@/components/PageShell';
-import ResponsiveGrid from '@/components/ResponsiveGrid';
-import StatCard from '@/components/StatCard';
+import MarketMetrics from './MarketMetrics';
 import Evidence from './Evidence';
 import AISetupBanner, { useAIStatus } from '@/components/AISetupBanner';
 import ReturnTag from '@/components/ReturnTag';
@@ -29,7 +29,6 @@ import ThemeTag from '@/components/ThemeTag';
 import LoadingBlock from '@/components/LoadingBlock';
 import TypeAwareModules from '@/components/TypeAwareModules';
 import { useSettingsStore } from '@/stores/settings';
-import { getReturnColor } from '@/utils/color';
 import { buildInstrumentDetailContext } from '@/utils/helpContext';
 import { getQuickQuestions } from '@/utils/helpPrompts';
 import { SENTIMENT_COLORS, SENTIMENT_LABELS, formatSentimentScore, normalizeSentimentScore } from '@/utils/sentiment';
@@ -125,7 +124,6 @@ export default function InstrumentDetail() {
   );
   const { open } = useAIHelp();
   const queryClient = useQueryClient();
-  const colorConvention = useSettingsStore((s) => s.colorConvention);
   const mode = useSettingsStore((s) => s.mode);
   const { data: instrument, isLoading: instrumentLoading, error: instrumentError } = useInstrumentDetail(code || '');
   // A 股无后缀直达（/instruments/510300）时，后端会归一到规范 code
@@ -211,12 +209,19 @@ export default function InstrumentDetail() {
     retry: 1,
   });
 
-  const { data: indicator } = useQuery({
+  const indicatorQuery = useQuery({
     queryKey: ['instrument-indicator', code],
-    queryFn: () => marketApi.indicators(code || '').then((r) => r.data),
-    enabled: !!code,
+    queryFn: async () => {
+      try { return (await marketApi.indicators(code || '')).data; }
+      catch (e) {
+        if (isAxiosError(e) && e.response?.status === 404) return null;
+        throw e;
+      }
+    },
+    enabled: !!code && activeTab === 'market',
     retry: 1,
   });
+  const indicator = indicatorQuery.isError ? undefined : indicatorQuery.data ?? undefined;
 
   const { data: researchNotes, isLoading: notesLoading, isError: notesError } = useQuery({
     queryKey: ['research-notes', code],
@@ -301,7 +306,14 @@ export default function InstrumentDetail() {
   const latestNote: ResearchNote | null = researchNotes?.[0] || null;
 
   const { latestBar, dayChange } = closingQuote(safeHistoryItems, adjusted);
-  const precision = instrument.instrument_type === 'ETF' ? 3 : 2;
+  const precision = latestBar && latestBar.close < 1 ? 8 :
+    instrument.market === 'A股' ? (instrument.instrument_type === 'ETF' ? 3 : 2) : 4;
+  const dimensions = [
+    ['score_return', '收益'], ['score_risk', '风险'], ['score_sharpe', '夏普'],
+    ['score_liquidity', '流动性'], ['score_trend', '趋势'],
+  ] as const;
+  const activeLines = INDICATOR_OPTIONS.filter(opt => overlays[opt.value]);
+  const completeRadar = score && dimensions.every(([k]) => Number.isFinite(score[k]));
 
   const metaParts = [
     instrument.category,
@@ -309,29 +321,9 @@ export default function InstrumentDetail() {
     instrument.industry,
     instrument.exchange,
     instrument.fund_manager,
-    instrument.fund_size ? `规模: ${formatFundSize(instrument.fund_size, instrument.market)}` : null,
-    instrument.market_cap ? `市值: ${formatMarketCap(instrument.market_cap, instrument.market)}` : null,
+    instrument.instrument_type !== 'STOCK' && instrument.fund_size ? `规模 ${formatFundSize(instrument.fund_size, instrument.market)}` : null,
+    instrument.instrument_type !== 'ETF' && instrument.market_cap ? `市值 ${formatMarketCap(instrument.market_cap, instrument.market)}` : null,
   ].filter(Boolean);
-
-  const heroStats = [
-    {
-      title: '1月收益',
-      value: indicator?.return_1m,
-      suffix: '%',
-      color: (indicator?.return_1m ?? 0) >= 0 ? 'detail-kpi-rise' : 'detail-kpi-fall',
-      term: 'return_1m',
-    },
-    { title: 'RSI14', value: indicator?.rsi14, suffix: undefined, color: 'detail-kpi-accent', term: 'rsi14' },
-    { title: '波动率20日', value: indicator?.volatility_20d, suffix: '%', color: undefined, term: 'volatility_20d' },
-    { title: '最大回撤', value: indicator?.max_drawdown_1y, suffix: '%', color: 'detail-kpi-fall', term: 'max_drawdown_1y' },
-  ];
-
-  // Percentage stats (return/volatility/drawdown) use decimal semantics, so ×100 here.
-  const formatSigned = (v?: number | null) => {
-    if (v == null) return '—';
-    const pct = v * 100;
-    return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}`;
-  };
 
   return (
     <PageShell maxWidth="wide" className="instrument-detail">
@@ -346,7 +338,7 @@ export default function InstrumentDetail() {
           <span>{instrument.code} · {instrument.market}{instrument.currency && ' · ' + instrument.currency}</span>
         </div>
         <div className="symbol-price">
-          <strong>{latestBar ? latestBar.close.toLocaleString('zh-CN', {minimumFractionDigits: precision, maximumFractionDigits: latestBar.close < 1 ? 8 : instrument.market === 'A股' ? precision : 4}) : '—'}</strong>
+          <strong>{latestBar ? latestBar.close.toLocaleString('zh-CN', {minimumFractionDigits: instrument.instrument_type === 'ETF' ? 3 : 2, maximumFractionDigits: precision}) : '—'}</strong>
           <ReturnTag value={dayChange} />
           <small>{latestBar ? latestBar.trade_date + (adjusted ? ' · 前复权收盘' : ' · 收盘') : historyLoading ? '正在读取行情' : historyError ? '行情读取失败' : '暂无收盘数据'}</small>
         </div>
@@ -365,7 +357,7 @@ export default function InstrumentDetail() {
             {INSTRUMENT_TYPE_LABELS[instrument.instrument_type] || instrument.instrument_type}
           </ThemeTag>
         )}
-        {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
+        {metaParts.length > 0 && <span>{[...new Set(metaParts)].join(' · ')}</span>}
         {instrument.listing_market && (
           <ThemeTag title={`上市市场: ${instrument.listing_market}`}>
             {instrument.listing_market}
@@ -412,11 +404,6 @@ export default function InstrumentDetail() {
             label: '行情',
             children: (
               <>
-      {/* ─── 1) 行情核心区：K线 + 关键数据右栏（桌面双列，窄屏回落单列） ───
-           2026-07-29 去卡片化 B 组：原「K线 Panel → 关键数据 SectionHeading+4卡
-           → 技术指标 SectionHeading+Panel」三段纵向堆叠，合并为 K线 + 一个
-           关键数据 Panel（4 张 hairline StatCard + 4 个增量指标，标题层级代替
-           容器层级），桌面 ≥1200px 双列让首屏同时见到行情与核心指标。 */}
       <div className="detail-section instrument-detail__market-row">
         <Panel
           className="instrument-detail__market-kline"
@@ -479,7 +466,17 @@ export default function InstrumentDetail() {
           historyError ? <Alert type="warning" message="行情读取失败" action={<Button onClick={() => retryHistory()}>重试</Button>} /> :
           latestBar ? (
             <div className="detail-chart-stack">
-              <KLineChart data={safeHistoryItems} overlays={overlays} adjusted={adjusted} />
+              <div className="daily-ohlc" aria-label="最近交易日">
+                {([['开',latestBar.open],['高',latestBar.high],['低',latestBar.low],['收',latestBar.close]] as const)
+                  .map(([label, price]) => <span key={label}>{label}<b>{price.toFixed(precision)}</b></span>)}
+              </div>
+              <div className="daily-legend" aria-label="图层从上至下">
+                {activeLines.filter(l => !['rsi','macd'].includes(l.value)).map(l =>
+                  <span key={l.value} data-line={l.value}>{l.label}</span>)}
+                <span>成交量</span>{overlays.rsi && <span data-line="rsi">RSI 14</span>}
+                {overlays.macd && <span data-line="macd">MACD</span>}
+              </div>
+              <KLineChart precision={precision} data={safeHistoryItems} overlays={overlays} adjusted={adjusted} />
             </div>
           ) : (
             <Alert className="detail-chart__empty" message="暂无历史行情数据" type="info" showIcon />
@@ -493,39 +490,11 @@ export default function InstrumentDetail() {
           padding="md"
           extra={<HelpTrigger tooltip="AI 解释技术指标" onClick={handleOpenHelp} />}
         >
-          <ResponsiveGrid cols={4} gap="md" className="instrument-detail__kpi-strip" stretch>
-            {heroStats.map((stat) => (
-              <div key={stat.title} className={stat.color}>
-                <StatCard
-                  title={stat.title}
-                  value={
-                    stat.value != null
-                      ? // RSI14 is an absolute indicator value, not a decimal percentage.
-                        stat.suffix === '%'
-                        ? formatSigned(stat.value)
-                        : stat.value.toFixed(1)
-                      : '—'
-                  }
-                  suffix={stat.suffix}
-                  term={stat.term}
-                />
-              </div>
-            ))}
-          </ResponsiveGrid>
-          <div className="detail-indicator-grid instrument-detail__indicator-grid">
-            {/* Incremental indicators only — 1月收益 / RSI14 / 波动率20日 /
-                最大回撤 already live in the StatCard strip above. */}
-            {[
-              { title: <HelpPopover termKey="sharpe_1y" mode={mode}>夏普1年</HelpPopover>, value: indicator?.sharpe_1y, precision: 2 },
-              { title: <HelpPopover termKey="return_3m" mode={mode}>3月收益</HelpPopover>, value: indicator?.return_3m != null ? indicator.return_3m * 100 : undefined, precision: 2, suffix: '%', color: getReturnColor(indicator?.return_3m, colorConvention) },
-              { title: <HelpPopover termKey="return_1y" mode={mode}>1年收益</HelpPopover>, value: indicator?.return_1y != null ? indicator.return_1y * 100 : undefined, precision: 2, suffix: '%', color: getReturnColor(indicator?.return_1y, colorConvention) },
-              { title: <HelpPopover termKey="ma5" mode={mode}>MA5</HelpPopover>, value: indicator?.ma5, precision: 2 },
-            ].map((m, i) => (
-              <div key={i} className="detail-indicator-item">
-                <Statistic title={m.title} value={m.value} precision={m.precision} suffix={m.suffix} valueStyle={{ color: m.color }} />
-              </div>
-            ))}
-          </div>
+          {indicatorQuery.isLoading ? <LoadingBlock size="sm" /> :
+            indicatorQuery.isError ? <Alert type="warning" message="技术指标读取失败"
+              action={<Button onClick={() => indicatorQuery.refetch()}>重试</Button>} /> :
+            indicator ? <MarketMetrics data={indicator} quoteDate={latestBar?.trade_date} precision={precision} /> :
+              <EmptyState title="暂无技术指标" description="该标的暂未返回可用的日线指标。" />}
         </Panel>
       </div>
 
@@ -550,36 +519,38 @@ export default function InstrumentDetail() {
         padding="md"
         extra={<HelpTrigger tooltip="AI 解释评分维度" onClick={handleOpenHelp} />}
       >
+        <div className="score-context">
+          <span>评分模板</span>
+          <Select title={templateName} aria-label="评分模板" value={templateId} placeholder="选择模板" loading={templates.isLoading}
+            options={readableData(templates)?.map(t => ({value:t.id,label:t.name}))}
+            onChange={id => {
+              const params = new URLSearchParams(searchParams);
+              params.set('template_id', String(id));
+              setSearchParams(params, {replace:true,state:location.state});
+            }}/>
+          {score && <span>评分交易日 {score.trade_date ?? '—'} · 市场 {score.market ?? instrument.market ?? '—'}</span>}
+          {score && <LastUpdated prefix="刷新于" at={scoreQuery.dataUpdatedAt} />}
+        </div>
         <QueryStatusAlert label="评分模板" query={templates} />
         <QueryStatusAlert label="标的评分" query={scoreQuery} />
         {score ? (
           <>
-          <p className="ad-text-small">
-            评分交易日 {score.trade_date ?? '—'} · 市场 {score.market ?? instrument.market ?? '—'} · 模板 {templateName}
-            {' · '}<LastUpdated prefix="刷新于" at={scoreQuery.dataUpdatedAt} />
-          </p>
-          <Row gutter={[16, 16]}>
-            <Col xs={24} md={12}>
-              <ScoreRadar data={score} />
-            </Col>
-            <Col xs={24} md={12}>
-              {/* 去卡片化：原 Panel variant="minimal" 卡中卡，改为小标题 +
-                  hairline 分隔（标题层级代替容器层级）。 */}
-              <div className="instrument-detail__score-detail">
-                <h3 className="instrument-detail__score-detail-title">评分详情</h3>
-                <Descriptions column={1}>
-                  <Descriptions.Item label={<HelpPopover termKey="composite_score" mode={mode}>综合评分</HelpPopover>}>{score.composite_score}</Descriptions.Item>
-                  <Descriptions.Item label="原始排名">{score.rank_overall ?? '—'}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="rank_category" mode={mode}>分类排名</HelpPopover>}>{score.rank_category ?? '—'}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="score_return" mode={mode}>收益得分</HelpPopover>}>{score.score_return}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="score_risk" mode={mode}>风险得分</HelpPopover>}>{score.score_risk}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="score_sharpe" mode={mode}>夏普得分</HelpPopover>}>{score.score_sharpe}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="score_liquidity" mode={mode}>流动性得分</HelpPopover>}>{score.score_liquidity}</Descriptions.Item>
-                  <Descriptions.Item label={<HelpPopover termKey="score_trend" mode={mode}>趋势得分</HelpPopover>}>{score.score_trend}</Descriptions.Item>
-                </Descriptions>
-              </div>
-            </Col>
-          </Row>
+          <dl className="score-top">
+            <div><dt><HelpPopover termKey="composite_score" mode={mode}>综合评分</HelpPopover></dt><dd>{score.composite_score ?? '—'}</dd></div>
+            <div><dt>原始排名</dt><dd>{score.rank_overall ?? '—'}</dd></div>
+            <div><dt><HelpPopover termKey="rank_category" mode={mode}>分类排名</HelpPopover></dt><dd>{score.rank_category ?? '—'}</dd></div>
+          </dl>
+          <div className="score-breakdown">
+            <dl>{dimensions.map(([field,label]) => {
+              const n = score[field];
+              return <div key={field}>
+                <dt><HelpPopover termKey={field} mode={mode}>{label}得分</HelpPopover></dt>
+                {Number.isFinite(n) ? <meter aria-label={label+'得分'} min={0} max={100} value={n}/> : <span />}
+                <dd>{Number.isFinite(n) ? n.toFixed(2) : '—'}</dd>
+              </div>;
+            })}</dl>
+            {completeRadar ? <ScoreRadar data={score} /> : <p>维度不全，暂不绘制雷达图。</p>}
+          </div>
           <p className="ad-text-small">原始排名取自同模板的评分批次，可能包含加密资产。评分榜的当前范围排名另按筛选条件计算。</p>
           </>
         ) : scoreQuery.isLoading || (!templateId && templates.isLoading) ? (

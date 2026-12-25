@@ -1,21 +1,21 @@
 /* The compact rail has the same footprint as the standard collapsed sidebar. */
 .app-layout__sidebar, .app-layout__mobile-drawer {
-  --bg-elevated: var(--alloy-night);
-  --text-primary: var(--alloy-paper);
-  --text-secondary: var(--alloy-subtle);
-  --text-tertiary: var(--alloy-subtle);
-  --text-muted: var(--alloy-subtle);
-  --accent: var(--alloy-lime);
+  --bg-elevated: var(--nav-surface);
+  --text-primary: var(--nav-label);
+  --text-secondary: var(--nav-muted);
+  --text-tertiary: var(--nav-muted);
+  --text-muted: var(--nav-muted);
+  --accent: var(--nav-brand);
   --accent-dim: color-mix(in srgb, var(--accent) 11%, transparent);
-  --bg-hover: color-mix(in srgb, var(--alloy-paper) 9%, transparent);
+  --bg-hover: var(--nav-hover);
   --bg-active: var(--bg-hover);
-  --border-default: var(--bg-hover);
-  background: var(--alloy-night);
+  --border-default: var(--nav-rule);
+  background: var(--nav-surface);
 }
 
 .app-layout__logo {
   background: transparent;
-  color: var(--alloy-lime);
+  color: var(--nav-brand);
   border: 0;
   cursor: pointer;
   flex-shrink: 0;
@@ -61,14 +61,14 @@
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: var(--alloy-subtle);
+  color: var(--nav-muted);
   gap: 6px;
   cursor: pointer;
 }
 
 .workspace-rail .anticon { font-size: 19px; }
-.workspace-rail:hover, .workspace-rail[aria-expanded="true"] { color: var(--alloy-paper); background: var(--bg-hover); }
-.has-active > .workspace-rail { background: var(--alloy-lime); color: var(--alloy-night); }
+.workspace-rail:hover, .workspace-rail[aria-expanded="true"] { color: var(--nav-label); background: var(--bg-hover); }
+.has-active > .workspace-rail { background: var(--nav-selected); color: var(--nav-selected-text); }
 .workspace-rail:focus-visible, .app-layout__logo:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .app-layout__header { background: var(--card-bg); }
 .app-layout__header-controls .app-layout__header-search { font-size: 13px; gap: 12px; border-radius: 20px; }
@@ -180,7 +180,7 @@
   .app-layout__header .app-layout__breadcrumb > :not(:last-child) { display: none; }
   .app-layout__header .app-layout__breadcrumb-current { white-space: nowrap; }
   .app-layout__header .app-layout__breadcrumb { gap: 4px; }
-  .app-nav-drawer .ant-drawer-body { padding: 0; background: var(--alloy-night) !important; }
+  .app-nav-drawer .ant-drawer-body { padding: 0; background: var(--nav-surface) !important; }
   .app-nav-drawer .ant-drawer-content { border: 0; border-radius: 0 16px 16px 0 !important; }
   .app-nav-drawer .app-layout__nav-item { box-sizing: border-box; }
   .app-nav-drawer .app-layout__nav-group-header { padding-block: 11px; }

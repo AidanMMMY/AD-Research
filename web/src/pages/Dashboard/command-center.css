@@ -74,7 +74,7 @@
   padding: var(--desk-pad);
 }
 
-.desk-market {
+:root[data-theme="dark"] .desk-market {
   --desk-paper: var(--alloy-night);
   --text-primary: var(--alloy-paper);
   --text-secondary: var(--alloy-subtle);
@@ -89,10 +89,14 @@
   --color-rise: var(--alloy-positive);
   --color-fall: var(--alloy-negative);
   --color-warning: var(--alloy-lime);
+  --market-glow: 34%;
+}
+
+.desk-market {
   grid-area: market;
   container: market / inline-size;
   color: var(--text-primary);
-  background: radial-gradient(ellipse at 85% 10%, color-mix(in srgb, var(--alloy-blue) 34%, transparent), transparent 60%), var(--desk-paper);
+  background: radial-gradient(ellipse at 85% 10%, color-mix(in srgb, var(--alloy-blue) var(--market-glow, 6%), transparent), transparent 60%), var(--desk-paper);
 }
 
 .desk-focus { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; padding-bottom: 14px; }
@@ -240,9 +244,26 @@
 .desk-article:not(:last-child)::before { bottom: -10px; border-left: 1px solid var(--border-default); }
 .desk-article::after { width: 7px; height: 7px; left: 1px; background: var(--border-strong); border-radius: 50%; }
 .desk-article:first-of-type::after { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-dim); }
-.desk-article time { margin-right: 10px; font-weight: 550; }
-.desk-article:first-of-type time { color: var(--accent); }
-.desk-article b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.65; margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; }
+.desk-news .desk-article b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  line-height: 1.48;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.desk-news .desk-article:is(:hover, :focus-visible) b { color: var(--accent); }
+.desk-news .desk-article small {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.desk-article time { margin-right: 10px; font-variant-numeric: tabular-nums; }
 .desk-article span { display: block; color: var(--text-secondary); font-size: 11px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 
 .desk-rank { grid-template-columns: 1fr 24% 16%; }
@@ -378,7 +399,7 @@
 
 @container desk (min-width: 931px) {
   .desk-news .desk-article { padding-bottom: 8px; }
-  .desk-news .desk-article b { -webkit-line-clamp: 2; margin-top: 3px; }
+  .desk-news .desk-article small { margin-top: 3px; }
 }
 
 @container market (max-width: 310px) {

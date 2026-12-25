@@ -244,3 +244,21 @@
   .digest-page .digest-hero { background: var(--bg-elevated); border-radius: 8px; }
   .digest-hero .alloy-orbit { width: 45%; }
 }
+
+.digest-coverage {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  border-block: 1px solid var(--border-default);
+  padding-block: 10px;
+  margin-block: 12px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.digest-coverage strong { font-weight: 650; color: var(--text-primary); }
+@media (width <= 767px) {
+  .digest-coverage { flex-direction: column; font-size: 13px; }
+}

@@ -19,8 +19,9 @@ function PeriodicEvidence({code}:{code:string}) {
             <small>{formatDateTime(r.announcement_time, 'YYYY-MM-DD')} · {r.extraction_status === 'extracted' ? '已有正文' : '仅目录'}</small>
           </div>
           <div className="evidence-links">
+            {r.extraction_status !== 'extracted' && <Link to={'/cninfo-reports?symbol='+encodeURIComponent(code)}>查目录</Link>}
             {['annual','semi','q1','q3'].includes(r.adjunct_type) &&
-              <Link to={'/filing-changes?'+params}>对比原文</Link>}
+              <Link to={'/filing-changes?'+params}>{r.extraction_status === 'extracted' ? '对比原文' : '查可比期'}</Link>}
             {r.extraction_status === 'extracted' && <Link to={'/research-desk?symbol='+encodeURIComponent(code)+'&track=1&report='+r.id}>跟踪目标</Link>}
           </div>
         </div>;
@@ -32,7 +33,9 @@ export default function Evidence({code, isStock}:{code:string;isStock:boolean}) 
   const desk = useQuery({queryKey:[...deskKey,'all'],queryFn:fetchDesk,gcTime:0,retry:false});
   const symbol = encodeURIComponent(code);
   const cases = desk.data?.cases.filter(c => c.symbol.toUpperCase() === code.toUpperCase()) ?? [];
-  return <div className="evidence-grid">
+  const mainland = isStock && /^[0-9]{6}\.(SH|SZ|BJ)$/.test(code);
+  return <div className="evidence-grid" data-mainland={mainland}>
+    {mainland && <PeriodicEvidence code={code} />}
     <section>
       <header><h2>我的判断</h2><Link to={'/research-desk?symbol='+symbol}>记录判断 ＋</Link></header>
       {desk.isError ? <QueryFailure subject="研究记录" retry={desk.refetch} /> :
@@ -41,10 +44,10 @@ export default function Evidence({code, isStock}:{code:string;isStock:boolean}) 
           <span>{c.thesis}<small>{c.archived ? '已归档' : c.due_on+' 核对'} · {c.reviews.length} 次复核</small></span>
           <b>{c.archived ? '查看' : c.due || c.changed ? '待核对' : '跟踪中'} ↗</b>
         </Link>)}
-      <footer><Link to={'/scenarios?symbol='+symbol}>推演情景</Link>
+      <footer>{mainland && <Link to={'/research-reports?symbol='+symbol}>券商研报 →</Link>}
         <Link to={'/research?symbol='+symbol}>研究笔记</Link>
-        <Link to={'/comparison?codes='+symbol}>加入收益对比</Link></footer>
+        </footer>
     </section>
-    {isStock && /^[0-9]{6}\.(SH|SZ|BJ)$/.test(code) && <PeriodicEvidence code={code} />}
+
   </div>;
 }

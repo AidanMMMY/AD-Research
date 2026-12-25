@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useChartPalette } from '@/hooks/useChartPalette';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import './styles.css';
 import {
@@ -141,52 +142,21 @@ export default function Macro() {
     if (selectedCode) next.set('code', selectedCode);
     setSearchParams(next, { replace: true });
   }, [region, selectedCode, setSearchParams]);
-  // Mirror the chart-panel mount life-cycle so the exit animation can play
-  // before the panel is actually unmounted (spatial consistency: enter
-  // and exit use the same spring path).
-  const [mountedCode, setMountedCode] = useState<string | null>(null);
-  const [isExiting, setIsExiting] = useState(false);
-  // `entered` drives the enter transition: the panel mounts in its `initial`
-  // (hidden) style, then flips to `entered` on the next frame so the CSS
-  // transition animates it in (spatial consistency: enter/exit share a spring).
-  const [entered, setEntered] = useState(false);
-  const exitTimerRef = useRef<number | null>(null);
-
+  // Keep the last entered chart for its exit transition, cancel on re-open.
+  const [enteredCode, setEnteredCode] = useState<string | null>(null);
+  const mountedCode = selectedCode || (reducedMotion ? null : enteredCode);
+  const isExiting = !selectedCode && !!mountedCode;
+  const entered = reducedMotion || !!enteredCode;
   useEffect(() => {
     if (selectedCode) {
-      // Entering (or switching chart): mount immediately, no exit animation.
-      if (exitTimerRef.current != null) {
-        window.clearTimeout(exitTimerRef.current);
-        exitTimerRef.current = null;
-      }
-      setIsExiting(false);
-      setMountedCode(selectedCode);
-    } else if (mountedCode) {
-      // Leaving: keep the mounted panel visible long enough for the
-      // dematerialize keyframe (220ms) to play before unmounting.
-      setIsExiting(true);
-      exitTimerRef.current = window.setTimeout(() => {
-        setMountedCode(null);
-        setIsExiting(false);
-        exitTimerRef.current = null;
-      }, 220);
+      const frame = window.requestAnimationFrame(() => setEnteredCode(selectedCode));
+      return () => window.cancelAnimationFrame(frame);
     }
-    return () => {
-      if (exitTimerRef.current != null) {
-        window.clearTimeout(exitTimerRef.current);
-        exitTimerRef.current = null;
-      }
-    };
-  }, [selectedCode, mountedCode]);
-
-  useEffect(() => {
-    if (!mountedCode || isExiting) {
-      setEntered(false);
-      return;
+    if (enteredCode) {
+      const timer = window.setTimeout(() => setEnteredCode(null), reducedMotion ? 0 : 220);
+      return () => window.clearTimeout(timer);
     }
-    const raf = window.requestAnimationFrame(() => setEntered(true));
-    return () => window.cancelAnimationFrame(raf);
-  }, [mountedCode, isExiting]);
+  }, [selectedCode, enteredCode, reducedMotion]);
 
   const { data: indicators, isLoading, error } = useMacroIndicators(region);
   const { data: series, isLoading: seriesLoading } = useMacroSeries(mountedCode, {
@@ -196,16 +166,15 @@ export default function Macro() {
   const refreshMutation = useRefreshChinaMacro();
 
   // ── KPIs: pick a few headline indicators per region ──
-  const headlineCodesForRegion = HEADLINE_CODES[region] ?? [];
   const headline: MacroIndicatorItem[] = useMemo(() => {
     if (region === 'cn') {
       return buildCnHeadlineFromLatest(latestData?.items ?? []);
     }
     const all = indicators ?? [];
-    return headlineCodesForRegion
+    return (HEADLINE_CODES[region] ?? [])
       .map((code) => all.find((i) => i.code === code))
       .filter((x): x is MacroIndicatorItem => !!x);
-  }, [region, indicators, latestData, headlineCodesForRegion]);
+  }, [region, indicators, latestData]);
 
   // FRED freshness hints — keyed by code so each headline KPI tile can
   // surface the small "数据延迟" badge when its underlying row is FRED
@@ -321,20 +290,25 @@ export default function Macro() {
   ];
 
   // ── Chart option ──
+  const palette = useChartPalette();
   const chartOption: EChartsOption | null = useMemo(() => {
     if (!series || !series.points.length) return null;
     return {
-      tooltip: { trigger: 'axis' },
+      color: palette.series,
+      textStyle: palette.textStyle,
+      tooltip: { ...palette.tooltip, trigger: 'axis' },
       grid: { left: 60, right: 20, top: 30, bottom: 50 },
       xAxis: {
         type: 'category',
         data: series.points.map((p) => p.period),
-        axisLabel: { rotate: 45, fontSize: 10 },
+        axisLabel: { rotate: 45, fontSize: 11, color: palette.label },
       },
       yAxis: {
         type: 'value',
         name: series.unit,
-        axisLabel: { fontSize: 11 },
+        axisLabel: { fontSize: 11, color: palette.label },
+        nameTextStyle: palette.textStyle,
+        splitLine: palette.splitLine,
       },
       series: [
         {
@@ -347,7 +321,7 @@ export default function Macro() {
         },
       ],
     };
-  }, [series]);
+  }, [series, palette]);
 
   const headlineLoading = region === 'cn' ? latestFetching && !latestData : isLoading;
 

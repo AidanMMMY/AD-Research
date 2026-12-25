@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -152,7 +153,7 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
     retry: 1,
   });
 
-  const { data: holdingsSnapshotsData, isLoading: snapshotsLoading } = useQuery({
+  const { data: holdingsSnapshotsData, isLoading: snapshotsLoading, isError: snapshotError } = useQuery({
     queryKey: ['instrument-holdings-snapshots', instrument.code],
     queryFn: () => instrumentApi.holdingsSnapshots(instrument.code).then((r) => r.data),
     enabled: !!instrument.code,
@@ -210,6 +211,7 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
         loading={snapshotsLoading}
       />
       <div key={view} className="ehh-mode-fade">
+        {snapshotError && <Alert type="warning" message="历史持仓日期加载失败，暂时无法确认历史覆盖。" />}
         {view === 'snapshot' ? (
           <>
             <div className="type-aware-weight-trend">
@@ -340,22 +342,23 @@ function formatMarketCap(value: number, market?: string) {
  * ``stockFundamentalApi`` (PE / PB / EPS …) for A-share names.
  */
 function StockFundamentalsModule({ instrument }: { instrument: InstrumentInfo }) {
-  const { data: stockFund, isLoading: fundLoading, error: fundError } = useQuery({
+  const { data: stockFund, isLoading: fundLoading, error: fundError, refetch: retryFund } = useQuery({
     queryKey: ['stock-fundamental', instrument.code],
     queryFn: () => stockFundamentalApi.get(instrument.code).then((r) => r.data),
     enabled: !!instrument.code,
     retry: 1,
   });
 
-  const marketCapAvailable = instrument.market_cap != null;
   const fundAvailable = !fundLoading && !fundError && stockFund != null;
-  const hasAnyData = marketCapAvailable || fundAvailable;
+  const missing = isAxiosError(fundError) && fundError.response?.status === 404;
 
   return (
-    <Panel title="财务亮点" padding="md">
-      {!hasAnyData && fundLoading ? (
+    <Panel title="估值与财务" padding="md" extra={fundAvailable ? <span className="ad-text-small">估值日 {stockFund.trade_date || '未知'}</span> : undefined}>
+      {fundLoading ? (
         <Skeleton active paragraph={{ rows: 4 }} />
-      ) : !hasAnyData ? (
+      ) : fundError && !missing ? (
+        <Alert type="warning" message="基本面读取失败" action={<Button onClick={() => retryFund()}>重试</Button>} />
+      ) : !fundAvailable ? (
         <EmptyState
           title="财务数据待接入"
           description="当前 API 尚未返回该个股的基本面数据；可稍后再来查看，或关注综合评分与近期研报获取定性判断。"
@@ -363,39 +366,18 @@ function StockFundamentalsModule({ instrument }: { instrument: InstrumentInfo })
       ) : (
         <div>
           <div className="valuation-grid">
-            {instrument.market_cap != null
-              ? [
-                  {
-                    title: '总市值',
-                    value: instrument.market_cap,
-                    suffix: instrument.market === 'A股' ? '亿 CNY' : undefined,
-                    formatter: (v: number) =>
-                      instrument.market === 'A股'
-                        ? (v / 1e8).toFixed(1)
-                        : v.toLocaleString(),
-                  },
-                ].map((m) => (
-                  <div key={m.title} className="valuation-cell">
-                    <div className="valuation-cell__label">{m.title}</div>
-                    <div className="valuation-cell__value tabular-nums">
-                      {m.formatter(m.value)}
-                      {m.suffix && <span className="valuation-cell__suffix">{m.suffix}</span>}
-                    </div>
-                  </div>
-                ))
-              : null}
             {fundAvailable && stockFund
               ? [
                   { title: 'PE (TTM)', value: stockFund.pe_ttm, suffix: '倍', precision: 2 },
                   { title: 'PB', value: stockFund.pb, suffix: '倍', precision: 2 },
                   {
                     title: '总市值',
-                    value: stockFund.total_mv ? (stockFund.total_mv / 10000).toFixed(2) : undefined,
+                    value: stockFund.total_mv != null ? (stockFund.total_mv / 10000).toFixed(2) : undefined,
                     suffix: '亿 CNY',
                   },
                   {
                     title: '流通市值',
-                    value: stockFund.circ_mv ? (stockFund.circ_mv / 10000).toFixed(2) : undefined,
+                    value: stockFund.circ_mv != null ? (stockFund.circ_mv / 10000).toFixed(2) : undefined,
                     suffix: '亿 CNY',
                   },
                   {

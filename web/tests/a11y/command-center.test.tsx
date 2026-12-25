@@ -73,7 +73,7 @@ describe('投研工作台', () => {
     expect(view.getByText('正在加载走势…')).toBeInTheDocument();
   });
 
-  it('区分百分比口径、断流、缺失章节和单边资金数据', () => {
+  it('区分百分比口径、断流、报告部分完成和单边资金数据', () => {
     const view = renderDashboard();
     const market = within(view.getByRole('region', { name: '全球市场' }));
     expect(market.getByRole('button', { name: /上证指数/ })).toHaveTextContent('+2.00%');
@@ -81,7 +81,7 @@ describe('投研工作台', () => {
     expect(view.getByText('-1.50%')).toBeInTheDocument();
     expect(view.getByText('+3.50%')).toBeInTheDocument();
     expect(view.getByText('0.0')).toBeInTheDocument();
-    expect(view.getByText('部分章节缺失')).toBeInTheDocument();
+    expect(view.getByText('部分完成')).toBeInTheDocument();
     expect(view.getByText('暂无沪深资金数据')).toBeInTheDocument();
     const watch = within(view.getByRole('region', { name: '关注行情' }));
     expect(watch.getByText('12/14')).toBeInTheDocument();

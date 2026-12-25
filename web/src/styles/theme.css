@@ -1022,3 +1022,51 @@ html, body, #root {
   --lens-up: #5ce0aa;
   --lens-down: #fd937b;
 }
+
+/* Navigation inherits the workspace palette in light mode. */
+:root {
+  --nav-surface: var(--card-bg);
+  --nav-label: var(--text-primary);
+  --nav-muted: var(--text-secondary);
+  --nav-brand: var(--accent);
+  --nav-selected: var(--accent-dim);
+  --nav-selected-text: var(--accent-hover);
+  --nav-hover: var(--bg-hover);
+  --nav-rule: var(--border-default);
+}
+
+:root[data-theme="dark"] {
+  --nav-surface: var(--alloy-night);
+  --nav-label: var(--alloy-paper);
+  --nav-muted: var(--alloy-subtle);
+  --nav-brand: var(--alloy-lime);
+  --nav-selected: var(--alloy-lime);
+  --nav-selected-text: var(--alloy-night);
+  --nav-hover: color-mix(in srgb, var(--alloy-paper) 9%, transparent);
+  --nav-rule: var(--nav-hover);
+}
+
+:root[data-theme="light"] {
+  --lens-halo: #cae9e3;
+  --lens-canvas: #f0f8f5;
+  --lens-ink: #112f34;
+  --lens-eyebrow: #126554;
+  --lens-muted: #416260;
+  --lens-action: #09594a;
+  --lens-edge: #81aaa4;
+  --lens-secondary: #234944;
+  --lens-selected-bg: #11584e;
+  --lens-selected-ink: #fff;
+  --lens-tile: #ffffffac;
+  --lens-white: #14362f;
+  --lens-up-bg: var(--color-rise-dim);
+  --lens-up-fg: var(--color-rise);
+  --lens-down-bg: var(--color-fall-dim);
+  --lens-down-fg: var(--color-fall);
+  --lens-date: #315856;
+  --lens-focus: #7143db;
+  --lens-up: var(--color-rise);
+  --lens-flat: #4a6064;
+  --lens-down: var(--color-fall);
+  --lens-missing: #9eafaf;
+}

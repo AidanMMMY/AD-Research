@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
@@ -137,7 +138,8 @@ function formatPrice(v: number | null | undefined): string {
 
 export default function ResearchReports() {
   const isMobile = useIsMobile();
-  const [search, setSearch] = useState('');
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('symbol')?.trim().slice(0, 32) || '');
   const [industry, setIndustry] = useState<string | undefined>();
   const [orgName, setOrgName] = useState<string | undefined>();
   const [rating, setRating] = useState<string | undefined>();

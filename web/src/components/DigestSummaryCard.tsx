@@ -37,7 +37,7 @@ export default function DigestSummaryCard() {
 
   const notFound = error != null && isDigestNotFound(error);
   const status = data && {
-    partial: '部分章节缺失', failed: '生成失败', running: '生成中', pending: '待生成', success: '',
+    partial: '部分完成', failed: '生成失败', running: '生成中', pending: '待生成', success: '',
   }[data.status];
 
   return (

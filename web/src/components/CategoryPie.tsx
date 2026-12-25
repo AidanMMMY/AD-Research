@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import ReactECharts from 'echarts-for-react/lib/core';
 import echarts from '@/utils/echarts';
 import type { EChartsOption } from 'echarts';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { resolveChartColors } from '@/utils/chartColors';
+import { resolveChartColors, subscribeChartThemeCache } from '@/utils/chartColors';
 
 interface CategoryPieProps {
   data: Record<string, { count: number; weight: number }>;
@@ -13,11 +13,7 @@ interface CategoryPieProps {
 export default function CategoryPie({ data, mode = 'count' }: CategoryPieProps) {
   const isMobile = useIsMobile();
   const [, setThemeTick] = useState(0);
-  useEffect(() => {
-    const handler = () => setThemeTick((t) => t + 1);
-    document.addEventListener('themechange', handler);
-    return () => document.removeEventListener('themechange', handler);
-  }, []);
+  useEffect(() => subscribeChartThemeCache(() => setThemeTick(t => t+1)), []);
 
   const entries = Object.entries(data);
   const pieData = entries.map(([name, val]) => ({
@@ -29,9 +25,7 @@ export default function CategoryPie({ data, mode = 'count' }: CategoryPieProps) 
   // chart-color resolver (chartColors.ts) with bare token names; explicit
   // fallbacks mirror the dark-theme defaults in theme.css so SSR / no-DOM
   // still renders correctly.
-  const palette = useMemo(
-    () =>
-      resolveChartColors(
+  const palette = resolveChartColors(
         [
           '--accent',
           '--color-rise',
@@ -43,25 +37,11 @@ export default function CategoryPie({ data, mode = 'count' }: CategoryPieProps) 
           '--color-fall-dim',
         ],
         ['#60A5FA', '#FF8585', '#7DCB99', '#9CA3AF', '#A0A0A0', 'rgba(96, 165, 250, 0.12)', 'rgba(255, 133, 133, 0.14)', 'rgba(125, 203, 153, 0.14)'],
-      ),
-    [],
-  );
-  const bgElevated = useMemo(
-    () => resolveChartColors(['--bg-elevated'], ['#161B22']),
-    [],
-  );
-  const borderDefault = useMemo(
-    () => resolveChartColors(['--border-default'], ['#30363D']),
-    [],
-  );
-  const textPrimary = useMemo(
-    () => resolveChartColors(['--text-primary'], ['#E6EDF3']),
-    [],
-  );
-  const textSecondary = useMemo(
-    () => resolveChartColors(['--text-secondary'], ['#A0A0A0']),
-    [],
-  );
+      );
+  const bgElevated = resolveChartColors(['--bg-elevated'], ['#161B22']);
+  const borderDefault = resolveChartColors(['--border-default'], ['#30363D']);
+  const textPrimary = resolveChartColors(['--text-primary'], ['#E6EDF3']);
+  const textSecondary = resolveChartColors(['--text-secondary'], ['#A0A0A0']);
 
   const option: EChartsOption = {
     backgroundColor: 'transparent',

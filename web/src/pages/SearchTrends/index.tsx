@@ -1,3 +1,4 @@
+import { useChartPalette } from '@/hooks/useChartPalette';
 import { useMemo, useState, type ReactNode } from 'react';
 import './styles.css';
 import {
@@ -205,23 +206,28 @@ export default function SearchTrendsPage() {
 
   /* Dual-source trend chart: one line per source (baidu / google) across the
      compare window. The table below stays as the secondary detail view. */
+  const palette = useChartPalette();
   const compareChartOption: EChartsOption | null = useMemo(() => {
     if (!compareData || compareData.series.length === 0) return null;
     const dates = Array.from(new Set(compareData.series.map((s) => s.trade_date))).sort();
     const sources = Array.from(new Set(compareData.series.map((s) => s.source)));
     return {
-      tooltip: { trigger: 'axis' },
-      legend: { data: sources },
+      color: palette.series,
+      textStyle: palette.textStyle,
+      tooltip: { ...palette.tooltip, trigger: 'axis' },
+      legend: { data: sources, textStyle: palette.textStyle },
       grid: { left: 60, right: 20, top: 40, bottom: 50 },
       xAxis: {
         type: 'category',
         data: dates,
-        axisLabel: { rotate: 45, fontSize: 10 },
+        axisLabel: { rotate: 45, fontSize: 11, color: palette.label },
       },
       yAxis: {
         type: 'value',
         name: '指数值',
-        axisLabel: { fontSize: 11 },
+        axisLabel: { fontSize: 11, color: palette.label },
+        nameTextStyle: palette.textStyle,
+        splitLine: palette.splitLine,
       },
       series: sources.map((src) => ({
         name: src,
@@ -233,7 +239,7 @@ export default function SearchTrendsPage() {
         ),
       })),
     };
-  }, [compareData]);
+  }, [compareData, palette]);
 
   return (
     <AdxShell>
