@@ -179,6 +179,7 @@ DEFAULT_SYSTEM_PROMPT = (
     "判定标准：\n"
     "- knowledge=true：宏观分析、市场评论、研报、政策解读、行业研究、"
     "读书笔记、作者原创观点。\n"
+    "财经事实快讯、官方公告和经济数据发布也属于 knowledge=true。缺少观点或篇幅短不能判为营销。\n"
     "- knowledge=false：营销活动、课程报名、会议 / 直播 / 峰会邀请、"
     "付费推广、内部活动、会员招募、销售导向内容。\n"
     '只输出 JSON，不要任何解释：{"knowledge": true|false, "confidence": 0.0_to_1.0}'
@@ -192,6 +193,7 @@ DEFAULT_SYSTEM_PROMPT_EN = (
     "Criteria:\n"
     "- knowledge=true: macro analysis, market commentary, research "
     "reports, policy interpretation, industry research, original opinion.\n"
+    "Keep factual news, official announcements and economic data releases even when brief or without opinion.\n"
     "- knowledge=false: marketing or promotional content, sponsored "
     "posts, course / event / webinar promotion, paid-subscription "
     "pitches, sales-oriented content.\n"

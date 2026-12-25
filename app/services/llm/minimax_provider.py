@@ -3,10 +3,11 @@
 Uses the openai Python SDK with custom base_url pointing to MiniMax.
 Requires MINIMAX_API_KEY env var (or MINIMAX_CN_API_KEY for China endpoint).
 
-Default model: minimax-m3 (可通过 MINIMAX_MODEL env 覆盖)
+Default model: MiniMax-M3 (可通过 MINIMAX_MODEL env 覆盖)
 API docs: https://platform.minimax.io/docs
 """
 
+import logging
 import os
 import re
 
@@ -33,11 +34,13 @@ def _strip_think(text: str) -> str:
     stripped = _THINK_UNCLOSED_RE.sub("", stripped)
     return stripped.strip()
 
-_DEFAULT_MODEL = "minimax-m3"
+
+logger = logging.getLogger(__name__)
+_DEFAULT_MODEL = "MiniMax-M3"
 # Global endpoint (for users outside China)
 _BASE_URL = "https://api.minimax.io/v1"
 # China endpoint
-_CN_BASE_URL = "https://api.minimaxi.com/v1"
+_CN_BASE_URL = "https://api.minimax.cn/v1"
 
 _NO_KEY_MSG = (
     "AI 功能未配置。请在 .env 中设置 MINIMAX_API_KEY。\n"
@@ -50,7 +53,7 @@ class MiniMaxProvider(LLMProvider):
     """MiniMax LLM provider via OpenAI-compatible API.
 
     MiniMax's API is fully compatible with the OpenAI SDK.
-    Supports both global (api.minimax.io) and China (api.minimaxi.com) endpoints.
+    Supports both global (api.minimax.io) and China (api.minimax.cn) endpoints.
     """
 
     def __init__(self, model: str | None = None) -> None:
@@ -75,9 +78,11 @@ class MiniMaxProvider(LLMProvider):
             self._client = OpenAI(
                 api_key=api_key,
                 base_url=base_url,
+                max_retries=0,
                 timeout=httpx.Timeout(60.0, connect=10.0),
             )
-        self.model = model or os.getenv("MINIMAX_MODEL", "") or _DEFAULT_MODEL
+        requested = model or os.getenv("MINIMAX_MODEL", "") or _DEFAULT_MODEL
+        self.model = _DEFAULT_MODEL if requested.lower() == "minimax-m3" else requested
 
     @property
     def is_available(self) -> bool:
@@ -100,13 +105,7 @@ class MiniMaxProvider(LLMProvider):
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
 
-        kwargs: dict = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": temperature,
-        }
-        response = self._client.chat.completions.create(**kwargs)
-        return _strip_think(response.choices[0].message.content or "")
+        return self._request(messages, max_tokens, temperature)
 
     def chat(
         self,
@@ -124,18 +123,43 @@ class MiniMaxProvider(LLMProvider):
         if system:
             api_messages.append({"role": "system", "content": system})
         for msg in messages:
-            api_messages.append({
-                "role": msg.get("role", "user"),
-                "content": msg.get("content", ""),
-            })
+            api_messages.append(
+                {
+                    "role": msg.get("role", "user"),
+                    "content": msg.get("content", ""),
+                }
+            )
 
-        kwargs: dict = {
-            "model": self.model,
-            "messages": api_messages,
-            "temperature": temperature,
-        }
-        response = self._client.chat.completions.create(**kwargs)
-        return _strip_think(response.choices[0].message.content or "")
+        return self._request(api_messages, max_tokens, temperature)
+
+    def _request(self, messages: list[dict], max_tokens: int, temperature: float) -> str:
+        if self._client is None:
+            raise RuntimeError("MiniMax unavailable")
+        # M3 counts reasoning tokens towards the completion limit. Keep a bounded
+        # allowance even for the short JSON classification calls.
+        is_m3 = self.model == _DEFAULT_MODEL
+        response = self._client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            temperature=1.0 if is_m3 else temperature,
+            max_tokens=max_tokens + 1024 if is_m3 else max_tokens,
+        )
+        choice = response.choices[0] if response.choices else None
+        usage = response.usage
+        logger.info(
+            "MiniMax requested=%s returned=%s finish=%s input_tokens=%s output_tokens=%s",
+            self.model,
+            response.model,
+            choice.finish_reason if choice else "none",
+            usage.prompt_tokens if usage else None,
+            usage.completion_tokens if usage else None,
+        )
+        if not choice or choice.finish_reason != "stop":
+            raise RuntimeError("Incomplete MiniMax response")
+        text = _strip_think(choice.message.content or "").strip()
+        if not text:
+            raise RuntimeError("Empty MiniMax response")
+        return text
 
     def check_health(self) -> bool:
         if not self._available:
