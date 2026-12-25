@@ -42,6 +42,10 @@ def test_shared_job_links_and_independent_trigger_counts():
     from app.scripts.scheduler_inventory import links
 
     assert links("close_score_calculation") == ("shared", ["score_calculation"])
+    assert links("a_share_close_reconciliation") == (
+        "shared",
+        ["etf_close_repair", "a_share_daily_etl", "a_stock_daily_etl"],
+    )
     assert links("etf_holdings_quarterly_10_25") == ("shared", ["etf_holdings"])
     assert links("a_stock_discovery") == ("alias", ["a_share_stock_discovery"])
     assert links("news_test") == ("same_id", ["news_test"])

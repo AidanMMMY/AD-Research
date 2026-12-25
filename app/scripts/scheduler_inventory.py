@@ -25,7 +25,13 @@ SHARED = {
     "score_calculation": ["score_calculation"],
     "a_share_indicator_fallback": ["indicator_calculation"],
     "indicator_calculation": ["indicator_calculation"],
-    "a_share_close_reconciliation": ["a_share_daily_etl", "a_stock_daily_etl"],
+    # The dated ETF repair runs first. A sufficiently complete snapshot skips
+    # the full daily scan. These are possible writers, not additive totals.
+    "a_share_close_reconciliation": [
+        "etf_close_repair",
+        "a_share_daily_etl",
+        "a_stock_daily_etl",
+    ],
     "etf_holdings": ["etf_holdings"],
 }
 SUMMARY = """
