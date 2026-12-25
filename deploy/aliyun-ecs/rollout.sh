@@ -1,6 +1,57 @@
 #!/usr/bin/env bash
 # Sourced by update.sh under the deployment flock. The temporary API has no
 # host ports, scheduler, migration entrypoint or writable web volume.
+resolve_serving_commit() {
+    # The checkout can already point at a failed build. Prefer the image
+    # serving requests when a release is retried with a newer checkout.
+    local image ref
+    image=$(docker inspect -f '{{.Config.Image}}' "$BACKEND_CONTAINER" 2>/dev/null || true)
+    ref="${DEPLOY_PREVIOUS_SHA:-}"
+    if [[ "$image" =~ ^ad-research:([0-9a-f]{7,40})$ ]]; then
+        ref="${BASH_REMATCH[1]}"
+    fi
+    if [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]]; then
+        git -C "$PROJECT_ROOT" rev-parse --short --verify "$ref^{commit}"
+    fi
+}
+
+schema_switch_mode() {
+    # The runner starts inside deploy/aliyun-ecs. Pathspecs must be relative
+    # to the repository root. A git error must never authorize a cutover.
+    local rc
+    if [[ -z "$1" ]]; then
+        echo migration
+    elif git -C "$PROJECT_ROOT" diff --quiet "$1" HEAD -- alembic alembic.ini; then
+        echo rolling
+    else
+        rc=$?
+        if [[ "$rc" != 1 ]]; then return "$rc"; fi
+        echo migration
+    fi
+}
+
+check_upgrade_path() {
+    # Validate the target migration graph offline. The backend entrypoint
+    # remains the only process allowed to run alembic upgrade.
+    local current
+    current=$(docker exec alloyresearch-postgres sh -c \
+        'psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM alembic_version"')
+    if [[ ! "$current" =~ ^[a-zA-Z0-9_]+$ ]]; then
+        echo "[ERROR] 无法确定唯一数据库版本，取消切换" >&2
+        return 1
+    fi
+    docker run --rm --network none --user app --entrypoint python "$1" -c '
+import sys
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+head = scripts.get_current_head()
+if not head or not any(r.revision == sys.argv[1] for r in scripts.iterate_revisions(head, "base")):
+    raise SystemExit("No forward migration path from database to image")
+print("[INFO] 已核对数据库升级路径", sys.argv[1], "->", head)
+' "$current"
+}
+
 backend_ready() {
     docker exec "$1" python -c '
 import json, sys, urllib.request

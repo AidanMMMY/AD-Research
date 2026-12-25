@@ -160,23 +160,18 @@ bash "$SCRIPT_DIR/check-jobs.sh"
 bash "$SCRIPT_DIR/wait-for-tasks.sh" 240
 source "$SCRIPT_DIR/rollout.sh"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-alloyresearch-backend}"
-previous="${DEPLOY_PREVIOUS_SHA:-}"
-if [[ -z "$previous" ]]; then
-    previous=$(docker inspect -f '{{.Config.Image}}' "$BACKEND_CONTAINER" | sed -n 's/^ad-research://p')
-fi
-keep_previous=""
-if [[ "$previous" =~ ^[0-9a-f]{7,40}$ ]]; then
-    keep_previous=$(git rev-parse --short --verify "$previous^{commit}")
-fi
+keep_previous=$(resolve_serving_commit)
+switch_mode=$(schema_switch_mode "$keep_previous")
 
 log_step "2/4 核对迁移与临时服务"
 workers=(celery-worker-indicator celery-worker-cninfo)
 stop=(backend "${workers[@]}")
-if [[ -n "$keep_previous" ]] && git diff --quiet "$previous" HEAD -- alembic alembic.ini; then
+if [[ "$switch_mode" == rolling ]]; then
     # Require the actual DB revision to match before any new API serves traffic.
     bash "$SCRIPT_DIR/check-rollback.sh" "ad-research:$GIT_SHA"
     prepare_rollout
 else
+    check_upgrade_path "ad-research:$GIT_SHA"
     log_warn "数据库迁移或基线未知，使用停机切换"
     stop+=(nginx)
 fi

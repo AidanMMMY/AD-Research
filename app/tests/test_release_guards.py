@@ -98,7 +98,9 @@ def test_rollout_only_routes_after_readiness_and_keeps_primary_on_failure():
             assert "switch rollout" not in result.stdout
             assert "stop old application" not in result.stdout
         else:
-            assert result.stdout.index("switch rollout") < result.stdout.index("stop old application")
+            assert result.stdout.index("switch rollout") < result.stdout.index(
+                "stop old application"
+            )
 
 
 def test_failed_primary_does_not_remove_serving_standby():
@@ -115,3 +117,107 @@ def test_failed_primary_does_not_remove_serving_standby():
     rollout_cleanup
     """
     subprocess.run(["bash", "-c", script, "test", str(DEPLOY)], check=True, timeout=4)
+
+
+def test_schema_diff_from_compose_directory_uses_serving_version(tmp_path):
+    # Simulate a checkout that advanced before the previous rollout succeeded.
+    subdir = tmp_path / "deploy" / "aliyun-ecs"
+    subdir.mkdir(parents=True)
+    migrations = tmp_path / "alembic" / "versions"
+    migrations.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.check_output(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            cwd=tmp_path,
+            text=True,
+            timeout=5,
+        ).strip()
+
+    git("init", "-q")
+    (tmp_path / "alembic.ini").write_text("[alembic]")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    old = git("rev-parse", "--short", "HEAD")
+    (migrations / "new.py").write_text("# migration")
+    git("add", ".")
+    git("commit", "-qm", "schema")
+    after = git("rev-parse", "--short", "HEAD")
+    (tmp_path / "README").write_text("retry")
+    git("add", ".")
+    git("commit", "-qm", "retry")
+    script = """
+    set -euo pipefail
+    source "$1/rollout.sh"
+    PROJECT_ROOT="$2"
+    BACKEND_CONTAINER=backend
+    DEPLOY_PREVIOUS_SHA="$3"
+    docker() { echo "ad-research:$ACTIVE"; }
+    previous=$(resolve_serving_commit)
+    schema_switch_mode "$previous"
+    """
+    for active, mode in [(old, "migration"), (after, "rolling"), ("latest", "rolling")]:
+        result = subprocess.check_output(
+            ["bash", "-c", script, "test", str(DEPLOY), str(tmp_path), after],
+            cwd=subdir,
+            env={**os.environ, "ACTIVE": active},
+            text=True,
+            timeout=5,
+        )
+        assert result.strip() == mode
+    (tmp_path / "alembic.ini").write_text("changed")
+    git("commit", "-qam", "alembic config")
+    result = subprocess.check_output(
+        ["bash", "-c", script, "test", str(DEPLOY), str(tmp_path), after],
+        cwd=subdir,
+        env={**os.environ, "ACTIVE": after},
+        text=True,
+        timeout=5,
+    )
+    assert result.strip() == "migration"
+
+
+def test_forward_migration_rejects_an_unknown_version_before_stopping():
+    import sys
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    root = DEPLOY.parents[1]
+    chain = ScriptDirectory.from_config(Config(str(root / "alembic.ini")))
+    head = chain.get_current_head()
+    script = """
+    set -euo pipefail
+    source "$1/rollout.sh"
+    docker() {
+        if [[ "$1" == exec ]]; then printf '%s\\n' "$REV"; return; fi
+        [[ "$1" == run && "$3" == --network && "$4" == none ]] || exit 8
+        while [[ "$1" != -c ]]; do shift; done
+        "$PYTHON" "$@"
+    }
+    check_upgrade_path test-image
+    """
+    for rev, ok in [
+        (head, True),
+        ("d4acb92018a1", True),
+        ("unknown", False),
+        ("", False),
+        ("a\nb", False),
+    ]:
+        proc = subprocess.run(
+            ["bash", "-c", script, "test", str(DEPLOY)],
+            cwd=root,
+            env={**os.environ, "PYTHON": sys.executable, "REV": rev},
+            capture_output=True,
+            timeout=12,
+        )
+        assert (proc.returncode == 0) is ok, proc.stderr
