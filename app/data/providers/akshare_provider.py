@@ -1,13 +1,14 @@
-import contextlib
 import re
 import threading
 import time
 import warnings
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 
 import akshare as ak
 import pandas as pd
+from requests import exceptions as request_errors
 
 from app.core.exceptions import DataProviderError
 from app.data.providers.base import DataProvider, ETFInfo, MarketHours
@@ -104,13 +105,50 @@ class _RateLimiter:
             self._last_acquire = now
 
 
+def _bar_failure(exc: Exception) -> str:
+    # Do not record exception text, URLs or request parameters.
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int) and 400 <= status < 600:
+        return f"http_{status}"
+    if isinstance(exc, (TimeoutError, request_errors.Timeout)):
+        return "timeout"
+    if isinstance(exc, (ConnectionError, request_errors.ConnectionError)):
+        return "connection"
+    if isinstance(exc, (KeyError, TypeError, ValueError)):
+        return "invalid_response"
+    return "other_error"
+
+
+class _BarBatch:
+    """Counters and circuit state are local to a single parallel fetch."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stats: dict[str, Counter] = {}
+        self.blocked: set[str] = set()
+        self.em_failures = 0
+
+    def skip(self, source: str) -> bool:
+        with self.lock:
+            if source not in self.blocked:
+                return False
+            self.stats[source]["skipped"] += 1
+            return True
+
+    def record(self, source: str, outcome: str, *, failed: bool = False) -> None:
+        with self.lock:
+            self.stats.setdefault(source, Counter())[outcome] += 1
+            if source == "eastmoney":
+                self.em_failures = self.em_failures + 1 if failed else 0
+                if self.em_failures >= 2:
+                    self.blocked.add(source)
+            if outcome in {"http_401", "http_403", "http_429"}:
+                self.blocked.add(source)
+
+
 class AkshareProvider(DataProvider):
     def __init__(self, prefer_sina: bool = False):
         self._prefer_sina = prefer_sina
-        self._em_available = True  # Adaptive: set to False if EM keeps failing
-        self._em_fail_count = 0
-        self._em_fail_threshold = 2
-        self._state_lock = threading.Lock()
         self._limiter = _RateLimiter(_API_DELAY)
 
     @property
@@ -247,57 +285,32 @@ class AkshareProvider(DataProvider):
         return df
 
     def _fetch_single_etf(
-        self, code: str, start_date: date, end_date: date
+        self, code: str, start_date: date, end_date: date, batch: _BarBatch
     ) -> pd.DataFrame:
-        """获取单个 ETF 的日线数据，带自适应限流.
-
-        默认优先使用 EM 接口，检测到 EM 不可用时自动切换为 Sina.
-        如果初始化时 prefer_sina=True，则优先使用 Sina 接口（更稳定，适合补跑）.
-        """
-        pure_code = code.split(".")[0]
-        df = pd.DataFrame()
-
-        # If prefer_sina, try Sina first
+        """Try each eligible source once per symbol. Keep successful fallbacks."""
+        feeds = [
+            ("eastmoney", self._fetch_daily_bars_em),
+            ("sina", self._fetch_daily_bars_sina),
+        ]
         if self._prefer_sina:
+            feeds.reverse()
+        for source, fetch in feeds:
+            if batch.skip(source):
+                continue
             self._limiter.acquire()
+            # Another worker may have received an explicit denial while we waited.
+            if batch.skip(source):
+                continue
             try:
-                df = self._fetch_daily_bars_sina(code, pure_code, start_date, end_date)
-                if not df.empty:
-                    return df
-            except Exception:
-                pass
-
-        # Try EM interface (if still considered available)
-        with self._state_lock:
-            em_available = self._em_available
-
-        if em_available:
-            self._limiter.acquire()
-            try:
-                df = self._fetch_daily_bars_em(code, pure_code, start_date, end_date)
-                if not df.empty:
-                    with self._state_lock:
-                        self._em_fail_count = 0
-                    return df
-                # Empty but no error - maybe no data for this period
-                with self._state_lock:
-                    self._em_fail_count = 0
-            except Exception:
-                with self._state_lock:
-                    self._em_fail_count += 1
-                    if self._em_fail_count >= self._em_fail_threshold:
-                        self._em_available = False
-                        print(
-                            f"     [INFO] EM 接口连续失败 {self._em_fail_threshold} 次，"
-                            "后续将直接使用 Sina 接口"
-                        )
-
-        # Fallback to Sina (or primary if EM is down)
-        self._limiter.acquire()
-        with contextlib.suppress(Exception):
-            df = self._fetch_daily_bars_sina(code, pure_code, start_date, end_date)
-
-        return df
+                df = fetch(code, code.split(".")[0], start_date, end_date)
+                if df.empty:
+                    batch.record(source, "empty")
+                    continue
+                batch.record(source, "target" if df["trade_date"].eq(end_date).any() else "older")
+                return df
+            except Exception as exc:
+                batch.record(source, _bar_failure(exc), failed=True)
+        return pd.DataFrame()
 
     def fetch_daily_bars(
         self, codes: list[str], start_date: date, end_date: date
@@ -313,31 +326,23 @@ class AkshareProvider(DataProvider):
         返回 DataFrame 列：etf_code, trade_date, open, high, low, close,
                           volume, amount, change_pct, turnover_rate, adj_factor
         """
+        batch = _BarBatch()
         all_frames: list[pd.DataFrame] = []
 
         with ThreadPoolExecutor(max_workers=_MAX_WORKERS) as executor:
-            futures = {
-                executor.submit(
-                    self._fetch_single_etf, code, start_date, end_date
-                ): code
+            futures = [
+                executor.submit(self._fetch_single_etf, code, start_date, end_date, batch)
                 for code in codes
-            }
+            ]
             for future in as_completed(futures):
-                code = futures[future]
                 try:
-                    # 单个 ETF 最多等 60 秒，避免某只 ETF 网络请求 hang 死拖垮整批
-                    df = future.result(timeout=60)
+                    df = future.result()
                     if not df.empty:
                         all_frames.append(df)
-                except TimeoutError:
-                    print(f"[AkshareProvider] 获取 {code} 日线数据超时，跳过")
                 except Exception as exc:
-                    print(f"[AkshareProvider] 获取 {code} 日线数据失败: {exc}")
+                    batch.record("worker", _bar_failure(exc), failed=True)
 
-        if not all_frames:
-            return pd.DataFrame()
-
-        result = pd.concat(all_frames, ignore_index=True)
+        result = pd.concat(all_frames, ignore_index=True) if all_frames else pd.DataFrame()
 
         # 统一列顺序
         ordered_cols = [
@@ -346,7 +351,7 @@ class AkshareProvider(DataProvider):
         ]
         existing_cols = [c for c in ordered_cols if c in result.columns]
         result = result[existing_cols]
-
+        result.attrs["source_stats"] = {k: dict(v) for k, v in batch.stats.items()}
         return result
 
     def fetch_realtime_quotes(self, codes: list[str]) -> pd.DataFrame:

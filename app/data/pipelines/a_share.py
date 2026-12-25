@@ -77,13 +77,25 @@ class AShareETLPipeline(ETLPipeline):
 
         df = self.provider.fetch_daily_bars(codes, start_date, end_date)
 
-        if df.empty:
-            return df
-
-        # 4. Keep only target date's data
-        df = df[df["trade_date"] == target_date].copy()
-
-        return df
+        # Distinguish a missing target session from a completely unavailable feed.
+        # Rows from the lookback window must never substitute for today's close.
+        current = df if df.empty else df[df["trade_date"] == target_date].copy()
+        if not df.empty:
+            current.attrs["latest_observed"] = df["trade_date"].max().isoformat()
+        if current.empty:
+            stats = df.attrs.get("source_stats", {})
+            denied = {"http_401", "http_403", "http_429"}
+            if any(denied.intersection(counts) for counts in stats.values()):
+                current.attrs["defer_retry"] = "access_limited"
+            elif (
+                not df.empty
+                and df["trade_date"].max() < target_date
+                and df["etf_code"].nunique() >= len(codes) * 0.90
+            ):
+                # A full re-scan 30s later repeats thousands of requests. Leave the
+                # failure visible and let the independent closing check reconcile it.
+                current.attrs["defer_retry"] = "only_older_rows"
+        return current
 
     def load(self, data: pd.DataFrame) -> int:
         """Upsert daily bar records into ``instrument_daily_bar``.

@@ -40,6 +40,7 @@ class ETLResult:
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
     quality: str | None = None
+    defer_retry: str | None = None
 
 
 class ETLPipeline(ABC):
@@ -142,6 +143,7 @@ class ETLPipeline(ABC):
         market = _PROVIDER_MARKET_MAP.get(self.provider.name)
         actual = 0
         rejected_bars = 0
+        observations = {}
 
         def quality(reason: str) -> None:
             result.quality = reason
@@ -155,6 +157,8 @@ class ETLPipeline(ABC):
                 ),
                 "actual": actual,
                 "written": result.records,
+                **observations,
+                **({"defer_retry": result.defer_retry} if result.defer_retry else {}),
                 **({"rejected_bars": rejected_bars} if rejected_bars else {}),
             }
 
@@ -162,6 +166,11 @@ class ETLPipeline(ABC):
         try:
             # 1. Extract
             raw_df = self.extract()
+            observations = {
+                key: raw_df.attrs[key]
+                for key in ("source_stats", "latest_observed")
+                if key in raw_df.attrs
+            }
             rejected_bars = int(raw_df.attrs.get("rejected_bars", 0))
             if rejected_bars:
                 result.warnings.append(f"Rejected {rejected_bars} invalid daily bars")
@@ -180,6 +189,7 @@ class ETLPipeline(ABC):
                     result.warnings.append(reason)
                     self._update_log(status="skipped", records=0)
                     return result
+                result.defer_retry = raw_df.attrs.get("defer_retry")
                 failure = "empty_extract"
                 raise ValueError(f"{self.provider.name}: empty extract for {target or 'requested range'}")
 
@@ -261,7 +271,7 @@ class ETLPipeline(ABC):
 
         for attempt in range(max_attempts):
             result = self.run()
-            if result.success:
+            if result.success or result.defer_retry:
                 return result
 
             if attempt < max_attempts - 1:
