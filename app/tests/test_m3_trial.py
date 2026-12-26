@@ -189,7 +189,12 @@ def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
             raise error
         return SimpleNamespace(
             model="MiniMax-M3",
-            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=8),
+            usage=SimpleNamespace(
+                prompt_tokens=5,
+                completion_tokens=8,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=2),
+                completion_tokens_details=SimpleNamespace(reasoning_tokens=0),
+            ),
             choices=[
                 SimpleNamespace(
                     finish_reason="stop",
@@ -221,6 +226,14 @@ def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
         with pytest.raises(ValueError, match="protected"):
             service.generate(day, repair_failed=True)
         assert len(calls) == 7
+        digest = trial.report()["5h"]["by_workflow"]["digest"]
+        assert digest["ok"] == digest["calls"] == 7
+        assert digest["tokens"] == {
+            "input": {"total": 35, "reported_calls": 7},
+            "output": {"total": 56, "reported_calls": 7},
+            "cached_input": {"total": 14, "reported_calls": 7},
+            "reasoning_output": {"total": 0, "reported_calls": 7},
+        }
     service.notify.assert_not_called()
 
 
@@ -280,3 +293,19 @@ def test_fresh_rating_writes_once_then_summary_and_translation(subscription, mon
     db.refresh(new)
     assert new.summary_zh and new.title_zh
     assert trial.report()["5h"]["actions"]["rating"] == 1
+
+
+def test_usage_detail_absence_is_unknown_and_writes_are_independent():
+    stats = trial._by_workflow(
+        [
+            {"kind": "rating", "result": "ok", "input": 3, "output": 1},
+            {"kind": "rating", "result": "throttle", "http": 429},
+        ],
+        [{"kind": "news_summary", "selected": 1, "cached": 1, "saved": 0}],
+    )
+    assert stats["rating"]["http_429"] == 1
+    assert stats["rating"]["tokens"]["input"] == {"total": 3, "reported_calls": 1}
+    assert stats["rating"]["tokens"]["cached_input"] == {"total": None, "reported_calls": 0}
+    assert stats["rating"]["writes"] is None
+    assert stats["news_summary"]["calls"] == 0
+    assert stats["news_summary"]["writes"] == {"selected": 1, "cached": 1, "saved": 0}

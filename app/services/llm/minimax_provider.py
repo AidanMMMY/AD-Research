@@ -171,6 +171,14 @@ class MiniMaxProvider(LLMProvider):
                 input=usage.prompt_tokens or 0,
                 output=usage.completion_tokens or 0,
             )
+            # These are subsets of the totals. Missing detail is not zero usage.
+            for field, details, key in (
+                ("cached_input", "prompt_tokens_details", "cached_tokens"),
+                ("reasoning_output", "completion_tokens_details", "reasoning_tokens"),
+            ):
+                value = getattr(getattr(usage, details, None), key, None)
+                if type(value) is int and value >= 0:
+                    event[field] = value
             if (
                 not choice
                 or choice.finish_reason != "stop"

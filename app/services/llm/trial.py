@@ -380,12 +380,45 @@ def state():
         return {"available": False, "state": "unknown"}
 
 
+def _by_workflow(rows, writes):
+    """Attribute calls and confirmed business writes independently of billing."""
+    groups = {}
+    for event in rows:
+        groups.setdefault(event["kind"], []).append(event)
+    saved = {}
+    for write in writes:
+        saved.setdefault(write["kind"], []).append(write)
+    result = {}
+    for kind in sorted(groups.keys() | saved.keys()):
+        events = groups.get(kind, [])
+        outcomes = saved.get(kind, [])
+        tokens = {}
+        for field in ("input", "output", "cached_input", "reasoning_output"):
+            values = [e[field] for e in events if field in e]
+            tokens[field] = {
+                "total": sum(values) if values else None,
+                "reported_calls": len(values),
+            }
+        result[kind] = {
+            "calls": len(events),
+            "ok": sum(e["result"] == "ok" for e in events),
+            "http_429": sum(e.get("http") == 429 for e in events),
+            "tokens": tokens,
+            "writes": (
+                {k: sum(w[k] for w in outcomes) for k in ("selected", "saved", "cached")}
+                if outcomes else None
+            ),
+        }
+    return result
+
+
 def report():
     """No credentials, prompts, IDs, content or upstream messages in output."""
     r = get_redis_client()
     now = time.time()
     blocked = [json.loads(s) for s in r.lrange(PREFIX + "blocked", 0, -1)]
     events = [json.loads(s) for s in r.lrange(PREFIX + "events", 0, -1)]
+    writes = [json.loads(s) for s in r.lrange(PREFIX + "outputs", 0, -1)]
     samples = [json.loads(s) for s in r.lrange(PREFIX + "samples", 0, -1)]
     result = {
         "utc": datetime.now(UTC).isoformat(),
@@ -393,7 +426,7 @@ def report():
         "pause_seconds": max(0, r.ttl(PREFIX + "pause")),
         "latest": samples[:1],
         "recent": events[:8],
-        "writes": [json.loads(s) for s in r.lrange(PREFIX + "outputs", 0, 11)],
+        "writes": writes[:12],
     }
     for label, period in (("5h", WINDOW), ("24h", 86400), ("7d", WEEK)):
         rows = [e for e in events if e["at"] > now - period]
@@ -401,6 +434,8 @@ def report():
         result[label] = {
             "attempts": r.zcount(PREFIX + "attempts", now - period, "+inf"),
             "events_capped": len(events) >= 15000 and events[-1]["at"] > now - period,
+            "writes_capped": len(writes) >= 12000 and writes[-1]["at"] > now - period,
+            "by_workflow": _by_workflow(rows, [w for w in writes if w["at"] > now - period]),
             "results": dict(Counter(e["result"] for e in rows)),
             "provider_http": dict(Counter(str(e["http"]) for e in rows if e.get("http"))),
             "local_blocks": dict(Counter(e["reason"] for e in blocked if e["at"] > now - period)),
