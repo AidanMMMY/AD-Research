@@ -45,6 +45,13 @@ class LLMService:
         if not trial.permitted():
             raise DataProviderError("AI generation unavailable")
         namespace = "complete:m3:trial" if trial.enabled() else "complete"
+        if trial.uses_ark():
+            from app.services.llm.ark_standard import MODEL, budget
+
+            if not budget():
+                raise DataProviderError("AI generation unavailable")
+
+            namespace = "complete:ark:" + MODEL
         key = self._cache_key(namespace, prompt, system or "", str(max_tokens))
         cached = cache_get(key)
         if cached is not None:

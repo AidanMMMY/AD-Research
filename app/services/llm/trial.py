@@ -37,6 +37,14 @@ def enabled():
     return bool(os.getenv("M3_TRIAL_USER_ID", "").strip())
 
 
+def uses_ark():
+    return enabled() and os.getenv("ALLOY_PERSONAL_TEXT_BACKEND", "minimax") == "ark"
+
+
+def request_kind():
+    return _KIND.get()
+
+
 def owner(user):
     expected = os.getenv("M3_TRIAL_USER_ID", "").strip()
     return expected.isdecimal() and int(expected) > 0 and str(getattr(user, "id", None)) == expected
@@ -112,7 +120,7 @@ def quota(r):
 
 
 def observe():
-    if not enabled():
+    if not enabled() or uses_ark():
         return
     try:
         q = quota(get_redis_client())
@@ -205,7 +213,7 @@ def _blocked(reason):
 def preflight_blocked():
     """Only for explicit actions. Health checks must continue to use state()."""
     current = state()
-    if current and permitted():
+    if current and permitted() and not uses_ark():
         code = current.get("state")
         _blocked("preflight_" + (code if code in {"cooldown", "quota"} else "unknown"))
     return bool(current)
@@ -271,6 +279,10 @@ def reservation():
 
 def state():
     """Read-only UI status. No quota request or generation on a health probe."""
+    if uses_ark():
+        from app.services.llm.ark_standard import state as ark_state
+
+        return ark_state()
     try:
         r = get_redis_client()
         ttl = r.ttl(PREFIX + "pause")

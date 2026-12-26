@@ -37,6 +37,7 @@ router = APIRouter()
 # Provider display metadata for /ai/status. Keyed by lowercase provider
 # class name (sans "Provider"). Keep in sync with app.services.llm.
 _PROVIDER_META = {
+    "ark": ("ark", "https://console.volcengine.com/ark/", "方舟标准 API"),
     "glm": ("glm", "https://open.bigmodel.cn/", ""),
     "minimax": ("minimax", "https://platform.minimax.io/", "低 (MiniMax 按量计费)"),
     "deepseek": ("deepseek", "https://platform.deepseek.com/", "极低 (¥2/百万token)"),
@@ -198,7 +199,7 @@ def get_ai_status(
         info.update(setup_url=url, monthly_cost_estimate=cost)
     if trial.enabled():
         info.update(trial.state())
-        info["monthly_cost_estimate"] = "个人订阅试用"
+        info["monthly_cost_estimate"] = "方舟标准 API" if trial.uses_ark() else "个人订阅试用"
     return AIStatusResponse(**info)
 
 

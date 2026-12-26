@@ -63,7 +63,7 @@ class MiniMaxProvider(LLMProvider):
         if trial.enabled():
             api_key = os.getenv("MINIMAX_CN_API_KEY", "")
             model = _DEFAULT_MODEL
-        self._available = bool(api_key) and trial.permitted()
+        self._available = bool(api_key) and trial.permitted() and not trial.uses_ark()
 
         # Use China endpoint if:
         #   1. MINIMAX_CN_API_KEY is explicitly set, OR

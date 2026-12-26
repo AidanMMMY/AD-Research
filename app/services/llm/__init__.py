@@ -49,7 +49,7 @@ def _chain_order() -> list[str]:
     """Ordered provider names from env, with the legacy LLM_PROVIDER
     override hoisted to the front."""
     if trial.enabled():
-        return ["minimax"]
+        return ["ark"] if trial.uses_ark() else ["minimax"]
     raw = os.getenv("LLM_PROVIDER_CHAIN", "")
     order = [s.strip().lower() for s in raw.split(",") if s.strip()] or list(_DEFAULT_CHAIN)
     legacy = os.getenv("LLM_PROVIDER", "").strip().lower()
@@ -67,6 +67,10 @@ def get_llm_provider(model: str | None = None) -> LLMProvider:
     "AI 功能未配置" placeholder — the pre-chain degrade behaviour that
     callers already special-case.
     """
+    if trial.uses_ark():
+        from app.services.llm.ark_standard import ArkStandardProvider
+
+        return FallbackProvider([("ark", ArkStandardProvider())])
     providers: list[tuple[str, LLMProvider]] = []
     for name in _chain_order():
         cls = _PROVIDER_CLASSES.get(name)
