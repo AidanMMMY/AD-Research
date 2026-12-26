@@ -584,7 +584,7 @@
 }
 
 .page-shell--wide {
-  max-width: 1280px;
+  max-width: var(--workspace-width, 1280px);
 }
 
 .page-shell--full {

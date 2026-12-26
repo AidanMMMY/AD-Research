@@ -53,3 +53,27 @@
   overflow-x: auto;
   white-space: nowrap;
 }
+
+.global-index-detail { container: series / inline-size; }
+.gid-views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.gid-views > * { min-width: 0; }
+.gid-history h2 { font-size: 16px; margin: 12px 0; color: var(--text-primary); }
+.gid-history table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.gid-history :is(th, td) {
+  border-bottom: 1px solid var(--border-default);
+  text-align: end;
+  padding: 9px 4px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.gid-history th:first-child { text-align: start; }
+.gid-history thead th { color: var(--text-secondary); font-size: 13px; background: var(--bg-elevated); }
+.gid-history tbody tr:hover { background: var(--bg-hover); }
+@container series (width >= 1300px) {
+  .gid-views { grid-template-columns: minmax(0, 1fr) clamp(350px, 26cqi, 440px); }
+}

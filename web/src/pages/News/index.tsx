@@ -323,6 +323,19 @@ export default function NewsFeed() {
       });
   }, [data]);
 
+  // Count only de-duplicated articles already on screen, never all-time source stats.
+  const sourcesInView = useMemo(() => {
+    const counters = new Map<string, { count: number; rated: number }>();
+    for (const article of articles) {
+      if (!article.source) continue;
+      const stats = counters.get(article.source) ?? { count: 0, rated: 0 };
+      stats.count++;
+      if (article.importance != null) stats.rated++;
+      counters.set(article.source, stats);
+    }
+    return Array.from(counters).sort((a, b) => b[1].count - a[1].count).slice(0, 8);
+  }, [articles]);
+
   // Aggregate top-10 symbols by importance-weighted sentiment for sidebar.
   const hotSymbols = useMemo(() => {
     const bucket = new Map<
@@ -606,15 +619,31 @@ export default function NewsFeed() {
           )}
         </div>
 
-        {/* Sidebar */}
-        <div className="dashboard-side-stack">
-          {hotSymbols.length > 0 && <HotSymbolSidebar
+        {!!sourcesInView.length && (
+          <aside className="wire-sources" aria-label="已加载资讯的来源分布">
+            <h2>来源分布</h2>
+            <div><span>已加载 · 最多 8 个来源</span><span>条数</span><span>已评级</span></div>
+            {sourcesInView.map(([key, counts]) => (
+              <button key={key} type="button" aria-pressed={source === key}
+                onClick={() => {
+                  setSource(source === key ? undefined : key);
+                  document.querySelector('.wire-tools')?.scrollIntoView?.({block:'start'});
+                }}>
+                <span>{SOURCE_LABELS[key]?.label || key}</span>
+                <b>{counts.count}</b><span>{counts.rated}</span>
+              </button>
+            ))}
+            <p className="wire-help">{source ? '再次点击已选来源，清除来源筛选。' : '点击来源筛选，统计随列表加载更新。'}</p>
+          </aside>
+        )}
+        {hotSymbols.length > 0 && <div className="dashboard-side-stack">
+          <HotSymbolSidebar
             data={hotSymbols}
             loading={isLoading}
             onPickSymbol={handlePickSymbol}
-          />}
-          {!!hotSymbols.length && <p className="wire-help">按已加载资讯的提及次数排列。情绪分仅统计有分值的文章，按重要度加权。点击标的筛选。</p>}
-        </div>
+          />
+          <p className="wire-help">按已加载资讯的提及次数排列。情绪分仅统计有分值的文章，按重要度加权。点击标的筛选。</p>
+        </div>}
       </div>
 
     </PageShell>

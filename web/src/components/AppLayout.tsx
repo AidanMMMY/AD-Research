@@ -34,6 +34,7 @@ import {
   MenuOutlined,
   HomeOutlined,
   RightOutlined,
+  LeftOutlined,
   DownOutlined,
   BankOutlined,
   FundOutlined,
@@ -58,7 +59,7 @@ import AccountProfile from './AccountProfile';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import { menuRoutes } from '@/routes';
-import { workspaceGroups, taskFor, relatedPath, sectionTitles } from '@/navigation';
+import { workspaceGroups, taskFor, relatedPath, sectionTitles, workspaceProfile } from '@/navigation';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useTheme, type Theme } from '@/hooks/useTheme';
 import { useWorkspaceActivity } from '@/hooks/useWorkspaceActivity';
@@ -70,6 +71,7 @@ import AIChatSheet from '@/pages/AIChat/AIChatSheet';
 import { useAIChatSheetStore } from '@/pages/AIChat/aiChatSheetStore';
 import AlloyMark from './AlloyMark';
 import './AppLayout.css';
+import './workspace-canvas.css';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -148,26 +150,76 @@ function canOpen(path: string, admin: boolean) {
   return !!route && (!route.admin || admin);
 }
 
-function SectionLinks({ admin }: { admin: boolean }) {
+export function SectionLinks({ admin }: { admin: boolean }) {
   const location = useLocation();
   const section = taskFor(location.pathname);
-  const selected = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    const node = selected.current;
-    if (node?.parentElement) {
-      const parent = node.parentElement;
-      parent.scrollLeft = node.offsetLeft - (parent.clientWidth - node.clientWidth) / 2;
-    }
-  }, [location.pathname]);
-  if (!section || section.path !== location.pathname) return null;
-  const paths = section.task.paths.filter(path => canOpen(path, admin));
-  if (paths.length < 2) return null;
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({before:false, after:false});
+  const paths = section?.task.paths.filter(path => canOpen(path, admin)) ?? [];
+  const visible = section?.path === location.pathname && paths.length >= 2;
+
+  React.useLayoutEffect(() => {
+    const el = strip.current;
+    if (!visible || !el) return;
+    const measure = () => {
+      const before = el.scrollLeft > 1;
+      const after = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges(old => old.before === before && old.after === after ? old : {before, after});
+    };
+    const reveal = () => {
+      const current = el.querySelector<HTMLElement>('a[aria-current]');
+      if (current) el.scrollLeft = current.offsetLeft - (el.clientWidth - current.offsetWidth) / 2;
+      measure();
+    };
+    reveal();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal);
+    observer?.observe(el);
+    el.addEventListener('scroll', measure, {passive:true});
+    return () => {
+      observer?.disconnect();
+      el.removeEventListener('scroll', measure);
+    };
+  }, [visible, location.pathname, admin]);
+
+  if (!visible || !section) return null;
+  const move = (step: number) => {
+    const el = strip.current;
+    if (el) el.scrollBy({left:step * el.clientWidth * .75});
+  };
+  const keyboard = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const links = Array.from(e.currentTarget.querySelectorAll('a'));
+    const index = links.indexOf(e.target as HTMLAnchorElement);
+    if (index < 0) return;
+    const next = {ArrowLeft:index-1, ArrowRight:index+1, Home:0, End:links.length-1}[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const target = links[Math.min(Math.max(0, next), links.length-1)];
+    target.focus({preventScroll:true});
+  };
   return <nav className="ws-sections" aria-label={section.task.label + '相关页面'}>
-    {paths.map(path => <Link key={path} aria-current={path === section.path ? 'page' : undefined}
-      ref={path === section.path ? selected : undefined}
-      to={path === section.path ? location : relatedPath(path, location.pathname, new URLSearchParams(location.search))}>
-      {labelFor(path)}
-    </Link>)}
+    <div className="ws-section-strip" ref={strip} onKeyDownCapture={keyboard}
+      onFocusCapture={e => {
+        const el = e.currentTarget;
+        const link = e.target.closest('a');
+        if (!link || el.clientWidth >= el.scrollWidth) return;
+        const inset = 36;
+        if (link.offsetLeft < el.scrollLeft + inset ||
+          link.offsetLeft + link.offsetWidth > el.scrollLeft + el.clientWidth - inset) {
+          el.scrollLeft = link.offsetLeft - (el.clientWidth - link.offsetWidth) / 2;
+        }
+      }}>
+      {paths.map(path => {
+        const Icon = iconMap[routesByPath.get(path)?.menu?.icon || ''];
+        return <Link key={path} aria-current={path === section.path ? 'page' : undefined}
+          to={path === section.path ? location : relatedPath(path, location.pathname, new URLSearchParams(location.search))}>
+          {Icon && <span className="ws-section-icon" aria-hidden="true"><Icon /></span>}
+          {labelFor(path)}
+        </Link>;
+      })}
+    </div>
+    {edges.before && <button type="button" className="ws-prev" aria-label="向左查看更多页面" onClick={() => move(-1)}><LeftOutlined /></button>}
+    {edges.after && <button type="button" className="ws-next" aria-label="向右查看更多页面" onClick={() => move(1)}><RightOutlined /></button>}
   </nav>;
 }
 
@@ -901,7 +953,7 @@ export default function AppLayout() {
 
         {/* Page Content — padding per Phase 3 spec (32px desktop, 16px mobile) */}
         <div className="app-layout__content">
-          <div className="app-layout__content-wrap">
+          <div className="app-layout__content-wrap" data-canvas={workspaceProfile(location.pathname)}>
             <SectionLinks admin={user?.role === 'admin'} />
             <Outlet />
             {!hideFooter && (

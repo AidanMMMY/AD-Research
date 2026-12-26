@@ -416,7 +416,7 @@ export default function Macro() {
         {label:'来源',value:[...new Set(rows.map(r => r.source))].join(' · ') || '—'},
       ]} note="日、月、季频指标发布时间不同。按各自观测期阅读，入库时间仅供核对。"/>}
       <div className="market-tools"><Input value={filter} aria-label="查找宏观指标" placeholder="指标名、代码或来源" allowClear onChange={e => update({q:e.target.value,page:null})}/></div>
-      <Row gutter={[16, 16]}>
+      <Row gutter={[mountedCode ? 16 : 0, 16]}>
         {/* ── Indicator list ── */}
         <Col xs={24} lg={mountedCode ? 12 : 24}>
           <Panel title="全部指标">

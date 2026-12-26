@@ -1,5 +1,5 @@
 .page-shell.digest-page {
-  max-width: 1430px;
+  max-width: var(--workspace-width, 1430px);
   margin-inline: auto;
   container: issue / inline-size;
   overflow-wrap: anywhere;

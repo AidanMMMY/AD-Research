@@ -1,7 +1,7 @@
 import { afterEach, it, expect } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { SidebarContent } from '@/components/AppLayout';
+import { SidebarContent, SectionLinks } from '@/components/AppLayout';
 import { useAuthStore } from '@/stores/auth';
 
 afterEach(() => {
@@ -52,4 +52,42 @@ it.each(['admin','user'] as const)('retains every authorized menu page via tasks
     expect(filterPages(path,admin).map(p => p.path)).toContain(path);
   }
   expect([...reachable,...searchOnly].sort()).toEqual(allowed.sort());
+});
+
+it('keeps page destinations as links with a current page, keyboard focus and URL state', () => {
+  render(<MemoryRouter initialEntries={['/digest?date=2026-12-25#news']}>
+    <SectionLinks admin={false} />
+  </MemoryRouter>);
+  const links = screen.getAllByRole('link');
+  expect(links).toHaveLength(5);
+  expect(screen.queryByRole('tab')).toBeNull();
+  expect(links[1]).toHaveAttribute('aria-current','page');
+  expect(links[1]).toHaveAttribute('href','/digest?date=2026-12-25#news');
+  links[1].focus();
+  for (const [key, index] of [['End',4],['ArrowLeft',3],['Home',0],['ArrowRight',1]] as const) {
+    fireEvent.keyDown(document.activeElement!, {key});
+    expect(links[index]).toHaveFocus();
+  }
+});
+
+it.each(['/news/9558373','/admin/users','/global/global_sp500','/dashboard'])(
+  'omits duplicate or unauthorized navigation on %s', path => {
+    render(<MemoryRouter initialEntries={[path]}><SectionLinks admin={false}/></MemoryRouter>);
+    expect(screen.queryByRole('navigation')).toBeNull();
+  }
+);
+
+it('preserves the comparison set between sibling views', () => {
+  render(<MemoryRouter initialEntries={['/comparison?codes=A.US,B.US&view=table']}>
+    <SectionLinks admin={false} />
+  </MemoryRouter>);
+  expect(screen.getAllByRole('link')[1]).toHaveAttribute('href','/correlation?codes=A.US%2CB.US');
+});
+
+it('distinguishes long-form, table and detail routes from their siblings', async () => {
+  const {workspaceProfile} = await import('@/navigation');
+  expect(['/news','/news/9558373','/news/health','/digest','/global','/global/global_sp500',
+    '/instruments','/instruments/AAPL.US','/admin/users','/learning'].map(workspaceProfile)).toEqual([
+    'wire','article','table','edition','markets','desk','table','detail','table','focused',
+  ]);
 });

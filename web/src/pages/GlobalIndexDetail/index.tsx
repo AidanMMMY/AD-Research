@@ -221,45 +221,71 @@ export default function GlobalIndexDetail() {
         <KpiCell label={detail.has_ohlc ? '数据起始' : '样本起始'}>{stats.first_period ?? '—'}</KpiCell>
       </div>
 
-      {/* 主图 Panel：右上时间范围 + 蜡烛/折线 */}
-      <Panel
-        title="历史走势"
-        padding="md"
-        extra={
-          <div className="gid-range-scroll">
-            <Radio.Group
-              value={effectiveRange}
-              onChange={(e) => update({range: e.target.value === '6M' ? null : e.target.value})}
-              optionType="button"
-              buttonStyle="solid"
-              size="small"
-            >
-              {rangeOptions.map((opt) => (
-                <Radio.Button key={opt.value} value={opt.value}>
-                  {opt.label}
-                </Radio.Button>
-              ))}
-            </Radio.Group>
-          </div>
-        }
-      >
-        <MarketSummary items={[
-          {label:'实际观测', value: line.length + ' 期', hint: start?.period + ' 至 ' + end?.period},
-          {label:'期初值', value:formatMacroValue(start?.value, unit)},
-          {label:'区间变化', value: !end || line.length < 2 ? '—' : category === 'rate' ? <BpTag value={end.value - start.value}/> :
-            start.value > 0 ? <ReturnTagPct value={(end.value / start.value - 1) * 100}/> : '—'},
-          {label:'区间低 / 高', value:formatMacroValue(Math.min(...line.map(p => p.value)),unit) + ' / ' + formatMacroValue(Math.max(...line.map(p => p.value)),unit)},
-        ]} note={detail.has_ohlc ? (fullCandles ? '区间统计按各期收盘值计算。' : '开高低字段不完整，仅绘制收盘折线。') : '按实际观测计算，样本内近一年高低受所选区间限制。'} />
-        {detail.has_ohlc && fullCandles ? (
-          <KLineChart
-            data={klineData}
-            overlays={{ ma5: true, ma20: true }}
-            adjusted={false}
-          />
-        ) : (
-          <MacroLineChart points={line} unit={unit} />
-        )}
-      </Panel>
+      <div className="gid-views">
+        {/* 主图 Panel：右上时间范围 + 蜡烛/折线 */}
+        <Panel
+          title="历史走势"
+          padding="md"
+          extra={
+            <div className="gid-range-scroll">
+              <Radio.Group
+                value={effectiveRange}
+                onChange={(e) => update({range: e.target.value === '6M' ? null : e.target.value})}
+                optionType="button"
+                buttonStyle="solid"
+                size="small"
+              >
+                {rangeOptions.map((opt) => (
+                  <Radio.Button key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </Radio.Button>
+                ))}
+              </Radio.Group>
+            </div>
+          }
+        >
+          <MarketSummary items={[
+            {label:'实际观测', value: line.length + ' 期', hint: start?.period + ' 至 ' + end?.period},
+            {label:'期初值', value:formatMacroValue(start?.value, unit)},
+            {label:'区间变化', value: !end || line.length < 2 ? '—' : category === 'rate' ? <BpTag value={end.value - start.value}/> :
+              start.value > 0 ? <ReturnTagPct value={(end.value / start.value - 1) * 100}/> : '—'},
+            {label:'区间低 / 高', value:formatMacroValue(Math.min(...line.map(p => p.value)),unit) + ' / ' + formatMacroValue(Math.max(...line.map(p => p.value)),unit)},
+          ]} note={detail.has_ohlc ? (fullCandles ? '区间统计按各期收盘值计算。' : '开高低字段不完整，仅绘制收盘折线。') : '按实际观测计算，样本内近一年高低受所选区间限制。'} />
+          {detail.has_ohlc && fullCandles ? (
+            <KLineChart
+              data={klineData}
+              overlays={{ ma5: true, ma20: true }}
+              adjusted={false}
+            />
+          ) : (
+            <MacroLineChart points={line} unit={unit} />
+          )}
+        </Panel>
+        <section className="gid-history" aria-labelledby="gid-history-title">
+          <h2 id="gid-history-title">区间内最近 {Math.min(line.length, 12)} 期</h2>
+          <table>
+            <thead><tr>
+              <th scope="col">数据日期</th>
+              <th scope="col">{detail.has_ohlc ? '收盘' : '观测值'}</th>
+              <th scope="col">较上期</th>
+            </tr></thead>
+            <tbody>
+              {line.slice(-12).reverse().map(({period, value}, index) => {
+                const prior = line[line.length - index - 2]?.value;
+                return (
+                  <tr key={period}>
+                    <th scope="row">{period}</th>
+                    <td>{formatMacroValue(value, unit)}</td>
+                    <td>{prior == null ? '—' : category === 'rate'
+                      ? <BpTag value={value - prior}/>
+                      : prior > 0 ? <ReturnTagPct value={(value / prior - 1) * 100}/> : '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+      </div>
     </PageShell>
   );
 }

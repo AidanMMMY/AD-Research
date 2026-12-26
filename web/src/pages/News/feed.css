@@ -1,4 +1,4 @@
-.page-shell.market-news { max-width: 1390px; margin-inline: auto; container: feed / inline-size; }
+.page-shell.market-news { max-width: var(--workspace-width, 1390px); margin-inline: auto; container: feed / inline-size; }
 .wire-tools { scroll-margin-top: 78px; padding: 6px 0 14px; }
 .wire-switch,.wire-filters,.wire-state,.wire-meta { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0; }
 .wire-switch h1 { font-size: 23px; margin: 0 14px 0 0; font-weight: 700; }
@@ -51,4 +51,49 @@
 .wire-head[aria-expanded="true"] .wire-chevron { transform: rotate(225deg); border-color: var(--accent); }
 @container feed (width < 615px) {
   .wire-item .news-preview { grid-column: 1 / -1; margin: 0 6px 0 12px; }
+}
+
+.wire-sources { display: none; position: sticky; top: 80px; border-top: 2px solid var(--border-default); }
+.wire-sources h2 { font-size: 16px; margin: 10px 0; }
+.wire-sources > div, .wire-sources button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px 48px;
+  align-items: baseline;
+  gap: 6px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  padding: 8px 6px;
+  font-size: 13px;
+}
+.wire-sources > div { font-size: 12px; }
+.wire-sources > :is(div, button) > :first-child { text-align: start; overflow-wrap: anywhere; }
+.wire-sources button {
+  width: 100%;
+  cursor: pointer;
+  min-height: 42px;
+  border: none;
+  border-top: 1px solid var(--border-default);
+  background: transparent;
+}
+.wire-sources button > :first-child, .wire-sources b { color: var(--text-primary); font-size: 14px; font-weight: 550; }
+.wire-sources button:is(:hover, [aria-pressed="true"]) { background: var(--section-fill); }
+.wire-sources button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--section-ink); }
+.wire-sources button:focus-visible { outline: 2px solid var(--section-ink); }
+@container feed (width >= 1080px) {
+  .wire-layout.wire-single:has(.wire-sources) {
+    display: grid;
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(272px, 24%);
+  }
+  .wire-single .wire-sources { display: block; }
+}
+@container feed (width >= 1440px) {
+  .wire-layout:not(.wire-single):has(.wire-sources) {
+    grid-template-columns: minmax(0, 1fr) minmax(272px, 18%) minmax(310px, 21%);
+  }
+  .wire-sources { display: block; }
+}
+@media (height < 635px) {
+  .wire-sources { position: static; }
 }

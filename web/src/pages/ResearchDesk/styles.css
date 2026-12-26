@@ -1,4 +1,4 @@
-.rd-page { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); color: var(--text-primary); }
+.rd-page { container: research / inline-size; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); color: var(--text-primary); }
 .rd-page p, .rd-page h2, .rd-form p { margin: 0; overflow-wrap: anywhere; line-height: 1.65; white-space: pre-wrap; }
 .rd-page small, .rd-form small { color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
 .rd-page a { color: var(--accent); }
@@ -78,7 +78,7 @@
 .rd-page .page-header { margin-bottom: 0; }
 .rd-tabs { justify-content: space-between; }
 .rd-tabs .ant-input-affix-wrapper { max-width: 310px; }
-.rd-layout { display: grid; grid-template-columns: minmax(260px, 30%) minmax(0, 1fr); border-block: 1px solid var(--border-default); }
+.rd-layout { display: grid; grid-template-columns: clamp(260px, 30%, 440px) minmax(0, 1fr); border-block: 1px solid var(--border-default); }
 .rd-list, .rd-detail { min-width: 0; scroll-margin-top: 66px; }
 .rd-list { border-right: 1px solid var(--border-default); max-height: 66dvh; overflow-y: auto; }
 .rd-list button {
@@ -110,11 +110,11 @@
 .rd-detail .rd-back { display: none; }
 .rd-detail .rd-card header { gap: 6px; }
 .rd-detail .ant-tag { margin: 0; }
-@media (width <= 1120px) {
+@container research (width <= 1060px) {
   .rd-body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .rd-card aside { padding: 10px 0 0; border: none; border-top: 1px solid var(--border-default); }
 }
-@media (width <= 900px) {
+@container research (width <= 830px) {
   .rd-layout { grid-template-columns: minmax(0, 1fr); }
   .rd-list { max-height: 28dvh; border-right: none; }
   .rd-detail .rd-card { background: transparent; padding: 15px 0; gap: 12px; }

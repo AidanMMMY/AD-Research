@@ -77,20 +77,28 @@
   min-width: 0;
 }
 
-@media (max-width: 1023px) {
-  .gm-merged__cell + .gm-merged__cell {
-    margin-top: var(--space-5);
+.gm-motion .quote-page { container: quotes / inline-size; }
+.gm-board, .gm-merged__grid {
+  display: grid;
+  gap: var(--space-6);
+  align-items: start;
+}
+.gm-board { grid-template-columns: minmax(0, 1fr); }
+.gm-board > * { min-width: 0; }
+.gm-merged__grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 512px), 1fr)); }
+@container quotes (width >= 1540px) {
+  .gm-board:has(> .gm-merged:not(:only-child)) {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   }
+}
+@container quotes (width >= 2120px) {
+  .gm-board:has(> .gm-merged:not(:only-child)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  }
+  .quote-page .lens-heat { grid-template-columns: repeat(16, minmax(0, 1fr)); }
 }
 
 @media (min-width: 1024px) {
-  .gm-merged__grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-6) var(--space-8);
-    align-items: start;
-  }
-
   /* 事件流桌面双列：4 条事件两行摆完；末行保留 dashed hairline，
      与上方行保持一致的 ledger 观感。 */
   .gm-motion .ad-news-events-list {

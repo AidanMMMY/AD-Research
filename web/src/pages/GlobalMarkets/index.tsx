@@ -732,26 +732,30 @@ export default function GlobalMarkets() {
         <h2>{group.label}</h2>
         <CategoryTable span={span} rows={group.rows} isMobile />
       </section>)}
-      {hasAnyData && !isMobile && indexGroup && (
-        <Panel title={indexGroup.label}>
-          <CategoryTable span={span} rows={indexGroup.rows} isMobile={isMobile} />
-        </Panel>
-      )}
+      {hasAnyData && !isMobile && (
+        <div className="gm-board">
+          {indexGroup && (
+            <Panel title={indexGroup.label}>
+              <CategoryTable span={span} rows={indexGroup.rows} isMobile={isMobile} />
+            </Panel>
+          )}
 
-      {hasAnyData && !isMobile && compactGroups.length > 0 && (
-        <Panel
-          title={compactGroups.map((g) => g.label).join(' · ')}
-          className="gm-merged"
-        >
-          <div className="gm-merged__grid">
-            {compactGroups.map((g) => (
-              <div key={g.key} className="gm-merged__cell">
-                <div className="gm-merged__label">{g.label}</div>
-                <CategoryTable span={span} rows={g.rows} isMobile={isMobile} compact />
+          {compactGroups.length > 0 && (
+            <Panel
+              title={compactGroups.map((g) => g.label).join(' · ')}
+              className="gm-merged"
+            >
+              <div className="gm-merged__grid">
+                {compactGroups.map((g) => (
+                  <div key={g.key} className="gm-merged__cell">
+                    <div className="gm-merged__label">{g.label}</div>
+                    <CategoryTable span={span} rows={g.rows} isMobile={isMobile} compact />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </Panel>
+            </Panel>
+          )}
+        </div>
       )}
       <section className="ad-section"><RecentWeekEvents /></section>
     </PageShell>

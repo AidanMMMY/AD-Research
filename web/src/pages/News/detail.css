@@ -1,4 +1,4 @@
-.page-shell.press-detail { margin-inline: auto; max-width: 1250px; container: story / inline-size; }
+.page-shell.press-detail { margin-inline: auto; max-width: var(--workspace-width, 1250px); container: story / inline-size; }
 .press-return,.press-kicker,.press-symbol-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .press-return { justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--border-default); }
 .press-grid { display: grid; grid-template-columns: minmax(0,750px) minmax(246px,330px); gap: 5cqi; padding-block: 28px; justify-content: center; overflow-wrap: anywhere; color: var(--text-primary); }
@@ -20,4 +20,7 @@
 @container story (width < 980px) {
   .press-grid { display: block; max-width: 750px; margin: auto; padding-block: 16px; }
   .press-grid aside { margin-top: 30px; }
+}
+@container story (width < 450px) {
+  .press-grid .story-reading .ad-markdown p { padding-inline-end: .5em; }
 }

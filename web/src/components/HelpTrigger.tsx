@@ -15,6 +15,7 @@ export default function HelpTrigger({
     <Tooltip title={tooltip} placement="top">
       <Button
         type="text"
+        aria-label={tooltip}
         size={buttonSize}
         className={`help-trigger help-trigger--${buttonSize} ${className || ''}`}
         onClick={onClick}

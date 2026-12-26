@@ -1,0 +1,114 @@
+/* One outer measure for a route and its sibling navigation. */
+.app-layout__content-wrap[data-canvas] {
+  --workspace-width: 1580px;
+  --section-ink: var(--accent-hover);
+  --section-fill: color-mix(in srgb, var(--accent) 12%, var(--card-bg));
+  max-width: var(--workspace-width);
+}
+.app-layout__content-wrap[data-canvas="focused"] { --workspace-width: 1280px; }
+.app-layout__content-wrap[data-canvas="edition"] { --workspace-width: 1430px; }
+.app-layout__content-wrap[data-canvas="wire"] { --workspace-width: 1780px; }
+.app-layout__content-wrap[data-canvas="article"] { --workspace-width: 1140px; }
+.app-layout__content-wrap[data-canvas="desk"] { --workspace-width: 1900px; }
+.app-layout__content-wrap[data-canvas="detail"] { --workspace-width: 1740px; }
+.app-layout__content-wrap[data-canvas="markets"] { --workspace-width: 2280px; }
+.app-layout__content-wrap[data-canvas="table"] { --workspace-width: 2160px; }
+:root[data-theme="dark"] .app-layout__content-wrap[data-canvas] {
+  --section-ink: var(--alloy-lime);
+  --section-fill: color-mix(in srgb, var(--alloy-lime) 10%, var(--card-bg));
+}
+
+/* Sibling destinations remain real links. Only the strip can scroll. */
+.ws-sections {
+  width: 100%;
+  min-width: 0;
+  position: relative;
+  margin: 0 0 var(--data-gap);
+  border-bottom: 1px solid var(--border-default);
+  container: destinations / inline-size;
+}
+.ws-section-strip {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 38px;
+}
+.ws-section-strip a {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 17px;
+  border-radius: 9px 9px 0 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 550;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.ws-section-icon { display: inline-flex; align-items: center; font-size: 16px; }
+.ws-section-strip a:hover { color: var(--text-primary); background: var(--bg-hover); }
+.ws-section-strip a[aria-current] {
+  color: var(--section-ink);
+  background: var(--section-fill);
+  font-weight: 680;
+}
+.ws-section-strip a[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: currentcolor;
+  border-radius: 3px 3px 0 0;
+}
+.ws-sections button {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+.ws-sections .ws-prev { left: 0; }
+.ws-sections .ws-next { right: 0; }
+.ws-sections button:hover { background: var(--section-fill); color: var(--section-ink); }
+.ws-sections :focus-visible { outline: 2px solid var(--section-ink); outline-offset: -3px; }
+@container destinations (width < 740px) {
+  .ws-section-strip { gap: 3px; }
+  .ws-section-strip a { padding: 8px 13px; font-size: 14px; }
+  .ws-section-icon { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ws-section-strip a { transition: background-color .14s ease, color .14s ease; }
+}
+
+/* Local panels are one level down. Ant owns roving focus and overflow. */
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav {
+  --local-tab-pad: 12px;
+}
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav .ant-tabs-tab {
+  border-radius: 7px 7px 0 0;
+  min-height: 40px;
+  padding-inline: var(--local-tab-pad);
+  margin-inline-start: 0;
+}
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav .ant-tabs-tab-btn {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav .ant-tabs-tab-disabled .ant-tabs-tab-btn { color: var(--text-tertiary); }
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-disabled):hover { background: var(--bg-hover); }
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav .ant-tabs-tab-active { background: var(--section-fill); }
+.app-layout__content-wrap .ant-tabs-top:not(.ant-tabs-card) > .ant-tabs-nav .ant-tabs-tab-active .ant-tabs-tab-btn { color: var(--section-ink); font-weight: 650; text-shadow: none; }
+.app-layout__content-wrap .ant-tabs-top > .ant-tabs-nav .ant-tabs-tab:has(:focus-visible) { outline: 2px solid var(--section-ink); outline-offset: -2px; }
