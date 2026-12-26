@@ -90,6 +90,31 @@ def _poll_cooldown(db, job_id: str) -> str | None:
     return None
 
 
+def _record_feed_health(row: ETLLog, result: dict) -> None:
+    """A quiet feed is a successful observation. A refused request is not."""
+    if not (row.job_name.startswith("news_global_rss_") or row.job_name == "news_discovery_10m"):
+        return
+    if "attempted" not in result:
+        return
+    counts = {key: result.get(key, 0) for key in ("attempted", "errors", "deferred")}
+    if not all(type(n) is int and n >= 0 for n in counts.values()):
+        return
+    if counts["attempted"] == 0:
+        row.status = "skipped"
+        counts["reason"] = "no_due_feeds"
+    elif counts["errors"] >= counts["attempted"]:
+        row.status = "failed"
+        counts["reason"] = "feed_errors"
+    elif counts["errors"] or counts["deferred"]:
+        row.status = "partial"
+        counts["reason"] = "feed_errors" if counts["errors"] else "feed_cooldown"
+    elif not result.get("fetched"):
+        counts["reason"] = "no_articles"
+    if "feed_outcomes" in result:
+        counts["feed_outcomes"] = result["feed_outcomes"]
+    row.extra_data = {**row.extra_data, **counts}
+
+
 def _record_etl(
     job_id: str, *, fail_soft: bool = False
 ) -> Callable[[Callable[..., dict[str, Any]]], Callable[..., dict[str, Any]]]:
@@ -181,6 +206,7 @@ def _record_etl(
                         counts = {k: result[k] for k in ("fetched", "skip_count", "rejected_marketing")
                                   if type(result.get(k)) is int and result[k] >= 0}
                         log_row.extra_data = {**log_row.extra_data, **counts}
+                        _record_feed_health(log_row, result)
                     db.commit()
             except Exception as exc:  # pragma: no cover - best effort
                 logger.debug("etl_log finish update failed for %s: %s", job_id, exc)
@@ -227,7 +253,7 @@ def _crawl_and_store(coro: Any) -> dict[str, int]:
     return {"fetched": len(articles), "written": _write_to_db(articles)}
 
 
-def _write_to_db(articles: list) -> int:
+def _write_to_db(articles: list, *, by_source: dict[str, int] | None = None) -> int:
     """Persist RawArticles into NewsArticle via the normalizer."""
     if not articles:
         return 0
@@ -244,10 +270,12 @@ def _write_to_db(articles: list) -> int:
                 article = normalizer.normalize(raw)
                 if article is not None:
                     written += 1
+                    if by_source is not None:
+                        by_source[raw.source] = by_source.get(raw.source, 0) + 1
                     if raw.source not in LINK_ONLY_SOURCES:
                         new_ids.append(article.id)
             except Exception as exc:  # pragma: no cover
-                logger.warning("normalizer failed for %s: %s", raw.url, exc)
+                logger.warning("normalizer failed for %s (%s)", raw.source, type(exc).__name__)
         db.commit()
     except Exception:
         db.rollback()
@@ -677,25 +705,32 @@ def _global_rss_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one global-RSS batch."""
 
     @_record_etl(job_id, fail_soft=True)
-    def _run() -> dict[str, int]:
-        from app.services.news.sources.global_rss_batch import (
-            GlobalRssBatchCrawler,
-        )
+    def _run() -> dict[str, Any]:
+        from app.core.redis_client import get_redis_client
+        from app.services.news.sources.global_rss_batch import GlobalRssBatchCrawler
 
-        async def _go():
-            crawler = GlobalRssBatchCrawler(batch_key)
-            return await crawler.fetch_recent()
-
-        articles = _run_async(_go())
-
-        if not articles:
+        crawler = GlobalRssBatchCrawler(batch_key, state=get_redis_client())
+        articles = _run_async(crawler.fetch_recent())
+        observed = crawler.outcomes
+        if not observed and not articles:
             return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
-
-        # No marketing filter: these are professional publications and
-        # research/engineering blogs, not ad-driven self-media (unlike
-        # the WeChat accounts). Mirrors ``_simple_rss_job``.
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
+        totals: dict[str, int] = {}
+        written = _write_to_db(articles, by_source=totals) if articles else 0
+        deferred = errors = 0
+        for source, outcome in observed.items():
+            outcome["written"] = totals.get(source, 0)
+            if outcome["status"] == "cooldown":
+                deferred += 1
+            elif outcome["status"] not in ("empty", "no_match", "candidates"):
+                errors += 1
+        return {
+            "attempted": len(observed) - deferred,
+            "errors": errors,
+            "deferred": deferred,
+            "fetched": len(articles),
+            "written": written,
+            "feed_outcomes": observed,
+        }
 
     _run.__name__ = f"run_global_rss_{batch_key}_crawl"
     return _run

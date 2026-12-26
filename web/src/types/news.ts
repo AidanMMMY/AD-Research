@@ -272,6 +272,7 @@ export interface NewsWorkerStatus {
   source_mapped?: boolean;
   last_reason?: string | null;
   last_fetched?: number | null;
+  last_feeds?: { attempted: number; errors: number; deferred: number } | null;
   last_records: number | null;
   last_error: string | null;
   articles_24h: number;

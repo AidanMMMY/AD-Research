@@ -1,7 +1,8 @@
+import { workerOutcome } from './workerOutcome';
 import './styles.css';
-import { Alert, Badge, Button, List, Spin, Statistic, Table, Tooltip } from 'antd';
+import { Alert, Badge, Button, Checkbox, Input, List, Spin, Statistic, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { newsApi } from '@/api/news';
 import type { NewsHealthResponse, NewsSourceHealth, NewsWorkerStatus } from '@/types/news';
@@ -102,25 +103,6 @@ function workerStatusProps(status: string): { variant: ThemeTagVariant; label: s
   return { variant: 'warning', label: status || '未知' };
 }
 
-const reasonLabels: Record<string, string> = {
-  no_articles: '本次未取回文章', missing_credentials: '未配置访问凭据',
-  invalid_credentials: '访问凭据无效', auth_unavailable: '暂时无法验证凭据',
-  generation_busy: '等待当前生成任务完成', subscription_cooldown: '订阅接口冷却或暂不可用',
-  personal_trial: '个人订阅后台任务未启用', provider_unavailable: '模型暂不可用',
-  http_403_cooldown: '上游拒绝访问（403），每 30 分钟复查',
-  connection_cooldown: '连接失败，每 30 分钟复查', lock_in_use: '已有任务在执行',
-  no_recent_verified_filings: '近期无已核实披露', write_error: '写入异常', symbol_error: '部分标的获取失败',
-};
-
-function workerOutcome(row: NewsWorkerStatus) {
-  if (row.last_reason && reasonLabels[row.last_reason]) return reasonLabels[row.last_reason];
-  if (row.last_error) return row.last_error;
-  if (row.last_status === 'success' && row.last_fetched != null && row.last_records != null) {
-    return `取回 ${row.last_fetched} 条 · 写入 ${row.last_records} 条`;
-  }
-  return '';
-}
-
 export default function NewsHealth() {
   const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const health = useQuery<NewsHealthResponse>({
@@ -136,8 +118,16 @@ export default function NewsHealth() {
   const jobs = data?.scheduler_jobs ?? [];
   const sources = data?.sources ?? NO_SOURCES;
   const workers = data?.workers ?? NO_WORKERS;
+  const [workerQuery, setWorkerQuery] = useState('');
+  const [needsAttention, setNeedsAttention] = useState(false);
+  const keyword = workerQuery.trim().toLowerCase();
+  const visibleWorkers = workers.filter(row =>
+    (!needsAttention || ['failed', 'partial', 'unknown', 'never_run'].includes(row.last_status)) &&
+    (!keyword || (row.label + ' ' + row.name).toLowerCase().includes(keyword))
+  );
   const workerTotal = workers.length;
   const workerHealthy = workers.filter((w) => w.last_status?.toLowerCase() === 'success').length;
+  const workerPartial = workers.filter(w => w.last_status === 'partial').length;
   const workerUnhealthy = workers.filter(w => w.last_status?.toLowerCase() === 'failed').length;
 
   /* Multimodal feedback on polled refresh (Apple: causality cue).
@@ -292,7 +282,7 @@ export default function NewsHealth() {
 
   const workerColumns: ColumnsType<NewsWorkerStatus> = [
     {
-      title: 'Worker',
+      title: '采集与处理任务',
       key: 'worker',
       width: 220,
       render: (_v, row) => (
@@ -350,7 +340,7 @@ export default function NewsHealth() {
         if (!v) return <span>—</span>;
         return (
           <Tooltip title={v}>
-            <div className="ad-error-ellipsis">{v}</div>
+            <div className="news-health-result" data-status={row.last_status}>{v}</div>
           </Tooltip>
         );
       },
@@ -401,10 +391,13 @@ export default function NewsHealth() {
 
       <div className="ad-flex ad-flex-wrap ad-gap-4 ad-mb-4">
         <div className="news-health-stat">
-          <StatCard title="Worker 总数" value={data.workers ? workerTotal : '—'} loading={isLoading} />
+          <StatCard title="任务总数" value={data.workers ? workerTotal : '—'} loading={isLoading} />
         </div>
         <div className="news-health-stat">
           <StatCard title="正常" value={data.workers ? workerHealthy : '—'} loading={isLoading} />
+        </div>
+        <div className="news-health-stat">
+          <StatCard title="部分完成" value={data.workers ? workerPartial : '—'} loading={isLoading} />
         </div>
         <div className="news-health-stat">
           <StatCard
@@ -423,7 +416,13 @@ export default function NewsHealth() {
         </div>
       </div>
 
-      <Panel title="Scheduler 任务" padding="md" className="ad-mb-4">
+      {isAdmin && !!workers.length && <div className="ad-mb-4">
+        <Button size="small" onClick={() => document.getElementById('health-workers')?.focus()}>
+          查看采集任务与异常 ↓
+        </Button>
+      </div>}
+      <details className="news-health-schedule ad-mb-4">
+        <summary>资讯调度时间表 · {jobs.length} 项</summary>
         {jobs.length > 0 ? (
           <div className="news-health-jobs">
             {jobs.map((j) => (
@@ -446,7 +445,7 @@ export default function NewsHealth() {
         ) : (
           <span className="ad-text-tertiary">{data.scheduler_jobs ? '暂无 news_* 任务' : '任务列表未知'}</span>
         )}
-      </Panel>
+      </details>
 
       {/* AI cleanup observability (M22-3, 2026-07-05).
           Surfaces the silent-degradation case in ContentFetcher:
@@ -580,12 +579,20 @@ export default function NewsHealth() {
         </Panel>
 
         {isAdmin && <Panel title="Worker 健康度" padding="md">
-          {workers.length > 0 ? (
+          <div className="news-health-filters" id="health-workers" tabIndex={-1}>
+            <Input allowClear placeholder="搜索名称或任务 ID" aria-label="搜索采集任务"
+              value={workerQuery} onChange={event => setWorkerQuery(event.target.value)} />
+            <Checkbox checked={needsAttention} onChange={event => setNeedsAttention(event.target.checked)}>
+              仅异常与缺记录
+            </Checkbox>
+            <span aria-live="polite">{visibleWorkers.length} / {workers.length} 项</span>
+          </div>
+          {visibleWorkers.length > 0 ? (
             isMobile ? (
               /* 移动端行式降级：6 列宽表 → 行卡片（名称+状态+24h 条数+最近运行） */
               <List
                 className="ad-list-compact mobile-list"
-                dataSource={workers}
+                dataSource={visibleWorkers}
                 renderItem={(row) => {
                   const { variant, label } = workerStatusProps(row.last_status);
                   const minutes = ageMinutes(row.last_run);
@@ -623,7 +630,7 @@ export default function NewsHealth() {
               />
             ) : (
             <Table
-              dataSource={workers}
+              dataSource={visibleWorkers}
               columns={workerColumns}
               rowKey="name"
               pagination={false}
@@ -636,7 +643,7 @@ export default function NewsHealth() {
             )
           ) : (
             <EmptyState
-              title={data.workers ? '暂无 worker 数据' : 'Worker 数据未知'}
+              title={workers.length ? '没有符合筛选条件的任务' : data.workers ? '暂无任务记录' : '任务数据未知'}
             />
           )}
         </Panel>}

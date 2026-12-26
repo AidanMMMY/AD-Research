@@ -50,6 +50,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.services.news.crawler.types import RawArticle
+from app.services.news.rss_backoff import cooldown
 from app.services.news.sources.rss_common import parse_rss_items
 from app.services.news.world_feeds import (
     ARTICLE_HOSTS,
@@ -314,12 +315,15 @@ class GlobalRssBatchCrawler:
         timeout_seconds: float = 25.0,
         max_items_per_feed: int = 10,
         client: httpx.AsyncClient | None = None,
+        state=None,
     ) -> None:
         self._batch_key = batch_key
         self._delay = float(delay_seconds)
         self._timeout = float(timeout_seconds)
         self._max_items = int(max_items_per_feed)
         self._client = client
+        self._state = state
+        self.outcomes: dict[str, dict] = {}
 
     @property
     def feeds(self) -> list[_Feed]:
@@ -345,41 +349,62 @@ class GlobalRssBatchCrawler:
         )
         try:
             out: list[RawArticle] = []
+            self.outcomes = {}
             for feed in self.feeds:
+                counts = Counter()
+                source = f"global_{feed.slug}"
+                host_key = "news:discovery:v1:host:" + urlsplit(feed.url).hostname
+                feed_key = "news:rss:defer:" + source
+                result = self.outcomes[source] = {"status": "empty", "candidates": 0}
                 try:
-                    if f"global_{feed.slug}" in LINK_ONLY_SOURCES:
-                        async with asyncio.timeout(12):
-                            out.extend(await _world_links(client, feed, self._max_items))
-                        if self._delay > 0:
-                            await asyncio.sleep(self._delay)
+                    if self._state is not None and self._state.exists(host_key, feed_key):
+                        result["status"] = "cooldown"
                         continue
-                    resp = await client.get(feed.url)
-                    resp.raise_for_status()
-                    # 时区标注错误的 feed（见 GLOBAL_RSS_TZ_OVERRIDE）按
-                    # 发行方本地时区重新解释墙钟时间。
-                    tz_override = (
-                        ZoneInfo(GLOBAL_RSS_TZ_OVERRIDE[feed.slug])
-                        if feed.slug in GLOBAL_RSS_TZ_OVERRIDE
-                        else None
-                    )
-                    out.extend(
-                        parse_rss_items(
+                    if source in LINK_ONLY_SOURCES:
+                        async with asyncio.timeout(12):
+                            rows = await _world_links(
+                                client, feed, self._max_items, diagnostics=counts
+                            )
+                    else:
+                        resp = await client.get(feed.url)
+                        resp.raise_for_status()
+                        zone = GLOBAL_RSS_TZ_OVERRIDE.get(feed.slug)
+                        rows = parse_rss_items(
                             resp.text,
-                            source=f"global_{feed.slug}",
+                            source=source,
                             market=feed.market,
                             language=feed.language,
                             default_author=feed.display_name,
                             max_items=self._max_items,
-                            tz_override=tz_override,
+                            tz_override=ZoneInfo(zone) if zone else None,
+                            diagnostics=counts,
                         )
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "global rss batch %s: feed %s failed: %s",
-                        self._batch_key,
-                        feed.slug,
-                        exc,
-                    )
+                    if counts["invalid_xml"] or counts["unsupported_feed"]:
+                        result["status"] = "invalid_xml" if counts["invalid_xml"] else "unsupported_feed"
+                    elif rows:
+                        result.update(status="candidates", candidates=len(rows))
+                        out.extend(rows)
+                    elif counts["sampled"]:
+                        result["status"] = "no_match"
+                except httpx.HTTPStatusError as exc:
+                    code = exc.response.status_code
+                    result["status"] = f"http_{code}"
+                    if self._state is not None and (
+                        code in (401, 403, 404, 410, 429, 451, 503) or "retry-after" in exc.response.headers
+                    ):
+                        # A missing path says nothing about sibling feeds.
+                        key = feed_key if code in (404, 410) else host_key
+                        try:
+                            self._state.set(key, "1", ex=cooldown(exc.response))
+                        except Exception:
+                            logger.warning("RSS backoff unavailable for %s", source)
+                except (TimeoutError, httpx.TimeoutException):
+                    result["status"] = "timeout"
+                except Exception as exc:
+                    result["status"] = "oversized" if counts["oversized"] else "error"
+                    logger.warning("RSS poll %s failed (%s)", source, type(exc).__name__)
+                if counts:
+                    result["diagnostics"] = dict(counts)
                 if self._delay > 0:
                     await asyncio.sleep(self._delay)
             return out

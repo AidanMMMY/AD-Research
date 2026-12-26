@@ -4,30 +4,17 @@ import asyncio
 import json
 from collections import Counter
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 import httpx
 
 from app.core.redis_client import get_redis_client
+from app.services.news.rss_backoff import cooldown
 from app.services.news.sources.global_rss_batch import _Feed, _world_links
 from app.services.news.world_feeds import FIELD_FEEDS, feed_enabled
 
 PREFIX = "news:discovery:v1:"
 SLOTS = 6
-
-
-def cooldown(response):
-    default = 86400 if response.status_code in (401, 403, 404, 410, 451) else 3600
-    raw = response.headers.get("retry-after", "")
-    if raw.isdigit():
-        return max(default, int(raw))
-    try:
-        return max(
-            default, int((parsedate_to_datetime(raw) - datetime.now(UTC)).total_seconds()) + 1
-        )
-    except (ValueError, TypeError, OverflowError):
-        return default
 
 
 def _read_status(raw):
@@ -64,16 +51,17 @@ def catalog():
 
 async def scan(slot, *, client, state, write, feeds=FIELD_FEEDS, pause=1):
     """One public GET per eligible feed per hour. Persist only verified link metadata."""
-    attempted = written = errors = 0
+    attempted = written = errors = deferred = fetched = 0
     for row in feeds[slot::SLOTS]:
         feed = _Feed(*row[:5])
         key = PREFIX + feed.slug
         host = PREFIX + "host:" + urlsplit(feed.url).hostname
-        if (
-            not feed_enabled(feed.slug)
-            or state.exists(host)
-            or not state.set(key + ":lease", "1", ex=3300, nx=True)
-        ):
+        if not feed_enabled(feed.slug):
+            continue
+        if state.exists(host):
+            deferred += 1
+            continue
+        if not state.set(key + ":lease", "1", ex=3300, nx=True):
             continue
         if attempted:
             await asyncio.sleep(pause)
@@ -84,6 +72,7 @@ async def scan(slot, *, client, state, write, feeds=FIELD_FEEDS, pause=1):
             async with asyncio.timeout(12):
                 articles = await _world_links(client, feed, 3, diagnostics=counts)
             status["found"] = len(articles)
+            fetched += len(articles)
             if counts["invalid_xml"] or counts["unsupported_feed"]:
                 status["result"] = "invalid_xml" if counts["invalid_xml"] else "unsupported_feed"
                 errors += 1
@@ -110,6 +99,8 @@ async def scan(slot, *, client, state, write, feeds=FIELD_FEEDS, pause=1):
         state.set(key, json.dumps(status), ex=7 * 86400)
     return {
         "attempted": attempted,
+        "deferred": deferred,
+        "fetched": fetched,
         "written": written,
         "errors": errors,
         **({"partial_reason": "feed_errors"} if errors else {}),

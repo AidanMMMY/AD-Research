@@ -708,6 +708,7 @@ class NewsWorkerStatus(BaseModel):
     last_error: str | None
     last_reason: str | None = None
     last_fetched: int | None = None
+    last_feeds: dict[str, int] | None = None
     source_mapped: bool = False
     articles_24h: int
 
@@ -866,17 +867,17 @@ _WORKER_META: dict[str, dict[str, str]] = {
     "news_indie_n_60m": {"label": "独立源 N 组 (1 源)", "schedule": "每 60 分钟"},
     # Global multi-language RSS batches (2026-07-28, 125 sources)
     "news_discovery_10m": {"label": "全球观察 · 原题轮询", "schedule": "每 10 分钟一组，每源约 1 小时"},
-    "news_global_rss_a_60m": {"label": "全球多语 RSS A 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_b_60m": {"label": "全球多语 RSS B 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_c_60m": {"label": "全球多语 RSS C 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_d_60m": {"label": "全球多语 RSS D 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_e_60m": {"label": "全球多语 RSS E 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_f_60m": {"label": "全球多语 RSS F 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_g_60m": {"label": "全球多语 RSS G 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_h_60m": {"label": "全球多语 RSS H 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_i_60m": {"label": "全球多语 RSS I 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_j_60m": {"label": "全球多语 RSS J 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_k_60m": {"label": "全球多语 RSS K 组 (11 源)", "schedule": "每 60 分钟"},
+    "news_global_rss_a_60m": {"label": "全球多语 RSS A 组", "schedule": "每 60 分钟"},
+    "news_global_rss_b_60m": {"label": "全球多语 RSS B 组", "schedule": "每 60 分钟"},
+    "news_global_rss_c_60m": {"label": "全球多语 RSS C 组", "schedule": "每 60 分钟"},
+    "news_global_rss_d_60m": {"label": "全球多语 RSS D 组", "schedule": "每 60 分钟"},
+    "news_global_rss_e_60m": {"label": "全球多语 RSS E 组", "schedule": "每 60 分钟"},
+    "news_global_rss_f_60m": {"label": "全球多语 RSS F 组", "schedule": "每 60 分钟"},
+    "news_global_rss_g_60m": {"label": "全球多语 RSS G 组", "schedule": "每 60 分钟"},
+    "news_global_rss_h_60m": {"label": "全球多语 RSS H 组", "schedule": "每 60 分钟"},
+    "news_global_rss_i_60m": {"label": "全球多语 RSS I 组", "schedule": "每 60 分钟"},
+    "news_global_rss_j_60m": {"label": "全球多语 RSS J 组", "schedule": "每 60 分钟"},
+    "news_global_rss_k_60m": {"label": "全球多语 RSS K 组", "schedule": "每 60 分钟"},
     "news_global_rss_l_60m": {"label": "全球多语 RSS L 组（含可选国际栏目）", "schedule": "每 60 分钟"},
     # Global English indie batches (2026-07-28, 104 sources)
     "news_gind_o_60m": {"label": "全球独立源 O 组 (11 源)", "schedule": "每 60 分钟"},
@@ -1017,6 +1018,7 @@ _WORKER_REASONS = {
     "no_articles", "missing_credentials", "invalid_credentials", "auth_unavailable",
     "generation_busy", "subscription_cooldown",
     "personal_trial", "provider_unavailable", "http_403_cooldown", "connection_cooldown",
+    "no_due_feeds", "feed_errors", "feed_cooldown", "lock_busy",
     "lock_in_use", "no_recent_verified_filings", "write_error", "symbol_error",
 }
 
@@ -1049,6 +1051,11 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
     metadata = last_run.extra_data if isinstance(last_run.extra_data, dict) else {}
     reason = metadata.get("reason") or metadata.get("skip_reason")
     fetched = metadata.get("fetched")
+    feeds = None
+    if job_id.startswith("news_global_rss_") or job_id == "news_discovery_10m":
+        counts = {k: metadata.get(k) for k in ("attempted", "errors", "deferred")}
+        if all(type(n) is int and n >= 0 for n in counts.values()):
+            feeds = counts
     if status not in ("success", "failed", "running", "skipped", "partial"):
         status = "unknown"
 
@@ -1063,6 +1070,7 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
         "last_run": _iso_utc(last_run.end_time or last_run.start_time),
         "source_mapped": job_id in _WORKER_JOB_TO_SOURCE,
         "last_reason": reason if isinstance(reason, str) and reason in _WORKER_REASONS else None,
+        "last_feeds": feeds,
         "last_fetched": fetched if type(fetched) is int and fetched >= 0 else None,
         "last_status": status,
         "last_records": last_run.records_count,

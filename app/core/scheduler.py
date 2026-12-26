@@ -1957,6 +1957,31 @@ def run_cninfo_reports_daily():
         print(f"[Scheduler] Cninfo reports daily queued: task_id={result.id}")
 
 
+def _rss_last_starts(job_ids: set[str], now: datetime) -> dict[str, datetime]:
+    """Keep the hourly polling interval across restarts, including quiet/error polls."""
+    from sqlalchemy import func, select
+
+    from app.services.news.scheduler_jobs import GLOBAL_RSS_BATCH_JOBS
+
+    names = job_ids.intersection(job_id for job_id, _, _ in GLOBAL_RSS_BATCH_JOBS)
+    if not names:
+        return {}
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(ETLLog.job_name, func.max(ETLLog.start_time))
+            .where(
+                ETLLog.job_name.in_(names),
+                ETLLog.start_time > now - timedelta(hours=1),
+                ETLLog.start_time <= now,
+            )
+            .group_by(ETLLog.job_name)
+        ).all()
+    return {
+        job_id: stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+        for job_id, stamp in rows
+    }
+
+
 def _stagger_interval_jobs(window_seconds: int = 600) -> None:
     """把 interval 类 job 的首跑时间打散到启动后的一个窗口内。
 
@@ -1973,10 +1998,19 @@ def _stagger_interval_jobs(window_seconds: int = 600) -> None:
         return
     n = len(jobs)
     gap = max(5, window_seconds // n)
-    now = datetime.now()
+    now = datetime.now(UTC)
+    try:
+        recent = _rss_last_starts({job.id for job in jobs}, now)
+    except Exception:
+        logging.getLogger(__name__).warning("RSS history unavailable, retaining startup stagger")
+        recent = {}
     for i, job in enumerate(jobs):
         jitter = random.uniform(0, min(30, gap))
-        job.modify(next_run_time=now + timedelta(seconds=i * gap + jitter))
+        due = now + timedelta(seconds=i * gap + jitter)
+        if job.id in recent:
+            # Preserve the original delay on every restart, never restart the clock at boot.
+            due = max(due, recent[job.id] + job.trigger.interval + timedelta(seconds=jitter))
+        job.modify(next_run_time=due)
     logging.getLogger(__name__).info(
         "[stagger] %d 个 interval job 首跑已打散至启动后 %ds 窗口", n, window_seconds
     )

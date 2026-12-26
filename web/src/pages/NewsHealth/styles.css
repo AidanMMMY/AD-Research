@@ -70,3 +70,49 @@
     animation: none;
   }
 }
+
+.news-health-schedule {
+  border-block: 1px solid var(--border-default);
+}
+
+.news-health-schedule summary {
+  padding-block: 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.news-health-jobs {
+  max-height: min(45vh, 420px);
+  overflow: auto;
+  padding-inline-end: 12px;
+}
+
+.news-health-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block-end: 16px;
+  scroll-margin-block: 110px;
+  font-variant-numeric: tabular-nums;
+}
+
+.news-health-filters > .ant-input-affix-wrapper {
+  width: min(100%, 300px);
+}
+
+.news-health-result {
+  max-width: 320px;
+  font-size: var(--text-small-size);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+
+.news-health-result[data-status="failed"] {
+  color: var(--color-error);
+}
+
+.news-health-result[data-status="partial"] {
+  color: var(--color-warning);
+}
