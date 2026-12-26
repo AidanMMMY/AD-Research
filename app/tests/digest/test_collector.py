@@ -285,3 +285,27 @@ def test_collect_empty_db_all_packages(digest_db):
         "macro", "sector", "scores", "fund_flow",
         "news", "watchlist", "sentiment", "sellside",
     }
+
+
+def test_sector_returns_render_as_percent_and_spread_as_percentage_points(monkeypatch):
+    from app.services.sector_rotation_service import SectorRotationService
+
+    data = {
+        "market_avg": {"return_1m": -0.043},
+        "sectors": [
+            {"sector": "A", "return_1m": -0.0116, "relative_strength_1m": 0.0314},
+            *[{"sector": str(i), "return_1m": 0} for i in range(6)],
+            {"sector": "B", "return_1m": -0.1043},
+        ],
+    }
+    monkeypatch.setattr(SectorRotationService, "analyze_sectors", lambda *_, **kw: data)
+    ctx = _ctx()
+    collector = DigestDataCollector(None)
+    collector._collect_sector(ctx)
+    text = ctx.facts["sector"]
+    assert "-4.30%" in text and "A -1.16%" in text and "B -10.43%" in text
+    assert "+3.14 个百分点" in text and "+0.00%" in text
+    assert "-0.04%" not in text
+    data.update(sectors=[], market_avg={"return_1m": 0})
+    collector._collect_sector(ctx)
+    assert "缺失" in ctx.facts["sector"] and "0.00%" not in ctx.facts["sector"]

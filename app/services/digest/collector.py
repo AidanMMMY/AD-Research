@@ -153,9 +153,20 @@ class DigestDataCollector:
         signals = result.get("rotation_signals") or []
         market_avg = result.get("market_avg") or {}
 
+        # SectorRotationService returns decimal returns, including RS differences.
+        # Round only after conversion. No usable sector means no market benchmark.
+        def monthly(row: dict[str, Any]) -> str:
+            value = row.get("return_1m")
+            return f"{value:+.2%}" if value is not None else "缺失"
+
+        def strength(row: dict[str, Any]) -> str:
+            value = row.get("relative_strength_1m")
+            return f"{value * 100:+.2f} 个百分点" if value is not None else "缺失"
+
         lines = [
             f"数据日期：{result.get('trade_date')}；"
-            f"市场平均 1 月回报：{market_avg.get('return_1m', 0):.2f}%"
+            f"A股股票和ETF样本近一个月等权平均回报：{monthly(market_avg if sectors else {})}。"
+            "仅代表此样本，不代表美股或全市场指数。"
         ]
         if signals:
             lines.append("轮动信号：" + "；".join(s.get("message", "") for s in signals))
@@ -163,16 +174,16 @@ class DigestDataCollector:
         bottom = sectors[-5:] if len(sectors) > 5 else []
         if top:
             lines.append(
-                "1 月回报 Top5："
+                "近一个月回报 Top5："
                 + "；".join(
-                    f"{s['sector']} {s['return_1m']:+.2f}%（RS {s.get('relative_strength_1m', 0):+.2f}）"
-                    for s in top
+                    f"{row['sector']} {monthly(row)}（相对样本超额 {strength(row)}）"
+                    for row in top
                 )
             )
         if bottom:
             lines.append(
-                "1 月回报 Bottom5："
-                + "；".join(f"{s['sector']} {s['return_1m']:+.2f}%" for s in bottom)
+                "近一个月回报 Bottom5："
+                + "；".join(f"{row['sector']} {monthly(row)}" for row in bottom)
             )
         ctx.facts["sector"] = "\n".join(lines)
 

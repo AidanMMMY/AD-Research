@@ -23,8 +23,14 @@ export default function Coverage({report}: {report: DigestReport}) {
   const windowEnd = automated && meta.window_end && formatDateTime(meta.window_end, 'YYYY-MM-DD HH:mm', '');
   const dataOnly = meta?.edition === 'public_data_brief';
   const manual = meta?.edition === 'public_data_review';
-  if (report.status !== 'partial' && !automated && !manual && !dataOnly && !gaps.size && !failed.length) return null;
+  if (!meta?.sector_erratum && report.status !== 'partial' && !automated && !manual && !dataOnly && !gaps.size && !failed.length) return null;
   return <div className="digest-coverage" aria-label="研报覆盖说明" role="note">
+    {meta?.sector_erratum?.notice && (
+      <div className="digest-correction">
+        <strong>板块回报勘误 · {meta.sector_erratum.trade_date} 数据</strong>
+        <div>{meta.sector_erratum.notice}</div>
+      </div>
+    )}
     {dataOnly ? <strong>公开数据版 · 自动分析未开放，仅展示有日期和来源的资料</strong> : failed.length > 0 ? <strong>{failed.length === sections.length
       ? `全部 ${failed.length} 节生成失败，暂无有效正文`
       : `${failed.length} 节生成失败 · ${failed.map(s => s.title).join('、')}`}</strong> :

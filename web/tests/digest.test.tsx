@@ -280,3 +280,15 @@ it('M3 补生成分别展示资讯窗口、采集时间和资料缺口', async (
   expect(view.getByText('核心结论：证据有限。').tagName).toBe('STRONG');
   expect(view.getByText(/数据覆盖不足 · 券商研报/)).toBeTruthy();
 });
+
+it('勘误在页首和相关章节可见，不改动存档原文', async () => {
+  const original = '## 四、板块与主题轮动\n\n原文为**-0.04%**仅用于对照。';
+  mocked.getLatest.mockResolvedValue({ data: { ...REPORT, content_md: original,
+    data_snapshot_json: { sector_erratum: {
+      notice: '样本平均应为 −4.30%。', trade_date: '2026-12-25', corrected_at: '2026-12-26',
+    } } } } as never);
+  const view = renderWithProviders(<Digest />);
+  expect(await view.findByText('样本平均应为 −4.30%。')).toBeTruthy();
+  expect(view.getByText(/本节保留原稿/)).toBeTruthy();
+  expect(view.getByText('-0.04%').tagName).toBe('STRONG');
+});

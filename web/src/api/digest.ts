@@ -59,6 +59,7 @@ export interface DigestReport {
   data_snapshot_json?: {
     edition?: string;
     coverage_gaps?: string[];
+    sector_erratum?: { notice: string; corrected_at: string; trade_date: string };
     window_end?: string;
     repaired?: boolean;
     snapshot_at?: string;

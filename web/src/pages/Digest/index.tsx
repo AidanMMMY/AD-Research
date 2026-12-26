@@ -32,10 +32,16 @@ import { formatDateTime } from '@/utils/datetime';
  * - 历史导航：上一篇/下一篇读取实际历史目录，URL ?date= 直达。
  */
 
-// CommonMark cannot close strong emphasis after punctuation immediately
-// followed by a letter. Keep stored model output and code blocks intact.
-function summaryMarkdown(text: string): string {
-  return text.replace(/^(\*\*[^*\n]+[。！？：；，]\*\*)(?=[\p{L}\p{N}])/gmu, '$1 ');
+// CJK text and punctuation can touch both sides of a strong delimiter.
+// Normalize paired inline emphasis only. Preserve the original stored report.
+function digestMarkdown(text: string): string {
+  return text.replace(/\*\*([^*\n]+)\*\*/gu, (match: string, label: string, offset: number) => {
+    const left = text[offset - 1] ?? '';
+    const right = text[offset + match.length] ?? '';
+    const before = /[\p{L}\p{N}]/u.test(left) && /^[\p{P}\p{S}]/u.test(label);
+    const after = /[\p{L}\p{N}]/u.test(right) && /[\p{P}\p{S}]$/u.test(label);
+    return (before ? ' ' : '') + match + (after ? ' ' : '');
+  });
 }
 
 const STATUS_META: Record<DigestStatus, { label: string; variant: ThemeTagVariant }> = {
@@ -255,7 +261,7 @@ export default function Digest() {
             <Coverage report={report} />
             {!allFailed && report.summary_md && (
               <div className="digest-hero__summary prose-reading">
-                <Markdown source={summaryMarkdown(report.summary_md)} />
+                <Markdown source={digestMarkdown(report.summary_md)} />
               </div>
             )}
             <div className="digest-hero__foot">
@@ -289,14 +295,19 @@ export default function Digest() {
             <article className="digest-body">
               {intro && (
                 <div className="prose-reading digest-body__intro">
-                  <Markdown source={intro} />
+                  <Markdown source={digestMarkdown(intro)} />
                 </div>
               )}
               {sections.map((sec) => (
                 <section key={sec.anchor} id={sec.anchor} className="digest-section">
                   <h2 className="digest-section__title">{sec.title}</h2>
+                  {report.data_snapshot_json?.sector_erratum?.notice && /板块|今日关注/.test(sec.title) && (
+                    <p className="digest-correction" role="note">
+                      本节保留原稿。板块近一个月回报和相对强度的原始单位有误，请以页首勘误为准。
+                    </p>
+                  )}
                   <div className="prose-reading">
-                    <Markdown source={sec.body} />
+                    <Markdown source={digestMarkdown(sec.body)} />
                   </div>
                 </section>
               ))}
