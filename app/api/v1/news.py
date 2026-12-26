@@ -27,7 +27,7 @@ import redis
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import case, desc, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.api.deps import get_current_user, get_db
 from app.config import get_settings
@@ -41,6 +41,7 @@ from app.services.llm import trial
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
+from app.services.news.evidence import trusted_link
 from app.services.news.translation_service import NewsTranslationService
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,7 @@ def _iso_utc(value: datetime | None) -> str | None:
 def _article_to_dict(
     article: NewsArticle,
     symbols: list[str] | list[dict[str, Any]] | None = None,
+    *, compact: bool = False,
 ) -> dict:
     """Render a :class:`NewsArticle` row as a JSON-safe dict.
 
@@ -158,11 +160,11 @@ def _article_to_dict(
         # languages). ``None`` until the job reaches the row. The feed
         # renders it as a single digest line under the title when present.
         "summary_zh": article.summary_zh,
-        "summary": article.summary,
+        "summary": None if compact else article.summary,
         # 2026-08-08 功能审计：以下 5 个字段模型有列但序列化遗漏，前端
         # NewsCard / News/detail 按必填读取，导致重要性星级、事件分类、
         # 情绪置信度/驱动词区块静默不渲染。
-        "body": article.body,
+        "body": None if compact else article.body,
         "importance": article.importance,
         "event_category": article.event_category,
         "sentiment_confidence": article.sentiment_confidence,
@@ -183,7 +185,7 @@ def _article_to_dict(
         # hide that noise so the detail page keeps showing the summary
         # and the "load full text" button stays available for a retry.
         "full_content": (
-            article.full_content if article.ai_cleanup_status != "failed" else None
+            article.full_content if not compact and article.ai_cleanup_status != "failed" else None
         ),
         "full_content_fetched_at": (
             _iso_utc(article.full_content_fetched_at)
@@ -192,7 +194,7 @@ def _article_to_dict(
         ),
         # Chinese translation cache (only populated for English articles;
         # the ``/translate`` endpoint enforces ``language == 'en'``).
-        "translated_zh": article.translated_zh,
+        "translated_zh": None if compact else article.translated_zh,
         "translation_generated_at": _iso_utc(article.translation_generated_at),
         # AI-cleanup observability (M22-3, 2026-07-05). ``None`` when
         # the scheduler has not yet fetched this article; one of
@@ -217,15 +219,43 @@ def _parse_iso(value: str | None) -> datetime | None:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return dt
+    return dt.astimezone(UTC)
 
 
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
+def _search_clauses(q):
+    from sqlalchemy import or_
+
+    for word in dict.fromkeys((q or "").split()):
+        yield or_(*(field.icontains(word, autoescape=True) for field in (
+            NewsArticle.title, NewsArticle.title_zh, NewsArticle.summary, NewsArticle.summary_zh,
+            NewsArticle.full_content,
+        )))
+
+
+def _page_items(db, rows, compact):
+    links = {}
+    if rows:
+        query = (
+            select(NewsArticleSymbol, ETFInfo.name, ETFInfo.name_zh)
+            .outerjoin(ETFInfo, ETFInfo.code == NewsArticleSymbol.symbol)
+            .where(NewsArticleSymbol.article_id.in_([r.id for r in rows]), trusted_link())
+            .order_by(NewsArticleSymbol.confidence.desc(), NewsArticleSymbol.symbol)
+        )
+        for link, name, name_zh in db.execute(query):
+            links.setdefault(link.article_id, []).append({
+                "symbol": link.symbol, "match_type": link.match_type,
+                "name": name or link.name, "name_zh": name_zh or link.name_zh,
+            })
+    return [_article_to_dict(r, links.get(r.id, []), compact=compact) for r in rows]
+
+
 @router.get("")
 def list_news(
+    compact: bool = False,
     market: str | None = Query(
         None,
         description=(
@@ -280,35 +310,13 @@ def list_news(
     if to_dt is not None:
         stmt = stmt.where(NewsArticle.published_at <= to_dt)
         count_stmt = count_stmt.where(NewsArticle.published_at <= to_dt)
-    # Best-effort full-text search across title + summary + content. We
-    # use ILIKE for cross-DB portability (Postgres); spaces become AND
-    # so multi-word queries narrow results. Substring search is fine for
-    # the news volume (~10k rows) — no need for tsvector here.
-    if q is not None and q.strip():
-        from sqlalchemy import or_
-        tokens = [t for t in q.strip().split() if t]
-        if tokens:
-            for token in tokens:
-                pattern = f"%{token}%"
-                stmt = stmt.where(
-                    or_(
-                        NewsArticle.title.ilike(pattern),
-                        NewsArticle.summary.ilike(pattern),
-                        NewsArticle.full_content.ilike(pattern),
-                    )
-                )
-                count_stmt = count_stmt.where(
-                    or_(
-                        NewsArticle.title.ilike(pattern),
-                        NewsArticle.summary.ilike(pattern),
-                        NewsArticle.full_content.ilike(pattern),
-                    )
-                )
+    for condition in _search_clauses(q):
+        stmt, count_stmt = stmt.where(condition), count_stmt.where(condition)
     if symbol:
         # Subquery for the linked-symbol filter.
         sub = (
             select(NewsArticleSymbol.article_id)
-            .where(NewsArticleSymbol.symbol == symbol)
+            .where(trusted_link(), NewsArticleSymbol.symbol == symbol)
             .subquery()
         )
         stmt = stmt.where(NewsArticle.id.in_(select(sub.c.article_id)))
@@ -327,13 +335,16 @@ def list_news(
             count_stmt = count_stmt.where(NewsArticle.event_category.in_(cats))
 
     total = db.execute(count_stmt).scalar() or 0
+    if compact:
+        stmt = stmt.options(defer(NewsArticle.body), defer(NewsArticle.summary),
+                            defer(NewsArticle.translated_zh), defer(NewsArticle.full_content))
     rows = db.execute(
-        stmt.order_by(NewsArticle.published_at.desc())
+        stmt.order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).scalars().all()
 
-    items = [_article_to_dict(row) for row in rows]
+    items = _page_items(db, rows, compact)
     return {
         "items": items,
         "page": page,
@@ -351,6 +362,9 @@ def get_briefing(db: Session = Depends(get_db), limit: int = Query(16, ge=1, le=
 
 @router.get("/watchlist")
 def list_watchlist_news(
+    compact: bool = False,
+    q: str | None = Query(None, max_length=200),
+    importance_min: int | None = Query(None, ge=1, le=5),
     market: str | None = Query(None, description="Filter by market (cn_a | us | crypto)"),
     source: str | None = Query(None, description="Filter by source id (e.g. xinhua_rss)"),
     from_date: str | None = Query(None, description="ISO-8601 lower bound on published_at"),
@@ -409,7 +423,7 @@ def list_watchlist_news(
     # Subquery: article ids linked to any favorite code.
     linked_sub = (
         select(NewsArticleSymbol.article_id)
-        .where(NewsArticleSymbol.symbol.in_(favorite_codes))
+        .where(trusted_link(), NewsArticleSymbol.symbol.in_(favorite_codes))
         .distinct()
         .subquery()
     )
@@ -443,28 +457,22 @@ def list_watchlist_news(
             stmt = stmt.where(NewsArticle.event_category.in_(cats))
             count_stmt = count_stmt.where(NewsArticle.event_category.in_(cats))
 
+    additional = list(_search_clauses(q))
+    if importance_min is not None:
+        additional.append(NewsArticle.importance >= importance_min)
+    for condition in additional:
+        stmt, count_stmt = stmt.where(condition), count_stmt.where(condition)
     total = db.execute(count_stmt).scalar() or 0
+    if compact:
+        stmt = stmt.options(defer(NewsArticle.body), defer(NewsArticle.summary),
+                            defer(NewsArticle.translated_zh), defer(NewsArticle.full_content))
     rows = db.execute(
-        stmt.order_by(NewsArticle.published_at.desc())
+        stmt.order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).scalars().all()
 
-    # For each fetched article, hydrate its symbols so the frontend can
-    # render them inline. We only need symbols for the current page,
-    # not the whole result set.
-    article_ids = [row.id for row in rows]
-    symbols_by_article: dict[int, list[str]] = {aid: [] for aid in article_ids}
-    if article_ids:
-        sym_rows = db.execute(
-            select(NewsArticleSymbol.article_id, NewsArticleSymbol.symbol).where(
-                NewsArticleSymbol.article_id.in_(article_ids)
-            )
-        ).all()
-        for aid, sym in sym_rows:
-            symbols_by_article.setdefault(aid, []).append(sym)
-
-    items = [_article_to_dict(row, symbols=symbols_by_article.get(row.id, [])) for row in rows]
+    items = _page_items(db, rows, compact)
 
     # Per-favorite coverage count — how many of the user's symbols
     # actually have at least one matching article within the current
@@ -474,7 +482,7 @@ def list_watchlist_news(
     covered_q = (
         select(NewsArticleSymbol.symbol)
         .join(NewsArticle, NewsArticle.id == NewsArticleSymbol.article_id)
-        .where(NewsArticleSymbol.symbol.in_(favorite_codes))
+        .where(trusted_link(), NewsArticleSymbol.symbol.in_(favorite_codes))
     )
     if market:
         literal, in_list = _expand_market_filter(market)
@@ -492,6 +500,8 @@ def list_watchlist_news(
         cats = [c for c in event_category if c]
         if cats:
             covered_q = covered_q.where(NewsArticle.event_category.in_(cats))
+    for condition in additional:
+        covered_q = covered_q.where(condition)
     covered_set = {sym for (sym,) in db.execute(covered_q.distinct()).all()}
 
     return {
@@ -1162,14 +1172,14 @@ def get_retail_sentiment(
     days = max(1, min(days, 90))
     since = datetime.now(tz=UTC) - timedelta(days=days)
 
-    # Retail sources first; if nothing matches, fall back to any linked article.
+    # A media headline is not evidence of retail discussion.
     retail_sources = {"reddit", "xueqiu"}
 
     def _query(sources: set[str] | None) -> Any:
         q = (
             select(NewsArticle)
             .join(NewsArticleSymbol, NewsArticle.id == NewsArticleSymbol.article_id)
-            .where(NewsArticleSymbol.symbol == symbol)
+            .where(trusted_link(), NewsArticleSymbol.symbol == symbol)
             .where(NewsArticle.published_at >= since)
         )
         if sources:
@@ -1177,8 +1187,6 @@ def get_retail_sentiment(
         return q
 
     rows = db.execute(_query(retail_sources).order_by(NewsArticle.published_at.desc())).scalars().all()
-    if not rows:
-        rows = db.execute(_query(None).order_by(NewsArticle.published_at.desc())).scalars().all()
 
     if not rows:
         raise HTTPException(status_code=404, detail=f"No sentiment data for {symbol}")
@@ -1320,7 +1328,7 @@ def event_signals(
                 NewsArticleSymbol.symbol,
                 NewsArticleSymbol.name,
                 NewsArticleSymbol.name_zh,
-            ).where(NewsArticleSymbol.article_id.in_(article_ids))
+            ).where(trusted_link(), NewsArticleSymbol.article_id.in_(article_ids))
         ).all()
         for article_id, symbol, name, name_zh in symbol_rows:
             symbols_by_article.setdefault(article_id, []).append(
@@ -1361,62 +1369,18 @@ def event_signals(
     return {"items": items}
 
 @router.get("/{article_id}")
-def get_article(article_id: int, db: Session = Depends(get_db)) -> dict:
+def get_article(article_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)) -> dict:
     """Return a single article plus its linked symbols.
 
-    Each symbol is returned as a dict with ``symbol``, ``match_type``,
-    ``name`` and ``name_zh``. The name fields are read from the
-    ``news_article_symbol`` cache when present; otherwise we fall back to
-    a bulk lookup against ``etf_info`` so older rows still render useful
-    labels.
+    Prefer current instrument names over cached labels.
     """
     article = db.get(NewsArticle, article_id)
     if article is None:
         raise HTTPException(status_code=404, detail=f"article {article_id} not found")
 
-    symbol_rows = db.execute(
-        select(
-            NewsArticleSymbol.symbol,
-            NewsArticleSymbol.match_type,
-            NewsArticleSymbol.name,
-            NewsArticleSymbol.name_zh,
-        ).where(NewsArticleSymbol.article_id == article_id)
-    ).all()
-
-    # Backfill any missing names from etf_info in one query.
-    codes_missing_name = [
-        row.symbol
-        for row in symbol_rows
-        if row.name is None or row.name_zh is None
-    ]
-    etf_by_code: dict[str, Any] = {}
-    if codes_missing_name:
-        etf_rows = db.execute(
-            select(ETFInfo.code, ETFInfo.name, ETFInfo.name_zh).where(
-                ETFInfo.code.in_(codes_missing_name)
-            )
-        ).all()
-        etf_by_code = {row.code: row for row in etf_rows}
-
-    symbols: list[dict[str, Any]] = []
-    for row in symbol_rows:
-        name = row.name
-        name_zh = row.name_zh
-        if name is None or name_zh is None:
-            etf = etf_by_code.get(row.symbol)
-            if etf:
-                name = name or etf.name
-                name_zh = name_zh or etf.name_zh
-        symbols.append(
-            {
-                "symbol": row.symbol,
-                "match_type": row.match_type,
-                "name": name,
-                "name_zh": name_zh,
-            }
-        )
-
-    return _article_to_dict(article, symbols=symbols)
+    result = _page_items(db, [article], compact=False)[0]
+    result["can_translate"] = not trial.enabled() or trial.owner(current_user)
+    return result
 
 
 @router.post("/{article_id}/fetch-content")

@@ -1,7 +1,7 @@
 import './styles.css';
 import { normalizeSentimentScore, SENTIMENT_COLORS, SENTIMENT_LABELS } from '@/utils/sentiment';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigationType } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Input,
@@ -9,22 +9,17 @@ import {
   Select,
   DatePicker,
   Tag,
-  Badge,
-  Space,
   Spin,
   message,
 } from 'antd';
 import {
   SearchOutlined,
-  StarFilled,
-  StarOutlined,
-  FilterOutlined,
   FireOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Button } from 'antd';
 import { Link } from 'react-router-dom';
-import { formatDateTimeCompact } from '@/utils/datetime';
+import { formatDateTime, formatDateTimeCompact } from '@/utils/datetime';
 import './feed.css';
 import '@/components/market-summary.css';
 import { newsApi } from '@/api/news';
@@ -35,52 +30,15 @@ import type {
   SentimentLabel,
 } from '@/types/news';
 import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
-import FilterToolbar from '@/components/FilterToolbar';
 import { FilterSheetButton } from '@/components/BottomSheet';
 import Panel from '@/components/Panel';
 import EmptyState from '@/components/EmptyState';
 import ErrorState from '@/components/ErrorState';
-import NewsCard, { SOURCE_LABELS } from '@/components/NewsCard';
+import { EventCategoryTag, SOURCE_LABELS, MARKET_BADGE } from '@/components/NewsCard';
 import NewsDetailDrawer from '@/components/NewsDetailDrawer';
 import LoadingBlock from '@/components/LoadingBlock';
-import InstrumentCodeTag from '@/components/InstrumentCodeTag';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { useSettingsStore } from '@/stores/settings';
-
-/**
- * Apple Design fixes scoped to this page (page styles.css is owned by
- * another workstream):
- * 1. Pointer-down feedback — the political/macro filter chips are
- *    antd CheckableTags, which are not covered by the global
- *    `.ad-status-chip:active` press rule; they now press (subtle
- *    scale) on touch-down, per Apple's Response principle.
- * 2. Reduced-motion users get no transform/transition at all.
- *
- * The article-card press rule and the drawer body rule moved with the
- * extracted shared components (``components/NewsCard.css`` /
- * ``components/NewsDetailDrawer.css``, 2026-08-02).
- */
-const NEWS_PAGE_STYLE = `
-/* Pointer-down press for the political / macro filter chips
-   (Response principle). */
-.news-political-chip {
-  transform-origin: center;
-  transition: transform var(--transition-spring-fast, 200ms var(--ease-spring)),
-    background var(--transition-spring-fast, 200ms var(--ease-spring)),
-    border-color var(--transition-spring-fast, 200ms var(--ease-spring));
-}
-.news-political-chip:active {
-  transform: scale(var(--press-scale, 0.97));
-}
-@media (prefers-reduced-motion: reduce) {
-  .news-political-chip {
-    transition: none;
-    transform: none;
-  }
-}
-`;
 
 const { RangePicker } = DatePicker;
 
@@ -91,36 +49,9 @@ const MARKET_OPTIONS: { label: string; value: NewsMarket | 'all' }[] = [
   { label: 'A 股', value: 'cn_a' },
   { label: '美股', value: 'us' },
   { label: '加密', value: 'crypto' },
-  // M22-2 (2026-07-04): "全球" is a frontend sentinel that the
-  // backend maps to the union of concrete markets (``cn_a`` / ``us``
-  // / ``crypto`` plus any legacy bucket the collector has written).
-  // When picked we also pre-light the political-category chips via
-  // ``GLOBAL_DEFAULT_CATEGORIES``.
-  { label: '全球', value: 'global' },
+  { label: '全球宏观', value: 'global' },
 ];
 
-/**
- * Categories the ``global`` market sentinel defaults the chip strip
- * to. Mirrors the political / macro buckets added in K12 so the user
- * lands on the most useful filter set without typing.
- */
-const GLOBAL_DEFAULT_CATEGORIES: string[] = [
-  'geopolitics',
-  'central_bank',
-  'election',
-  'trade_war',
-  'sanction',
-];
-
-/**
- * Political / macro event categories added in the 2026-07-04 K12
- * expansion. These are the values the LLM prompt in
- * ``app/services/news/sentiment/prompts.py`` now documents; the
- * backend filters by them on the ``event_category`` query parameter.
- *
- * The chip strip surfaces them in a single row so the user can pivot
- * from "all news" to "geopolitics + central_bank" without typing.
- */
 const POLITICAL_CATEGORIES: { value: string; label: string; color: string }[] = [
   { value: 'geopolitics', label: '地缘', color: 'volcano' },
   { value: 'central_bank', label: '央行', color: 'geekblue' },
@@ -132,7 +63,7 @@ const POLITICAL_CATEGORIES: { value: string; label: string; color: string }[] = 
 /** Build ISO date for `dayjs()` value. */
 function toIso(d: Dayjs | null | undefined, endOfDay = false): string | undefined {
   if (!d) return undefined;
-  return (endOfDay ? d.endOf('day') : d.startOf('day')).toISOString();
+  return d.format('YYYY-MM-DD') + (endOfDay ? 'T23:59:59.999+08:00' : 'T00:00:00+08:00');
 }
 
 
@@ -159,7 +90,7 @@ function HotSymbolSidebar({
       title={
         <span>
           <FireOutlined className="ad-icon-accent" />
-          热门情绪标的
+          本页提及排行
         </span>
       }
       padding="md"
@@ -167,7 +98,7 @@ function HotSymbolSidebar({
       {loading ? (
         <LoadingBlock size="md" />
       ) : data.length === 0 ? (
-        <EmptyState title="暂无情绪数据" description="当前没有可用的市场情绪聚合" />
+        <EmptyState title="暂无可靠关联" description="已加载资讯未关联可用标的" />
       ) : (
         <div>
           {data.map((row) => {
@@ -191,11 +122,7 @@ function HotSymbolSidebar({
               >
                 <div className="ad-flex-1 ad-min-w-0">
                   <div className="ad-font-medium ad-text-primary ad-truncate">
-                    <InstrumentCodeTag
-                      code={row.symbol}
-                      name={row.name ?? undefined}
-                      name_zh={row.name_zh}
-                    />
+                    {row.name_zh || row.name} {row.symbol}
                   </div>
                   <div className="ad-text-small ad-text-tertiary ad-mt-2">
                     {row.count} 篇资讯
@@ -223,11 +150,6 @@ function HotSymbolSidebar({
 
 export default function NewsFeed() {
   const isMobile = useIsMobile();
-  // Color convention drives the sentiment-legend colour words: A-share
-  // (china) is 红涨绿跌 → positive=红 / negative=绿; US convention inverts it.
-  const colorConvention = useSettingsStore((s) => s.colorConvention);
-  // Article shown in the detail drawer (replaces the old ``/news/:id``
-  // navigation; the route stays for deep links — see NewsDetailDrawer).
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [market, setMarket] = useState<NewsMarket | 'all'>(
@@ -252,8 +174,6 @@ export default function NewsFeed() {
   // backend ``importance_min`` query parameter (already supported by
   // ``GET /news``, see ``app/api/v1/news.py``) into the filter bar so
   // the LLM importance rating becomes a noise-reduction switch.
-  // Only applies to the plain list feed: ``/news/watchlist`` has no
-  // importance filter server-side, so the chip hides in watchlist mode.
   const [importantOnly, setImportantOnly] = useState<boolean>(
     searchParams.get('important') === '1'
   );
@@ -263,25 +183,19 @@ export default function NewsFeed() {
     const raw = searchParams.get('event_category');
     if (raw === 'all') return [];
     if (raw) return raw.split(',').filter(Boolean);
-    // M22-2 (2026-07-04): when the URL already pins the page to
-    // ``market=global``, pre-light the political / macro chip strip
-    // so the user lands on the most useful filter set.
-    const initialMarket = searchParams.get('market');
-    if (initialMarket === 'global') return [...GLOBAL_DEFAULT_CATEGORIES];
+    if (searchParams.get('market') === 'global') return POLITICAL_CATEGORIES.map(c=>c.value);
     return [];
   });
-
-  /**
-   * Wrap ``setMarket`` so switching to ``global`` automatically
-   * lights the political-category chips (unless the user has already
-   * pinned specific categories via the URL).
-   */
   const handleSetMarket = (next: NewsMarket | 'all') => {
     setMarket(next);
-    if (next === 'global' && eventCategories.length === 0) {
-      setEventCategories([...GLOBAL_DEFAULT_CATEGORIES]);
-    }
+    if (next === 'global') setEventCategories(POLITICAL_CATEGORIES.map(c => c.value));
+    else if (market === 'global') setEventCategories([]);
   };
+  const preview = useQuery({
+    queryKey: ['news-detail', selectedArticle?.id],
+    queryFn: async () => (await newsApi.get(selectedArticle!.id)).data,
+    enabled: !!selectedArticle, staleTime: 60000, retry:false,
+  });
   const debouncedSearchInput = useDebounce(searchInput, 300);
 
   // Sync URL params when filters change.
@@ -295,14 +209,16 @@ export default function NewsFeed() {
     if (dateRange?.[0]) next.from = dateRange[0].format('YYYY-MM-DD');
     if (dateRange?.[1]) next.to = dateRange[1].format('YYYY-MM-DD');
     if (source) next.source = source;
-    if (activeSymbol) next.symbol = activeSymbol;
+    if (activeSymbol && !watchlistMode) next.symbol = activeSymbol;
     if (debouncedSearchInput) next.q = debouncedSearchInput;
     if (watchlistMode) next.watchlist = '1';
-    if (importantOnly && !watchlistMode) next.important = '1';
+    if (importantOnly) next.important = '1';
     if (eventCategories.length > 0) next.event_category = eventCategories.join(',');
     else if (market === 'global') next.event_category = 'all';
-    setSearchParams(next, { replace: true });
-  }, [market, source, activeSymbol, debouncedSearchInput, watchlistMode, importantOnly, eventCategories, dateRange, setSearchParams]);
+    if (new URLSearchParams(next).toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [market, source, activeSymbol, debouncedSearchInput, watchlistMode, importantOnly, eventCategories, dateRange, searchParams, setSearchParams]);
 
   // Source list for the dropdown.
   const { data: sourceStats, isLoading: sourceStatsLoading } = useQuery({
@@ -333,13 +249,14 @@ export default function NewsFeed() {
     // share a cache entry — the watchlist result set changes the
     // moment the user adds/removes a favorite.
     queryKey: watchlistMode
-      ? ['news-watchlist', market, source, dateRange, eventCategories]
+      ? ['news-watchlist', market, source, dateRange, eventCategories, debouncedSearchInput, importantOnly]
       : ['news-list', market, source, dateRange, activeSymbol, debouncedSearchInput, importantOnly, eventCategories],
-    initialPageParam: 1,
+    initialPageParam: 1, staleTime: 60000, refetchOnWindowFocus: false,
     queryFn: ({ pageParam }) =>
       watchlistMode
         ? newsApi
             .watchlist({
+              compact: true, q: debouncedSearchInput || undefined, importance_min: importantOnly ? 4 : undefined,
               market: market === 'all' ? undefined : market,
               source,
               from_date: toIso(dateRange?.[0] ?? null, false),
@@ -351,6 +268,7 @@ export default function NewsFeed() {
             .then((r) => r.data)
         : newsApi
             .list({
+              compact:true,
               market: market === 'all' ? undefined : market,
               symbol: activeSymbol,
               source,
@@ -467,13 +385,37 @@ export default function NewsFeed() {
       .slice(0, 10);
   }, [articles]);
 
+  const action = useNavigationType();
+  const restore = useRef(action === 'POP' ? window.history.state?.newsAnchor : undefined);
+  useEffect(() => {
+    if (!restore.current || !articles.length) return;
+    const anchor = restore.current;
+    restore.current = undefined;
+    const node = document.getElementById('headline-' + anchor.id);
+    if (node) {
+      requestAnimationFrame(() => {
+        node.scrollIntoView?.({block:'start'});
+        const parent = node.closest('.app-layout__content');
+        const offset = node.getBoundingClientRect().top - anchor.top;
+        if (parent && parent.scrollHeight > parent.clientHeight) parent.scrollBy(0, offset);
+        else window.scrollBy(0,offset);
+        node.querySelector('button')?.focus({preventScroll:true});
+      });
+    }
+  }, [articles]);
+  const remember = (id: number) => {
+    const top = document.getElementById('headline-' + id)?.getBoundingClientRect().top;
+    if (top !== undefined) window.history.replaceState({...window.history.state, newsAnchor:{id,top}}, '');
+  };
   const handleOpen = (a: NewsArticle) => {
+    remember(a.id);
     setSelectedArticle(a);
   };
 
   const handlePickSymbol = (sym: string) => {
     setWatchlistMode(false);
     setActiveSymbol(sym);
+    document.querySelector('.wire-tools')?.scrollIntoView?.({block:'start'});
     message.info(`已筛选标的: ${sym}`);
   };
 
@@ -488,7 +430,7 @@ export default function NewsFeed() {
     (activeSymbol ? 1 : 0) +
     (debouncedSearchInput ? 1 : 0) +
     (watchlistMode ? 1 : 0) +
-    (importantOnly && !watchlistMode ? 1 : 0) +
+    (importantOnly ? 1 : 0) +
     (dateRange?.[0] || dateRange?.[1] ? 1 : 0) +
     eventCategories.length;
 
@@ -508,52 +450,11 @@ export default function NewsFeed() {
   // components) so input focus survives re-renders.
   const filterControls = (
     <>
-        <Tag.CheckableTag
-          checked={watchlistMode}
-          onChange={(checked) => {
-            setWatchlistMode(checked);
-            if (checked) {
-              // Switching to the watchlist feed means the per-symbol
-              // tag and search no longer apply — clear them so the
-              // user does not see a chip pinned to a symbol that is
-              // no longer in scope.
-              setActiveSymbol(undefined);
-              // The watchlist endpoint has no importance filter —
-              // drop the chip so it does not silently stop applying.
-              setImportantOnly(false);
-            }
-          }}
-          className={`ad-status-chip ${watchlistMode ? 'ad-status-chip--active' : ''}`}
-        >
-          <StarFilled className="ad-mr-1 ad-text-xs" />
-          我的自选
-        </Tag.CheckableTag>
-        {!watchlistMode && (
-          /* "只看重要 ★4+" — the LLM already rates every article 1-5;
-             this wires the backend ``importance_min=4`` parameter into
-             a one-tap noise filter. Hidden in watchlist mode because
-             ``/news/watchlist`` has no importance filter server-side. */
-          <Tag.CheckableTag
-            checked={importantOnly}
-            onChange={(checked) => setImportantOnly(checked)}
-            className={`ad-status-chip ${importantOnly ? 'ad-status-chip--active' : ''}`}
-          >
-            <StarFilled className="ad-mr-1 ad-text-xs" />
-            只看重要 ★4+
-          </Tag.CheckableTag>
-        )}
         <Segmented
           value={market}
           onChange={(v) => handleSetMarket(v as NewsMarket | 'all')}
           options={MARKET_OPTIONS}
           className="news-market-segmented"
-        />
-        <Input
-          allowClear
-          prefix={<SearchOutlined />}
-          placeholder="搜索标题/正文…"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
         />
         <Select
           allowClear
@@ -566,7 +467,7 @@ export default function NewsFeed() {
           // 无宽度约束收缩到占位符宽度，下拉项全部截断成「新…/yah…」。
           // minWidth 撑开输入框 + popupMatchSelectWidth=false 让下拉面板
           // 按内容自适应；800+ 源加 showSearch 直接输入过滤。
-          style={{ minWidth: 220 }}
+          style={{ minWidth: 160 }}
           popupMatchSelectWidth={false}
           showSearch
           optionFilterProp="label"
@@ -596,7 +497,7 @@ export default function NewsFeed() {
           the view is shareable. */}
       <div className="news-political-chips ad-flex ad-flex-wrap ad-gap-2 ad-mb-3">
         <span className="ad-text-small ad-text-tertiary ad-self-center ad-mr-1 news-political-chips__label">
-          事件类型:
+          事件类型
         </span>
         {POLITICAL_CATEGORIES.map((c) => {
           const checked = eventCategories.includes(c.value);
@@ -631,43 +532,35 @@ export default function NewsFeed() {
   );
 
   return (
-    <PageShell maxWidth="wide" className="market-news">
-      <style>{NEWS_PAGE_STYLE}</style>
-      <PageHeader
-        title="资讯"
-        description="按发布时间浏览 · 重要度和情绪随处理进度更新"
-        extra={<Link to={'/sentiment' + (activeSymbol ? '?tab=instrument&code=' + encodeURIComponent(activeSymbol) : '')}>{activeSymbol ? '查看单标情绪' : '查看情绪样本'} →</Link>}
-      />
-
-      {isMobile ? (
-        /* P3 (方向 C): mobile first screen carries zero filter chrome —
-           the full filter form (market / source / date / event chips)
-           lives in the half sheet behind 筛选. */
-        <div className="mobile-filter-bar">
-          <FilterSheetButton
-            activeCount={activeFilterCount}
-            onReset={handleResetFilters}
-          >
-            {filterControls}
-            {politicalChips}
-          </FilterSheetButton>
-          <span className="mobile-filter-bar__meta">{totalLabel}</span>
+    <PageShell maxWidth="full" className="market-news">
+      <header className="wire-tools">
+        <div className="wire-switch">
+          <h1>资讯</h1>
+          <Input allowClear prefix={<SearchOutlined />} placeholder="搜索标题、摘要或原文" aria-label="搜索资讯"
+            value={searchInput} maxLength={200} onChange={e => setSearchInput(e.target.value)} />
+          <Button aria-pressed={watchlistMode} type={watchlistMode ? 'primary' : 'default'} onClick={() => {
+            setWatchlistMode(!watchlistMode);setActiveSymbol(undefined);
+          }}>我的自选</Button>
+          <Button aria-pressed={importantOnly} type={importantOnly ? 'primary' : 'default'} onClick={() => setImportantOnly(!importantOnly)}>重要度 ≥ 4</Button>
+          {isMobile && <FilterSheetButton activeCount={activeFilterCount} onReset={handleResetFilters}>
+            {filterControls}{politicalChips}
+          </FilterSheetButton>}
         </div>
-      ) : (
-        <>
-          <FilterToolbar total={totalLabel} className="news-feed-toolbar">
-            {filterControls}
-          </FilterToolbar>
-          {politicalChips}
-        </>
-      )}
-
-      <div className="market-tools">
-        {!!articles.length && <span className="market-note">最新发布 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 有评级 {articles.filter(a => a.importance != null).length} · 有情绪分 {articles.filter(a => a.sentiment_score != null).length}</span>}
-        {importantOnly && !watchlistMode && <span className="market-note">仅显示已评级且 ≥ 4 的资讯，可能缺少新稿。</span>}
-        {activeFilterCount > 0 && <Button type="link" size="small" onClick={handleResetFilters}>重置筛选</Button>}
-      </div>
-      <div className="ad-news-layout">
+        {!isMobile && <><div className="wire-filters">{filterControls}</div>{politicalChips}</>}
+        <div className="wire-state">
+          <span>{totalLabel}</span>
+          {!!articles.length && <span>最新 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 已评级 {articles.filter(a=>a.importance!=null).length} 条</span>}
+          {importantOnly && <span>未评级新稿不在结果内</span>}
+          {sourceStatsLoading === false && !sourceStats && <span>来源目录暂不可用</span>}
+          {isMobile && source && <span>{SOURCE_LABELS[source]?.label || source}</span>}
+          {isMobile && activeSymbol && <span>{activeSymbol}</span>}
+          {eventCategories.map(cat => !POLITICAL_CATEGORIES.some(c=>c.value===cat) || isMobile ?
+            <Tag closable key={cat} onClose={()=>setEventCategories(eventCategories.filter(v=>v!==cat))}><EventCategoryTag value={cat}/></Tag> : null)}
+          {activeFilterCount > 0 && <Button type="link" size="small" onClick={handleResetFilters}>重置筛选</Button>}
+          <Link to={'/sentiment' + (activeSymbol ? '?tab=instrument&code=' + encodeURIComponent(activeSymbol) : '')}>情绪样本 →</Link>
+        </div>
+      </header>
+      <div className={hotSymbols.length ? 'wire-layout' : 'wire-layout wire-single'}>
         {/* Feed */}
         <div className="ad-news-feed">
           {isError && !articles.length ? (
@@ -689,14 +582,31 @@ export default function NewsFeed() {
             />
           ) : (
             <>
-              {articles.map((a) => (
-                <NewsCard
-                  key={a.id}
-                  article={a}
-                  onOpen={handleOpen}
-                  onPickSymbol={handlePickSymbol}
-                />
-              ))}
+              {articles.map((a,index) => {
+                const date = formatDateTime(a.published_at, 'YYYY-MM-DD','时间未知');
+                const first = index === 0 || date !== formatDateTime(articles[index-1].published_at, 'YYYY-MM-DD', '时间未知');
+                return <div key={a.id}>
+                  {first && <h2 className="wire-date">{date} 北京时间</h2>}
+                  <article className="wire-item" id={'headline-' + a.id}>
+                    <div className="wire-time">
+                      <time dateTime={a.published_at}>{formatDateTime(a.published_at,'HH:mm','—')}</time>
+                      <span data-important={(a.importance ?? 0) >= 4}>{a.importance ? '重要度 '+a.importance : '未评级'}</span>
+                    </div>
+                    <div>
+                      <button className="wire-head" onClick={() => handleOpen(a)}>{a.title_zh || a.title}</button>
+                      {a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
+                      <div className="wire-meta">
+                        <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
+                        {MARKET_BADGE[a.market]?.label}
+                        {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
+                        {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}
+                        {a.symbols?.slice(0,3).map(s=><button key={s.symbol} onClick={() => handlePickSymbol(s.symbol)}>{s.name_zh || s.symbol}</button>)}
+                        <Link to={'/news/'+a.id} state={{fromList:'/news'}} onClick={()=>remember(a.id)}>阅读全文 →</Link>
+                      </div>
+                    </div>
+                  </article>
+                </div>;
+              })}
               <div
                 ref={sentinelNodeRef}
                 className="ad-news-sentinel"
@@ -715,47 +625,18 @@ export default function NewsFeed() {
 
         {/* Sidebar */}
         <div className="dashboard-side-stack">
-          <HotSymbolSidebar
+          {hotSymbols.length > 0 && <HotSymbolSidebar
             data={hotSymbols}
             loading={isLoading}
             onPickSymbol={handlePickSymbol}
-          />
-          <Panel variant="default" title="情绪图例" padding="md">
-            <Space direction="vertical" size={6}>
-              {(['positive', 'neutral', 'negative'] as SentimentLabel[]).map((l) => {
-                const colorWord =
-                  l === 'neutral'
-                    ? '灰'
-                    : l === 'positive'
-                    ? colorConvention === 'china'
-                      ? '红'
-                      : '绿'
-                    : colorConvention === 'china'
-                    ? '绿'
-                    : '红';
-                return (
-                  <div key={l} className="ad-flex ad-items-center ad-gap-2">
-                    <Badge color={SENTIMENT_COLORS[l]} />
-                    <span className="ad-text-small ad-text-secondary">
-                      {SENTIMENT_LABELS[l]} ({colorWord})
-                    </span>
-                  </div>
-                );
-              })}
-              <div className="ad-flex ad-items-center ad-gap-1 ad-mt-2 ad-text-small ad-text-tertiary">
-                <StarOutlined className="ad-icon-warning" /> 重要性 1-5
-              </div>
-              <div className="ad-text-small ad-text-tertiary ad-mt-2">
-                <FilterOutlined className="ad-mr-1" />
-                点击标的旁筛选图标只看该标的；点 chip 跳详情页
-              </div>
-            </Space>
-          </Panel>
+          />}
+          {!!hotSymbols.length && <p className="wire-help">按已加载资讯的提及次数排列。情绪分仅统计有分值的文章，按重要度加权。点击标的筛选。</p>}
         </div>
       </div>
 
       <NewsDetailDrawer
-        article={selectedArticle}
+        article={selectedArticle && (preview.data ?? selectedArticle)}
+        loading={preview.isLoading} failed={preview.isError}
         onClose={() => setSelectedArticle(null)}
         onPickSymbol={handlePickSymbol}
       />

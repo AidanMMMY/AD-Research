@@ -372,7 +372,26 @@ def test_subscription_filters_unlisted_and_unrequested_sentiment(subscription):
                 {"symbol": "MSFT", "score": -1},
             ],
         )
-        pipeline._filter_cached_symbols(result)
+        pipeline._filter_cached_symbols(result, "$AAPL")
         assert result.symbols == ["AAPL"]
         assert result.entity["symbols"] == [{"symbol": "AAPL"}]
         assert result.sentiment == [{"symbol": "AAPL.US", "score": 0.1}]
+
+
+def test_subscription_cached_entity_requires_evidence(subscription):
+    from app.models.etf import ETFInfo
+    from app.services.news.sentiment.sentiment_pipeline import PipelineResult, SentimentPipeline
+
+    subscription.add(ETFInfo(code="INTC.US", name="Intel Corporation", market="US"))
+    subscription.commit()
+    with trial.workflow("rating"):
+        pipeline = SentimentPipeline(subscription)
+        for text, valid in [("Intel on the ground and INTC", False), ("$INTC.HK", False),
+                            ("Intel Corporation", True), ("NASDAQ:INTC", True)]:
+            result = PipelineResult(
+                url="https://example.org/test", success=True, importance=4,
+                entity={"symbols":[{"symbol":"INTC"}]}, sentiment=[{"symbol":"INTC","score":0.4}],
+            )
+            pipeline._filter_cached_symbols(result, text)
+            assert bool(result.symbols) == bool(result.sentiment) == valid
+            assert result.importance == 4

@@ -273,6 +273,20 @@ describe('AdminUsers 自动密码流程', () => {
     );
   });
 
+  it('明确区分重置邮件的提交与实际送达，不把回执当作入箱', async () => {
+    api.list.mockResolvedValue({data:[{
+      id: 2, username:'reader', email:'reader@example.org', is_active:true, role:'user',
+      opening_version:1, delivery:'sent', reset_notice:true,
+      opening_attempted_at:'2026-12-26T11:49:53Z',
+      opening_expires_at:new Date(Date.now()+3600000).toISOString(),
+    }]});
+    renderAdminUsers();
+    expect(await screen.findByText('重置信 · 服务器已接收')).toBeInTheDocument();
+    expect(screen.getByText(/19:49 提交 · 送达未确认/)).toBeInTheDocument();
+    expect(api.resetPassword).not.toHaveBeenCalled();
+    expect(api.resendOpening).not.toHaveBeenCalled();
+  });
+
   it('重置密码不展示明文并防止重复请求', async () => {
     const pending = deferred<unknown>();
     api.resetPassword.mockReturnValue(pending.promise);

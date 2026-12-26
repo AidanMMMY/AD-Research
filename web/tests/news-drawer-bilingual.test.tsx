@@ -10,7 +10,7 @@
  * 覆盖：
  *  - 有译文：标题中文优先 + 「原文标题」次行 + 正文默认中文译文；
  *  - 切到「原文」后显示原始 full_content；
- *  - 无译文非中文：显示「翻译进行中」提示且原文仍可见（无空白面板）；
+ *  - 无译文非中文：显示「暂无中文译文」提示且原文仍可见（无空白面板）；
  *  - 中文文章：不出现语言切换条/提示。
  */
 import { describe, it, expect, afterEach } from 'vitest';
@@ -103,11 +103,11 @@ describe('NewsDetailDrawer 双语渲染', () => {
     expect(queryByText(/喜剧演员金淑提到了过去一位顶级明星的态度/)).toBeNull();
   });
 
-  it('无译文非中文：显示翻译进行中提示且原文仍可见（无空白面板）', () => {
+  it('无译文非中文：显示暂无中文译文提示且原文仍可见（无空白面板）', () => {
     const { getByText } = renderDrawer(
       makeArticle({ translated_zh: null, title_zh: null }),
     );
-    expect(getByText(/中文译文尚未就绪，翻译进行中/)).toBeTruthy();
+    expect(getByText(/暂无中文译文，当前显示原文/)).toBeTruthy();
     // 原文标题与原文正文仍然可见
     expect(getByText(/코미디언 김숙이 과거/)).toBeTruthy();
   });
@@ -125,4 +125,26 @@ describe('NewsDetailDrawer 双语渲染', () => {
     expect(queryByText('中文译文')).toBeNull();
     expect(queryByText(/中文译文尚未就绪/)).toBeNull();
   });
+});
+
+it('正文先于清理标记到达时直接阅读，不推测后台任务', () => {
+  const view = renderDrawer(makeArticle({ translated_zh: null, ai_cleanup_status: null }));
+  expect(view.getByText('已收录正文')).toBeTruthy();
+  expect(view.queryByText(/翻译进行中|尚未抓取正文|正在翻译/)).toBeNull();
+});
+
+it('正文更新后旧译文保留可选，默认展示最新原文', () => {
+  const view = renderDrawer(makeArticle({ full_content_fetched_at: '2026-08-03T00:00:00Z' }));
+  expect(view.getByText(/可能只覆盖摘录/)).toBeTruthy();
+  expect(view.getByText(/코미디언 김숙이 과거/)).toBeTruthy();
+  fireEvent.click(view.getByText('中文译文'));
+  expect(view.getByText(/喜剧演员金淑/)).toBeTruthy();
+});
+
+it('提取失败时只展示摘录，原文入口过滤危险协议', () => {
+  const view = renderDrawer(makeArticle({ url: 'javascript:void(0)', translated_zh:null,
+    ai_cleanup_status: 'failed', body: '来源的短摘要' }));
+  expect(view.getByText('来源摘录')).toBeTruthy();
+  expect(view.getByText('来源的短摘要')).toBeTruthy();
+  expect(view.queryByText(/코미디언 김숙이 과거|已收录正文|查看原文/)).toBeNull();
 });

@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.models.etf import ETFInfo
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.crawler.types import RawArticle
+from app.services.news.evidence import issuer_candidates, marked_us_codes, us_evidence
 from app.services.news.symbol_extractor import SymbolExtractor
 from app.services.news.zh_convert import convert_article_text_fields
 
@@ -236,7 +237,10 @@ class NewsNormalizer:
         body_text = raw.body or _strip_html_to_text(raw.body_html) or ""
         extracted = self.symbol_extractor.extract(raw.title, body_text)
 
-        candidates = explicit_codes + extracted
+        original = f"{article.title}\n{article.body or ''}"
+        candidates = explicit_codes + extracted + [
+            (code, "issuer", 0.85) for code in sorted(issuer_candidates(original))
+        ]
         if not candidates:
             return
 
@@ -244,12 +248,13 @@ class NewsNormalizer:
         # cache its human-readable label at ingestion time.
         candidate_codes = [sym for sym, _, _ in candidates]
         etf_rows = self.db.execute(
-            select(ETFInfo.code, ETFInfo.name, ETFInfo.name_zh).where(
+            select(ETFInfo.code, ETFInfo.name, ETFInfo.name_zh, ETFInfo.market, ETFInfo.status).where(
                 ETFInfo.code.in_(candidate_codes)
             )
         ).all()
         etf_by_code = {row.code: row for row in etf_rows}
 
+        marked = marked_us_codes(original)
         seen: set[str] = set()
         for sym, _market, conf in candidates:
             if not sym or sym in seen:
@@ -258,13 +263,18 @@ class NewsNormalizer:
             # Truncate to schema column size (String(20) in current schema).
             sym = sym[:20]
             etf = etf_by_code.get(sym)
+            kind = "filing_metadata" if (sym, _market, conf) in explicit_codes else _match_type_for(conf)
+            if sym.endswith(".US"):
+                kind = us_evidence(etf, original, marked)
+                if not kind:
+                    continue
             self.db.add(
                 NewsArticleSymbol(
                     article_id=article.id,
                     symbol=sym,
                     name=etf.name if etf else None,
                     name_zh=etf.name_zh if etf else None,
-                    match_type=_match_type_for(raw, conf),
+                    match_type=kind,
                     confidence=int(round(_clamp(conf, 0.0, 1.0) * 100)),
                 )
             )
@@ -369,15 +379,11 @@ def _derive_category(raw: RawArticle) -> str | None:
     return str(cat)[:100] if cat else None
 
 
-def _match_type_for(raw: RawArticle, confidence: float) -> str:
+def _match_type_for(confidence: float) -> str:
     """Map an extraction confidence to a string ``match_type``.
 
     The downstream LLM pass (Agent E) can use this to weight extractions.
     """
-    if raw.source in ("cninfo", "eastmoney_filings", "sina_filings") and (raw.extra or {}).get(
-        "stock_code"
-    ):
-        return "filing_metadata"
     if confidence >= 0.95:
         return "code"
     if confidence >= 0.85:

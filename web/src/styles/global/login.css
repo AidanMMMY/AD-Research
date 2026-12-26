@@ -43,9 +43,9 @@
 
 .login-brand-logo { display: flex; align-items: center; gap: 10px; font: 700 22px/1 Inter, var(--font-sans); letter-spacing: -.045em; }
 .login-brand-logo .alloy-mark { color: var(--alloy-lime); }
-.login-cover { flex: 1; }
+.login-cover { flex: 1; container-type: inline-size; }
 .login-cover p {
-  font-size: clamp(36px, 4.2vw, 54px);
+  font-size: clamp(26px, 11cqi, 50px);
   font-weight: 750;
   letter-spacing: -.045em;
   line-height: 1.16;
@@ -187,4 +187,13 @@
 
 @media (min-width: 841px) {
   .login-animated .login-cover .alloy-orbit { width: 74%; bottom: 14%; right: -10%; }
+}
+
+.login-cover p { position: relative; z-index: 1; }
+.login-cover p span { display: block; font-size: .58em; margin-top: .55em; font-weight: 550; letter-spacing: .015em; }
+@media (width <= 840px) {
+  .login-animated .login-cover { height: auto; margin-top: 16px; }
+  .login-animated .login-cover p { display: block; font-size: 22px; }
+  .login-animated .login-cover p span { font-size: 14px; }
+  .login-animated .login-cover .alloy-orbit { width: 120px; bottom: -18px; right: -25px; }
 }

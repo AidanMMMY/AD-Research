@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.evidence import trusted_link
 
 _TITLE_RULES = (
     (
@@ -120,7 +121,7 @@ def dashboard_briefing(db: Session, now: datetime | None = None, *, limit: int =
         link = NewsArticleSymbol
         symbols = (
             select(link.article_id, link.symbol)
-            .where(link.article_id.in_(by_id))
+            .where(trusted_link(), link.article_id.in_(by_id))
             .order_by(link.confidence.desc(), link.symbol)
         )
         for article_id, symbol in db.execute(symbols):

@@ -46,6 +46,7 @@ from app.services.digest.context import DigestContext
 # 注意：app/models/news.py 被 app/models/news/ 包遮蔽（平台历史坑），
 # NewsArticle 必须经 _model_loader 导入（见该模块 docstring）。
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.evidence import trusted_link
 
 logger = logging.getLogger(__name__)
 
@@ -416,6 +417,7 @@ class DigestDataCollector:
                         NewsArticleSymbol.article_id == NewsArticle.id,
                     )
                     .where(
+                        trusted_link(),
                         NewsArticleSymbol.symbol == code,
                         NewsArticle.published_at >= start_utc,
                         NewsArticle.published_at < end_utc,

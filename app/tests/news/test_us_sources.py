@@ -103,10 +103,10 @@ async def test_yahoo_rss_parses_articles(no_rate_limit):
     assert any("Apple beats" in t for t in titles)
     assert any("iPhone unit" in t for t in titles)
     assert all(a.source == "yahoo_finance" for a in arts)
-    # Symbols: AAPL from cashtag + ticker arg, MSFT from body.
+    # Symbols: AAPL from cashtag + ticker arg, bare MSFT is not an explicit ticker.
     sym_sets = [set(a.engagement.get("symbols_extracted", [])) for a in arts]
     assert any("AAPL.US" in s for s in sym_sets)
-    assert any("MSFT.US" in s for s in sym_sets)
+    assert all("MSFT.US" not in s for s in sym_sets)
     # Date parsed to UTC.
     assert all(a.published_at.tzinfo is not None for a in arts)
     assert all(a.published_at == a.published_at.astimezone(UTC) for a in arts)

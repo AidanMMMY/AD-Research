@@ -44,6 +44,7 @@ export interface NewsEngagement {
 
 /** A single news article surfaced by the news collector. */
 export interface NewsArticle {
+  can_translate?: boolean;
   id: number;
   /** Source identifier, e.g. ``xinhua``, ``xueqiu``, ``reddit``… */
   source: string;
@@ -164,6 +165,7 @@ export interface NewsListResponse {
 
 /** List query parameters. */
 export interface NewsListParams {
+  compact?: boolean;
   market?: NewsMarket | string;
   symbol?: string;
   source?: string;
@@ -207,6 +209,9 @@ export interface NewsWatchlistResponse extends NewsListResponse {
  *  Note: ``symbol`` is intentionally absent — the symbol set comes from
  *  the user's favorites on the server side. */
 export interface NewsWatchlistParams {
+  compact?: boolean;
+  q?: string;
+  importance_min?: number;
   market?: NewsMarket | string;
   source?: string;
   from_date?: string;

@@ -19,6 +19,7 @@ from app.data.providers.finnhub_provider import FinnhubProvider
 from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.services.llm import LLMService, get_llm_provider
+from app.services.news.evidence import trusted_sentiment
 from app.services.symbol_mapper import internal_code
 
 logger = logging.getLogger(__name__)
@@ -185,6 +186,7 @@ class SentimentService:
 
         records = (
             self.db.query(SentimentData)
+            .filter(trusted_sentiment())
             .filter(SentimentData.instrument_code == instrument_code)
             .filter(SentimentData.ingested_at >= since)
             .all()
@@ -247,6 +249,7 @@ class SentimentService:
         # 1) Batch all sentiment rows for the requested codes in one query.
         sentiment_rows = (
             self.db.query(SentimentData)
+            .filter(trusted_sentiment())
             .filter(
                 SentimentData.instrument_code.in_(instrument_codes),
                 SentimentData.ingested_at >= since,

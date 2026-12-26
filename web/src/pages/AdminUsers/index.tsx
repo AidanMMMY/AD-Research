@@ -93,7 +93,7 @@ export default function AdminUsers() {
       );
     } else if (data.delivery === 'sent') {
       message.success(
-        `${prefix}邮件服务器已接受${data.reset_notice ? '重置信' : '开户信'}，请收件人查收。`,
+        `${prefix}邮件服务器已接受${data.reset_notice ? '重置信' : '开户信'}，请核对收件邮箱并查看垃圾邮件。实际送达尚未确认。`,
       );
     } else if (data.delivery === 'pending') {
       message.info('账号已创建并禁用。启用后请在列表中点击「发送开户信」。');
@@ -275,8 +275,9 @@ export default function AdminUsers() {
     }
     return (
       <div className="account-mail-status">
-        <ThemeTag variant="accent">已提交 · 待改密</ThemeTag>
-        <small>{stamp(row.opening_expires_at)} 前有效</small>
+        <ThemeTag variant="accent">{row.reset_notice ? '重置信' : '开户信'} · 服务器已接收</ThemeTag>
+        <small>{row.opening_attempted_at && stamp(row.opening_attempted_at) + ' 提交 · '}送达未确认</small>
+        <small>{stamp(row.opening_expires_at)} 前有效（北京时间）</small>
       </div>
     );
   };
@@ -662,7 +663,7 @@ export default function AdminUsers() {
       >
         {editingUser && identity(editingUser)}
         <p className="account-confirm">
-          系统会生成 24 小时有效的随机临时密码，仅发送至上方邮箱。用户下次登录必须修改密码。
+          请核对上方收件地址。系统仅向该邮箱发送临时密码，24 小时内有效，用户登录时必须修改密码。
         </p>
         <Alert
           type="warning"

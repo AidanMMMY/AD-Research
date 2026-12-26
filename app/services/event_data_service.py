@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.models.research import SentimentData
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.evidence import trusted_link, trusted_sentiment
 from app.services.symbol_mapper import internal_code
 
 # Keyword lexicon for the no-LLM text fallback. Deliberately small and
@@ -102,6 +103,7 @@ class EventDataService:
         # --- Source 1: sentiment_data (LLM pipeline, -1..1) --------------
         rows = (
             self.db.query(SentimentData)
+            .filter(trusted_sentiment())
             .filter(SentimentData.instrument_code == symbol)
             .filter(SentimentData.sentiment_score.isnot(None))
             .filter(SentimentData.published_at >= start)
@@ -120,7 +122,7 @@ class EventDataService:
         articles = (
             self.db.query(NewsArticle)
             .join(NewsArticleSymbol, NewsArticleSymbol.article_id == NewsArticle.id)
-            .filter(NewsArticleSymbol.symbol == symbol)
+            .filter(trusted_link(), NewsArticleSymbol.symbol == symbol)
             .filter(NewsArticle.published_at >= start)
             .filter(NewsArticle.published_at <= end)
             .all()

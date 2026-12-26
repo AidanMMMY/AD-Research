@@ -50,6 +50,12 @@ class TestSymbolMapper:
 # Event data service
 # ---------------------------------------------------------------------------
 def _add_article(db, symbol, published_at, *, title="", summary="", score=None):
+    from app.models.etf import ETFInfo
+
+    if symbol.endswith(".US"):
+        if not db.get(ETFInfo, symbol):
+            db.add(ETFInfo(code=symbol, name="Apple Inc.", market="US"))
+        title = f"${symbol[:-3]} {title}"
     art = NewsArticle(
         source="test",
         source_id=f"id-{title}-{published_at.isoformat()}",
@@ -115,7 +121,7 @@ class TestEventDataService:
         db_session.add(
             SentimentData(
                 instrument_code="AAPL.US",
-                source="llm_pipeline",
+                source="llm_pipeline_us_v2",
                 sentiment_score=0.8,  # -1..1 -> 0.9
                 sentiment_label="positive",
                 published_at=ts,
@@ -188,3 +194,15 @@ class TestEventDrivenStrategy:
 
     def test_description_not_placeholder(self):
         assert "占位" not in EventDrivenStrategy.description
+
+
+def test_quarantine_old_llm_without_affecting_verified_or_provider_data(db_session):
+    from app.models.research import SentimentData
+    from app.services.news.evidence import trusted_sentiment
+
+    for source in ("llm_pipeline", "llm_pipeline_us_v2", "finnhub_news"):
+        db_session.add(SentimentData(instrument_code="NEAR.US", source=source))
+    db_session.commit()
+    q = db_session.query(SentimentData)
+    assert {r.source for r in q.filter(trusted_sentiment())} == {"llm_pipeline_us_v2", "finnhub_news"}
+    assert q.count() == 3

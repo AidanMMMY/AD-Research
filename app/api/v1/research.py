@@ -22,6 +22,7 @@ from app.models.research import SentimentData
 from app.models.user import User
 from app.services.chat_service import ChatGenerationError, ChatService
 from app.services.llm import trial
+from app.services.news.evidence import trusted_sentiment
 from app.services.research_service import ResearchService
 from app.services.sentiment_service import SentimentFetchError, SentimentService
 from app.services.user_activity import record
@@ -400,6 +401,7 @@ def sentiment_data_aggregate(
     cutoff = datetime.utcnow() - timedelta(days=days)
     rows = (
         db.query(SentimentData)
+            .filter(trusted_sentiment())
         .filter(SentimentData.published_at >= cutoff)
         .filter(SentimentData.instrument_code.isnot(None))
         .all()

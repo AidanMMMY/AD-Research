@@ -674,11 +674,12 @@ class TestNewsApi:
             source_id="us-1",
             url="https://example.com/us",
             url_hash="hash-us-1",
-            title="US Article",
+            title="US Article", body="$AAPL",
             language="en",
             market="us",
             published_at=datetime.now(tz=UTC),
         )
+        _make_etf(news_db, code="AAPL.US", name="Apple Inc.", market="US")
         news_db.add(us_article)
         news_db.commit()
         news_db.refresh(us_article)
@@ -870,3 +871,103 @@ def _fake_response(text: str):
 
     return _Response(url="test://", text=text, content=text.encode("utf-8"),
                      status_code=200, headers={})
+
+
+def test_word_collisions_are_not_symbols(news_db, api_client):
+    from app.services.news.crawler.symbol_extractor import extract_symbols
+
+    title = "Is Trump about to start another war?"
+    body = "Aaron, again, aid, allow, army, award. NEAR the facility, INTC. Intel on the ground."
+    assert not extract_symbols("Aaron is about to start another war, NEAR an army.")
+    for symbol, name in [("INTC.US", "Intel Corporation"), ("NEAR.US", "Short Maturity ETF"),
+                         ("AAPL.US", "Apple Inc."), ("BRK.B.US", "Berkshire Hathaway Inc.")]:
+        _make_etf(news_db, code=symbol, name=name, market="US")
+    article = NewsNormalizer(news_db).normalize(_raw(title=title, body=body))
+    assert not article.symbols
+    # Simulate a pre-fix article. Even a real ticker or an old 'cashtag' label is insufficient.
+    for code in ["ABOUT.US", "AARON.US", "INTC.US", "NEAR.US"]:
+        news_db.add(NewsArticleSymbol(article_id=article.id, symbol=code, match_type="cashtag"))
+    news_db.commit()
+    assert api_client.get(f"/api/v1/news/{article.id}").json()["symbols"] == []
+    assert api_client.get("/api/v1/news", params={"symbol":"INTC.US"}).json()["total"] == 0
+    assert news_db.query(NewsArticleSymbol).filter_by(article_id=article.id).count() == 4
+    article.body = "NASDAQ:INTC and $NEAR.HK"
+    news_db.commit()
+    assert [s["symbol"] for s in api_client.get(f"/api/v1/news/{article.id}").json()["symbols"]] == ["INTC.US"]
+
+
+def test_verified_new_us_entities(news_db):
+    for code, name in [("INTC.US", "Intel Corporation"), ("BRK.B.US", "Berkshire Hathaway Inc."),
+                       ("AAPL.US", "Apple Inc."), ("NEAR.US", "Short Maturity ETF")]:
+        _make_etf(news_db, code=code, name=name, market="US")
+    article = NewsNormalizer(news_db).normalize(_raw(
+        title="Intel Corporation and $BRK.B", body="AAPL.US $NEAR.HK $INVALID ABOUT ALLOW"
+    ))
+    assert {s.symbol: s.match_type for s in article.symbols} == {
+        "INTC.US":"us_issuer", "AAPL.US":"us_explicit", "BRK.B.US":"us_explicit"
+    }
+
+
+def test_compact_feed_keeps_searchable_translation_and_verified_links(news_db, api_client):
+    _make_etf(news_db, code="AAPL.US", name="Apple Inc.", market="US")
+    article = NewsNormalizer(news_db).normalize(_raw(title="$AAPL earnings",body="private long excerpt"))
+    article.title_zh = "苹果业绩"
+    article.translated_zh = "正文译文"
+    news_db.commit()
+    response = api_client.get("/api/v1/news", params={"compact":True,"q":"苹果"})
+    row, = response.json()["items"]
+    assert row["body"] is row["summary"] is row["translated_zh"] is None
+    assert row["symbols"][0]["symbol"] == "AAPL.US"
+    assert api_client.get(f"/api/v1/news/{article.id}").json()["translated_zh"] == "正文译文"
+
+
+def test_watchlist_search_and_coverage_remain_consistent(news_db, api_client):
+    from app.models.favorite import UserFavorite
+
+    _make_etf(news_db, code="AAPL.US", name="Apple Inc.", market="US")
+    news_db.add(UserFavorite(id="tester_AAPL", username="tester", etf_code="AAPL.US"))
+    a = NewsNormalizer(news_db).normalize(_raw(title="$AAPL sales", body="New release"))
+    a.importance = 4
+    a.title_zh = "苹果 新品"
+    news_db.commit()
+    for word, minimum, expected in [("苹果 新品",4,1), ("不存在",4,0), ("苹果",5,0), ("%",1,0)]:
+        response = api_client.get("/api/v1/news/watchlist", params={
+            "compact": True, "q":word, "importance_min": minimum,
+        }).json()
+        assert len(response["items"]) == response["total"] == expected
+        assert response["watchlist"]["symbols_with_news"] == expected
+        assert response["watchlist"]["total_articles"] == expected
+
+
+def test_read_only_evidence_audit_distinguishes_missing_samples(news_db):
+    from scripts.audit_news_evidence import audit
+
+    _make_etf(news_db, code="NEAR.US", name="Short Maturity ETF", market="US")
+    a = NewsNormalizer(news_db).normalize(_raw(title="NEAR", body="Before the evidence gate"))
+    news_db.add(NewsArticleSymbol(article_id=a.id, symbol="NEAR.US", match_type="body"))
+    news_db.commit()
+    result = audit(news_db, a.id, 100)
+    assert result["article"]["quarantined"] == result["article"]["affected_articles"] == 1
+    assert result["article"]["retained"] == 0
+    assert audit(news_db, a.id+1, 100)["article"]["articles"] == 0
+
+
+def test_legacy_url_and_market_evidence(news_db):
+    from app.models.research import SentimentData
+    from app.services.news.evidence import trusted_sentiment
+
+    _make_etf(news_db, code="NEAR.US", name="NEAR Protocol", market="CRYPTO")
+    _make_etf(news_db, code="NVDA.US", name="Nvidia", market="US")
+    a = NewsNormalizer(news_db).normalize(_raw(title="英伟达发布财报", body="NEAR the office."))
+    assert [row.symbol for row in a.symbols] == ["NVDA.US"]
+    for code in ("NEAR.US", "NVDA.US"):
+        news_db.add(SentimentData(instrument_code=code, url=a.url, source="llm_pipeline"))
+    news_db.add(SentimentData(instrument_code="NVDA.US", url="https://example.org/other", source="llm_pipeline"))
+    news_db.commit()
+    assert news_db.query(SentimentData).filter(trusted_sentiment()).one().instrument_code == "NVDA.US"
+
+
+def test_conflicting_listing_cannot_corroborate_an_issuer(news_db):
+    _make_etf(news_db, code="AAPL.US", name="Different Issuer", market="US")
+    a = NewsNormalizer(news_db).normalize(_raw(title="Apple Inc. $AAPL", body="Issuer conflict"))
+    assert not a.symbols

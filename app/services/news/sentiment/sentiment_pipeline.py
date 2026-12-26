@@ -50,6 +50,7 @@ from app.core.exceptions import DataProviderError
 from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.services.llm import LLMService, get_llm_provider, trial
+from app.services.news.evidence import PIPELINES, US_PIPELINE, marked_us_codes, us_evidence
 from app.services.news.sentiment import prompts
 from app.services.news.sentiment.cache import SentimentCache
 from app.services.news.sentiment.monitor import LLMPipelineMonitor
@@ -303,8 +304,7 @@ class SentimentPipeline:
             result.impact = cached.get("impact")
             result.symbols = cached.get("symbols") or []
             result.importance = cached.get("importance", 0)
-            if trial.workflows():
-                self._filter_cached_symbols(result)
+            self._filter_cached_symbols(result, title + "\n" + body)
             # Heal-stamp: rows processed before 2026-10-12 could enter the
             # cache without ever stamping ``news_article`` (the old backfill
             # bailed out when no symbols were extracted), which stranded them
@@ -351,9 +351,8 @@ class SentimentPipeline:
             result.importance = self._coerce_importance((entity or {}).get("importance"))
 
             raw_symbols = (entity or {}).get("symbols") or []
-            if trial.workflows():
-                raw_symbols = self._listed_symbols(raw_symbols)
-                result.entity["symbols"] = raw_symbols
+            raw_symbols = self._listed_symbols(raw_symbols, title + "\n" + body)
+            result.entity["symbols"] = raw_symbols
             symbols_for_prompt = [
                 f"{s.get('symbol')} ({s.get('market', '?')})"
                 for s in raw_symbols
@@ -376,8 +375,7 @@ class SentimentPipeline:
                     sent = [sent]
                 if isinstance(sent, list):
                     result.sentiment = sent
-                    if trial.workflows():
-                        result.sentiment = self._linked_sentiment(result)
+                    result.sentiment = self._linked_sentiment(result)
                 else:
                     result.sentiment = []
             else:
@@ -510,7 +508,7 @@ class SentimentPipeline:
         except ValueError:
             return symbol[:20]
 
-    def _listed_symbols(self, entries: list) -> list[dict]:
+    def _listed_symbols(self, entries: list, original: str) -> list[dict]:
         """Only spend the sentiment call on symbols the platform can resolve."""
         candidates = [
             item for item in entries
@@ -518,8 +516,22 @@ class SentimentPipeline:
             and 0 < len(item["symbol"]) <= 20 and item["symbol"].strip()
         ]
         codes = [self._to_internal_code(item["symbol"]) for item in candidates]
-        listed = self._valid_instrument_codes(codes)
-        return [item for item, code in zip(candidates, codes, strict=True) if code in listed]
+        if not codes:
+            return []
+        rows = self.db.query(
+            ETFInfo.code, ETFInfo.name, ETFInfo.name_zh, ETFInfo.market, ETFInfo.status,
+        ).filter(ETFInfo.code.in_(codes)).all()
+        listed = {row.code: row for row in rows}
+        marked = marked_us_codes(original)
+        verified = {}
+        for item, code in zip(candidates, codes, strict=True):
+            if code not in listed:
+                logger.warning("sentiment candidate not in etf_info")
+                continue
+            if code.endswith(".US") and not us_evidence(listed[code], original, marked):
+                continue
+            verified.setdefault(code, item)
+        return list(verified.values())
 
     def _linked_sentiment(self, result: PipelineResult) -> list[dict]:
         allowed = {self._to_internal_code(symbol) for symbol in result.symbols}
@@ -530,9 +542,9 @@ class SentimentPipeline:
             and self._to_internal_code(item["symbol"]) in allowed
         ]
 
-    def _filter_cached_symbols(self, result: PipelineResult) -> None:
-        entity = result.entity or {}
-        listed = self._listed_symbols(entity.get("symbols") or [])
+    def _filter_cached_symbols(self, result: PipelineResult, original: str) -> None:
+        entity = result.entity if isinstance(result.entity, dict) else {}
+        listed = self._listed_symbols(entity.get("symbols") or [], original)
         result.entity = {**entity, "symbols": listed}
         result.symbols = [item["symbol"] for item in listed]
         result.sentiment = self._linked_sentiment(result)
@@ -606,7 +618,7 @@ class SentimentPipeline:
             records.append(
                 SentimentData(
                     instrument_code=sym,
-                    source="llm_pipeline",
+                    source=US_PIPELINE if sym.endswith(".US") else "llm_pipeline",
                     title=(article.get("title") or "")[:500],
                     content=drivers_text or (article.get("body") or "")[:1000],
                     url=(article.get("url") or "")[:1000],
@@ -714,7 +726,7 @@ class SentimentPipeline:
 
         legacy = (
             self.db.query(SentimentData)
-            .filter(SentimentData.source != "llm_pipeline")
+            .filter(SentimentData.source.notin_(PIPELINES))
             .order_by(SentimentData.ingested_at.desc())
             .limit(limit)
             .all()

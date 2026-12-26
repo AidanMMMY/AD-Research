@@ -1,0 +1,79 @@
+import { useState } from 'react';
+import { Segmented } from 'antd';
+import type { NewsArticle } from '@/types/news';
+import { prepareNewsBody } from '@/utils/text';
+import { formatDateTime } from '@/utils/datetime';
+import { SENTIMENT_LABELS, formatSentimentScore } from '@/utils/sentiment';
+import { SOURCE_LABELS, MARKET_BADGE } from './NewsCard';
+import Markdown from './Markdown';
+import './article-reading.css';
+
+export function originalUrl(url: string) {
+  return /^https?:\/\//i.test(url) ? url : undefined;
+}
+
+export function articleText(item: NewsArticle) {
+  const clean = (value?: string | null) => prepareNewsBody(value || '', item.title).trim();
+  const stored = item.ai_cleanup_status === 'failed' ? '' : clean(item.full_content);
+  const excerpt = clean(item.body) || clean(item.summary);
+  const translation = prepareNewsBody(item.translated_zh || '', item.title_zh).trim();
+  const original = stored || excerpt;
+  const stale = !!(translation && stored && item.full_content_fetched_at && item.translation_generated_at &&
+    Date.parse(item.full_content_fetched_at) > Date.parse(item.translation_generated_at));
+  const label = stored
+    ? item.full_content_fetched_at ? '已收录正文' : '来源文本'
+    : excerpt ? '来源摘录' : '暂无可读原文';
+  return { original, stored, label, translation, stale };
+}
+
+export function ArticleMeta({ item }: {item:NewsArticle}) {
+  return <div className="story-meta">
+    <span>{SOURCE_LABELS[item.source]?.label || item.source}</span>
+    <time dateTime={item.published_at}>{formatDateTime(item.published_at, 'YYYY-MM-DD HH:mm', '发布时间未知')} 北京时间</time>
+    {item.author && <span>{item.author}</span>}
+    {MARKET_BADGE[item.market] && <span>{MARKET_BADGE[item.market].label}</span>}
+    <span>{item.importance ? '重要度 ' + item.importance + '/5' : '未评级'}</span>
+  </div>;
+}
+
+export function ArticleReading({item, pending = false, actions}: {
+  item: NewsArticle; pending?: boolean; actions?: React.ReactNode;
+}) {
+  const { original, label, translation, stale } = articleText(item);
+  const [preferOriginal, setPreferOriginal] = useState(stale);
+  const language = (item.language || '').toLowerCase();
+  const foreign = !!language && !/^(zh|cn)(-|$)/.test(language);
+  const translated = !!translation && (!original || !preferOriginal);
+  const summary = item.summary_zh?.trim();
+  return <div className="story-reading">
+    {summary && summary !== original && summary !== translation &&
+      <div className="story-summary"><small>AI 摘要 · 已缓存</small><p>{summary}</p></div>}
+    <div className="story-bar">
+      {translation && original && <Segmented
+        value={translated ? 'zh' : 'original'} onChange={v => setPreferOriginal(v === 'original')}
+        options={[{value:'zh', label:'中文译文'}, {value:'original', label: language.toUpperCase() + ' 原文'}]} />}
+      <span>{translated ? '已缓存译文' + (item.translation_generated_at ? ' · ' + formatDateTime(item.translation_generated_at, 'MM-DD HH:mm', '') : '') : label}</span>
+      {actions}
+    </div>
+    {stale && <small>译文早于最近一次正文更新，可能只覆盖摘录。</small>}
+    {foreign && !translation && !pending && original && <small>暂无中文译文，当前显示原文</small>}
+    {!translated && item.ai_cleanup_status === 'failed' && <small>未能提取正文，可到来源网站查看。</small>}
+    {(original || translation) && <Markdown source={translated ? translation : original} />}
+  </div>;
+}
+
+export function ArticleSignals({ item }: { item: NewsArticle }) {
+  const stats = (['likes','comments','shares','views'] as const)
+    .map((k,i) => item.engagement?.[k] != null ? item.engagement[k] + [' 赞',' 评论',' 分享',' 浏览'][i] : null)
+    .filter(Boolean);
+  const label = item.sentiment_label && SENTIMENT_LABELS[item.sentiment_label];
+  return <>
+    {!!stats.length && <p className="story-meta">{stats.join(' · ')}</p>}
+    {(label || item.sentiment_score != null || !!item.sentiment_drivers?.length || item.sentiment_confidence != null) &&
+      <section className="story-signals">
+        <strong>文章情绪 {label} {item.sentiment_score != null && formatSentimentScore(item.sentiment_score)}</strong>
+        {item.sentiment_confidence != null && <span>模型置信度 {Math.round(item.sentiment_confidence*100)}%</span>}
+        {!!item.sentiment_drivers?.length && <div>驱动因素 {item.sentiment_drivers.join(' · ')}</div>}
+      </section>}
+  </>;
+}

@@ -53,7 +53,7 @@ function DashboardHeader() {
   }).replace('星期', '  星期');
   return (
     <header className="desk-header" data-onboard="welcome-dashboard">
-      <h1>投研工作台</h1>
+      <div className="desk-greeting"><h1>市场又在演哪出？</h1><p>先看数据，再讲故事。</p></div>
       <span><CalendarOutlined />{date}</span>
       <form role="search" onSubmit={e => {
         e.preventDefault();
@@ -156,7 +156,7 @@ function Briefing() {
       {!items.length ? <PanelMessage query={query}>近 24 小时暂无资讯</PanelMessage> :
         <div className="desk-scroll" role="region" aria-label={`近 24 小时资讯，${items.length} 条`}>
           {items.map(article => (
-            <Link className="desk-article" key={article.id} to={`/news/${article.id}`}>
+            <Link className="desk-article" state={{fromList:"/"}} key={article.id} to={`/news/${article.id}`}>
               <b title={article.title}>{article.title}</b>
               <small><time title={formatDateTime(article.published_at)}>{formatDateTime(article.published_at, 'MM/DD HH:mm')}</time>
                 {article.kind === 'rated' ? '要闻' : article.kind === 'hint' ? article.topic + '线索' : '最新'} · {article.source}</small>

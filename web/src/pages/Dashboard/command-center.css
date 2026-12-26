@@ -420,3 +420,11 @@
   .desk-focus > a:not(:first-child) { display: none; }
   .desk-focus { gap: 8px; }
 }
+
+.desk-greeting h1 { margin: 0; line-height: 1.25; }
+.desk-greeting p { margin: 5px 0 0; font-size: 15px; line-height: 1.4; color: var(--text-secondary); }
+@media (width <= 767px) {
+  .desk-header .desk-greeting h1 { font-size: clamp(19px, 5.4vw, 23px); }
+  .desk-greeting p { margin-top: 3px; font-size: 13px; }
+  .desk-header > span { font-size: 12px; }
+}

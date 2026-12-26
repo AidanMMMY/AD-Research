@@ -257,7 +257,7 @@ def _article(url: str = "https://example.com/a", title: str = "AAPL beats Q3") -
     return {
         "url": url,
         "title": title,
-        "body": "AAPL reported strong Q3 earnings, beating expectations by 5%.",
+        "body": "$AAPL reported strong Q3 earnings, beating expectations by 5%.",
         "published_at": datetime(2026, 7, 1, 10, 0),
     }
 
@@ -284,7 +284,7 @@ def test_process_article_happy_path_writes_db_and_cache(db_session, fake_redis):
     # DB row inserted
     from app.models.research import SentimentData
 
-    rows = db_session.query(SentimentData).filter_by(source="llm_pipeline").all()
+    rows = db_session.query(SentimentData).filter_by(source="llm_pipeline_us_v2").all()
     assert len(rows) == 1
     assert rows[0].instrument_code == "AAPL.US"
     assert rows[0].sentiment_label == "positive"
@@ -304,7 +304,7 @@ def test_process_article_skips_symbol_not_in_etf_info(db_session, fake_redis, ca
         res = asyncio.run(pipe.process_article(_article()))
 
     assert res.success is True
-    rows = db_session.query(SentimentData).filter_by(source="llm_pipeline").all()
+    rows = db_session.query(SentimentData).filter_by(source="llm_pipeline_us_v2").all()
     assert rows == []
     assert any("not in etf_info" in r.message for r in caplog.records)
 

@@ -31,6 +31,7 @@ from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client, redis_lock
 from app.models.research import SentimentData
 from app.services.llm import trial
+from app.services.news.evidence import PIPELINES, trusted_sentiment
 from app.services.news.sentiment import LLMPipelineMonitor, SentimentPipeline
 from app.services.news.sentiment.cache import SentimentCache
 
@@ -81,14 +82,14 @@ def run_sentiment_batch(limit: int = 100) -> int:
             has_pipeline_row = (
                 db.query(pipeline_alias.id)
                 .filter(
-                    pipeline_alias.source == "llm_pipeline",
+                    pipeline_alias.source.in_(PIPELINES),
                     pipeline_alias.url == SentimentData.url,
                 )
                 .exists()
             )
             recent = (
                 db.query(SentimentData)
-                .filter(SentimentData.source != "llm_pipeline")
+                .filter(SentimentData.source.notin_(PIPELINES))
                 .filter(~has_pipeline_row)
                 .order_by(desc(SentimentData.ingested_at))
                 .limit(limit)
@@ -143,7 +144,7 @@ def run_sentiment_low_latency(window_minutes: int = 5) -> int:
             recent = (
                 db.query(SentimentData)
                 .filter(SentimentData.ingested_at >= cutoff)
-                .filter(SentimentData.source != "llm_pipeline")
+                .filter(SentimentData.source.notin_(PIPELINES))
                 .order_by(desc(SentimentData.ingested_at))
                 .limit(50)
                 .all()
@@ -298,6 +299,7 @@ def run_retail_aggregation(top_n: int = 50) -> int:
             cutoff = datetime.utcnow() - timedelta(hours=24)
             hot_rows = (
                 db.query(SentimentData.instrument_code)
+                .filter(trusted_sentiment())
                 .filter(SentimentData.ingested_at >= cutoff)
                 .filter(SentimentData.instrument_code.isnot(None))
                 .group_by(SentimentData.instrument_code)

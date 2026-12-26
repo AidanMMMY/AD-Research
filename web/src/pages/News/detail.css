@@ -1,77 +1,23 @@
-/* ==========================================================================
-   News Detail — Page-specific styles
-   ========================================================================== */
-
-/* Importance stars — static margin (color and opacity are dynamic) */
-.news-importance-star {
-  margin-right: 1px;
-}
-
-/* ==========================================================================
-   P4 双轨排版（方向 B 内容轨，2026-07-29）— editorial 阅读尺度
-   正文走 --reading-* token：标题大一号 + 紧凑字距、17px/1.75 正文、
-   段距、链接/引用/列表样式、38rem 栏宽居中。
-   覆盖对象为全局 .ad-detail-*（pages-tools.css），此处仅做页面级覆写，
-   不改共享 css。token 定义见 theme.css 尾部。
-   ========================================================================== */
-
-/* 标题：editorial 阶梯（大一号 + 轻负字距；CJK 仅 -0.01em） */
-.news-detail .ad-detail-title {
-  font-size: var(--reading-h1);
-  letter-spacing: var(--reading-title-tracking);
-  line-height: var(--reading-title-lh);
-}
-
-/* 译名原文副标题随阅读 caption 尺度 */
-.news-detail .ad-detail-title__original {
-  font-size: var(--reading-caption-size);
-}
-
-/* 正文容器：Markdown (ad-markdown) 与纯文本 body 统一阅读字号/行高。
-   内层 .ad-markdown 自带 15px/1.7，须提权覆盖以继承 prose-reading。 */
-.news-detail .news-detail__reading,
-.news-detail .news-detail__reading .ad-markdown {
-  font-size: var(--reading-size);
-  line-height: var(--reading-lh);
-}
-
-/* 栏宽限制 + 居中：长文最优行长（移动端栏宽天然 < 38rem，无影响） */
-.news-detail .news-detail__reading {
-  max-width: var(--reading-width);
-  margin-left: auto;
-  margin-right: auto;
-}
-
-/* 阅读容器内的链接 / 引用 / 列表 / 标题样式由 theme.css .prose-reading
-   统一提供；这里只处理与全局 .ad-markdown 冲突的继承。 */
-.news-detail .news-detail__reading .ad-markdown > *:first-child {
-  margin-top: 0;
-}
-.news-detail .news-detail__reading .ad-markdown > *:last-child {
-  margin-bottom: 0;
-}
-
-/* 段落间距：收敛到 0.75em（2026-08-01 间距修复）。
-   资讯正文（公众号 / AI 精校稿 / AI 译文）普遍短句成段，几乎每句一个 p；
-   --reading-para-gap(1em) + 1.75 行高的半行距叠加后，段间距 ≈ 一整行空白，
-   通篇显得过于稀疏。0.75em 时段间距 ≈ 2× 行内换行间距，段落仍清晰可辨。
-   仅覆写本页，不动 theme.css 共享 token（研究笔记沿用 editorial 尺度）。 */
-.news-detail .news-detail__reading p {
-  margin: 0 0 0.75em;
-}
-
-.news-detail .ad-detail-title { max-width: 29em; font-weight: 720; letter-spacing: -.02em; }
-.news-detail .news-detail__reading { padding: 12px 0; overflow-wrap: anywhere; }
-.app-layout__content .news-detail { max-width: 1280px; margin-inline: auto; }
-
-.news-readout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-block: 10px;
-  padding-block: 8px;
-  border-block: 1px solid var(--border-default);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
+.page-shell.press-detail { margin-inline: auto; max-width: 1250px; container: story / inline-size; }
+.press-return,.press-kicker,.press-symbol-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.press-return { justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--border-default); }
+.press-grid { display: grid; grid-template-columns: minmax(0,750px) minmax(246px,330px); gap: 5cqi; padding-block: 28px; justify-content: center; overflow-wrap: anywhere; color: var(--text-primary); }
+.press-grid article,.press-grid aside { min-width: 0; }
+.press-kicker { font-size: 13px; gap: 18px; }
+.press-grid h1 { margin: 15px 0; font-size: clamp(26px,3.2cqi,40px); font-weight: 720; letter-spacing: -.022em; line-height: 1.34; text-wrap: balance; }
+.press-grid article .story-reading .ad-markdown { font-size: clamp(17px,1.7cqi,18px); }
+.press-grid aside > section { border-top: 2px solid var(--border-default); margin-bottom: 26px; font-size: 14px; line-height: 1.6; }
+.press-grid aside > section:first-child { border-color: var(--accent); }
+.press-grid aside h2 { margin: 12px 0; font-size: 16px; font-weight: 650; }
+.press-grid aside small,.press-grid aside p { display: block; font-size: 13px; color: var(--text-secondary); margin: 5px 0; }
+.press-detail .press-related,.press-symbol { display: block; color: var(--text-primary); padding: 10px 0; border-top: 1px solid var(--border-default); font-weight: 550; text-decoration: none; }
+.press-detail .press-related:hover { color: var(--accent); }
+.press-related small { font-weight: 400; }
+.press-symbol-tools,.press-symbol button { font-size: 13px; }
+.press-symbol button,.press-symbol-tools button { cursor: pointer; background: none; border: 0; padding: 4px 0; color: var(--accent); }
+.press-symbol button[aria-pressed="true"] { text-decoration: underline; }
+.press-original { display: inline-block; margin-top: 22px; }
+@container story (width < 980px) {
+  .press-grid { display: block; max-width: 750px; margin: auto; padding-block: 16px; }
+  .press-grid aside { margin-top: 30px; }
 }

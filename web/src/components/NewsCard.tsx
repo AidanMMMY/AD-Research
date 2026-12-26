@@ -91,6 +91,10 @@ export function EventCategoryTag({ value }: { value: string | null }) {
 }
 
 export const SOURCE_LABELS: Record<string, { emoji: string; label: string }> = {
+  gind_publicnotice: { emoji: '📰', label: 'Public Notice' },
+  zhm_rthk_finance: { emoji: '📰', label: '香港电台财经' },
+  jiemian: { emoji: '📰', label: '界面新闻' },
+  wechat_herald21: { emoji: '📰', label: '21世纪经济报道' },
   xinhua: { emoji: '📰', label: '新华' },
   sina: { emoji: '📰', label: '新浪财经' },
   sina_finance: { emoji: '📰', label: '新浪财经' },
