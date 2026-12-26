@@ -34,6 +34,7 @@ from app.services.llm import trial
 from app.services.news.evidence import PIPELINES, trusted_sentiment
 from app.services.news.sentiment import LLMPipelineMonitor, SentimentPipeline
 from app.services.news.sentiment.cache import SentimentCache
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,10 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
     """Exclude the live queue from catch-up. Avoid charging again on failed persistence."""
     from app.services.news._model_loader import NewsArticle
 
-    pending = db.query(NewsArticle).filter(NewsArticle.sentiment_processed_at.is_(None))
+    pending = db.query(NewsArticle).filter(
+        NewsArticle.sentiment_processed_at.is_(None),
+        NewsArticle.source.notin_(LINK_ONLY_SOURCES),
+    )
     if trial.workflows():
         pending = pending.filter(*trial.fresh_news(NewsArticle))
     order = (NewsArticle.published_at.desc(), NewsArticle.id.desc())

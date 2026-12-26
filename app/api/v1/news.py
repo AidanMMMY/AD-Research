@@ -26,7 +26,7 @@ from typing import Any
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import case, desc, func, select
+from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.orm import Session, defer
 
 from app.api.deps import get_current_user, get_db
@@ -43,6 +43,7 @@ from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
 from app.services.news.translation_service import NewsTranslationService
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ router = APIRouter(
 # All concrete market buckets the news collectors have ever written
 # into ``news_article.market``. ``global`` is a frontend-only sentinel
 # (added in M22-2, 2026-07-04) — see ``_expand_market_filter`` below.
-_GLOBAL_MARKETS: tuple[str, ...] = ("cn_a", "us", "crypto")
+_GLOBAL_MARKETS: tuple[str, ...] = ("cn_a", "us", "crypto", "macro")
 
 
 def _expand_market_filter(market: str | None) -> tuple[str | None, tuple[str, ...] | None]:
@@ -86,19 +87,29 @@ def _expand_market_filter(market: str | None) -> tuple[str | None, tuple[str, ..
     return market, None
 
 
-def _apply_market_filter(stmt, count_stmt, market: str | None):
-    """Apply the expanded market filter to both the data and count
-    statements in one place so ``list_news`` and ``list_watchlist_news``
-    stay aligned.
-    """
+# "world" is a discovery view. Source selection is not a political label.
+_WORLD_DESKS = (
+    "global_france24", "asen_france24_en", "asen_nyt_world",
+    "asen_dw_world", "asen_npr_world", "asen_guardian_world",
+)
+_WORLD_TOPICS = (
+    "geopolitics", "central_bank", "election", "trade_war", "sanction", "macro", "regulation",
+)
+
+
+def _filter_market(stmt, market: str | None):
+    if market == "world":
+        return stmt.where(or_(
+            NewsArticle.market == "macro",
+            NewsArticle.source.in_(_WORLD_DESKS),
+            NewsArticle.event_category.in_(_WORLD_TOPICS),
+        ))
     literal, in_list = _expand_market_filter(market)
     if literal is not None:
-        stmt = stmt.where(NewsArticle.market == literal)
-        count_stmt = count_stmt.where(NewsArticle.market == literal)
-    elif in_list is not None:
-        stmt = stmt.where(NewsArticle.market.in_(in_list))
-        count_stmt = count_stmt.where(NewsArticle.market.in_(in_list))
-    return stmt, count_stmt
+        return stmt.where(NewsArticle.market == literal)
+    if in_list is not None:
+        return stmt.where(NewsArticle.market.in_(in_list))
+    return stmt
 
 
 def _iso_utc(value: datetime | None) -> str | None:
@@ -148,6 +159,7 @@ def _article_to_dict(
         "id": article.id,
         "source": article.source,
         "source_id": article.source_id,
+        "link_only": article.source in LINK_ONLY_SOURCES,
         "url": article.url,
         "title": article.title,
         # AI Chinese title translation (auto-filled at ingestion for
@@ -227,10 +239,10 @@ def _parse_iso(value: str | None) -> datetime | None:
 # ---------------------------------------------------------------------------
 
 def _search_clauses(q):
-    from sqlalchemy import or_
-
     for word in dict.fromkeys((q or "").split()):
-        yield or_(*(field.icontains(word, autoescape=True) for field in (
+        # Case folding a long article is needless for uncased terms such as 白酒.
+        uncased = word.lower() == word.upper()
+        yield or_(*((field.contains if uncased else field.icontains)(word, autoescape=True) for field in (
             NewsArticle.title, NewsArticle.title_zh, NewsArticle.summary, NewsArticle.summary_zh,
             NewsArticle.full_content,
         )))
@@ -259,7 +271,7 @@ def list_news(
     market: str | None = Query(
         None,
         description=(
-            "Filter by market. Allowed values: cn_a | us | crypto, "
+            "Filter by market. Allowed values: cn_a | us | crypto | macro | world (international desks and policy), "
             "or the frontend sentinel ``global`` which is mapped to "
             "the union of all concrete markets."
         ),
@@ -288,6 +300,7 @@ def list_news(
     page: int = Query(1, ge=1, description="1-indexed page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size (1-100)"),
     db: Session = Depends(get_db),
+    lookahead: bool = False,
 ) -> dict:
     """List news articles with optional filters and pagination."""
     from_dt = _parse_iso(from_date)
@@ -300,7 +313,8 @@ def list_news(
     stmt = select(NewsArticle)
     count_stmt = select(func.count(NewsArticle.id))
 
-    stmt, count_stmt = _apply_market_filter(stmt, count_stmt, market)
+    stmt = _filter_market(stmt, market)
+    count_stmt = _filter_market(count_stmt, market)
     if source:
         stmt = stmt.where(NewsArticle.source == source)
         count_stmt = count_stmt.where(NewsArticle.source == source)
@@ -334,19 +348,29 @@ def list_news(
             stmt = stmt.where(NewsArticle.event_category.in_(cats))
             count_stmt = count_stmt.where(NewsArticle.event_category.in_(cats))
 
-    total = db.execute(count_stmt).scalar() or 0
+    # The compact discovery feed uses one extra observation for infinite scroll.
+    # Avoid counting the whole archive for each scroll or scanning large texts twice.
+    preview = lookahead and compact and (market == "world" or bool(q and q.strip()))
     if compact:
         stmt = stmt.options(defer(NewsArticle.body), defer(NewsArticle.summary),
                             defer(NewsArticle.translated_zh), defer(NewsArticle.full_content))
+    offset = (page - 1) * page_size
     rows = db.execute(
         stmt.order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .offset(offset)
+        .limit(page_size + int(preview))
     ).scalars().all()
+    if preview and (rows or page == 1):
+        total = offset + len(rows)
+    else:
+        total = db.execute(count_stmt).scalar() or 0
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
 
     items = _page_items(db, rows, compact)
     return {
         "items": items,
+        "total_is_lower_bound": has_more,
         "page": page,
         "page_size": page_size,
         "total": int(total),
@@ -373,7 +397,7 @@ def list_watchlist_news(
     compact: bool = False,
     q: str | None = Query(None, max_length=200),
     importance_min: int | None = Query(None, ge=1, le=5),
-    market: str | None = Query(None, description="Filter by market (cn_a | us | crypto)"),
+    market: str | None = Query(None, description="Filter by market (cn_a | us | crypto | macro | global | world)"),
     source: str | None = Query(None, description="Filter by source id (e.g. xinhua_rss)"),
     from_date: str | None = Query(None, description="ISO-8601 lower bound on published_at"),
     to_date: str | None = Query(None, description="ISO-8601 upper bound on published_at"),
@@ -442,14 +466,8 @@ def list_watchlist_news(
         .where(NewsArticle.id.in_(select(linked_sub.c.article_id)))
     )
 
-    if market:
-        literal, in_list = _expand_market_filter(market)
-        if literal is not None:
-            stmt = stmt.where(NewsArticle.market == literal)
-            count_stmt = count_stmt.where(NewsArticle.market == literal)
-        elif in_list is not None:
-            stmt = stmt.where(NewsArticle.market.in_(in_list))
-            count_stmt = count_stmt.where(NewsArticle.market.in_(in_list))
+    stmt = _filter_market(stmt, market)
+    count_stmt = _filter_market(count_stmt, market)
     if source:
         stmt = stmt.where(NewsArticle.source == source)
         count_stmt = count_stmt.where(NewsArticle.source == source)
@@ -492,12 +510,7 @@ def list_watchlist_news(
         .join(NewsArticle, NewsArticle.id == NewsArticleSymbol.article_id)
         .where(trusted_link(), NewsArticleSymbol.symbol.in_(favorite_codes))
     )
-    if market:
-        literal, in_list = _expand_market_filter(market)
-        if literal is not None:
-            covered_q = covered_q.where(NewsArticle.market == literal)
-        elif in_list is not None:
-            covered_q = covered_q.where(NewsArticle.market.in_(in_list))
+    covered_q = _filter_market(covered_q, market)
     if source:
         covered_q = covered_q.where(NewsArticle.source == source)
     if from_dt is not None:
@@ -1315,7 +1328,8 @@ def event_signals(
         NewsArticle.importance >= 3,
         NewsArticle.published_at >= since,
     )
-    stmt, count_stmt = _apply_market_filter(stmt, count_stmt, market)
+    stmt = _filter_market(stmt, market)
+    count_stmt = _filter_market(count_stmt, market)
     if category:
         cats = [c for c in category if c]
         if cats:
@@ -1387,7 +1401,7 @@ def get_article(article_id: int, db: Session = Depends(get_db), current_user=Dep
         raise HTTPException(status_code=404, detail=f"article {article_id} not found")
 
     result = _page_items(db, [article], compact=False)[0]
-    result["can_translate"] = not trial.enabled() or trial.owner(current_user)
+    result["can_translate"] = not result["link_only"] and (not trial.enabled() or trial.owner(current_user))
     return result
 
 
@@ -1410,6 +1424,8 @@ def fetch_article_content(
     if article is None:
         raise HTTPException(status_code=404, detail=f"article {article_id} not found")
 
+    if article.source in LINK_ONLY_SOURCES:
+        raise HTTPException(status_code=409, detail="仅收录标题与出处，请到来源网站阅读。")
     fetcher = ContentFetcher(db)
     result = fetcher.fetch(article_id)
 
@@ -1466,6 +1482,9 @@ def translate_article(
     * 409 — concurrent translate already in progress
     * 502 — LLM provider call failed (no key, timeout, 5xx…)
     """
+    article = db.get(NewsArticle, article_id)
+    if article is not None and article.source in LINK_ONLY_SOURCES:
+        raise HTTPException(status_code=409, detail="仅收录标题与出处，请到来源网站阅读。")
     # Per-user daily counter. Keyed by user + ISO date so it rolls
     # over at midnight UTC. Redis-down → fail-open (logged + skip).
     if trial.enabled() and not trial.owner(current_user):

@@ -27,6 +27,7 @@ import httpx
 
 from app.core.etl_log_helper import record_etl
 from app.models.etl import ETLLog
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +244,8 @@ def _write_to_db(articles: list) -> int:
                 article = normalizer.normalize(raw)
                 if article is not None:
                     written += 1
-                    new_ids.append(article.id)
+                    if raw.source not in LINK_ONLY_SOURCES:
+                        new_ids.append(article.id)
             except Exception as exc:  # pragma: no cover
                 logger.warning("normalizer failed for %s: %s", raw.url, exc)
         db.commit()

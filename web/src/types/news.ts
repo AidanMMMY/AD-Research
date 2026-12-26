@@ -13,7 +13,7 @@
  *  to a union of the concrete markets (``cn_a``, ``us``, ``crypto`` and
  *  any legacy bucket the collector has ever written).
  */
-export type NewsMarket = 'cn_a' | 'us' | 'crypto' | 'global';
+export type NewsMarket = 'cn_a' | 'us' | 'crypto' | 'global' | 'macro';
 
 /** Sentiment label output by the LLM processor. */
 export type SentimentLabel = 'negative' | 'neutral' | 'positive';
@@ -44,6 +44,7 @@ export interface NewsEngagement {
 
 /** A single news article surfaced by the news collector. */
 export interface NewsArticle {
+  link_only?: boolean;
   can_translate?: boolean;
   id: number;
   /** Source identifier, e.g. ``xinhua``, ``xueqiu``, ``reddit``… */
@@ -156,6 +157,7 @@ export interface NewsTranslateResponse {
 
 /** Paginated list response. */
 export interface NewsListResponse {
+  total_is_lower_bound?: boolean;
   items: NewsArticle[];
   total: number;
   page: number;
@@ -165,6 +167,7 @@ export interface NewsListResponse {
 
 /** List query parameters. */
 export interface NewsListParams {
+  lookahead?: boolean;
   compact?: boolean;
   market?: NewsMarket | string;
   symbol?: string;

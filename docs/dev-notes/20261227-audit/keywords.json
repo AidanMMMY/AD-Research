@@ -1,0 +1,9 @@
+{
+  "科技与工程": "科技|技术|机器人|智能|芯片|制程|半导体|硅片|太空|航天|卫星|量子|材料|生物医药|创新药|电池|算法|手机|软件|算力|大模型|\\bAI\\b|robot|satellite|semiconductor|electric vehicle|smartphone|software|pharma|OpenAI|artificial intelligence|quantum|chipmaker|technology|scientist|battery|technologie|기술|半導体",
+  "生活消费": "消费|电商|零售|旅游|客流|餐饮|餐厅|咖啡|酒店|出行|门票|航班|外卖|宠物|买房|租房|育儿|养老|折扣|购物|超市|retail|consumer|restaurant|touris|hotel|travel|holiday|supermarket|shopper|household|food price|housing|alimentation|vacances|소비|消費",
+  "文化内容": "文化|文旅|票房|电影|演唱会|音乐|综艺|游戏|短剧|版权|动漫|博物馆|文学|短视频|直播|体育|赛事|世界杯|足球|奥运|电竞|concert|music|movie|box office|film|gaming|museum|streaming|tiktok|fifa|world cup|football|sports|olympi|culture|cinéma|축구|영화|映画",
+  "社会民生": "社会|人口|出生率|老龄化|劳工|劳资|移民|就业|失业|薪资|工资|教育|医疗|医保|罢工|抗议|事故|洪水|地震|台风|干旱|疫情|obesity|healthcare|hospitals?|schools?|workers?|strike action|protest|labor market|migration|immigra|climate|earthquake|flood|drought|typhoon|pandemic|chômage|emploi|éducation|grève|교육|災害",
+  "实体经济": "出口|进口|订单|开工率|库存|货运|运价|航运|供应链|工业|制造业|基建|房地产|楼市|房价|物价|生产率|就业|经济|通胀|利率|财税|信贷|价格指数|GDP|CPI|PMI|inflation|econom|exports?|imports?|factory|industrial|inventor(y|ies)|freight|shipping|production|supply chain|housing|mortgage|labor market|monetary|inflation|économie|산업|경제|経済",
+  "政治与政策": "政治|人大常委|国务院|中央经济|中共中央|习近平|白宫|总统|国会|议会|选举|政治局|政党|外交|议员|内阁|首相|总理|特朗普|川普|普京|制裁|战争|军事|军演|空袭|停火|导弹|关税|联合国|台海|中东局势|乌克兰|出口管制|politic|president|prime minister|foreign minister|white house|congress|senator|Trump|Putin|ceasefire|parliament|election|tariff|sanction|government|diploma(cy|tic)|military|missile|Gaza|Ukraine|NATO|guerre|président|élection|frappe|parlement|gouvernement|ministre|대통령|국회|총리|선거|정치|외교|북한|首脳|政権|選挙",
+  "金融市场词": "股票|个股|涨停|跌停|股价|股市|上市|基金|净值|债券|期货|财报|估值|美股|港股|A股|ETF|IPO|stock|investor|share price|equities|earnings|valuation|mutual fund|crypto|bourse|금융|株価"
+}

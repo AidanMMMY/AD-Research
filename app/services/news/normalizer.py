@@ -35,6 +35,7 @@ from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.crawler.types import RawArticle
 from app.services.news.evidence import issuer_candidates, marked_us_codes, us_evidence
 from app.services.news.symbol_extractor import SymbolExtractor
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
 
 logger = logging.getLogger(__name__)
@@ -163,7 +164,8 @@ class NewsNormalizer:
                 return None
 
             # 2) Build the article row.
-            full_body = raw.body or _strip_html_to_text(raw.body_html)
+            link_only = raw.source in LINK_ONLY_SOURCES
+            full_body = None if link_only else raw.body or _strip_html_to_text(raw.body_html)
             language = raw.language or "zh"
             # 繁→简转换（2026-08-01）：台湾/香港中文源（zhb_/zhx_/部分
             # wechat_）正文是繁体；入库时统一转简体，避免读路径/前端
@@ -209,7 +211,8 @@ class NewsNormalizer:
             self.db.flush()
 
             # 3) Symbol extraction.
-            self._attach_symbols(article, raw)
+            if not link_only:
+                self._attach_symbols(article, raw)
 
             return article
         except SQLAlchemyError as exc:

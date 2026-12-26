@@ -1,0 +1,41 @@
+﻿区域或视角,渠道,公开入口,HTTP或例外,条目,标题与链接齐备,其中可解析时点,最新UTC,近七天样本数,观察
+英国,BBC World,https://feeds.bbci.co.uk/news/world/rss.xml,200,27,27,27,2026-12-26T17:10,27,近期有样本
+美国,NYT World,https://rss.nytimes.com/services/xml/rss/nyt/World.xml,200,54,54,54,2026-12-26T17:51,54,近期有样本
+英国,Guardian World,https://www.theguardian.com/world/rss,200,45,45,45,2026-12-26T17:24,44,近期有样本
+美国,NPR World,https://feeds.npr.org/1004/rss.xml,200,10,10,10,2026-12-26T17:13,10,近期有样本
+德国,DW World,https://rss.dw.com/rdf/rss-en-world,200,13,13,13,2026-12-26T16:36,13,近期有样本
+法国,Le Monde,https://www.lemonde.fr/international/rss_full.xml,200,20,20,20,2026-12-26T17:28,20,近期有样本
+法国,France 24,https://www.france24.com/en/rss,200,24,24,24,2026-12-26T17:00,24,近期有样本
+西班牙,El País,https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada,200,23,23,23,2026-12-26T15:36,19,近期有样本
+卡塔尔,Al Jazeera,https://www.aljazeera.com/xml/rss/all.xml,200,25,25,25,2026-12-26T17:24,25,近期有样本
+南非,Daily Maverick,https://www.dailymaverick.co.za/feed/,403,,,,,,拒绝访问，停止
+巴西,Agência Brasil,https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml,200,10,10,10,2026-12-26T15:44,10,近期有样本
+阿根廷,Clarín,https://www.clarin.com/rss/mundo/,403,,,,,,拒绝访问，停止
+印度,The Hindu,https://www.thehindu.com/news/international/feeder/default.rss,200,60,60,60,2026-12-26T16:45,60,近期有样本
+日本,NHK,https://www3.nhk.or.jp/rss/news/cat0.xml,200,7,7,7,2026-08-08T14:17,0,只见旧样本
+新加坡,CNA,https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6311,200,16,16,16,2026-12-26T17:40,16,近期有样本
+澳大利亚,ABC,https://www.abc.net.au/news/feed/51120/rss.xml,200,25,25,25,2026-12-26T17:30,25,近期有样本
+联合国,UN News,https://news.un.org/feed/subscribe/en/news/all/rss.xml,ReadTimeout,,,,,,连接或读取超时
+史学经济,Adam Tooze,https://adamtooze.substack.com/feed,200,20,20,20,2026-12-26T10:50,10,近期有样本
+经济评论,Noah Smith,https://www.noahpinion.blog/feed,200,20,20,20,2026-12-25T19:37,4,近期有样本
+学者估值,Aswath Damodaran,https://www.youtube.com/feeds/videos.xml?channel_id=UCLvnJL8htRR1T9cbSccaoVw,200,15,15,15,2026-12-04T17:19,0,只见旧样本
+公共政策,Slow Boring,https://www.slowboring.com/feed,200,20,20,20,2026-12-26T14:01,13,近期有样本
+政治评论,Public Notice,https://www.publicnotice.co/feed,200,20,20,20,2026-12-26T11:17,7,近期有样本
+国际法,Just Security,https://www.justsecurity.org/feed/,200,10,10,10,2026-12-23T05:01,10,近期有样本
+技术实务,Simon Willison,https://simonwillison.net/atom/everything/,200,30,30,30,2026-12-26T05:10,18,近期有样本
+亚洲政策,The Diplomat,https://thediplomat.com/feed/,200,96,96,96,2026-12-26T01:11,33,近期有样本
+文化,The Marginalian,https://www.themarginalian.org/feed/,200,20,20,20,2026-12-24T02:11,8,近期有样本
+跨语种公民报道,Global Voices,https://globalvoices.org/feed/,200,15,15,15,2026-12-26T08:23,9,近期有样本
+劳动,Labor Notes,https://labornotes.org/rss.xml,200,25,25,25,2026-12-17T20:04,0,只见旧样本
+农业农村,The Daily Yonder,https://dailyyonder.com/feed/,403,,,,,,拒绝访问，停止
+医疗,KFF Health News,https://kffhealthnews.org/feed/,200,10,10,10,2026-12-24T10:00,10,近期有样本
+物流,FreightWaves,https://www.freightwaves.com/news/feed,200,56,56,56,2026-12-24T12:00,50,近期有样本
+产业技术,Rest of World,https://restofworld.org/feed/,403,,,,,,拒绝访问，停止
+环境,Mongabay,https://news.mongabay.com/feed/,200,32,32,32,2026-12-25T14:50,32,近期有样本
+科学,Nature,https://www.nature.com/nature.rss,503,,,,,,服务不可用，冷却
+在地劳动,IndiaSpend,https://www.indiaspend.com/feed,ConnectTimeout,,,,,,连接或读取超时
+影业,Variety,https://variety.com/feed/,200,10,10,10,2026-12-26T17:55,10,近期有样本
+非洲科技,TechCabal,https://techcabal.com/feed/,200,10,10,10,2026-12-26T09:58,10,近期有样本
+能源,Carbon Brief,https://www.carbonbrief.org/feed/,301,,,,,,核实迁移去向
+公共研究,The Conversation,https://theconversation.com/global/articles.atom,200,50,50,50,2026-12-23T16:05,6,近期有样本
+开源与维修,iFixit,https://www.ifixit.com/News/feed,301,,,,,,核实迁移去向

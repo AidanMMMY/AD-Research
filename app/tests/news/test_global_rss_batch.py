@@ -76,8 +76,8 @@ class TestFeedTable:
         assert len(urls) == len(set(urls))
 
     def test_row_shape_and_values(self):
-        valid_langs = {"ja", "de", "fr", "ko", "es", "en", "zh"}
-        valid_markets = {"us", "cn_a", "hk", "crypto", "global"}
+        valid_langs = {"ja", "de", "fr", "ko", "es", "en", "zh", "pt"}
+        valid_markets = {"us", "cn_a", "hk", "crypto", "global", "macro"}
         for slug, name, url, lang, market in GLOBAL_RSS_FEEDS:
             assert slug and slug.isascii()
             assert name

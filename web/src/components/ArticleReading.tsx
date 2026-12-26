@@ -41,6 +41,7 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
 }) {
   const { original, label, translation, stale } = articleText(item);
   const [preferOriginal, setPreferOriginal] = useState(stale);
+  if (item.link_only) return <p className="story-original">仅收录标题与出处，请到来源网站阅读原文。</p>;
   const language = (item.language || '').toLowerCase();
   const foreign = !!language && !/^(zh|cn)(-|$)/.test(language);
   const translated = !!translation && (!original || !preferOriginal);

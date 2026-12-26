@@ -437,7 +437,9 @@ class FundFlowPipeline(ETLPipeline):
         margin_map = {r["ts_code"]: r["margin_net_change"] for r in margin_rows}
 
         # 3) 龙虎榜
-        lhb_rows = self._signals_provider.fetch_lhb_net(self.target_date)
+        lhb_rows = self._matching_date(
+            self._signals_provider.fetch_lhb_net(self.target_date), "lhb"
+        )
         lhb_map: dict[str, float] = {}
         for r in lhb_rows:
             ts = r["ts_code"]
@@ -452,7 +454,9 @@ class FundFlowPipeline(ETLPipeline):
         ah_map = {r["ts_code"]: r["ah_premium"] for r in ah_rows}
 
         # 6) 大宗
-        bt_rows = self._signals_provider.fetch_block_trade(self.target_date)
+        bt_rows = self._matching_date(
+            self._signals_provider.fetch_block_trade(self.target_date), "block_trade"
+        )
         bt_map: dict[str, float] = {}
         for r in bt_rows:
             ts = r["ts_code"]

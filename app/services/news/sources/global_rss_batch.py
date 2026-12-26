@@ -9,11 +9,12 @@ Korean / Spanish publications plus a second wave of English central-bank,
 think-tank, university and engineering-team blogs, plus Chinese
 non-blog industry press.
 
-Every feed in :data:`GLOBAL_RSS_FEEDS` was live-verified at table time
+The original feeds in :data:`GLOBAL_RSS_FEEDS` were verified at table time
 (curl → HTTP 200, valid RSS/Atom, ≥1 item, average body >200 chars over
 the first 10 items, newest item within 30 days). Feeds that ship only
 headlines (common for Japanese media) were rejected — the ingest
-pipeline needs a real body for the Chinese translation pass.
+pipeline needs a real body for the Chinese translation pass. The two
+opt-in discovery feeds are separate: retain links and metadata only.
 
 Design notes
 ------------
@@ -41,12 +42,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from app.services.news.crawler.types import RawArticle
 from app.services.news.sources.rss_common import parse_rss_items
+from app.services.news.world_feeds import LINK_ONLY_SOURCES, WORLD_FEEDS, feed_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +181,8 @@ GLOBAL_RSS_FEEDS: list[tuple[str, str, str, str, str]] = [
     ("segmentfault", "SegmentFault", "https://segmentfault.com/feeds", "zh", "cn_a"),
     ("solidot", "Solidot 奇客", "https://www.solidot.org/index.rss", "zh", "cn_a"),
     ("tmtpost", "钛媒体", "https://www.tmtpost.com/rss.xml", "zh", "cn_a"),
+    # Metadata-only exceptions, gated per source and appended without reshuffling jobs.
+    *WORLD_FEEDS,
 ]
 
 _BATCH_SIZE = 11
@@ -203,6 +209,48 @@ class _Feed:
     url: str
     language: str
     market: str
+
+
+async def _world_links(client: httpx.AsyncClient, feed: _Feed, limit: int) -> list[RawArticle]:
+    """One request per hourly tick. No redirects, historical import or body downloads."""
+    async with client.stream(
+        "GET",
+        feed.url,
+        follow_redirects=False,
+        timeout=8,
+        headers={"User-Agent": "AlloyResearch/1.0 (+https://www.alloyresearch.net)"},
+    ) as response:
+        response.raise_for_status()
+        data = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(data) + len(chunk) > 2_000_000:
+                raise ValueError("oversized RSS feed")
+            data.extend(chunk)
+    articles = parse_rss_items(
+        data.decode("utf-8-sig"),
+        source=f"global_{feed.slug}",
+        language=feed.language,
+        market=feed.market,
+        require_publication_time=True,
+        max_items=50,
+    )
+    now = datetime.now(UTC)
+    host = urlsplit(feed.url).netloc
+    links: dict[str, RawArticle] = {}
+    for article in sorted(articles, key=lambda a: a.published_at, reverse=True):
+        if len(links) >= min(3, limit):
+            break
+        if not now - timedelta(minutes=90) <= article.published_at <= now:
+            continue
+        if not article.url.startswith(f"https://{host}/") or len(article.url) > 1000:
+            continue
+        if len(article.source_id or "") > 500 or len(article.title) > 1000:
+            continue
+        article.body = article.body_html = None
+        article.author = article.author[:200] if article.author else None
+        article.extra.update(publisher=feed.display_name, feed_url=feed.url, link_only=True)
+        links.setdefault(article.url, article)
+    return list(links.values())
 
 
 class GlobalRssBatchCrawler:
@@ -240,6 +288,7 @@ class GlobalRssBatchCrawler:
         return [
             _Feed(slug=s, display_name=n, url=u, language=row, market=m)
             for s, n, u, row, m in rows
+            if feed_enabled(s)
         ]
 
     async def fetch_recent(self) -> list[RawArticle]:
@@ -259,6 +308,12 @@ class GlobalRssBatchCrawler:
             out: list[RawArticle] = []
             for feed in self.feeds:
                 try:
+                    if f"global_{feed.slug}" in LINK_ONLY_SOURCES:
+                        async with asyncio.timeout(12):
+                            out.extend(await _world_links(client, feed, self._max_items))
+                        if self._delay > 0:
+                            await asyncio.sleep(self._delay)
+                        continue
                     resp = await client.get(feed.url)
                     resp.raise_for_status()
                     # 时区标注错误的 feed（见 GLOBAL_RSS_TZ_OVERRIDE）按

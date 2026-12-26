@@ -1,0 +1,13 @@
+﻿场景,URL,匹配词或键,状态,数量,样本单位
+政府采购中标,https://www.ccgp.gov.cn/cggg/dfgg/zbgg/index.htm,中标,403,,
+环评受理,https://www.mee.gov.cn/ywgz/hjyxpj/jsxmhjyxpj/xmslqk/,受理情况,200,16,链接
+消费品与车辆召回,https://www.samrdprc.org.cn/,召回,200,44,链接
+电影立项,https://www.chinafilm.gov.cn/xxgk/gsxx/dybalx/,备案,200,16,链接
+游戏审批,https://www.nppa.gov.cn/bsfw/jggs/,游戏,200,7,链接
+商务部,https://www.mofcom.gov.cn/zwgk/zcfb/,公告,200,0,链接
+巴拿马运河,https://pancanal.com/en/maritime-services/customer-information/,Advisories,200,0,链接
+美国停工统计,https://www.bls.gov/wsp/,Stoppage,403,,
+美国农产品市场,https://www.ams.usda.gov/market-news,Market News,200,2,链接
+美国药品召回,https://api.fda.gov/drug/enforcement.json?limit=1,results,200,1,JSON条目
+临床试验,https://clinicaltrials.gov/api/v2/studies?pageSize=1&fields=NCTId,studies,200,1,JSON条目
+美国联邦公报,https://www.federalregister.gov/api/v1/documents.json?per_page=1,results,200,1,JSON条目

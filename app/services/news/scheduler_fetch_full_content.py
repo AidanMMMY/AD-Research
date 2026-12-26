@@ -26,6 +26,7 @@ from sqlalchemy import select
 
 from app.core.database import SessionLocal
 from app.services.news._model_loader import NewsArticle
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,7 @@ def fetch_full_content_for_ids(
                 select(NewsArticle)
                 .where(NewsArticle.id.in_(ids))
                 .where(NewsArticle.full_content.is_(None))
+                .where(NewsArticle.source.notin_(LINK_ONLY_SOURCES))
                 .where(NewsArticle.url.isnot(None))
                 .where(NewsArticle.fulltext_attempts < _MAX_FULLTEXT_ATTEMPTS)
             )
@@ -165,6 +167,7 @@ def run_fetch_full_content():
         stmt = (
             select(NewsArticle)
             .where(NewsArticle.full_content.is_(None))
+            .where(NewsArticle.source.notin_(LINK_ONLY_SOURCES))
             .where(NewsArticle.url.isnot(None))
             .where(NewsArticle.fulltext_attempts < _MAX_FULLTEXT_ATTEMPTS)
             .order_by(NewsArticle.published_at.desc())

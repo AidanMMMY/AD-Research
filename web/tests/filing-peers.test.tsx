@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import peerSamples from '../../app/services/filing_peers.json';
+import { cleanup, within, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import PeerComparison from '@/pages/CninfoReports/PeerComparison';
@@ -35,4 +36,81 @@ it('keeps failures distinct from missing samples',async()=>{
   fireEvent.click(screen.getByText('同业对照'));
   fireEvent.click(await screen.findByText('重试'));
   expect(await screen.findByText('暂无可核对样本')).toBeVisible();
+});
+
+function NewsDestination() {
+  const back = useNavigate();
+  return <button onClick={() => back(-1)}>返回对照</button>;
+}
+
+function Sheet({ open }: { open: (id: number) => void }) {
+  const { search } = useLocation();
+  return <><output aria-label="查询条件">{search}</output><PeerComparison openReport={open} /></>;
+}
+
+function businessView(overrides = {}, issuer = '600779.SH') {
+  const open = vi.fn();
+  const companies = peerSamples.map((c, i) => ({
+    ...c, report_id: 30 + i, source: 'cninfo',
+    url: `https://static.cninfo.com.cn/finalpage/${c.date}/${c.announcement}.PDF`,
+    ...(i === 0 ? overrides : {}),
+  }));
+  get.mockResolvedValue({ data: { as_of: '2026-12-26T21:29:00+08:00', companies } });
+  render(<MemoryRouter initialEntries={[`/cninfo-reports?peers=liquor-2025&issuer=${issuer}&metric=sales&type=annual`]}>
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes>
+        <Route path="/cninfo-reports" element={<Sheet open={open} />} />
+        <Route path="/news" element={<NewsDestination />} />
+      </Routes>
+    </QueryClientProvider>
+  </MemoryRouter>);
+  return open;
+}
+
+it('keeps business pages, financial cells and topic searches tied to the selected issuer', async () => {
+  const open = businessView();
+  const panel = () => within(screen.getByRole('region', { name:'主营业务与资讯' }));
+  await screen.findByText(/第一坊/);
+  for (const [i, c] of peerSamples.entries()) {
+    fireEvent.click(panel().getByRole('button', { name:c.name }));
+    expect(screen.getByText(new RegExp(c.name + ' · 营业收入'))).toBeVisible();
+    for (const p of [[18,19,25],[8,13,20],[9,14,22]][i]) {
+      expect(panel().getByRole('link', { name:new RegExp('第 ' + p + ' 页') })).toHaveAttribute(
+        'href', `https://static.cninfo.com.cn/finalpage/${c.date}/${c.announcement}.PDF#page=${p}`,
+      );
+    }
+    fireEvent.click(panel().getByRole('button', {name:'打开站内年报'}));
+    expect(open).toHaveBeenLastCalledWith(30 + i);
+    const link = panel().getByRole('link', { name:'开瓶率' });
+    const search = new URL(link.getAttribute('href')!, 'http://localhost').searchParams;
+    expect(Object.fromEntries(search)).toEqual({from:'2026-12-19',to:'2026-12-25',q:'开瓶率'});
+    expect(panel().getByText(i === 1 ? /未提今世缘/ : /提及一次/)).toBeVisible();
+  }
+  fireEvent.click(panel().getByRole('link', { name:'开瓶率' }));
+  fireEvent.click(screen.getByText('返回对照'));
+  expect(panel().getByRole('button', { name:'口子窖' })).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByLabelText('查询条件')).toHaveTextContent('type=annual');
+  fireEvent.click(screen.getByRole('button', { name:/今世缘 经营现金净流量/ }));
+  expect(panel().getByRole('button', { name:'今世缘' })).toHaveAttribute('aria-pressed','true');
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ issue:'版本待核' }, { sha256:'mismatch' }, { announcement:'wrong' }, { date:'2026-02-04' }])(
+  'withholds curated facts when the selected report cannot be verified %o', async (overrides) => {
+    businessView(overrides);
+    const panel = within(await screen.findByRole('region',{name:'主营业务与资讯'}));
+    expect(panel.getByText(/暂不展示主营业务/)).toBeVisible();
+    expect(panel.queryAllByRole('link')).toHaveLength(0);
+    fireEvent.click(panel.getByRole('button', {name:'今世缘'}));
+    expect(panel.getByText(/国缘/)).toBeVisible();
+  },
+);
+
+it('keeps the page references and internal report when the upstream link is unavailable', async () => {
+  const open = businessView({ url: null });
+  const panel = within(await screen.findByRole('region',{name:'主营业务与资讯'}));
+  expect(panel.getByText('第 19 页')).toBeVisible();
+  expect(panel.queryByRole('link', {name:/第 19 页/})).toBeNull();
+  fireEvent.click(panel.getByRole('button', {name:'打开站内年报'}));
+  expect(open).toHaveBeenCalledWith(30);
 });

@@ -147,22 +147,15 @@ class FlowSignalsProvider:
     # ---- 龙虎榜 --------------------------------------------------------------
 
     def fetch_lhb_net(self, target_date: date | None = None) -> list[dict[str, Any]]:
-        """龙虎榜机构净买 (ak.stock_lhb_detail_em)。
-
-        拉 [target-1, target] 共 3 天的明细，提取 ``龙虎榜净买额`` 字段。
-        """
+        """按目标交易日提取龙虎榜净买额 (ak.stock_lhb_detail_em)。"""
         import akshare as ak
 
         target = target_date or date.today()
-        start = target - timedelta(days=1)
-        start_str = start.strftime("%Y%m%d")
-        end_str = target.strftime("%Y%m%d")
+        day = target.strftime("%Y%m%d")
 
         try:
             self._limiter.acquire()
-            df = ak.stock_lhb_detail_em(
-                start_date=start_str, end_date=end_str
-            )
+            df = ak.stock_lhb_detail_em(start_date=day, end_date=day)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[FlowSignalsProvider] stock_lhb_detail_em failed: %s", exc
@@ -253,12 +246,11 @@ class FlowSignalsProvider:
         import akshare as ak
 
         target = target_date or date.today()
-        end_str = target.strftime("%Y%m%d")
-        start_str = (target - timedelta(days=1)).strftime("%Y%m%d")
+        day = target.strftime("%Y%m%d")
 
         try:
             self._limiter.acquire()
-            df = ak.stock_dzjy_mrtj(start_date=start_str, end_date=end_str)
+            df = ak.stock_dzjy_mrtj(start_date=day, end_date=day)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[FlowSignalsProvider] stock_dzjy_mrtj failed: %s", exc

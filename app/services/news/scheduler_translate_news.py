@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import and_, or_, select
 
 from app.services.llm import trial
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,7 @@ def _pending_translation_ids(db, limit: int) -> list[int]:
         .where(
             # ``language`` is NOT NULL with default 'en' for the English
             # sources; the ``notin_`` guard keeps every Chinese variant out.
+            NewsArticle.source.notin_(LINK_ONLY_SOURCES),
             NewsArticle.language.isnot(None),
             NewsArticle.language.notin_(sorted(_CHINESE_LANGUAGE_CODES)),
             NewsArticle.translation_attempts < _MAX_TRANSLATION_ATTEMPTS,

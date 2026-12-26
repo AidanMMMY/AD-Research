@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import client from '@/api/client';
+import PeerBusiness from './PeerBusiness';
 import './peers.css';
 
 const labels = {sales:'营业收入',profit:'归母净利润',operating:'经营现金净流量',stock:'期末存货',investment:'购建长期资产付现',margin:'经营现金流 / 营收'};
@@ -8,7 +9,7 @@ type Field = keyof typeof labels;
 type Amount = Exclude<Field,'margin'>;
 type Fact = {current:string;prior:string;growth:string|null;table:string;label:string;header:number;page:number};
 type Issuer = {name:string;symbol:string;issue?:string;cells?:Record<Amount,Fact>;date?:string;url?:string;
-  report_id?:number;announcement?:string;sha256?:string;title?:string;margin?:string|null};
+  source?:string;report_id?:number;announcement?:string;sha256?:string;title?:string;margin?:string|null};
 type Snapshot = {as_of:string;companies:Issuer[]};
 const fields = Object.keys(labels) as Field[];
 const money = (amount:string) => Number(amount).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -19,10 +20,10 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
   const expanded=params.get('peers')==='liquor-2025';
   const fieldParam=params.get('metric') as Field;
   const selected=fields.includes(fieldParam)?{company:params.get('issuer'),field:fieldParam}:undefined;
-  function select(value?:{company:string;field:Field}){
+  function select(company:string, field?:Field){
     const next=new URLSearchParams(params);
-    if(value){ next.set('issuer',value.company);next.set('metric',value.field); }
-    else {next.delete('issuer');next.delete('metric');}
+    next.set('issuer',company);
+    if(field) next.set('metric',field); else next.delete('metric');
     setParams(next,{replace:true,preventScrollReset:true});
   }
   const query=useQuery({
@@ -60,7 +61,7 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
               return <td key={c.symbol}>{value==null?'—':<button type="button"
                 aria-label={c.name+' '+labels[field]+' '+value+(fact?' 亿元，同比 '+pct(fact.growth):'')+' 查看证据'}
                 aria-pressed={pressed} aria-controls="peer-proof"
-                onClick={()=>select(pressed?undefined:{company:c.symbol,field})}>
+                onClick={()=>select(c.symbol,pressed?undefined:field)}>
                 {value}{fact&&<small>{pct(fact.growth)}</small>}
               </button>}</td>;
             })}
@@ -93,6 +94,8 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
           </div>}
         </div>
         <p>金额下方为同比，按本版 2024 年比较列原值计算。基期非正或缺失显示「—」。营业收入不含另列的利息收入。三家公司不能代表行业整体。</p>
+        <PeerBusiness companies={data.companies} issuer={params.get('issuer')}
+          choose={symbol=>select(symbol,selected?.field)} openReport={openReport} />
       </>}
     </div>
   </section>;

@@ -40,6 +40,7 @@ export const MARKET_BADGE: Record<NewsMarket, { variant: ThemeTagVariant; label:
   cn_a: { variant: 'neutral', label: 'A 股' },
   us: { variant: 'accent', label: '美股' },
   crypto: { variant: 'warning', label: '加密' },
+  macro: { variant: 'neutral', label: '全球' },
   global: { variant: 'accent', label: '全球' },
 };
 
@@ -91,6 +92,8 @@ export function EventCategoryTag({ value }: { value: string | null }) {
 }
 
 export const SOURCE_LABELS: Record<string, { emoji: string; label: string }> = {
+  global_agencia_brasil: { emoji: '🌐', label: 'Agência Brasil' },
+  global_mongabay: { emoji: '🌐', label: 'Mongabay' },
   gind_publicnotice: { emoji: '📰', label: 'Public Notice' },
   zhm_rthk_finance: { emoji: '📰', label: '香港电台财经' },
   jiemian: { emoji: '📰', label: '界面新闻' },

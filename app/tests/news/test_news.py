@@ -414,6 +414,40 @@ class TestNewsApi:
         titles = {it["title"] for it in payload["items"]}
         assert {"Global US", "Global Crypto"}.issubset(titles)
 
+    def test_world_includes_unrated_desks_without_tagging_unrelated_rows(self, api_client, news_db):
+        for source, market, event in (
+            ("asen_nyt_world", "us", None),
+            ("global_mongabay", "macro", None),
+            ("domestic", "cn_a", "regulation"),
+            ("stocks", "us", "earnings"),
+        ):
+            news_db.add(NewsArticle(
+                source=source, source_id=source, title=source, url_hash="world-" + source,
+                url="https://example.com/" + source, language="en", market=market,
+                published_at=datetime.now(tz=UTC), event_category=event,
+            ))
+        news_db.commit()
+        page = api_client.get("/api/v1/news", params={"market": "world", "compact": True}).json()
+        assert page["total"] == 3
+        params = {"market": "world", "compact": True, "page_size": 1}
+        assert api_client.get("/api/v1/news", params=params).json()["total"] == 3
+        params["lookahead"] = True
+        first = api_client.get("/api/v1/news", params=params).json()
+        assert first["total"] == 2 and first["total_is_lower_bound"] and len(first["items"]) == 1
+        last = api_client.get("/api/v1/news", params={**params, "page": 3}).json()
+        assert last["total"] == 3 and not last["total_is_lower_bound"]
+        assert last["items"][0]["id"] != first["items"][0]["id"]
+        items = {a["source"]: a for a in page["items"]}
+        assert set(items) == {"global_mongabay", "asen_nyt_world", "domestic"}
+        assert items["asen_nyt_world"]["event_category"] is None
+        assert items["global_mongabay"]["link_only"]
+        assert api_client.get("/api/v1/news?market=global").json()["total"] == 4
+        assert api_client.get("/api/v1/news?market=world&event_category=regulation").json()["total"] == 1
+        url = "/api/v1/news/" + str(items["global_mongabay"]["id"])
+        assert api_client.get(url).json()["can_translate"] is False
+        for action in ("fetch-content", "translate"):
+            assert api_client.post(f"{url}/{action}").status_code == 409
+
     def test_list_filter_by_source(self, api_client, news_db):
         _seed_articles(news_db, n=3)
         resp = api_client.get("/api/v1/news", params={"source": "sina_finance"})

@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>白酒三家，现金流为何分化？ · AlloyResearch</title>
+<style>
+:root{--bg:#f8f7f1;--paper:#fffefa;--ink:#1b302d;--quiet:#566761;--rule:#d4d9ce;--sea:#096758;--warm:#a34223;--mist:#e6eee7;--serif:Georgia,"Songti SC","Noto Serif CJK SC",serif;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1184px;padding:0 32px;margin:auto}
+a{color:var(--sea);text-decoration-thickness:1px;text-underline-offset:.26em}button,select{font:inherit;cursor:pointer;color:inherit;background:none;border:0}a:hover,button:hover{color:var(--warm)}:focus-visible{outline:3px solid var(--warm);outline-offset:3px}
+header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{padding:21px 0 16px;border-bottom:2px solid var(--ink)}header strong{font:700 23px Georgia,serif;letter-spacing:-1px}header strong i{display:inline-block;width:15px;height:15px;background:var(--sea);transform:skew(-20deg);margin-right:9px;border-right:4px solid var(--warm)}
+small,footer,.meta,label{font-size:13px;color:var(--quiet)}.eyebrow{font-size:12px;letter-spacing:.14em;font-weight:700;color:var(--sea)}h1,h2,h3,p{margin:0}h1,h2,h3{font-family:var(--serif);line-height:1.34;text-wrap:balance}h1{font-size:clamp(32px,4.4vw,53px);margin:10px 0 13px}h2{font-size:29px;margin:12px 0}h3{font-size:20px}p{max-width:43em}p+p{margin-top:10px}
+.hero{display:grid;grid-template-columns:1.68fr 1fr;gap:40px;align-items:center;padding:34px 0 32px}.hero p{color:var(--quiet)}.chart{padding-left:28px;border-left:1px solid var(--rule)}.row{display:grid;grid-template-columns:4em 1fr 5em;align-items:center;gap:10px;width:100%;font-size:14px;text-align:left;padding:6px 0}.row b{text-align:right}.bar{height:12px;position:relative}.bar:before{position:absolute;left:50%;height:26px;top:-7px;content:"";border-left:1px solid var(--quiet)}.bar i{position:absolute;top:1px;height:10px;background:var(--sea)}.bar .neg{background:var(--warm)}
+#companies{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--rule);background:var(--paper)}#companies button{display:flex;align-items:center;justify-content:space-between;border-right:1px solid var(--rule);padding:16px 24px;gap:8px;font-weight:600;font-size:19px}#companies button:last-child{border:0}#companies button[aria-pressed=true]{color:var(--paper);background:var(--ink)}#companies small{font:13px ui-monospace,monospace;color:inherit}
+.grid{display:grid;grid-template-columns:minmax(0,1.78fr) minmax(0,1fr);gap:46px;margin-top:26px}aside{border-left:1px solid var(--rule);padding-left:30px;min-width:0}#steps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;border-bottom:1px solid var(--rule)}#steps button{padding:10px 0 12px;border-bottom:3px solid transparent;color:var(--quiet);font-size:15px}#steps button:hover{background:var(--mist)}#steps button[aria-current=step]{color:var(--sea);font-weight:700;border-color:var(--sea)}#steps span{font:italic 15px Georgia;margin-right:7px}
+article{padding-top:24px;scroll-margin-top:10px}article:focus{outline:none}.note{margin:20px 0;border-left:3px solid var(--sea);background:var(--mist);padding:14px 18px;font-size:15px}.next{background:var(--sea);color:var(--paper);font-weight:600;font-size:15px;padding:10px 18px;border-radius:3px}.next:hover{background:var(--ink);color:var(--paper)}.links{display:flex;flex-wrap:wrap;gap:10px 17px;margin:15px 0;font-size:14px}.line{margin:10px 0}.line b{font-size:24px;font-family:Georgia,serif}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:9px 0;border-bottom:1px solid var(--rule);text-align:right}th:first-child{text-align:left}th{font-weight:500;color:var(--quiet)}td a,details a{font-size:13px}summary{cursor:pointer;color:var(--sea);font-weight:600;min-height:40px;padding:8px 0;font-size:14px}summary:hover{text-decoration:underline}details{margin-top:12px}code{display:block;font-size:12px;overflow-wrap:anywhere;margin-top:6px}.budget{border-block:1px solid var(--rule);margin:32px 0 0;padding:9px 0}.budget summary{font-size:16px}.budget select{max-width:100%;padding:6px;border:1px solid var(--rule);background:var(--paper)}output{display:block;font:20px/1.5 var(--serif);margin:12px 0}footer{padding:20px 0 35px}.caveat{color:var(--warm)}.num{font-family:Georgia,serif}.source{font-size:14px;margin-top:15px}
+@media(max-width:900px){.hero,.grid{grid-template-columns:1fr;gap:24px}.chart{padding:0;border:0}.row{grid-template-columns:4em minmax(0,1fr) 5em}aside{padding:20px 0 0;border:0;border-top:1px solid var(--rule)}#companies button{flex-direction:column;gap:2px;padding:11px 4px}.hero{padding:22px 0}#steps span{display:none}.line{gap:6px}.grid{margin-top:12px}}
+@media(max-width:550px){main{padding:0 17px}header{padding:13px 0;gap:4px}header strong{font-size:20px}header small{font-size:11px}body{font-size:15px}h1{font-size:clamp(23px,6.8vw,32px)}h2{font-size:24px}#companies button{font-size:17px}#companies small{font-size:11px}#steps button{font-size:14px}.hero{gap:14px}.row{padding:4px 0}.chart{margin-top:2px}article{padding-top:17px}table{font-size:13px}.note{padding:13px 14px}}
+</style>
+</head>
+<body>
+<main>
+<header><strong><i></i>AlloyResearch</strong><small>公司百科　/　研究原型 01</small></header>
+<div class="hero">
+<div><div class="eyebrow">白酒 · 2025 年报　／　同业观察</div>
+<h1>三家都盈利，<br>现金流为何分化？</h1>
+<p>水井坊、口子窖经营现金净流量为负，今世缘为正。先看合并报表，再从经销渠道寻找解释。</p></div>
+<div class="chart"><div class="meta">经营现金净流量 ÷ 营业收入　·　中线为零</div><div id="bars"></div></div>
+</div>
+<nav id="companies" aria-label="选择公司"></nav>
+<div class="grid">
+<section aria-label="研究路径">
+<nav id="steps" aria-label="切换研究步骤"></nav>
+<article id="story" tabindex="-1" aria-live="polite"></article>
+</section>
+<aside id="facts" aria-label="合并报表与原件"></aside>
+</div>
+<details class="budget"><summary>研究范围与模型用量试算</summary>
+<label>每家公司处理一次　
+<select id="sample"><option value="3">3 家 · 选片试点</option><option value="30">30 家 · 扩样</option><option value="5242">5,242 只沪深股票 · 每股一次</option></select></label>
+<output id="estimate" aria-live="polite"></output>
+<p class="meta">每家假设输入 4,000、可见输出 1,000 token，不计额外推理、分块或重试。三家公司选片共 8,848 个非空白字符。字符数不能直接换算订阅扣量。这里只进行本地算术，不发起模型请求。</p>
+</details>
+<footer><span>披露截面　2026-12-26 21:29 北京时间　·　外部链接在新窗口打开</span><a href="../../product/business-atlas.md">查看研究与验收路线 →</a></footer>
+</main>
+<script>
+const firms=[
+  {
+    "announcement": "1225259544",
+    "symbol": "600779.SH",
+    "name": "水井坊",
+    "date": "2026-04-30",
+    "sha256": "e4e0e9a8fa33924cd7318aa1bbd181305490d4932af9a2cd0a8c94f4f4098cb8",
+    "size": 2022193,
+    "pages": 192,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "header": 78,
+        "page": 78,
+        "current": "3037761624.63",
+        "prior": "5216763719.24"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "header": 78,
+        "page": 79,
+        "current": "405888019.70",
+        "prior": "1341028977.40"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "header": 82,
+        "page": 82,
+        "current": "-624309026.73",
+        "prior": "743618792.21"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "header": 74,
+        "page": 74,
+        "current": "3910880414.22",
+        "prior": "3215562401.14"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "header": 82,
+        "page": 83,
+        "current": "264619234.92",
+        "prior": "508662666.36"
+      }
+    }
+  },
+  {
+    "announcement": "1225245218",
+    "symbol": "603369.SH",
+    "name": "今世缘",
+    "date": "2026-04-29",
+    "sha256": "837871f1ce9300beec0e3de41a72ba5439f53acf8193ae7927e5901baf24db5f",
+    "size": 1288307,
+    "pages": 166,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "header": 60,
+        "page": 60,
+        "current": "10180698281.27",
+        "prior": "11544389358.58"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "header": 60,
+        "page": 61,
+        "current": "2603690665.79",
+        "prior": "3411925268.61"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "header": 63,
+        "page": 63,
+        "current": "1508158610.16",
+        "prior": "2866715490.03"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "header": 55,
+        "page": 56,
+        "current": "6983360751.84",
+        "prior": "5568637099.30"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "header": 63,
+        "page": 63,
+        "current": "1831700785.62",
+        "prior": "1816594983.57"
+      }
+    }
+  },
+  {
+    "announcement": "1225145285",
+    "symbol": "603589.SH",
+    "name": "口子窖",
+    "date": "2026-04-23",
+    "sha256": "9b1d7688b2467ea3b890cee8385f1dadf3a3a8b13d7d45644b297bf51d10d407",
+    "size": 1310917,
+    "pages": 218,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "header": 77,
+        "page": 77,
+        "current": "3990595921.88",
+        "prior": "6014705362.71"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "header": 77,
+        "page": 78,
+        "current": "673327111.62",
+        "prior": "1655274754.95"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "header": 80,
+        "page": 81,
+        "current": "-216175036.25",
+        "prior": "1459249272.06"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "header": 72,
+        "page": 73,
+        "current": "6455188433.52",
+        "prior": "5853711277.14"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "header": 80,
+        "page": 81,
+        "current": "190327643.88",
+        "prior": "407346639.50"
+      }
+    }
+  }
+]
+
+const study=[
+{ratio:'−20.55%',pages:[18,19,25],count:2681,full:132088,heading:'从产品档次回到批发代理',desc:'年报按产品档次、地区和销售模式分别披露。核对高档与中档的品牌划分，再查批发代理行和经销商情况。同一笔收入可能同时出现在三种分类中。',question:'批发代理业务变化，是否伴随实际回款放缓？',test:'先比较销售收现与收入的变化，再核对经销商变动。若收现稳定，重点查采购、税费和其他经营支出的支付时点。'},
+{ratio:'14.81%',pages:[8,13,20],count:3471,full:154328,heading:'把省内外和销售渠道分开看',desc:'今世缘以江苏为省内。第 13 页和第 20 页均出现批发代理，先核对表头单位和舍入，再对照直销与经销商增减。两处披露不重复计入。',question:'经营现金仍为净流入，能否说明经销回款稳定？',test:'对照销售收现与预收款变化。若流入主要受前期回款或支付后移影响，正现金流就不能直接说明当年渠道改善。'},
+{ratio:'−5.42%',pages:[9,14,22],count:2696,full:146735,heading:'分清安徽省内外的渠道变化',desc:'回到批发代理行，再看安徽省内外和经销商数量。先分清报告期末数量与期间增减。省外口径随公司所在地而变，不能与今世缘直接合并。',question:'经销网络变化能否解释现金净流出？',test:'把经销商增减与销售收现、采购付现分开检查。若收现未同步走弱，或新增经销商尚未形成可比销售，暂缓归因。'}
+]
+const $=id=>document.getElementById(id)
+const stages=['年报','主题','资讯','反证']
+const format=n=>Number(n).toLocaleString('en-US')
+const money=n=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const external=(url,label)=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`
+const news=(id,label)=>external('https://www.alloyresearch.net/news/'+id,label)
+const page=(f,p,label='第 '+p+' 页')=>external('https://static.cninfo.com.cn/finalpage/'+f.date+'/'+f.announcement+'.PDF#page='+p,label)
+$('bars').innerHTML=firms.map((f,i)=>{
+ const n=parseFloat(study[i].ratio.replace('−','-'))
+ return `<div class="row"><span>${f.name}</span><span class="bar"><i class="${n<0?'neg':''}" style="width:${Math.abs(n)*2}%;${n<0?'right':'left'}:50%"></i></span><b>${study[i].ratio}</b></div>`
+}).join('')
+$('companies').innerHTML=firms.map((f,i)=>`<button data-i="${i}">${f.name}<small>${f.symbol}</small></button>`).join('')
+$('steps').innerHTML=stages.map((s,j)=>`<button data-j="${j}" aria-controls="story"><span>0${j+1}</span>${s}</button>`).join('')
+let i=0,j=0
+function move(a,b,focus=false){
+ history.pushState({},'','#'+a+'-'+b)
+ render()
+ if(focus){$('story').focus({preventScroll:true});$('steps').scrollIntoView({block:'start'})}
+}
+$('companies').querySelectorAll('button').forEach(b=>b.onclick=()=>move(+b.dataset.i,j))
+$('steps').querySelectorAll('button').forEach(b=>b.onclick=()=>move(i,+b.dataset.j))
+function render(){
+ const key=location.hash.match(/^#([0-2])-([0-3])$/)
+ i=key?+key[1]:0;j=key?+key[2]:0
+ const f=firms[i],s=study[i]
+ $('companies').querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-pressed',k===i))
+ $('steps').querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-current',k===j?'step':'false'))
+ const content=[
+ `<h2>${s.heading}</h2><p>${s.desc}</p>
+ <div class="links">${s.pages.map(p=>page(f,p)).join('')}</div>
+ <small>业务选片 ${format(s.count)} 字符 / 全篇 ${format(s.full)} 个非空白字符。只用于定位，未核完整分部。</small>
+ <div class="note">下一步　${s.question}</div>`,
+ `<h2>${s.question}</h2><p>从公司名之外找线索。检索经销商打款、开瓶率、渠道库存及终端动销，同时保留没有股票代码的行业报道。</p>
+ <div class="note">开瓶反映消费动作，经销商打款涉及渠道，公司收现还受结算时间影响。三者不能互相替代。</div><p>先查 ${page(f,s.pages[2],'经销商披露')}，再核对 ${page(f,f.cells.operating.page,'经营现金流量表')}。同时检查采购付款和税费变化。</p><br>`,
+ `<h2>开瓶率与打款节奏同步吗？</h2>
+ <p>${news(9481817,'虎嗅 · 开瓶之战与经销商打款')}</p><small>2026-12-23　·　站内阅读需登录</small>
+ <div class="note">${i===1?'同业待核。正文未提今世缘，不能写成该公司的新闻。':'正文提到'+f.name+'一次。请核对上下文，不能凭提及次数确定业务影响。'} 这篇报道晚于报告期，不能说明 2025 年的现金变化原因。</div>
+ <details><summary>两篇近似稿为何只算一组线索？</summary><p>去标点并转小写后，字符五元组集合相似度（Jaccard）为 0.803。先比对首发与新增内容，暂不当两份独立证据。</p><div class="links">${news(9519950,'钛媒体 · 产业在筑底')}${news(9547037,'微信稿 · 行业在筑底')}</div></details><br>`,
+ `<h2>什么证据会改变判断？</h2><p>${s.test}</p>
+ <div class="note"><b>未决</b>　当前选片与行业报道不足以完成归因。下次同口径披露后，分别记录支持、反驳和无法判断的证据。</div>
+ <p>交叉核对地方统计、公开经销商材料和监管问询。渠道缺稿时先查来源覆盖，不能从沉默推断经营恶化。</p><div class="links">${page(f,f.cells.operating.header,'回查现金流量表头')}${external('https://www.alloyresearch.net/cninfo-reports?peers=liquor-2025','打开同业对照')}</div>`
+ ]
+ $('story').innerHTML=`<div class="eyebrow">${f.name}　/　0${j+1}　${['主营业务','研究问题','反向检索','替代解释'][j]}</div>${content[j]}<button id="next" class="next">${['沿渠道找主题','查看资讯线索','检查反证','回到年报'][j]}　→</button>`
+ $('next').onclick=()=>move(i,(j+1)%4,true)
+ $('facts').innerHTML=`<h3>${f.name} · 合并口径</h3>
+ <div class="line"><small>经营现金净流量 ÷ 营业收入</small><b>${s.ratio}</b></div>
+ <table><thead><tr><th scope="col">2025 年</th><th scope="col">人民币元</th><th scope="col">PDF</th></tr></thead><tbody>${Object.entries({sales:'营业收入',profit:'归母净利',operating:'经营净现金流',stock:'期末存货'}).map(([k,l])=>{const c=f.cells[k];return `<tr><th scope="row">${l}</th><td>${money(c.current)}</td><td>${page(f,c.page,c.page)}</td></tr>`}).join('')}</tbody></table>
+ <p class="source">${page(f,1,'2025 年报原件')}　<small>${f.date} · ${f.pages} 页</small></p>
+ <details><summary>核对文件指纹与表头</summary><small>巨潮公告 ${f.announcement}。本地原件 SHA-256 已核对，原站页码定位取决于阅读器。</small><code>${f.sha256}</code><div class="links">${['sales','operating','stock'].map(k=>page(f,f.cells[k].header,f.cells[k].table)).join('')}</div></details>`
+}
+$('sample').onchange=()=>{const n=+$('sample').value;$('estimate').textContent=`${format(n)} 次　输入 ${format(n*4000)} + 输出 ${format(n*1000)} = ${format(n*5000)} token`}
+$('sample').onchange()
+window.addEventListener('hashchange',render)
+render()
+</script>
+</body>
+</html>

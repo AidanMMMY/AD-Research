@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 
 from app.services.llm import trial
 from app.services.news._model_loader import NewsArticle
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -282,6 +283,8 @@ class NewsTranslationService:
         if article is None:
             raise ValueError(f"NewsArticle {article_id} not found")
 
+        if article.source in LINK_ONLY_SOURCES:
+            raise ValueError("该来源仅提供原文链接")
         if is_chinese_language(article.language):
             raise ValueError(
                 f"Article {article_id} language is {article.language!r}; "
@@ -368,6 +371,8 @@ class NewsTranslationService:
         ``None`` when the LLM call failed — the row is left untouched so
         the next drain tick retries.
         """
+        if article.source in LINK_ONLY_SOURCES:
+            return None
         if article.title_zh:
             return article.title_zh
         if is_chinese_language(article.language):
@@ -429,6 +434,8 @@ class NewsTranslationService:
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return {"article_id": article_id, "skipped": True, "reason": "not_found"}
+        if article.source in LINK_ONLY_SOURCES:
+            return {"article_id": article_id, "skipped": True, "reason": "link_only"}
         if is_chinese_language(article.language):
             return {"article_id": article_id, "skipped": True, "reason": "chinese"}
 

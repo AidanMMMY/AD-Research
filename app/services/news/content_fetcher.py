@@ -49,6 +49,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.services.news._model_loader import NewsArticle
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
 
 logger = logging.getLogger(__name__)
@@ -946,6 +947,8 @@ class ContentFetcher:
         if article is None:
             return FetchResult(success=False, content=None, cached=False,
                                error="article not found")
+        if article.source in LINK_ONLY_SOURCES:
+            return FetchResult(success=False, content=None, cached=False, error="请前往原文阅读")
         if not article.url:
             return FetchResult(success=False, content=None, cached=False,
                                error="article has no url")

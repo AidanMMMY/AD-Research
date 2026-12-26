@@ -45,12 +45,12 @@ const { RangePicker } = DatePicker;
 
 const PAGE_SIZE = 20;
 
-const MARKET_OPTIONS: { label: string; value: NewsMarket | 'all' }[] = [
+const MARKET_OPTIONS: { label: string; value: NewsMarket | 'all' | 'world' }[] = [
   { label: '全部', value: 'all' },
   { label: 'A 股', value: 'cn_a' },
   { label: '美股', value: 'us' },
   { label: '加密', value: 'crypto' },
-  { label: '全球宏观', value: 'global' },
+  { label: '全球观察', value: 'world' },
 ];
 
 const POLITICAL_CATEGORIES: { value: string; label: string; color: string }[] = [
@@ -58,6 +58,8 @@ const POLITICAL_CATEGORIES: { value: string; label: string; color: string }[] = 
   { value: 'central_bank', label: '央行', color: 'geekblue' },
   { value: 'election', label: '选举', color: 'purple' },
   { value: 'trade_war', label: '贸易战', color: 'red' },
+  { value: 'macro', label: '宏观', color: 'blue' },
+  { value: 'regulation', label: '监管', color: 'cyan' },
   { value: 'sanction', label: '制裁', color: 'magenta' },
 ];
 
@@ -152,8 +154,8 @@ function HotSymbolSidebar({
 export default function NewsFeed() {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [market, setMarket] = useState<NewsMarket | 'all'>(
-    (searchParams.get('market') as NewsMarket | 'all' | null) ?? 'all'
+  const [market, setMarket] = useState<NewsMarket | 'all' | 'world'>(
+    (searchParams.get('market') as NewsMarket | 'all' | 'world' | null) ?? 'all'
   );
   const [source, setSource] = useState<string | undefined>(searchParams.get('source') ?? undefined);
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() => {
@@ -183,13 +185,12 @@ export default function NewsFeed() {
     const raw = searchParams.get('event_category');
     if (raw === 'all') return [];
     if (raw) return raw.split(',').filter(Boolean);
-    if (searchParams.get('market') === 'global') return POLITICAL_CATEGORIES.map(c=>c.value);
+    if (searchParams.get('market') === 'global') return ['geopolitics', 'central_bank', 'election', 'trade_war', 'sanction'];
     return [];
   });
-  const handleSetMarket = (next: NewsMarket | 'all') => {
+  const handleSetMarket = (next: NewsMarket | 'all' | 'world') => {
     setMarket(next);
-    if (next === 'global') setEventCategories(POLITICAL_CATEGORIES.map(c => c.value));
-    else if (market === 'global') setEventCategories([]);
+    if (next === 'world' || market === 'global' || market === 'world') setEventCategories([]);
   };
   const debouncedSearchInput = useDebounce(searchInput, 300);
 
@@ -263,7 +264,7 @@ export default function NewsFeed() {
             .then((r) => r.data)
         : newsApi
             .list({
-              compact:true,
+              compact:true, lookahead: true,
               market: market === 'all' ? undefined : market,
               symbol: activeSymbol,
               source,
@@ -408,9 +409,10 @@ export default function NewsFeed() {
     message.info(`已筛选标的: ${sym}`);
   };
 
+  const lastPage = data?.pages[data.pages.length - 1];
   const totalLabel = watchlistMode && watchlistMeta
     ? `自选标的 ${watchlistMeta.symbols.length} 个 · 相关资讯 ${watchlistMeta.total_articles} 条`
-    : `共 ${data?.pages?.[0]?.total ?? '—'} 条`;
+    : lastPage?.total_is_lower_bound ? '按时间排序 · 还有更多' : `共 ${lastPage?.total ?? '—'} 条`;
 
   // Active filter count for the mobile 筛选 badge (P3).
   const activeFilterCount =
@@ -441,8 +443,8 @@ export default function NewsFeed() {
     <>
         <Segmented
           value={market}
-          onChange={(v) => handleSetMarket(v as NewsMarket | 'all')}
-          options={MARKET_OPTIONS}
+          onChange={(v) => handleSetMarket(v as NewsMarket | 'all' | 'world')}
+          options={market === 'global' ? MARKET_OPTIONS.map(o => o.value === 'world' ? {label: '全球宏观', value: 'global'} : o) : MARKET_OPTIONS}
           className="news-market-segmented"
         />
         <Select
@@ -539,6 +541,7 @@ export default function NewsFeed() {
         <div className="wire-state">
           <span>{totalLabel}</span>
           {!!articles.length && <span>最新 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 已评级 {articles.filter(a=>a.importance!=null).length} 条</span>}
+          {market === 'world' && <span>国际新闻栏目 · 宏观来源 · 政策事件{!eventCategories.length && !importantOnly && ' · 含未评级稿'}</span>}
           {importantOnly && <span>未评级新稿不在结果内</span>}
           {sourceStatsLoading === false && !sourceStats && <span>来源目录暂不可用</span>}
           {isMobile && source && <span>{SOURCE_LABELS[source]?.label || source}</span>}
@@ -595,7 +598,7 @@ export default function NewsFeed() {
                         {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
                         {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}
                         {a.symbols?.slice(0,3).map(s=><button key={s.symbol} onClick={() => handlePickSymbol(s.symbol)}>{s.name_zh || s.symbol}</button>)}
-                        {!open && <Link to={'/news/'+a.id} state={{fromList:'/news'}} onClick={()=>reader.remember(a.id)}>阅读全文 →</Link>}
+                        {!open && <Link to={'/news/'+a.id} state={{fromList:'/news'}} onClick={()=>reader.remember(a.id)}>{a.link_only ? '出处与原文' : '站内详情'} →</Link>}
                       </div>
                     </div>
                     {open && <NewsPreview {...reader.panel(a.id)} article={preview.data ?? a}
