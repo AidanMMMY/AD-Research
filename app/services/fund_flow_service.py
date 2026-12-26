@@ -33,6 +33,20 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _named_rows(db: Session, rows, serialize):
+    # Bound the join to a single page. Unmatched exchange codes remain unnamed.
+    if not rows:
+        return []
+    names = {
+        code: next((v.strip() for v in (zh, en) if v and v.strip() not in ("", code)), None)
+        for code, zh, en in db.execute(
+            select(ETFInfo.code, ETFInfo.name_zh, ETFInfo.name)
+            .where(ETFInfo.code.in_({r.ts_code for r in rows}))
+        )
+    }
+    return [dict(serialize(r), name=names.get(r.ts_code)) for r in rows]
+
+
 def list_individual(
     db: Session,
     *,
@@ -92,7 +106,7 @@ def list_individual(
         total = db.execute(count_stmt).scalar() or 0
         rows = db.execute(stmt).scalars().all()
         return {
-            "items": [_individual_to_dict(r) for r in rows],
+            "items": _named_rows(db, rows, _individual_to_dict),
             "total": int(total),
             "page": 1,
             "page_size": len(rows),
@@ -104,7 +118,7 @@ def list_individual(
     ).scalars().all()
 
     return {
-        "items": [_individual_to_dict(r) for r in rows],
+        "items": _named_rows(db, rows, _individual_to_dict),
         "total": int(total),
         "page": page,
         "page_size": page_size,
@@ -279,7 +293,7 @@ def list_etf(
     ).scalars().all()
 
     return {
-        "items": [_etf_to_dict(r) for r in rows],
+        "items": _named_rows(db, rows, _etf_to_dict),
         "total": int(total),
         "page": page,
         "page_size": page_size,

@@ -162,10 +162,10 @@ export const fundFlowApi = {
   },
 
   /** Per-stock daily flow history for the trailing N trading days. */
-  individualHistory(tsCode: string, days = 60): Promise<{ data: ListEnvelope<IndividualFundFlow> }> {
+  individualHistory(tsCode: string, days = 60, asOf?: string): Promise<{ data: ListEnvelope<IndividualFundFlow> }> {
     return client.get<ListEnvelope<IndividualFundFlow>>(
       `/fund-flow/individual/${encodeURIComponent(tsCode)}`,
-      { params: { days } },
+      { params: { days, as_of: asOf } },
     );
   },
 
@@ -176,6 +176,12 @@ export const fundFlowApi = {
    */
   sectorList(params: SectorListParams = {}): Promise<{ data: ListEnvelope<SectorFundFlow> }> {
     return client.get<ListEnvelope<SectorFundFlow>>('/fund-flow/sector', { params });
+  },
+
+  sectorHistory(row: SectorFundFlow) {
+    return client.get<ListEnvelope<SectorFundFlow>>('/fund-flow/sector/'+encodeURIComponent(row.sector_name), {
+      params: {days:30, sector_type:row.sector_type, as_of:row.trade_date},
+    }).then(r => unwrapList(r.data));
   },
 
   /** Per-ETF inferred flow (shares-change × price) and premium/discount. */
@@ -243,12 +249,12 @@ export function useFundFlowIndividual(params: IndividualListParams) {
 }
 
 /** Per-stock daily history (used by the detail placeholder + sparkline). */
-export function useFundFlowIndividualHistory(tsCode: string | null, days = 60) {
+export function useFundFlowIndividualHistory(tsCode: string | null, days = 60, asOf?: string) {
   return useQuery({
-    queryKey: ['fund-flow', 'individual-history', tsCode, days],
+    queryKey: ['fund-flow', 'individual-history', tsCode, days, asOf],
     queryFn: () =>
       tsCode
-        ? fundFlowApi.individualHistory(tsCode, days).then((r) => unwrapList(r.data))
+        ? fundFlowApi.individualHistory(tsCode, days, asOf).then((r) => unwrapList(r.data))
         : Promise.resolve([]),
     enabled: !!tsCode,
     staleTime: 5 * 60_000,

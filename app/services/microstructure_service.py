@@ -63,7 +63,7 @@ def list_lhb(
         count_stmt = count_stmt.where(LhbRecord.trade_date <= end_date)
 
     sort_col = LhbRecord.lhb_net_amount if sort_dir_norm == "desc" else LhbRecord.trade_date
-    stmt = stmt.order_by(sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc())
+    stmt = stmt.order_by((sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc()).nulls_last(), LhbRecord.trade_date.desc(), LhbRecord.id)
 
     total = db.execute(count_stmt).scalar() or 0
     rows = db.execute(
@@ -151,7 +151,7 @@ def list_margin(
         else MarginBalance.trade_date
     )
     stmt = stmt.order_by(
-        sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc()
+        (sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc()).nulls_last(), MarginBalance.id
     )
 
     total = db.execute(count_stmt).scalar() or 0
@@ -314,8 +314,8 @@ def get_summary(db: Session) -> dict[str, Any]:
             ).one()
             summary["margin"] = {
                 "trade_date": margin_day.isoformat() if margin_day else None,
-                "total_financing_balance": float(totals[0] or 0),
-                "total_securities_balance": float(totals[1] or 0),
+                "total_financing_balance": float(totals[0]) if totals[0] is not None else None,
+                "total_securities_balance": float(totals[1]) if totals[1] is not None else None,
             }
         else:
             summary["margin"] = {}

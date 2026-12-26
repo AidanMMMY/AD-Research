@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class IndividualFundFlowBase(BaseModel):
+    name: str | None = None
     """个股资金流公共字段。"""
 
     ts_code: str
@@ -94,6 +95,7 @@ class SectorFundFlowListResponse(BaseModel):
 
 
 class EtfFundFlowBase(BaseModel):
+    name: str | None = None
     """ETF 资金流公共字段。"""
 
     ts_code: str

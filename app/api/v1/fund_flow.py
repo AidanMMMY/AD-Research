@@ -84,9 +84,10 @@ def list_individual_history(
     ts_code: str,
     days: int = Query(30, ge=1, le=365),
     db: Session = Depends(get_db),
+    as_of: date | None = None,
 ) -> IndividualFundFlowListResponse:
     """单只股票近 N 日资金流历史。"""
-    end = date.today()
+    end = as_of or date.today()
     start = end - timedelta(days=days)
     return svc.list_individual(
         db,
@@ -125,7 +126,7 @@ def list_sector(
 
 
 @router.get(
-    "/sector/{sector_name}",
+    "/sector/{sector_name:path}",
     response_model=SectorFundFlowListResponse,
 )
 def list_sector_history(
@@ -133,11 +134,11 @@ def list_sector_history(
     days: int = Query(30, ge=1, le=365),
     sector_type: str | None = Query(None, description="行业 / 概念 / 地域"),
     db: Session = Depends(get_db),
+    as_of: date | None = None,
 ) -> SectorFundFlowListResponse:
-    """单板块近 N 日资金流历史。"""
-    end = date.today()
-    start = end - timedelta(days=days)
-    # 通过 start_date/end_date 过滤 — 复用 list_sector 接口
+    """Single-sector history, including the selected session."""
+    end = as_of or date.today()
+    start = end - timedelta(days=days - 1)
     from sqlalchemy import select
 
     from app.models.fund_flow import SectorFundFlow
@@ -150,6 +151,7 @@ def list_sector_history(
     rows = db.execute(stmt).scalars().all()
     items = [
         {
+            "id": r.id,
             "sector_name": r.sector_name,
             "sector_type": r.sector_type,
             "trade_date": r.trade_date.isoformat() if r.trade_date else None,

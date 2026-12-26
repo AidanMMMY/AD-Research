@@ -1,8 +1,14 @@
 // A new reader-facing edition needs a new id. Keep destinations in this build.
 export const releaseNotes = {
-  id: '2026-12-27.3',
+  id: '2026-12-27.4',
   date: '2026-12-27',
   items: [
+    {
+      title: '从资金到行业，按同一天核对',
+      description: '查看板块近 30 日资金、同口径轮动排名，展开信号核对个股龙虎榜。',
+      action: '查看板块资金',
+      to: '/fund-flow?tab=sector',
+    },
     {
       title: '观察手记与新话题',
       description: '跟踪消费、医美、宠物、养老等领域。核对原题，了解哪些情况会改变判断。',

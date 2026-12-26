@@ -50,6 +50,8 @@ export interface SectorPerformance {
   // ----------------------------------------------------------------
   return_source?: 'official_index' | 'constituents_equal_weight';
   sw_l1_code?: string | null;
+  missing_periods?: SectorReturnPeriod[];
+  official_periods?: SectorReturnPeriod[];
   official_close?: number | null;
   constituent_return_1w?: number | null;
   constituent_return_1m?: number | null;
@@ -81,6 +83,8 @@ export interface SectorRotationData {
   scope: SectorScope;
   sectors: SectorPerformance[];
   market_avg: MarketAverage | null;
+  comparison_date?: string | null;
+  comparable_count?: number;
   rotation_signals: RotationSignal[];
 }
 

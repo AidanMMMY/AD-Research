@@ -76,6 +76,11 @@ export function relatedPath(target: string, current: string, query: URLSearchPar
   const carry = new URLSearchParams();
   const from = taskFor(current)?.task;
   if (!from?.paths.includes(target)) return target;
+  if (from.paths.includes('/fund-flow')) {
+    const date = query.get('date');
+    const nonTrading = current === '/microstructure' && ['releases','hsgt'].includes(query.get('tab') || '');
+    return !nonTrading && date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? target + '?date=' + date : target;
+  }
   const keys = from.paths.includes('/comparison') ? ['codes']
     : from.paths.includes('/cninfo-reports') && target !== '/sec-filings' ? ['symbol','type']
     : from.paths.includes('/screen') ? ['market','template_id']

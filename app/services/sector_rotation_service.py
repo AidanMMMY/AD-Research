@@ -528,6 +528,7 @@ class SectorRotationService:
         trade_date: date | None = None,
         window_weeks: int = 4,
         classification: Classification = "GICS",
+        *, _compare: bool = True,
     ) -> dict[str, Any]:
         """Analyze sector performance and rotation signals.
 
@@ -650,10 +651,7 @@ class SectorRotationService:
         # ------------------------------------------------------------------
         # Phase 3: SW 模式下，预先按 sw_l1_code 取官方指数回报。
         # sector_rows 构建时会用它覆盖 equal-weight 的 return_* 字段。
-        # 容忍 1 天错位：用 ``<=trade_date`` 的最近一行（A 股 SW 指数比
-        # 整体 etf_indicator 通常落后 0~1 个交易日，因为 SW 指数由 AKShare
-        # 每周一刷新）。
-        # ------------------------------------------------------------------
+        # Never rank stale index data against a different indicator session.
         official_returns_by_code: dict[str, SWIndustryIndexReturn] = {}
         official_market_avg: dict[str, float] = {}
         if classification == "SW":
@@ -661,13 +659,11 @@ class SectorRotationService:
                 {v["sw_l1_code"] for v in sectors.values() if v["sw_l1_code"]}
             )
             if sw_codes:
-                # 一次拉所有这些 code 的全部行，Python 端按 trade_date 选最新
-                # 一条 <= trade_date 的 row
                 all_idx_rows = (
                     self.db.query(SWIndustryIndexReturn)
                     .filter(
                         SWIndustryIndexReturn.sw_l1_code.in_(sw_codes),
-                        SWIndustryIndexReturn.trade_date <= trade_date,
+                        SWIndustryIndexReturn.trade_date == trade_date,
                     )
                     .order_by(
                         SWIndustryIndexReturn.sw_l1_code,
@@ -744,7 +740,8 @@ class SectorRotationService:
             if classification == "SW":
                 sw_code = vals["sw_l1_code"]
                 idx_row = official_returns_by_code.get(sw_code) if sw_code else None
-                if idx_row is not None:
+                if idx_row is not None and idx_row.return_1m is not None:
+                    row["official_periods"] = []
                     row["return_source"] = "official_index"
                     row["sw_l1_code"] = sw_code
                     row["official_close"] = (
@@ -753,6 +750,7 @@ class SectorRotationService:
                     for period in ("1w", "1m", "3m", "6m", "1y"):
                         v = getattr(idx_row, f"return_{period}", None)
                         if v is not None:
+                            row["official_periods"].append(period)
                             row[f"return_{period}"] = round(float(v), 4)
                             # 用官方指数回报的 RS（用官方市场均值）
                             m_avg = official_market_avg.get(period, 0.0)
@@ -771,16 +769,22 @@ class SectorRotationService:
             else:
                 row["return_source"] = "constituents_equal_weight"
 
+            row["missing_periods"] = [
+                p for p in ("1w", "1m", "3m", "6m", "1y")
+                if not vals["return_" + p] and p not in row.get("official_periods", [])
+            ]
             sector_rows.append(row)
 
         # Sort by 1-month return for momentum ranking
-        sector_rows.sort(key=lambda x: x["return_1m"], reverse=True)
+        sector_rows.sort(key=lambda x: (-x["return_1m"], x["sector"]))
         for rank, row in enumerate(sector_rows, 1):
             row["momentum_rank"] = rank
 
-        rotation_signals = self._detect_rotation_signals(
-            sector_rows, trade_date, classification
-        )
+        previous = self._find_lookback_date(trade_date) if _compare else None
+        reference = self.analyze_sectors(
+            previous, classification=classification, _compare=False
+        )["sectors"] if previous else []
+        rotation_signals, comparable = self._consistent_ranks(sector_rows, reference)
 
         return {
             "trade_date": trade_date.isoformat(),
@@ -792,6 +796,8 @@ class SectorRotationService:
             "sectors": sector_rows,
             "market_avg": {k: round(v, 4) for k, v in market_avg.items()},
             "rotation_signals": rotation_signals,
+            "comparison_date": previous.isoformat() if previous else None,
+            "comparable_count": comparable,
         }
 
     # ------------------------------------------------------------------
@@ -840,64 +846,19 @@ class SectorRotationService:
         )
         return row[0] if row else None
 
-    def _detect_rotation_signals(
-        self,
-        current_sectors: list[dict[str, Any]],
-        trade_date: date,
-        classification: Classification = "GICS",
-    ) -> list[dict[str, Any]]:
-        """Detect sector rotation by comparing with ~1 week prior.
+    @staticmethod
+    def _consistent_ranks(current, previous):
+        """Both snapshots are sorted on the same horizon. Only rank comparable names."""
+        def key(row):
+            return (row["sector"], row.get("return_source"), row.get("sw_l1_code"))
 
-        The previous period is the 5-th available trading date strictly before
-        ``trade_date`` (≈ one trading week). We re-aggregate by sector for that
-        date and compare 1-month return rank deltas.
-
-        A swing of ≥ 3 positions in the 1-month return ranking is surfaced as a
-        signal. If history is shorter than 5 trading days, no signals are emitted.
-        """
-        prev_available = self._find_lookback_date(trade_date, trading_days=5)
-        if prev_available is None:
-            return []
-
-        prev_rows = (
-            self.db.query(ETFIndicator, ETFInfo)
-            .join(ETFInfo, ETFIndicator.etf_code == ETFInfo.code)
-            .filter(
-                ETFIndicator.trade_date == prev_available,
-                ETFInfo.market == self._SCOPE_MARKET,
-                ETFInfo.instrument_type.in_(self._SCOPE_INSTRUMENT_TYPES),
-            )
-            .all()
-        )
-
-        if not prev_rows:
-            return []
-
-        prev_returns: dict[str, list[float]] = {}
-        for ind, info in prev_rows:
-            sector = _resolve_sector(info, classification)
-            if not sector or ind.return_1m is None:
-                continue
-            f = float(ind.return_1m)
-            # Same corrupt-value guard as the main aggregation.
-            if abs(f) >= _RETURN_ABS_CAP:
-                continue
-            prev_returns.setdefault(sector, []).append(f)
-
-        if not prev_returns:
-            return []
-
-        prev_avg = {
-            s: (sum(v) / len(v))
-            for s, v in prev_returns.items()
-            if v
-        }
-        prev_ranked = sorted(prev_avg.items(), key=lambda x: x[1], reverse=True)
-        prev_rank_map = {sector: rank for rank, (sector, _) in enumerate(prev_ranked, 1)}
+        shared = {key(row) for row in current} & {key(row) for row in previous}
+        current_sectors = [row for row in current if key(row) in shared]
+        prior = [row for row in previous if key(row) in shared]
+        prev_rank_map = {row["sector"]: i for i, row in enumerate(prior, 1)}
 
         signals: list[dict[str, Any]] = []
-        for sector in current_sectors:
-            current_rank = sector["momentum_rank"]
+        for current_rank, sector in enumerate(current_sectors, 1):
             prev_rank = prev_rank_map.get(sector["sector"])
             if prev_rank is None:
                 continue
@@ -926,7 +887,7 @@ class SectorRotationService:
                     "rank_change": rank_change,
                 })
 
-        return signals
+        return signals, len(shared)
 
     # TODO(Phase 3): Add an official industry index return view (e.g. 申万/中信
     # industry indices). The current equal-weight average of constituent stocks +

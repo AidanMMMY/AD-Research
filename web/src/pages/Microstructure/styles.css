@@ -76,3 +76,21 @@
     color: var(--text-secondary);
   }
 }
+
+.micro-lens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.micro-lens .ant-input-affix-wrapper { width: 218px; }
+.micro-lens .ant-picker { width: 155px; }
+.micro-lens .ant-select { min-width: 110px; }
+.micro-lens .capital-link { margin-inline-start: auto; }
+.micro-basis { padding: 12px 0; }
+.capital-reason { display: block; min-width: 185px; max-width: 42em; white-space: normal; line-height: 1.5; }
+@media (width <= 700px) {
+  .micro-lens, .micro-basis { padding-inline: 10px; gap: 8px; }
+  .micro-lens .ant-input-affix-wrapper, .micro-lens .ant-picker { flex: 1 1 135px; min-width: 0; }
+  .microstructure .ant-tabs-tab { font-size: 13px; }
+}

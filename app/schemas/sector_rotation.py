@@ -58,6 +58,13 @@ class SectorPerformance(BaseModel):
         None,
         description="Return basis: official_index (申万一级官方指数) or constituents_equal_weight",
     )
+    official_periods: list[str] = Field(default_factory=list)
+    missing_periods: list[str] = Field(default_factory=list)
+    constituent_return_1w: float | None = None
+    constituent_return_1m: float | None = None
+    constituent_return_3m: float | None = None
+    constituent_return_6m: float | None = None
+    constituent_return_1y: float | None = None
     official_close: float | None = Field(None, description="申万一级指数官方收盘点位 (SW mode)")
     sw_l1_code: str | None = Field(None, description="申万一级行业代码 (SW mode)")
 
@@ -89,7 +96,9 @@ class MarketAverage(BaseModel):
 class SectorRotationResponse(BaseModel):
     """Sector rotation analysis response."""
 
-    trade_date: str
+    trade_date: str | None
+    comparison_date: str | None = None
+    comparable_count: int = 0
     scope: SectorScope
     sectors: list[SectorPerformance]
     market_avg: MarketAverage | None

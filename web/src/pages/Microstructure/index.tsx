@@ -1,19 +1,20 @@
 import { useMarketQuery } from '@/hooks/useMarketQuery';
-import { Link } from 'react-router-dom';
+import { CapitalHeader, CapitalLink, capitalPath, sessionDate } from '../Capital';
+import dayjs from 'dayjs';
 import '@/components/market-summary.css';
 import { type ReactNode } from 'react';
 import './styles.css';
 import {
-  Table, List, Input, Select, Button, Segmented, Space, Tag, message, Tabs,
+  DatePicker, Table, List, Input, Select, Button, Segmented, Space, Tag, message, Tabs,
 } from 'antd';
 import { ReloadOutlined, SearchOutlined, FundOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate } from 'react-router-dom';
 import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
+
 import Panel from '@/components/Panel';
 import LoadingBlock from '@/components/LoadingBlock';
-import FilterToolbar from '@/components/FilterToolbar';
+
 import EmptyState from '@/components/EmptyState';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
 import StatCard from '@/components/StatCard';
@@ -119,6 +120,12 @@ function formatRatioPct(v: number | null | undefined): string {
   return `${(v * 100).toFixed(2)}%`;
 }
 
+// Keep the raw observation visible. A zero without either leg or a balance
+// cannot establish the absence of cross-border trading.
+function needsCheck(r: HsgtFlow) {
+  return r.net_amount === 0 && r.balance === 0 && r.buy_amount == null && r.sell_amount == null;
+}
+
 export default function MicrostructurePage() {
   const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const {params,update,choice,positive} = useMarketQuery();
@@ -136,17 +143,21 @@ export default function MicrostructurePage() {
   const overview = useMicrostructureSummary();
   const summary = readableData(overview);
   const allDates = params.get('scope') === 'history';
-  const day = !allDates && !debouncedTicker ? summary?.lhb?.trade_date ?? undefined : undefined;
+  const selected = sessionDate(params.get('date'));
+  const day = selected ?? (!allDates && !debouncedTicker ? summary?.lhb?.trade_date ?? undefined : undefined);
+  const north = summary?.hsgt?.rows?.find(row=>row.type==='北向');
+  const unverified = north && needsCheck(north);
   const from = !allDates ? new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date()) : undefined;
   const filters = {page:lhbPage, page_size:20, ts_code:debouncedTicker};
   const lhbParams = {...filters, start_date:day, end_date:day};
-  const marginParams = {...filters, exchange:marginExchange};
-  const releaseParams = {...filters, start_date:from};
+  const marginParams = {...filters, exchange:marginExchange, start_date:selected, end_date:selected};
+  const releaseParams = {...filters, start_date:selected ?? from, end_date:selected};
 
   const lhb = useMicrostructureLhb(lhbParams, tab === 'lhb' && (!!day || !!debouncedTicker || allDates || !overview.isPending));
   const lhbData = readableData(lhb);
   const hsgt = useMicrostructureHsgt({ days: 30 }, tab === 'hsgt');
   const hsgtData = readableData(hsgt);
+  const uncheckedCount = hsgtData?.items?.filter(needsCheck).length ?? 0;
   const margin = useMicrostructureMargin(marginParams, tab === 'margin');
   const marginData = readableData(margin);
   const release = useMicrostructureReleases(releaseParams, tab === 'releases');
@@ -156,7 +167,8 @@ export default function MicrostructurePage() {
   const handleRefresh = async () => {
     try {
       const res = await refreshMutation.mutateAsync();
-      message.success(`微结构数据刷新完成: ${res.records} 条`);
+      if (res.warnings?.length) message.warning('刷新返回 ' + res.warnings.length + ' 项警告，请核对各表日期');
+      else message.success('微结构数据刷新完成 · ' + res.records + ' 条');
     } catch (err) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       message.error(`刷新失败: ${detail ?? '未知错误'}`);
@@ -169,16 +181,20 @@ export default function MicrostructurePage() {
        InstrumentCodeTag，不再用 accent ThemeTag 假可点外观。 */
     { title: '代码', dataIndex: 'ts_code', key: 'ts_code', width: 110, render: (v: string) => <InstrumentCodeTag code={v} /> },
     { title: '名称', dataIndex: 'name', key: 'name', width: 100, ellipsis: true },
-    { title: '涨跌幅', dataIndex: 'pct_change', key: 'pct_change', width: 90, className: 'tabular-nums', render: (v: number | null) => <ReturnTagPct value={v} /> },
-    { title: '净买额', dataIndex: 'lhb_net_amount', key: 'lhb_net_amount', width: 120, className: 'tabular-nums', render: (v: number | null) => <span style={{ color: getReturnColor(v) }}>{formatMoney(v)}</span> },
-    { title: '原因', dataIndex: 'reason', key: 'reason', ellipsis: true },
+    { title: '涨跌幅', dataIndex: 'pct_change', key: 'pct_change', width: 90, className: 'tabular-nums', align:'right', render: (v: number | null) => <ReturnTagPct value={v} /> },
+    { title: '榜单买入', dataIndex: 'lhb_buy_amount', align: 'right', width: 110, render: (v:number|null) => formatMoney(v) },
+    { title: '榜单卖出', dataIndex: 'lhb_sell_amount', align: 'right', width: 110, render: (v:number|null) => formatMoney(v) },
+    { title: '净买额', dataIndex: 'lhb_net_amount', key: 'lhb_net_amount', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => <span style={{ color: getReturnColor(v) }}>{formatMoney(v)}</span> },
+    { title: '原因', dataIndex: 'reason', key: 'reason', render: (v:string) => <span className="capital-reason">{v || '—'}</span> },
   ];
 
   const hsgtColumns: ColumnsType<HsgtFlow> = [
     { title: '日期', dataIndex: 'trade_date', key: 'trade_date', width: 110 },
     { title: '类型', dataIndex: 'type', key: 'type', width: 90, render: (v: string) => <Tag>{v}</Tag> },
-    { title: '净流入', dataIndex: 'net_amount', key: 'net_amount', width: 120, className: 'tabular-nums', render: (v: number | null) => formatMoney(v) },
-    { title: '当日余额', dataIndex: 'balance', key: 'balance', width: 120, className: 'tabular-nums', render: (v: number | null) => formatMoney(v) },
+    { title: '净流入', dataIndex: 'net_amount', key: 'net_amount', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => formatMoney(v) },
+    { title: '核对状态', key:'quality', render: (_,r) => needsCheck(r) ? '买卖分项缺失 · 零值待核' : '按原始记录展示' },
+    { title: '来源', dataIndex: 'source' },
+    { title: '当日余额', dataIndex: 'balance', key: 'balance', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => formatMoney(v) },
   ];
 
   const marginColumns: ColumnsType<MarginBalance> = [
@@ -186,8 +202,8 @@ export default function MicrostructurePage() {
     { title: '代码', dataIndex: 'ts_code', key: 'ts_code', width: 110, render: (v: string) => <InstrumentCodeTag code={v} /> },
     { title: '名称', dataIndex: 'name', key: 'name', width: 100, ellipsis: true },
     { title: '交易所', dataIndex: 'exchange', key: 'exchange', width: 80, render: (v: string) => <Tag>{v}</Tag> },
-    { title: '融资余额', dataIndex: 'financing_balance', key: 'financing_balance', width: 120, className: 'tabular-nums', render: (v: number | null) => formatMoney(v) },
-    { title: '融券余额', dataIndex: 'securities_balance', key: 'securities_balance', width: 120, className: 'tabular-nums', render: (v: number | null) => formatMoney(v) },
+    { title: '融资余额', dataIndex: 'financing_balance', key: 'financing_balance', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => formatMoney(v) },
+    { title: '融券余额', dataIndex: 'securities_balance', key: 'securities_balance', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => formatMoney(v) },
   ];
 
   const releaseColumns: ColumnsType<RestrictedRelease> = [
@@ -195,9 +211,9 @@ export default function MicrostructurePage() {
     { title: '代码', dataIndex: 'ts_code', key: 'ts_code', width: 110, render: (v: string) => <InstrumentCodeTag code={v} /> },
     { title: '名称', dataIndex: 'name', key: 'name', width: 100, ellipsis: true },
     { title: '类型', dataIndex: 'restricted_type', key: 'restricted_type', width: 90 },
-    { title: '解禁数量', dataIndex: 'restricted_number', key: 'restricted_number', width: 120, className: 'tabular-nums', render: (v: number | null) => v?.toLocaleString() ?? NULL_PLACEHOLDER },
-    { title: '解禁市值', dataIndex: 'restricted_amount', key: 'restricted_amount', width: 120, className: 'tabular-nums', render: (v: number | null) => formatMoney(v) },
-    { title: '占比 %', dataIndex: 'lift_ratio', key: 'lift_ratio', width: 90, className: 'tabular-nums', render: formatRatioPct },
+    { title: '解禁数量', dataIndex: 'restricted_number', key: 'restricted_number', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => v?.toLocaleString() ?? NULL_PLACEHOLDER },
+    { title: '解禁市值', dataIndex: 'restricted_amount', key: 'restricted_amount', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => formatMoney(v) },
+    { title: '占比 %', dataIndex: 'lift_ratio', key: 'lift_ratio', width: 90, className: 'tabular-nums', align:'right', render: formatRatioPct },
   ];
 
   // A filtered empty result must not remove the active view or its filters.
@@ -267,7 +283,7 @@ export default function MicrostructurePage() {
       <div className="mobile-list-item__row">
         <div className="mobile-list-item__main ad-flex ad-items-center ad-gap-2">
           <span className="mobile-list-item__value tabular-nums">{r.trade_date}</span>
-          <Tag>{r.type}</Tag>
+          <Tag>{r.type}</Tag>{needsCheck(r) && <span className="capital-caption">零值待核</span>}
         </div>
         <div className="mobile-list-item__metrics">
           {mobileMetric('净流入', <span className="tabular-nums">{formatMoney(r.net_amount)}</span>)}
@@ -318,11 +334,8 @@ export default function MicrostructurePage() {
 
   return (
     <AdxShell>
-      <PageShell maxWidth="wide" className="microstructure">
-        <PageHeader
-          title="微结构数据"
-        description={hideMargin ? "龙虎榜、沪深港通与限售解禁 · 融资融券暂缺披露，未纳入概览" : "龙虎榜、沪深港通、融资融券与限售解禁"}
-        extra={
+      <PageShell maxWidth="wide" className="microstructure capital-table">
+        <CapitalHeader title="市场微结构" actions={
           <Space>
             <LastUpdated prefix="概览刷新于" at={summary ? overview.dataUpdatedAt : undefined} />
             {isAdmin && <Button
@@ -334,11 +347,12 @@ export default function MicrostructurePage() {
               全量刷新
             </Button>}
           </Space>
-        }
-      />
+        }>
+          最新披露概览 · 下方筛选只影响明细{hideMargin && ' · 融资融券暂无样本'}
+        </CapitalHeader>
 
       <QueryStatusAlert label="微结构概览" query={overview} />
-      {summary && <p className="ad-text-small">汇总基准日 {summary.as_of ?? '—'} · 未提供的数据以「—」标示</p>}
+
       <ResponsiveGrid cols={hideMargin ? 3 : 4} gap="md" className="ad-mb-5 microstructure__summary">
         {/* KPI 统一走共享 StatCard（原裸 antd Statistic 套 Panel） */}
         <StatCard
@@ -353,7 +367,7 @@ export default function MicrostructurePage() {
           title={<>北向净流入 · <span>亿元</span></>}
           value={
             <span style={{ color: getReturnColor(summary?.hsgt?.north_net) }}>
-              {summary?.hsgt?.north_net == null ? NULL_PLACEHOLDER : (summary.hsgt.north_net / 1e8).toFixed(2)}
+              {unverified ? '零值待核' : summary?.hsgt?.north_net == null ? NULL_PLACEHOLDER : (summary.hsgt.north_net / 1e8).toFixed(2)}
             </span>
           }
           suffix={summary?.hsgt?.north_net == null ? undefined : summary.hsgt.trade_date ?? undefined}
@@ -372,55 +386,49 @@ export default function MicrostructurePage() {
         />
       </ResponsiveGrid>
 
-      <FilterToolbar total={activeQuery?.total} className="ad-mb-5">
-        {tab !== 'hsgt' && <Input
-          aria-label="证券代码"
-          placeholder="证券代码 (000001.SZ)"
-          value={ticker ?? ''}
-          onChange={(e) => { update({code:e.target.value.toUpperCase().trim(),page:null}); }}
-          className="microstructure__filter-input"
-          prefix={<SearchOutlined />}
-          allowClear
-        />}
-        {tab === 'margin' && <Select
-          aria-label="交易所"
-          placeholder="交易所"
-          value={marginExchange}
-          onChange={(v) => update({exchange:v,page:null})}
-          allowClear
-          className="microstructure__filter-select"
-          options={[
-            { value: 'SSE', label: 'SSE 上交所' },
-            { value: 'SZSE', label: 'SZSE 深交所' },
-          ]}
-        />}
-      </FilterToolbar>
-
-      <div className="market-tools">
-        {((tab === 'lhb' && !ticker && summary?.lhb?.trade_date) || tab === 'releases') &&
-          <Segmented options={[{label:tab === 'lhb' ? '最新交易日' : '今日起',value:'latest'},{label:'全部记录',value:'history'}]}
-            value={allDates ? 'history':'latest'} onChange={v => update({scope:v,page:null})}/>}
-        <span className="market-note">{{
-          lhb:(day || '全部历史') + ' · 按净买额排序，同一标的可多次上榜。',
-          hsgt:'互联互通按市场披露，展示近 30 天。证券代码筛选仅对个股明细生效。',
-          margin:'融资余额为存量，缺失记录无法推断余额为零。',
-          releases:'按解禁日核对计划，解禁数量与实际减持量口径不同。',
-        }[tab]}</span>
-        <Link to="/fund-flow">查看资金信号 →</Link>
-      </div>
       <Panel padding={isMobile ? 'none' : 'md'}>
         {activeQuery && <QueryStatusAlert {...activeQuery} />}
         <Tabs
+          renderTabBar={(props, TabBar) => <>
+            <TabBar {...props}/>
+            <div className="micro-lens">
+              {tab !== 'hsgt' && <Input aria-label="证券代码" placeholder="代码，如 000001.SZ" value={ticker ?? ''}
+                onChange={e=>update({code:e.target.value.toUpperCase().trim(),page:null})}
+                prefix={<SearchOutlined/>} allowClear/>}
+              {tab !== 'hsgt' && <DatePicker placeholder={tab==='releases'?'指定解禁日':'指定交易日'} allowClear
+                value={selected ? dayjs(selected) : null}
+                onChange={v=>update({date:v?.format('YYYY-MM-DD'),page:null,scope:null})}/>}
+              {tab==='margin' && <Select aria-label="交易所" placeholder="交易所" value={marginExchange}
+                onChange={v=>update({exchange:v,page:null})} allowClear
+                options={[{value:'SSE',label:'上交所'},{value:'SZSE',label:'深交所'}]}/>}
+              {!selected && ((tab==='lhb' && !ticker && summary?.lhb?.trade_date) || tab==='releases') &&
+                <Segmented options={[{label:tab==='lhb'?'最新交易日':'今日起',value:'latest'},{label:'全部记录',value:'history'}]}
+                value={allDates?'history':'latest'} onChange={v=>update({scope:v,page:null})}/>}
+              {tab !== 'hsgt' && (ticker || selected || allDates || marginExchange || lhbPage>1) &&
+                <Button type="link" onClick={()=>update({code:null,date:null,page:null,exchange:null,scope:null})}>重置</Button>}
+              <CapitalLink to={capitalPath('fund-flow',tab==='lhb'?day:tab==='margin'?selected:undefined,'signals')}>资金信号</CapitalLink>
+            </div>
+            <div className="capital-meta micro-basis" role="status">
+              <b>{activeQuery.total ?? '—'} 条</b>
+              {{
+                lhb:(day || '全部历史')+' · 按净买额降序，同一标的可能多次上榜',
+                hsgt:'近 30 天市场汇总，不受个股及日期筛选影响'+(uncheckedCount ? ' · '+uncheckedCount+' 条缺买卖分项，原始零值待核' : ''),
+                margin:(selected || '全部历史')+' · 融资余额为存量，未披露不计为零',
+                releases:(selected || from && '今日起' || '全部历史')+' · 计划解禁数量不代表实际减持量',
+              }[tab]}
+            </div>
+          </>}
           tabBarGutter={isMobile ? 12 : 26}
           activeKey={tab}
-          onChange={next => update({tab:next,page:null,scope:null})}
+          onChange={next => update({tab:next,page:null,scope:null,exchange:null,
+            date: next==='releases' || tab==='releases' ? null : selected})}
           items={[
             {
               key: 'lhb',
               label: (
                 <span className="microstructure__tab-label">
                   龙虎榜
-                  <span className="microstructure__tab-badge">{lhbData?.total ?? NULL_PLACEHOLDER}</span>
+
                 </span>
               ),
               children: lhb.isLoading ? (
@@ -457,7 +465,7 @@ export default function MicrostructurePage() {
                       current: lhbPage,
                       pageSize: 20,
                       total: lhbData.total,
-                      onChange: setLhbPage,
+                      onChange: setLhbPage, showSizeChanger:false,
                     }}
                   />
                 </div>
@@ -468,7 +476,7 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   沪深港通
-                  <span className="microstructure__tab-badge">{hsgtData?.total ?? NULL_PLACEHOLDER}</span>
+
                 </span>
               ),
               children: hsgt.isLoading ? (
@@ -502,7 +510,7 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   融资融券
-                  <span className="microstructure__tab-badge">{marginData?.total ?? NULL_PLACEHOLDER}</span>
+
                 </span>
               ),
               children: margin.isLoading ? (
@@ -538,7 +546,7 @@ export default function MicrostructurePage() {
               label: (
                 <span className="microstructure__tab-label">
                   限售解禁
-                  <span className="microstructure__tab-badge">{releaseData?.total ?? NULL_PLACEHOLDER}</span>
+
                 </span>
               ),
               children: release.isLoading ? (
@@ -575,7 +583,7 @@ export default function MicrostructurePage() {
                       current: releasePage,
                       pageSize: 20,
                       total: releaseData.total,
-                      onChange: setReleasePage,
+                      onChange: setReleasePage, showSizeChanger:false,
                     }}
                   />
                 </div>

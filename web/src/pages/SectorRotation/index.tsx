@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Segmented, Select, Table, Tabs, Tag, Tooltip } from 'antd';
+import { Segmented, Select, Table, Tag, Tooltip } from 'antd';
 import { Link } from 'react-router-dom';
 import { DatePicker } from 'antd';
 import dayjs from 'dayjs';
-import MarketSummary from '@/components/MarketSummary';
+import { CapitalHeader, CapitalLink, CapitalSwitch, capitalPath } from '../Capital';
+import '@/components/market-summary.css';
 import ErrorState from '@/components/ErrorState';
 import { useMarketQuery } from '@/hooks/useMarketQuery';
 import ReactECharts from 'echarts-for-react/lib/core';
@@ -11,19 +12,15 @@ import echarts from '@/utils/echarts';
 import type { EChartsOption } from 'echarts';
 import {
   useSectorConstituents,
-  useSectorList,
   useSectorRotation,
 } from '@/hooks/useSectorRotation';
 import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
 import EmptyState from '@/components/EmptyState';
 import HelpPopover from '@/components/HelpPopover';
-import LastUpdated from '@/components/LastUpdated';
 import LoadingBlock from '@/components/LoadingBlock';
 import ReturnTag from '@/components/ReturnTag';
-import ThemeTag from '@/components/ThemeTag';
 import { useSettingsStore } from '@/stores/settings';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
@@ -68,7 +65,11 @@ function Phase3ReturnTag({
   sector: SectorPerformance;
   period: SectorReturnPeriod;
 }) {
-  // SW 模式 + 官方指数 + 有等权对照：hover 显示
+  if (sector.missing_periods?.includes(period)) return <>—</>;
+  const display = <span className="rotation-number" style={{color: value > 0 ? 'var(--color-rise)' : value < 0 ? 'var(--color-fall)' : undefined}}>{formatPct(value)}</span>;
+  if (sector.official_periods && !sector.official_periods.includes(period)) {
+    return <Tooltip title="成份等权收益">{display}</Tooltip>;
+  }
   if (
     sector.return_source === 'official_index' &&
     sector.sw_l1_code
@@ -96,12 +97,12 @@ function Phase3ReturnTag({
     return (
       <Tooltip title={tooltip} mouseEnterDelay={0.1}>
         <span style={{ cursor: 'help' }}>
-          <ReturnTag value={value} />
+          {display}
         </span>
       </Tooltip>
     );
   }
-  return <ReturnTag value={value} />;
+  return display;
 }
 
 const PERIOD_RETURN_KEY: Record<SectorReturnPeriod, keyof SectorPerformance> = {
@@ -151,8 +152,8 @@ export default function SectorRotation() {
   const clsLabel = classification === 'SW' ? '申万一级' : 'GICS';
   const requested = params.get('date');
   const day = requested && dayjs(requested).format('YYYY-MM-DD') === requested ? requested : undefined;
-  const {data,isLoading,isFetching,dataUpdatedAt,isError,refetch} = useSectorRotation(day,undefined,classification);
-  const {data:sectorsData} = useSectorList(classification);
+  const {data,isLoading,isError,refetch} = useSectorRotation(day,undefined,classification);
+
   const view = choice('view',['table','charts','heat'] as const,'table');
   const detailTab = choice('detail',['summary','constituents'] as const,'summary');
   const drill = (sector:string) => update({sector,detail:'constituents',view:null},true);
@@ -170,7 +171,24 @@ export default function SectorRotation() {
   const heatmapHeight = isMobile
     ? Math.max(480, 82 + sectors.length * 25)
     : Math.max(720, 82 + sectors.length * 22);
-  const signals = data?.rotation_signals || [];
+  const signals = data?.rotation_signals ?? [];
+  const changed = new Map(signals.map(item=>[item.sector,item]));
+  const order = choice('order',['rank','week','lag','rise','fall'] as const,'rank');
+  const visible = sectors.filter(s => order==='rise' || order==='fall'
+    ? changed.get(s.sector)?.type === (order==='rise'?'up':'down') : true);
+  if(order==='lag') visible.reverse();
+  if(order==='week') visible.sort((a,b)=>Number(!!a.missing_periods?.includes('1w'))-Number(!!b.missing_periods?.includes('1w')) || b.return_1w-a.return_1w);
+  if(order==='rise'||order==='fall') visible.sort((a,b)=>Math.abs(changed.get(b.sector)!.rank_change)-Math.abs(changed.get(a.sector)!.rank_change));
+  const active = detailTab==='constituents' && view==='table' ? 'members' : view;
+  const official=sectors.filter(s=>s.return_source==='official_index').length;
+  const changeLabel = (sector:string) => {
+    const signal=changed.get(sector);
+    return signal ? <span className="rotation-move" title="可比组内的月收益排名">{signal.previous_rank} → {signal.current_rank}</span> : null;
+  };
+  const chartDrill = ({name,value}:{name?:string;value?:unknown}) => {
+    const label = Array.isArray(value) ? sectors[Number(value[1])]?.sector : name;
+    if(label && sectors.some(s=>s.sector===label)) drill(label);
+  };
   const marketAvg = data?.market_avg;
 
 
@@ -225,7 +243,7 @@ export default function SectorRotation() {
               // sector returns are decimals (e.g. 0.025 = +2.5%); multiply by 100 before display.
               return `${(v * 100).toFixed(2)}%`;
             },
-            fontSize: 11,
+            fontSize: 12,
             color: palette.textPrimary,
             position: 'right',
           },
@@ -242,7 +260,7 @@ export default function SectorRotation() {
       SECTOR_RETURN_PERIODS.forEach((period, colIdx) => {
         const key = PERIOD_RETURN_KEY[period];
         const v = s[key];
-        if (typeof v === 'number' && Number.isFinite(v)) data.push([colIdx, rowIdx, v]);
+        if (!s.missing_periods?.includes(period) && typeof v === 'number' && Number.isFinite(v)) data.push([colIdx, rowIdx, v]);
       });
     });
     // dataviz P0-3: dynamic visualMap domain — see computeHeatmapDomain above.
@@ -262,12 +280,14 @@ export default function SectorRotation() {
       grid: { left: isMobile ? 84 : 150, right: isMobile ? 8 : 30, top: 32, bottom: 50 },
       xAxis: {
         type: 'category',
+        position: 'top',
         data: SECTOR_RETURN_PERIODS.map((p) => SECTOR_RETURN_LABELS[p]),
         splitArea: { show: true },
         axisLabel: { color: palette.textPrimary, fontSize: 12 },
       },
       yAxis: {
         type: 'category',
+        inverse:true,
         data: ordered.map((s) => s.sector),
         splitArea: { show: true },
         axisLabel: { color: palette.textPrimary, fontSize: 12, width:isMobile ? 75 : 136, overflow:'truncate' },
@@ -280,7 +300,7 @@ export default function SectorRotation() {
         left: 'center',
         bottom: 6,
         text: [`+${(vmMax * 100).toFixed(1)}%`, `${(vmMin * 100).toFixed(1)}%`],
-        textStyle: { color: palette.textSecondary, fontSize: 11 },
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
         inRange: { color: [palette.downHex, palette.midHex, palette.upHex] },
         itemWidth: 12,
         itemHeight: 80,
@@ -296,7 +316,7 @@ export default function SectorRotation() {
               // Heatmap values come from etf_indicator.return_* (decimals); ×100 before display.
               return isMobile ? (v * 100).toFixed(1) : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
             },
-            fontSize: 11,
+            fontSize: 12,
             color: palette.textPrimary,
           },
           itemStyle: {
@@ -333,7 +353,7 @@ export default function SectorRotation() {
       yAxis: {
         type: 'category',
         data: [...sectors].reverse().map((s) => s.sector),
-        axisLabel: { color: palette.textPrimary, fontSize: 11 },
+        axisLabel: { color: palette.textPrimary, fontSize: 12 },
       },
       series: [
         {
@@ -349,7 +369,7 @@ export default function SectorRotation() {
           label: {
             show: true,
             formatter: (params: {value:unknown}) => (Number(params.value) * 100).toFixed(2) + 'pp',
-            fontSize: 11,
+            fontSize: 12,
             color: palette.textPrimary,
             position: 'right',
           },
@@ -380,15 +400,15 @@ export default function SectorRotation() {
     {
       title: <HelpPopover termKey="momentum_rank" mode={mode}>排名</HelpPopover>,
       dataIndex: 'momentum_rank',
-      width: 60,
-      render: (v: number) => (
-        <span className="font-mono ad-table-accent">{v}</span>
+      width: 82,
+      render: (v: number, r: SectorPerformance) => (
+        <span className="rotation-rank">{v}{changeLabel(r.sector)}</span>
       ),
     },
     {
       title: `行业板块 (${clsLabel})`,
       dataIndex: 'sector',
-      width: 220,
+      width: 190,
       render: (v: string, r: SectorPerformance) => (
         <div className="ad-stack-xs">
           <span className="ad-table-text-primary">
@@ -403,7 +423,7 @@ export default function SectorRotation() {
                     : '—'
                 }`}
               >
-                官方
+                指数
               </Tag>
             )}
             {r.return_source === 'constituents_equal_weight' && r.sw_l1_code && (
@@ -479,14 +499,11 @@ export default function SectorRotation() {
       ),
     },
     {
-      title: <HelpPopover termKey="relative_strength" mode={mode}>相对强弱（超额收益）</HelpPopover>,
+      title: <HelpPopover termKey="relative_strength" mode={mode}>月超额</HelpPopover>,
       dataIndex: 'relative_strength_1m',
       width: 110,
       render: (v: number) => {
-        let variant: 'rise' | 'fall' | 'neutral' = 'neutral';
-        if (v > 0) variant = 'rise';
-        if (v < 0) variant = 'fall';
-        return <ThemeTag variant={variant}>{((v ?? 0) * 100).toFixed(2)}%</ThemeTag>;
+        return <span style={{color:v>0?'var(--color-rise)':v<0?'var(--color-fall)':undefined}}>{formatPct(v).replace('%',' pp')}</span>;
       },
     },
   ];
@@ -500,86 +517,32 @@ export default function SectorRotation() {
 
   return (
     <div className="adx-motion">
-      <PageShell maxWidth="wide">
-        <PageHeader
-          eyebrow="行业研究"
-        title="行业板块轮动"
-        description={`基于${clsLabel}行业分类的 A 股板块表现跟踪，相对强弱与轮动信号`}
-        extra={
-          <div className="ad-flex ad-flex-wrap ad-items-center ad-gap-3 sector-rotation__header-extra">
-            <Segmented<SectorClassification>
-              size="small"
-              value={classification}
-              onChange={classification => update({classification,sector:null,detail:null})}
-              options={[
-                { label: 'GICS', value: 'GICS' },
-                { label: '申万一级', value: 'SW' },
-              ]}
-            />
-            <LastUpdated
-              at={dataUpdatedAt}
-              loading={isFetching && !data}
-            />
-          </div>
-        }
-      />
-
-      <div className="market-tools">
-        <Segmented value={view} options={[{label:'行业明细',value:'table'},{label:'动量与强弱',value:'charts'},{label:'收益热图',value:'heat'}]} onChange={view => update({view})}/>
-        <DatePicker placeholder="最新交易日" value={day ? dayjs(day) : null} onChange={v => update({date:v?.format('YYYY-MM-DD')})}/>
-        <Link to={'/fund-flow?tab=sector' + (data?.trade_date ? '&date=' + data.trade_date : '')}>行业资金流 →</Link>
-      </div>
+      <PageShell maxWidth="wide" className="rotation-board capital-table">
+        <CapitalHeader title="板块轮动" actions={<>
+          <Segmented<SectorClassification> value={classification} onChange={classification=>update({classification,sector:null,detail:null,order:null})}
+            options={[{label:'申万一级',value:'SW'},{label:'GICS',value:'GICS'}]}/>
+          <DatePicker placeholder="最新交易日" value={day ? dayjs(day) : null} onChange={v => update({date:v?.format('YYYY-MM-DD')})}/>
+        </>}>
+          {data?.trade_date || day || '最新交易日'} · A 股 · {classification==='SW' ? '按申万行业与 ETF 跟踪标的分组' : '按证监会行业与 ETF 跟踪标的映射'}
+        </CapitalHeader>
       {isError ? <ErrorState title="轮动分析暂时无法读取" onRetry={() => void refetch()}/> :
         showSkeleton ? <LoadingBlock size="lg"/> : !sectors.length ? <EmptyState title="该日没有可用的板块观测" description="请选择其它交易日，或清空日期查看最近样本。"/> : <>
-      <MarketSummary items={[
-        {label:'交易日',value:data?.trade_date,hint:clsLabel + ' · A 股'},
-        {label:'行业 / 标的',value:sectors.length + ' / ' + totalInstruments, hint:stockCount + ' 股 · ' + etfCount + ' ETF'},
-        {label:'样本平均 · 1 月',value:marketAvg?.return_1m == null ? null : (marketAvg.return_1m * 100).toFixed(2)+'%',hint:'标的等权'},
-        {label:'轮动信号',value:signals.length,hint:'较 5 个交易日前变动 ≥ 3 位'},
-      ]} note={classification === 'SW' ? '申万行业指数覆盖 ' + sectors.filter(s => s.return_source === 'official_index').length + ' / ' + sectors.length + ' 个行业，其余采用成份等权。ETF 按跟踪标的匹配。' : '仅含 A 股个股与 ETF，行业映射自证监会分类与跟踪标的，按成份等权计算。'}/>
-      {/* Rotation signals */}
-      {signals.length > 0 && (
-        <details className="ad-mb-4"><summary>展开 {signals.length} 条轮动信号</summary><Panel
-          title={<HelpPopover termKey="rotation_signal" mode={mode}>轮动信号</HelpPopover>}
-          variant="default"
-          className="ad-mb-4"
-        >
-          <div className="sector-rotation__signal-grid">
-            {signals.map((signal, idx) => (
-              <Alert
-                key={`${signal.sector}-${idx}`}
-                message={
-                  <div className="sector-rotation__signal-row">
-                    <span
-                      className="sector-rotation__signal-sector"
-                      title={signal.sector}
-                    >
-                      {signal.sector}
-                    </span>
-                    <span className="sector-rotation__signal-meta">
-                      <span
-                        className={`sector-rotation__signal-indicator ${
-                          signal.type === 'up'
-                            ? 'sector-rotation__signal-up'
-                            : 'sector-rotation__signal-down'
-                        }`}
-                      >
-                        {signal.type === 'up' ? '↑' : '↓'} {Math.abs(signal.rank_change)} 位
-                      </span>
-                      <span className="sector-rotation__signal-ranks">
-                        #{signal.previous_rank} → #{signal.current_rank}
-                      </span>
-                    </span>
-                  </div>
-                }
-                type={signal.type === 'up' ? 'success' : 'warning'}
-                showIcon
-              />
-            ))}
-          </div>
-        </Panel></details>
-      )}
-
+        <dl className="capital-strip">
+          <div><dt>上涨行业 · 近 1 月</dt><dd><strong>{sectors.filter(s=>s.return_1m>0).length} / {sectors.length}</strong><small>{stockCount} 股 · {etfCount} ETF</small></dd></div>
+          <div><dt>标的等权 · 近 1 月</dt><dd><strong>{marketAvg?.return_1m==null?'—':formatPct(marketAvg.return_1m)}</strong><small>共 {totalInstruments} 个标的</small></dd></div>
+          <div><dt>排名变化 ≥ 3 位</dt><dd><strong>{data?.comparable_count ? signals.length + ' 个' : '—'}</strong><small>{data?.comparison_date ? '对比 '+data.comparison_date : '缺对照期'}</small></dd></div>
+        </dl>
+        <div className="capital-tools">
+          <CapitalSwitch active={active} select={k=>update({view:k==='members'?'table':k,detail:k==='members'?'constituents':'summary'})}
+            label="轮动视图" items={[['table','行业排名'],['members','成份明细'],['charts','动量强弱'],['heat','收益热图']]}/>
+          <CapitalLink to={capitalPath('fund-flow',data?.trade_date ?? day,'sector')}>同日板块资金</CapitalLink>
+        </div>
+        <details className="capital-caption rotation-basis">
+          <summary>{classification==='SW' ? '当日申万指数 '+official+' / '+sectors.length : '成份等权'} · 可比 {data?.comparable_count ?? 0} 个行业 · 查看口径</summary>
+          {classification==='SW' ? '当日申万月收益覆盖 '+official+' 个行业，缺项采用成份等权。指数超额对比申万指数均值，等权超额对比标的均值。' : '按成份等权计算，月超额对比标的均值。'}
+          {active==='table' && '名次箭头仅展示前后两期同口径的 '+(data?.comparable_count ?? 0)+' 个行业中，较 5 个交易日前变化达 3 位的行业。'}
+          成份按现有分类映射，市值最多向前取 7 天，ETF 规模为资料值，不用于历史成份回测。
+        </details>
       {view === 'charts' && <>
       {/* Charts row 1 — ranking + relative strength */}
       <div className="ad-mb-4">
@@ -588,13 +551,13 @@ export default function SectorRotation() {
             title="行业板块 1月收益排名"
             extra={
               <span className="ad-table-text-secondary sector-rotation__chart-hint">
-                按 1月平均收益降序
+                按月收益降序 · 点柱形看成份
               </span>
             }
             variant="default"
             className="sector-rotation__chart-panel"
           >
-            <div className="ad-chart-container sector-rotation__chart-container">
+            <div className="ad-chart-container sector-rotation__chart-container" style={{height:Math.max(450, sectors.length*26+64)}}>
               {showSkeleton ? (
                 <div className="sector-rotation__chart-loader">
                   <LoadingBlock size="sm" />
@@ -605,7 +568,7 @@ export default function SectorRotation() {
                   description={`当前 A 股范围内无${clsLabel}板块数据，请稍后重试或检查 ETL。`}
                 />
               ) : (
-                <ReactECharts echarts={echarts} option={rankOption} role="img" aria-label="行业轮动排名" />
+                <ReactECharts style={{height:"100%"}} onEvents={{click:chartDrill}} echarts={echarts} option={rankOption} role="img" aria-label="行业轮动排名" />
               )}
             </div>
           </Panel>
@@ -619,7 +582,7 @@ export default function SectorRotation() {
             variant="default"
             className="sector-rotation__chart-panel"
           >
-            <div className="ad-chart-container sector-rotation__chart-container">
+            <div className="ad-chart-container sector-rotation__chart-container" style={{height:Math.max(450, sectors.length*26+64)}}>
               {showSkeleton ? (
                 <div className="sector-rotation__chart-loader">
                   <LoadingBlock size="sm" />
@@ -630,7 +593,7 @@ export default function SectorRotation() {
                   description={`当前 A 股范围内无${clsLabel}板块数据。`}
                 />
               ) : (
-                <ReactECharts echarts={echarts} option={rsOption} role="img" aria-label="相对强弱图" />
+                <ReactECharts style={{height:"100%"}} onEvents={{click:chartDrill}} echarts={echarts} option={rsOption} role="img" aria-label="相对强弱图" />
               )}
             </div>
           </Panel>
@@ -661,53 +624,53 @@ export default function SectorRotation() {
               className="ad-chart-container sector-rotation__heatmap-container"
               style={{ height: heatmapHeight, minHeight: heatmapHeight }}
             >
-              <ReactECharts echarts={echarts} option={heatmapOption} role="img" aria-label="行业多周期收益热力图（%）" />
+              <ReactECharts style={{height:"100%"}} onEvents={{click:chartDrill}} echarts={echarts} option={heatmapOption} role="img" aria-label="行业多周期收益热力图（%）" />
             </div>
           )}
         </Panel>
       </div>
 
       }
-      {view === 'table' && <>
-      {/* Detail panel — split into 板块汇总 + 成份股构成 tabs */}
-      <Panel
-        title="行业与成份"
-        variant="default"
-        padding="none"
-        className="sector-rotation__detail-panel"
-      >
-        <Tabs
-          className="ad-px-4"
-          activeKey={detailTab}
-          onChange={(k) => update({detail:k})}
-          items={[
-            { key: 'summary', label: '板块汇总' },
-            { key: 'constituents', label: '成份股构成' },
-          ]}
-        />
-        {detailTab === 'summary' ? (
-          <div className="ad-table-scroll ad-table-sticky ad-px-4 ad-pb-4">
-            <Table
-              dataSource={sectors}
-              columns={columns}
-              rowKey="sector"
-              size="small"
-              scroll={{ x: 'max-content' }}
-              pagination={false}
-              loading={isLoading}
-            />
+      {view === 'table' && <section aria-label="行业与成份">
+        {detailTab === 'summary' ? <>
+          <div className="capital-tools">
+            <Segmented value={order} onChange={order=>update({order})} options={[
+              {label:'月领涨',value:'rank'}, {label:'月领跌',value:'lag'}, {label:'周领涨',value:'week'},
+              {label:'跃升',value:'rise'}, {label:'回落',value:'fall'},
+            ]}/>
+            <span className="capital-caption">{visible.length} 个行业 · 名次按月收益</span>
           </div>
-        ) : (
+          {!visible.length ? <EmptyState title="没有符合条件的行业" description="可切换至全部月收益排名，或选择其他交易日。"/> :
+          isMobile ? <div className="rotation-list">
+            <div><span>行业 / 月排名 ⌄</span><span>1 周</span><span>1 月</span><span>3 月</span></div>
+            {visible.map(s=><details key={s.sector}>
+              <summary><span>{s.momentum_rank} · {s.sector}{changeLabel(s.sector)}</span>
+                {(['1w','1m','3m'] as const).map(p=><Phase3ReturnTag key={p} sector={s} period={p} value={s[PERIOD_RETURN_KEY[p]] as number}/>)}
+              </summary>
+              <div className="capital-meta">
+                <span>{s.return_source==='official_index'?'申万指数':'成份等权'} · {s.stock_count} 股 · {s.etf_count} ETF</span>
+                <span>6 月 <Phase3ReturnTag sector={s} period="6m" value={s.return_6m}/></span>
+                <span>1 年 <Phase3ReturnTag sector={s} period="1y" value={s.return_1y}/></span>
+                <span>夏普 {s.sharpe_1y.toFixed(2)} · RSI {s.rsi14.toFixed(0)}</span>
+                <span>月超额 {(s.relative_strength_1m*100).toFixed(2)} pp</span>
+                <button className="market-name" onClick={()=>drill(s.sector)}>查看成份 →</button>
+              </div>
+            </details>)}
+          </div> :
+          <Table className="rotation-ranks" dataSource={visible} columns={columns} rowKey="sector" size="small"
+            scroll={{x:1040}} pagination={false} loading={isLoading}/>}
+        </> : <>
+          <button className="market-name" onClick={()=>update({detail:'summary'})}>← 行业排名</button>
           <ConstituentsTab
             defaultSector={
-              sectors[0]?.sector ?? sectorsData?.items?.[0]?.sector ?? null
+              sectors[0]?.sector ?? null
             }
-            sectors={sectorsData?.items ?? sectors}
+            sectors={sectors}
             tradeDate={data?.trade_date ?? day}
             classification={classification}
           />
-        )}
-      </Panel></>}</>}
+        </>}
+      </section>}</>}
       </PageShell>
     </div>
   );
@@ -729,13 +692,15 @@ function ConstituentsTab({
   classification: SectorClassification;
 }) {
   const {params,update,choice} = useMarketQuery();
+  const mobile = useIsMobile();
   const selectedSector = params.get('sector') || defaultSector;
+  const kind=choice('kind',['all','STOCK','ETF'] as const,'all');
   const topN = Number(choice('top',['10','20','50','100','200'] as const,'20'));
   const {data,isLoading,isFetching,isError,refetch} = useSectorConstituents(
     selectedSector,topN,tradeDate,classification,
   );
 
-  const items = data?.items ?? [];
+  const items = (data?.items ?? []).filter(r => kind==='all'||r.instrument_type===kind);
 
 
   const constituentsColumns = useMemo(
@@ -861,12 +826,16 @@ function ConstituentsTab({
         </div>
         {data && (
           <span className="ad-table-text-secondary sector-rotation__filter-label">
-            展示 {data.count} / {data.total_in_sector} （股票按市值、基金按规模混排，缺权重时参考月收益）
+            取前 {data.count} / {data.total_in_sector} · 市值与基金规模混排，缺权重时参考月收益
             {data.trade_date ? ` · 快照 ${data.trade_date}` : ''}
           </span>
         )}
       </div>
 
+      <div className="capital-tools">
+        <Segmented value={kind} onChange={kind=>update({kind})} options={[{value:'all',label:'全部'},{value:'STOCK',label:'个股'},{value:'ETF',label:'ETF'}]}/>
+        <span className="capital-caption">前 {topN} 名内筛选 · {items.length} 条</span>
+      </div>
       {isError ? <ErrorState title="成份股读取失败" onRetry={() => void refetch()}/> : isLoading && !data ? (
         <LoadingBlock size="sm" />
       ) : !selectedSector ? (
@@ -876,18 +845,37 @@ function ConstituentsTab({
         />
       ) : items.length === 0 ? (
         <EmptyState
-          title="暂无成份股"
+          title="当前范围内没有匹配成份"
           description={
-            data?.total_in_sector === 0
+            kind!=='all' ? '请扩大取样范围或选择全部类型。' : data?.total_in_sector === 0
               ? `板块 ${selectedSector} 当前没有任何 ETF/个股。`
               : `板块 ${selectedSector} 没有可显示的成份股（可能尚未刷新指标）。`
           }
         />
+      ) : mobile ? (
+        <div className="member-rows">
+          {items.map(r=><details key={r.code}>
+            <summary><span>{r.name || r.code}<small>{r.code} · {r.weight_label}</small></span>
+              <span>{r.weight==null?'—':formatWeight(r.weight)}</span>
+              <span>月 {r.return_1m==null?'—':formatPct(r.return_1m)}</span>
+            </summary>
+            <div className="capital-meta">
+              {SECTOR_RETURN_PERIODS.filter(p=>p!=='1m').map(p=>{
+                const value = r[PERIOD_RETURN_KEY[p] as keyof SectorConstituent];
+                return <span key={p}>{SECTOR_RETURN_LABELS[p]} {typeof value==='number'?formatPct(value):'—'}</span>;
+              })}
+              <span>夏普 {r.sharpe_1y?.toFixed(2)??'—'} · RSI {r.rsi14?.toFixed(0)??'—'}</span>
+              <Link to={'/instruments/'+encodeURIComponent(r.code)} state={{fromList:'/sector-rotation'}}>标的详情 →</Link>
+              {r.instrument_type==='STOCK' && <CapitalLink to={capitalPath('microstructure',tradeDate,'lhb',r.code)}>核对龙虎榜</CapitalLink>}
+            </div>
+          </details>)}
+        </div>
       ) : (
         <div className="ad-table-scroll ad-table-sticky">
           <Table
             dataSource={items.map((i) => ({ ...i, key: i.code }))}
-            columns={constituentsColumns}
+            columns={[...constituentsColumns,{title:'同日披露',key:'check',width:112,render:(_,r)=>r.instrument_type==='STOCK'
+              ? <CapitalLink to={capitalPath('microstructure',tradeDate,'lhb',r.code)}>龙虎榜</CapitalLink> : '—'}]}
             rowKey="code"
             size="small"
             scroll={{ x: 'max-content' }}

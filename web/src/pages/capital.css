@@ -1,0 +1,72 @@
+.capital-heading, .capital-actions, .capital-tools, .capital-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.capital-heading, .capital-tools { justify-content: space-between; margin-bottom: 16px; }
+.capital-heading h1 { margin: 0; font-size: clamp(21px, 1.6vw, 26px); line-height: 1.35; letter-spacing: .01em; }
+.capital-caption, .capital-meta { font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+.capital-caption { margin-top: 4px; }
+.capital-link { font-size: 13px; font-weight: 550; color: var(--accent); white-space: nowrap; text-decoration: none; }
+.capital-link:hover { text-decoration: underline; }
+.capital-switch {
+  display: inline-flex;
+  gap: 3px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+}
+.capital-switch button, .rotation-pick {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.capital-switch button {
+  padding: 7px clamp(8px, 1vw, 18px);
+  border-radius: 7px;
+  font-weight: 560;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.capital-switch button:hover { background: var(--accent-dim); color: var(--text-primary); }
+.capital-switch button[aria-pressed="true"] { background: var(--text-primary); color: var(--bg-base); }
+.capital-switch button:focus-visible, .rotation-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.capital-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0,1fr));
+  padding: 17px 0;
+  margin: 0 0 16px;
+  border-block: 1px solid var(--border-default);
+  font-variant-numeric: tabular-nums;
+}
+.capital-strip > * { padding-inline: clamp(12px, 2vw, 36px); min-width: 0; }
+.capital-strip > * + * { border-inline-start: 1px solid var(--border-default); }
+.capital-strip > :first-child { padding-left: 0; }
+.capital-strip small, .capital-strip dt { color: var(--text-secondary); font-size: 13px; font-weight: 450; }
+.capital-strip dd { margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; }
+.capital-strip strong { font-size: clamp(18px, 1.55vw, 26px); font-weight: 620; }
+.capital-table .ant-table-cell { font-variant-numeric: tabular-nums; }
+.capital-table .ant-table-thead > tr > th { white-space: nowrap; }
+.capital-table .ant-table-content { scrollbar-width: thin; }
+.capital-table .ant-pagination { margin: 12px; justify-content: flex-end; }
+.capital-table .ant-table-tbody .tabular-nums { text-align: right; }
+.capital-table .ant-tabs-top > .ant-tabs-nav { margin-bottom: 10px; }
+.capital-table .ant-tabs-tab { padding-block: 10px; }
+@media (width <= 700px) {
+  .capital-heading { margin-bottom: 12px; }
+  .capital-actions { width: 100%; gap: 8px; }
+  .capital-switch { width: 100%; }
+  .capital-switch button { padding-inline: 4px; flex: 1; min-height: 36px; font-size: 13px; }
+  .capital-strip { padding-block: 12px; gap: 0; }
+  .capital-strip > * { padding-inline: 9px; }
+  .capital-strip > :last-child { padding-right: 0; }
+  .capital-strip strong { font-size: 16px; }
+  .capital-strip small, .capital-strip dt { font-size: 12px; }
+  .capital-tools { margin-bottom: 10px; }
+  .capital-meta { gap: 6px 12px; font-size: 12px; }
+}
