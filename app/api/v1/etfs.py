@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db, get_etf_service
+from app.core.us_calendar import valid_bar
 from app.models.etf import ETFInfo, InstrumentDailyBar
 from app.schemas.etf import (
     ETFFilterParams,
@@ -204,7 +205,7 @@ def get_sparkline(
 
     rows = (
         db.query(InstrumentDailyBar.trade_date, InstrumentDailyBar.close)
-        .filter(InstrumentDailyBar.etf_code == code)
+        .filter(InstrumentDailyBar.etf_code == code, valid_bar(InstrumentDailyBar))
         .order_by(InstrumentDailyBar.trade_date.desc())
         .limit(days)
         .all()

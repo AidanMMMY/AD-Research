@@ -22,6 +22,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
+from app.core.us_calendar import valid_bar
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -202,7 +203,7 @@ def _fetch_latest_two_bars(db: Session, matched_codes: set[str]) -> dict:
             InstrumentDailyBar.trade_date.label("trade_date"),
             rn,
         )
-        .filter(InstrumentDailyBar.etf_code.in_(matched_codes))
+        .filter(InstrumentDailyBar.etf_code.in_(matched_codes), valid_bar(InstrumentDailyBar))
         .subquery()
     )
     bars: dict[str, dict[int, object]] = {}

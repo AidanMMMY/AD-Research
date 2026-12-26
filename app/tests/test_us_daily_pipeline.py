@@ -22,7 +22,7 @@ from app.data.providers.tiingo_provider import (
 from app.models.etf import ETFInfo, InstrumentDailyBar
 
 START = date(2026, 7, 10)
-END = date(2026, 7, 18)
+END = date(2026, 7, 20)
 
 
 def _seed_us_instrument(db) -> None:
@@ -200,7 +200,7 @@ def _sina_raw_frame() -> pd.DataFrame:
     """Raw frame as returned by ak.stock_us_daily(adjust="")."""
     return pd.DataFrame(
         {
-            "date": [date(2026, 7, 9), date(2026, 7, 17), date(2026, 7, 18)],
+            "date": [date(2026, 7, 9), date(2026, 7, 17), date(2026, 7, 20)],
             "open": [700.0, 742.0, 750.0],
             "high": [705.0, 747.0, 755.0],
             "low": [698.0, 740.0, 748.0],
@@ -226,7 +226,7 @@ class TestSinaUSProvider:
         assert len(df) == 2
         row = df.iloc[-1]
         assert row["etf_code"] == "SPY.US"
-        assert row["trade_date"] == date(2026, 7, 18)
+        assert row["trade_date"] == date(2026, 7, 20)
         assert row["close"] == 754.0
         assert row["amount"] == 3000 * 754.0
         assert row["adj_factor"] == 1.0
@@ -412,3 +412,44 @@ class TestUSDailyFallbackChain:
         assert "tiingo: tiingo auth failed (HTTP 401)" in msg
         assert "yfinance: yahoo rate limited" in msg
         assert "sina_us: sina unreachable" in msg
+
+
+@pytest.mark.parametrize("day", [date(2026, 12, 25), date(2026, 12, 26), date(2027, 1, 1)])
+def test_closed_session_skips_before_provider_and_retries(db_session, day):
+    pipeline = _make_pipeline(db_session)
+    pipeline.target_date = day
+    result = pipeline.run_with_retry()
+    assert result.success and result.quality == "market_closed"
+    assert pipeline._log.status == "skipped"
+    pipeline.provider.fetch_daily_bars.assert_not_called()
+
+
+def test_closed_sessions_never_displace_real_prices(db_session):
+    from app.api.v1.etfs import get_sparkline
+    from app.api.v1.stream import _fetch_latest_two_bars
+    from app.core.us_calendar import session_rows
+    from app.data.repositories import price_repository as repo
+    from app.services.instrument_library import attach_bars, ordered
+
+    days = [date(2026, 12, i) for i in (23, 24, 25, 26)]
+    frame = pd.DataFrame({"trade_date": days, "volume": [9, 0, 0, 0]})
+    assert list(session_rows(frame).trade_date) == days[:2]
+    for code, market in [("US1", "US"), ("CN1", "A股")]:
+        db_session.add(ETFInfo(code=code, name=code, market=market))
+        for day in days:
+            db_session.add(InstrumentDailyBar(etf_code=code, trade_date=day, volume=0, close=15))
+    db_session.commit()
+    assert list(repo.get_bars(db_session, "US1", limit=1).trade_date) == [days[1]]
+    assert len(repo.get_bars(db_session, "US1", days[0], days[3])) == 2
+    assert len(repo.get_bars_for_codes(db_session, ["CN1", "US1"])) == 6
+    assert repo.get_latest_bar(db_session, "US1").trade_date == days[1]
+    assert repo.get_latest_bars(db_session)["CN1"].trade_date == days[3]
+    assert repo.get_latest_bars(db_session)["US1"].trade_date == days[1]
+    assert set(repo.recent_closes_by_code(db_session, ["US1"], 2)["US1"]) == set(days[:2])
+    assert db_session.query(InstrumentDailyBar).count() == 8
+
+    assert get_sparkline("US1", days=10, db=db_session).days == 2
+    assert _fetch_latest_two_bars(db_session, {"US1"})["US1"][1].trade_date == days[1]
+    items = ordered(db_session.query(ETFInfo), "-date").all()
+    attach_bars(db_session, items)
+    assert [(x.code, x.quote_date) for x in items] == [("CN1", days[3]), ("US1", days[1])]

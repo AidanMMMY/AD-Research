@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.cache import cache_invalidate_pattern
 from app.core.exceptions import DataProviderError
 from app.core.redis_client import get_redis_client
+from app.core.us_calendar import is_closed, session_rows
 from app.data.pipelines.base import ETLPipeline
 from app.data.providers.sina_us_provider import SinaUSProvider
 from app.data.providers.tiingo_provider import TiingoProvider
@@ -101,6 +102,16 @@ class USDailyPipeline(ETLPipeline):
         quota across all symbols while keeping daily coverage complete via
         yfinance fallback.
         """
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        target_date = self.target_date or (
+            datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=1)
+        )
+        self._effective_date = target_date
+        if is_closed(target_date):
+            return pd.DataFrame()
+
         instruments = (
             self.db.query(ETFInfo)
             .filter(ETFInfo.market == "US")
@@ -122,8 +133,6 @@ class USDailyPipeline(ETLPipeline):
 
         self._expected_codes = codes
 
-        target_date = self.target_date or (date.today() - timedelta(days=1))
-        self._effective_date = target_date
         start_date = target_date - timedelta(days=7)
         end_date = target_date
 
@@ -313,6 +322,7 @@ class USDailyPipeline(ETLPipeline):
         Uses PostgreSQL ON CONFLICT DO UPDATE for idempotent writes.
         The unique key is (etf_code, trade_date).
         """
+        data = session_rows(data)
         if data.empty:
             return 0
 

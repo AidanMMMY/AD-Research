@@ -91,7 +91,7 @@ def _bars_df(codes: list[str]) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "etf_code": codes,
-            "trade_date": [date.today()] * len(codes),
+            "trade_date": [date(2026, 12, 24)] * len(codes),
             "close": [1.0] * len(codes),
         }
     )

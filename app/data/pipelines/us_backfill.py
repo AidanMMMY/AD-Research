@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from app.core.cache import cache_invalidate_pattern
 from app.core.exceptions import DataProviderError
 from app.core.redis_client import get_redis_client
+from app.core.us_calendar import session_date, session_rows
 from app.data.pipelines.base import ETLPipeline
 from app.data.providers.tiingo_provider import TiingoProvider
 from app.models.etf import ETFInfo, InstrumentDailyBar
@@ -91,7 +92,7 @@ class USHistoricalBackfillPipeline(ETLPipeline):
         rows = (
             self.db.query(InstrumentDailyBar.etf_code)
             .distinct()
-            .filter(InstrumentDailyBar.etf_code.like("%.US"))
+            .filter(InstrumentDailyBar.etf_code.like("%.US"), session_date(InstrumentDailyBar.trade_date))
             .all()
         )
         return {code for (code,) in rows}
@@ -251,6 +252,7 @@ class USHistoricalBackfillPipeline(ETLPipeline):
             rejected = int((~valid).sum())
             df = df.loc[valid].copy()
 
+        df = session_rows(df)
         # Fallback: yfinance for any codes Tiingo missed
         fetched_codes = set(df["etf_code"].unique()) if not df.empty else set()
         missing_codes = [c for c in batch if c not in fetched_codes]
@@ -263,6 +265,7 @@ class USHistoricalBackfillPipeline(ETLPipeline):
             )
             yf_df = self._try_yfinance_fallback(missing_codes, start_date, end_date)
             rejected += yf_df.attrs.get("rejected_bars", 0)
+            yf_df = session_rows(yf_df)
             if not yf_df.empty:
                 df = pd.concat([df, yf_df], ignore_index=True)
                 logger.info(
@@ -291,6 +294,7 @@ class USHistoricalBackfillPipeline(ETLPipeline):
 
     def load(self, data: pd.DataFrame) -> int:
         """Upsert daily bar records into ``instrument_daily_bar``."""
+        data = session_rows(data)
         if data.empty:
             return 0
 

@@ -5,6 +5,7 @@ from collections import defaultdict
 from sqlalchemy import Float, case, cast, func, select, true
 from sqlalchemy.orm import Session
 
+from app.core.us_calendar import session_date, valid_bar
 from app.models.etf import ETFInfo, InstrumentDailyBar, StockFundamental
 
 Bar = InstrumentDailyBar
@@ -32,7 +33,11 @@ def size_expression():
 def _bars(*columns):
     return (
         select(*columns)
-        .where(Bar.etf_code == ETFInfo.code, Bar.is_synthetic.is_(False))
+        .where(
+            Bar.etf_code == ETFInfo.code,
+            Bar.is_synthetic.is_(False),
+            ETFInfo.market.is_distinct_from("US") | session_date(Bar.trade_date),
+        )
         .order_by(Bar.trade_date.desc())
         .correlate(ETFInfo)
     )
@@ -83,7 +88,7 @@ def attach_bars(db: Session, items) -> None:
         rank = func.row_number().over(partition_by=Bar.etf_code, order_by=Bar.trade_date.desc())
         recent = (
             select(Bar.etf_code, *fields, rank.label("rn"))
-            .where(Bar.etf_code.in_(codes), Bar.is_synthetic.is_(False))
+            .where(Bar.etf_code.in_(codes), Bar.is_synthetic.is_(False), valid_bar(Bar))
             .subquery()
         )
         stmt = (

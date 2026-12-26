@@ -135,6 +135,10 @@ def test_tiingo_configuration_failure_uses_same_yfinance_batch():
     job._select_batch = MagicMock(return_value=["SPY"])
     job._record_fetch_results = MagicMock()
     job.provider.fetch_daily_bars = MagicMock(side_effect=DataProviderError("missing key"))
-    job._try_yfinance_fallback = MagicMock(return_value=pd.DataFrame([{"etf_code": "SPY"}]))
+    job._try_yfinance_fallback = MagicMock(
+        return_value=pd.DataFrame(
+            [{"etf_code": "SPY", "trade_date": date(2026, 12, day)} for day in (24, 25)]
+        )
+    )
     assert job.extract()["etf_code"].tolist() == ["SPY"]
     job._record_fetch_results.assert_called_once_with(["SPY"], {"SPY"})

@@ -11,6 +11,7 @@ import numpy as np
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.us_calendar import valid_bar
 from app.models.etf import ETFIndicator, ETFInfo
 from app.models.pool import ETFPools, PoolMember, PoolSnapshot, PoolWeight
 from app.models.scoring import ETFScore
@@ -899,7 +900,7 @@ class PoolEnhancementService:
                 InstrumentDailyBar.etf_code,
                 func.max(InstrumentDailyBar.trade_date).label("latest_date"),
             )
-            .filter(InstrumentDailyBar.etf_code.in_(codes))
+            .filter(InstrumentDailyBar.etf_code.in_(codes), valid_bar(InstrumentDailyBar))
             .group_by(InstrumentDailyBar.etf_code)
             .subquery()
         )

@@ -11,6 +11,7 @@ import pandas as pd
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.us_calendar import valid_bar
 from app.models.etf import ETFInfo, InstrumentDailyBar
 
 
@@ -96,7 +97,7 @@ def get_bars(
         # Most recent N bars
         stmt = (
             select(InstrumentDailyBar)
-            .where(InstrumentDailyBar.etf_code == code)
+            .where(InstrumentDailyBar.etf_code == code, valid_bar(InstrumentDailyBar))
             .order_by(InstrumentDailyBar.trade_date.desc())
             .limit(limit)
         )
@@ -106,7 +107,7 @@ def get_bars(
 
     stmt = (
         select(InstrumentDailyBar)
-        .where(InstrumentDailyBar.etf_code == code)
+        .where(InstrumentDailyBar.etf_code == code, valid_bar(InstrumentDailyBar))
         .order_by(InstrumentDailyBar.trade_date.asc())
     )
     if start_date is not None:
@@ -134,7 +135,7 @@ def get_bars_for_codes(
 
     stmt = (
         select(InstrumentDailyBar)
-        .where(InstrumentDailyBar.etf_code.in_(codes))
+        .where(InstrumentDailyBar.etf_code.in_(codes), valid_bar(InstrumentDailyBar))
         .order_by(InstrumentDailyBar.etf_code, InstrumentDailyBar.trade_date.asc())
     )
     if start_date is not None:
@@ -150,7 +151,7 @@ def get_latest_bar(db: Session, code: str) -> InstrumentDailyBar | None:
     """Return the most recent daily bar for an instrument, or None."""
     stmt = (
         select(InstrumentDailyBar)
-        .where(InstrumentDailyBar.etf_code == code)
+        .where(InstrumentDailyBar.etf_code == code, valid_bar(InstrumentDailyBar))
         .order_by(InstrumentDailyBar.trade_date.desc())
         .limit(1)
     )
@@ -167,6 +168,7 @@ def get_latest_bars(db: Session, codes: list[str] | None = None) -> dict[str, In
             InstrumentDailyBar.etf_code,
             func.max(InstrumentDailyBar.trade_date).label("max_date"),
         )
+        .where(valid_bar(InstrumentDailyBar))
         .group_by(InstrumentDailyBar.etf_code)
     )
     if codes:
@@ -225,7 +227,7 @@ def recent_closes_by_code(db: Session, codes: list[str], limit: int) -> dict:
                 partition_by=bar.etf_code, order_by=bar.trade_date.desc()
             ).label("position"),
         )
-        .where(bar.etf_code.in_(codes))
+        .where(bar.etf_code.in_(codes), valid_bar(bar))
         .subquery()
     )
     prices = {}

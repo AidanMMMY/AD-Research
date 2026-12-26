@@ -28,7 +28,8 @@ def library(db_session, monkeypatch):
     db_session.flush()
     db_session.add(StockFundamental(stock_code="B", trade_date=day, total_mv=3))
     for code, price, pct in (("AAPL.US", 110, None), ("B", 120, 3)):
-        for shift in range(-30, 2):
+        # Supply at least 30 actual US sessions as well as weekends and full closures.
+        for shift in range(-49, 2):
             db_session.add(
                 InstrumentDailyBar(
                     etf_code=code,

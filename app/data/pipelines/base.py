@@ -182,6 +182,10 @@ class ETLPipeline(ABC):
 
                     failure = "calendar_unavailable"
                     closed = not is_trading_day(target)
+                elif self.job_name == "us_daily_etl" and target:
+                    from app.core.us_calendar import is_closed
+
+                    closed = is_closed(target)
                 if closed or self._expected_codes == []:
                     reason = "market_closed" if closed else "no_work"
                     quality(reason)

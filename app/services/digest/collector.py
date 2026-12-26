@@ -36,6 +36,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.us_calendar import valid_bar
 from app.models.etf import ETFInfo, InstrumentDailyBar
 from app.models.research_report import ResearchReport
 from app.models.scoring import ETFScore
@@ -371,6 +372,7 @@ class DigestDataCollector:
                 self.db.execute(
                     select(InstrumentDailyBar)
                     .where(InstrumentDailyBar.etf_code == code)
+                    .where(valid_bar(InstrumentDailyBar))
                     .order_by(InstrumentDailyBar.trade_date.desc())
                     .limit(1)
                 )

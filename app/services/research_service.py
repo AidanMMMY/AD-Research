@@ -14,6 +14,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import DataProviderError
+from app.core.us_calendar import valid_bar
 from app.models.etf import ETFIndicator, ETFInfo, InstrumentDailyBar
 from app.models.research import ResearchNote
 from app.models.scoring import ETFScore
@@ -141,7 +142,7 @@ class ResearchService:
         start = date.today() - timedelta(days=_CONTEXT_DAYS + 5)
         bars = (
             self.db.query(InstrumentDailyBar)
-            .filter(InstrumentDailyBar.etf_code == instrument_code)
+            .filter(InstrumentDailyBar.etf_code == instrument_code, valid_bar(InstrumentDailyBar))
             .filter(InstrumentDailyBar.trade_date >= start)
             .order_by(InstrumentDailyBar.trade_date.asc())
             .all()

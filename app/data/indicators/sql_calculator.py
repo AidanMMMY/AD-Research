@@ -48,6 +48,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY, TEXT
 from sqlalchemy.orm import Session
 
+from app.core.us_calendar import HOLIDAYS
 from app.data.indicators.market_config import get_market_config
 
 logger = logging.getLogger(__name__)
@@ -663,6 +664,14 @@ def _execute_indicator_query(
     effective_target = target_date if target_date is not None else date.today()
     target_filter_sql = "AND b.trade_date <= :target_date"
     params: dict = {"codes": codes_list, "target_date": effective_target}
+
+    if market.upper() == "US":
+        # Apply before both the lateral LIMIT and window functions.
+        target_filter_sql += (
+            " AND extract(isodow from b.trade_date) <= 5"
+            " AND b.trade_date <> ALL(CAST(:closures AS date[]))"
+        )
+        params["closures"] = sorted(HOLIDAYS)
 
     prefix = codes_list[0][0] if codes_list else None
     if full_history:

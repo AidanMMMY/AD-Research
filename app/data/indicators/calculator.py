@@ -32,6 +32,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
+from app.core.us_calendar import session_date
 from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.indicators.market_config import get_market_config, normalise_market
 from app.data.indicators.risk import calculate_return_indicators, calculate_risk_indicators
@@ -521,6 +522,8 @@ def _calculate_single_code_pandas(
             .where(InstrumentDailyBar.etf_code == etf_code)
             .order_by(InstrumentDailyBar.trade_date.asc())
         )
+        if normalise_market(market) == "US":
+            stmt = stmt.where(session_date(InstrumentDailyBar.trade_date))
         if list_date is not None:
             stmt = stmt.where(InstrumentDailyBar.trade_date >= list_date)
         if target_date is not None:
