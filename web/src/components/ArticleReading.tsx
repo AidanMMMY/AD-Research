@@ -1,3 +1,4 @@
+import { sourceLanguage } from '@/utils/newsLanguage';
 import { useState } from 'react';
 import { Segmented } from 'antd';
 import type { NewsArticle } from '@/types/news';
@@ -30,6 +31,7 @@ export function ArticleMeta({ item }: {item:NewsArticle}) {
   return <div className="story-meta">
     <span>{SOURCE_LABELS[item.source]?.label || item.source}</span>
     <time dateTime={item.published_at}>{formatDateTime(item.published_at, 'YYYY-MM-DD HH:mm', '发布时间未知')} 北京时间</time>
+    <span title="按采集来源标注，译文不改变原文分类">原文 · {sourceLanguage(item.language)}</span>
     {item.author && <span>{item.author}</span>}
     {MARKET_BADGE[item.market] && <span>{MARKET_BADGE[item.market].label}</span>}
     <span>{item.importance ? '重要度 ' + item.importance + '/5' : '未评级'}</span>

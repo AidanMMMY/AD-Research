@@ -5,6 +5,7 @@
 .wire-switch .ant-input-affix-wrapper { flex: 1; min-width: 185px; max-width: 560px; }
 .wire-filters { margin-block: 14px; }
 .wire-filters .ant-select { width: 222px; }
+.wire-filters .wire-language.ant-select { width: 136px; }
 .wire-state,.wire-meta,.wire-help { font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
 .wire-state { margin-top: 10px; }
 .wire-state a,.wire-meta a { margin-left: auto; }

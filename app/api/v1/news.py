@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -95,6 +95,27 @@ _WORLD_DESKS = (
 _WORLD_TOPICS = (
     "geopolitics", "central_bank", "election", "trade_war", "sanction", "macro", "regulation",
 )
+
+
+# These are original-source tags. Never infer language from translated text.
+LanguageFilter = Literal["zh", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "other", "unknown"]
+_LANGUAGE_CODES = ("zh", "cn", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar")
+_UNKNOWN_CODES = ("", "und", "unknown", "unk", "none", "null", "zxx", "auto")
+
+
+def _filter_language(stmt, language: LanguageFilter | None):
+    if language is None:
+        return stmt
+    tag = func.replace(func.lower(func.trim(func.coalesce(NewsArticle.language, ""))), "_", "-")
+    # Compare complete primary subtags only, including zh-Hant and en_US.
+    primary = case((func.substr(tag, 3, 1) == "-", func.substr(tag, 1, 2)), else_=tag)
+    if language == "unknown":
+        return stmt.where(primary.in_(_UNKNOWN_CODES))
+    if language == "other":
+        return stmt.where(primary.notin_(_LANGUAGE_CODES + _UNKNOWN_CODES))
+    if language == "zh":
+        return stmt.where(primary.in_(("zh", "cn")))
+    return stmt.where(primary == language)
 
 
 def _filter_market(stmt, market: str | None):
@@ -301,6 +322,7 @@ def list_news(
     page_size: int = Query(20, ge=1, le=100, description="Page size (1-100)"),
     db: Session = Depends(get_db),
     lookahead: bool = False,
+    language: LanguageFilter | None = None,
 ) -> dict:
     """List news articles with optional filters and pagination."""
     from_dt = _parse_iso(from_date)
@@ -313,8 +335,8 @@ def list_news(
     stmt = select(NewsArticle)
     count_stmt = select(func.count(NewsArticle.id))
 
-    stmt = _filter_market(stmt, market)
-    count_stmt = _filter_market(count_stmt, market)
+    stmt = _filter_language(_filter_market(stmt, market), language)
+    count_stmt = _filter_language(_filter_market(count_stmt, market), language)
     if source:
         stmt = stmt.where(NewsArticle.source == source)
         count_stmt = count_stmt.where(NewsArticle.source == source)
@@ -350,7 +372,7 @@ def list_news(
 
     # The compact discovery feed uses one extra observation for infinite scroll.
     # Avoid counting the whole archive for each scroll or scanning large texts twice.
-    preview = lookahead and compact and (market == "world" or bool(q and q.strip()))
+    preview = lookahead and compact and (language is not None or market == "world" or bool(q and q.strip()))
     if compact:
         stmt = stmt.options(defer(NewsArticle.body), defer(NewsArticle.summary),
                             defer(NewsArticle.translated_zh), defer(NewsArticle.full_content))
@@ -413,6 +435,7 @@ def list_watchlist_news(
     page_size: int = Query(20, ge=1, le=100, description="Page size (1-100)"),
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
+    language: LanguageFilter | None = None,
 ) -> dict:
     """List news articles linked to the current user's favorites.
 
@@ -466,8 +489,8 @@ def list_watchlist_news(
         .where(NewsArticle.id.in_(select(linked_sub.c.article_id)))
     )
 
-    stmt = _filter_market(stmt, market)
-    count_stmt = _filter_market(count_stmt, market)
+    stmt = _filter_language(_filter_market(stmt, market), language)
+    count_stmt = _filter_language(_filter_market(count_stmt, market), language)
     if source:
         stmt = stmt.where(NewsArticle.source == source)
         count_stmt = count_stmt.where(NewsArticle.source == source)
@@ -510,7 +533,7 @@ def list_watchlist_news(
         .join(NewsArticle, NewsArticle.id == NewsArticleSymbol.article_id)
         .where(trusted_link(), NewsArticleSymbol.symbol.in_(favorite_codes))
     )
-    covered_q = _filter_market(covered_q, market)
+    covered_q = _filter_language(_filter_market(covered_q, market), language)
     if source:
         covered_q = covered_q.where(NewsArticle.source == source)
     if from_dt is not None:
@@ -770,7 +793,7 @@ _WORKER_META: dict[str, dict[str, str]] = {
     "news_global_rss_i_60m": {"label": "全球多语 RSS I 组 (11 源)", "schedule": "每 60 分钟"},
     "news_global_rss_j_60m": {"label": "全球多语 RSS J 组 (11 源)", "schedule": "每 60 分钟"},
     "news_global_rss_k_60m": {"label": "全球多语 RSS K 组 (11 源)", "schedule": "每 60 分钟"},
-    "news_global_rss_l_60m": {"label": "全球多语 RSS L 组 (4 源)", "schedule": "每 60 分钟"},
+    "news_global_rss_l_60m": {"label": "全球多语 RSS L 组（含可选国际栏目）", "schedule": "每 60 分钟"},
     # Global English indie batches (2026-07-28, 104 sources)
     "news_gind_o_60m": {"label": "全球独立源 O 组 (11 源)", "schedule": "每 60 分钟"},
     "news_gind_p_60m": {"label": "全球独立源 P 组 (11 源)", "schedule": "每 60 分钟"},

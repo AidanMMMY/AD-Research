@@ -83,7 +83,7 @@ it('keeps business pages, financial cells and topic searches tied to the selecte
     expect(open).toHaveBeenLastCalledWith(30 + i);
     const link = panel().getByRole('link', { name:'开瓶率' });
     const search = new URL(link.getAttribute('href')!, 'http://localhost').searchParams;
-    expect(Object.fromEntries(search)).toEqual({from:'2026-12-19',to:'2026-12-25',q:'开瓶率'});
+    expect(Object.fromEntries(search)).toEqual({from:'2026-12-23',to:'2026-12-23',q:'开瓶率'});
     expect(panel().getByText(i === 1 ? /未提今世缘/ : /提及一次/)).toBeVisible();
   }
   fireEvent.click(panel().getByRole('link', { name:'开瓶率' }));

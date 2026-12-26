@@ -448,6 +448,33 @@ class TestNewsApi:
         for action in ("fetch-content", "translate"):
             assert api_client.post(f"{url}/{action}").status_code == 409
 
+    def test_original_language_preserves_translated_and_unknown(self, api_client, news_db):
+        rows = _seed_articles(news_db, n=8)
+        for item, tag in zip(rows, ["en_US", "EN", "zh-Hant", "cn", "it", "und", "", "fr"], strict=True):
+            item.language = tag
+        rows[0].title_zh = "中译标题"
+        rows[0].translated_zh = "中文译文"
+        rows[0].market = "macro"
+        news_db.commit()
+        for tag, indices in {"en": [0, 1], "zh": [2, 3], "other": [4], "unknown": [5, 6], "fr": [7]}.items():
+            page = api_client.get("/api/v1/news", params={"language": tag}).json()
+            assert page["total"] == len(indices)
+            assert [row["id"] for row in page["items"]] == [rows[i].id for i in indices]
+        page = api_client.get("/api/v1/news?market=world&source=xinhua_rss&language=en&compact=true").json()
+        assert page["total"] == 1 and page["items"][0]["id"] == rows[0].id
+        assert api_client.get("/api/v1/news?language=invalid").status_code == 422
+
+    def test_watchlist_language_applies_to_coverage(self, api_client, news_db):
+        rows = _seed_articles(news_db, n=2)
+        rows[1].language = "ko-KR"
+        for article, symbol in zip(rows, ["510300.SH", "510500.SH"], strict=True):
+            news_db.add(NewsArticleSymbol(article_id=article.id, symbol=symbol))
+            self._add_favorite(news_db, username="tester", etf_code=symbol)
+        news_db.commit()
+        page = api_client.get("/api/v1/news/watchlist?language=ko").json()
+        assert page["total"] == page["watchlist"]["symbols_with_news"] == 1
+        assert page["items"][0]["id"] == rows[1].id
+
     def test_list_filter_by_source(self, api_client, news_db):
         _seed_articles(news_db, n=3)
         resp = api_client.get("/api/v1/news", params={"source": "sina_finance"})

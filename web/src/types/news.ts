@@ -51,7 +51,7 @@ export interface NewsArticle {
   source: string;
   url: string;
   market: NewsMarket;
-  language: string;
+  language: string | null;
   title: string;
   /**
    * AI-generated Chinese title translation. Auto-filled at ingestion
@@ -169,6 +169,7 @@ export interface NewsListResponse {
 export interface NewsListParams {
   lookahead?: boolean;
   compact?: boolean;
+  language?: string;
   market?: NewsMarket | string;
   symbol?: string;
   source?: string;
@@ -215,6 +216,7 @@ export interface NewsWatchlistParams {
   compact?: boolean;
   q?: string;
   importance_min?: number;
+  language?: string;
   market?: NewsMarket | string;
   source?: string;
   from_date?: string;

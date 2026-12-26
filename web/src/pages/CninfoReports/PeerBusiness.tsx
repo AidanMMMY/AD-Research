@@ -51,8 +51,7 @@ const profiles: Record<string, Profile> = {
   },
 };
 
-const from = '2026-12-19';
-const to = '2026-12-25';
+const articleDay = '2026-12-23';
 
 function evidence(report: Report) {
   const profile = profiles[report.symbol];
@@ -92,10 +91,10 @@ export default function PeerBusiness({ companies, issuer, choose, openReport }: 
         <div>
           <strong>待验证 · {profile.question}</strong>
           <p>{profile.check}</p>
-          <small>后续资讯候选 · {from} 至 {to} · 按关键词检索</small>
+          <small>按报道当天检索 · {articleDay} · 可在资讯页扩展日期</small>
           <div className="peer-links">
             {[report.name, '白酒', '开瓶率', '经销商 打款'].map(q =>
-              <Link key={q} to={'/news?' + new URLSearchParams({from, to, q})}>{q}</Link>)}
+              <Link key={q} to={'/news?' + new URLSearchParams({from: articleDay, to: articleDay, q})}>{q}</Link>)}
           </div>
           <p><Link to="/news/9481817">12 月 23 日 · 虎嗅谈开瓶率与打款</Link>{' '}{profile.mention}
             后续报道不能证明 2025 年现金变化的原因。</p>

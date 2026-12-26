@@ -1,3 +1,4 @@
+import { languageOptions, sourceLanguage } from '@/utils/newsLanguage';
 import './styles.css';
 import { normalizeSentimentScore, SENTIMENT_COLORS, SENTIMENT_LABELS } from '@/utils/sentiment';
 import { useState, useMemo, useEffect, useRef } from 'react';
@@ -157,6 +158,9 @@ export default function NewsFeed() {
   const [market, setMarket] = useState<NewsMarket | 'all' | 'world'>(
     (searchParams.get('market') as NewsMarket | 'all' | 'world' | null) ?? 'all'
   );
+  const [language, setLanguage] = useState(() =>
+    languageOptions.find(option => option.value === searchParams.get('language'))?.value
+  );
   const [source, setSource] = useState<string | undefined>(searchParams.get('source') ?? undefined);
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() => {
     const dates = ['from','to'].map(k => searchParams.get(k)).map(d => d && dayjs(d).format('YYYY-MM-DD') === d ? dayjs(d) : null);
@@ -204,6 +208,7 @@ export default function NewsFeed() {
     if (market !== 'all') next.market = market;
     if (dateRange?.[0]) next.from = dateRange[0].format('YYYY-MM-DD');
     if (dateRange?.[1]) next.to = dateRange[1].format('YYYY-MM-DD');
+    if (language) next.language = language;
     if (source) next.source = source;
     if (activeSymbol && !watchlistMode) next.symbol = activeSymbol;
     if (debouncedSearchInput) next.q = debouncedSearchInput;
@@ -214,7 +219,7 @@ export default function NewsFeed() {
     if (new URLSearchParams(next).toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
-  }, [market, source, activeSymbol, debouncedSearchInput, watchlistMode, importantOnly, eventCategories, dateRange, searchParams, setSearchParams]);
+  }, [market, language, source, activeSymbol, debouncedSearchInput, watchlistMode, importantOnly, eventCategories, dateRange, searchParams, setSearchParams]);
 
   // Source list for the dropdown.
   const { data: sourceStats, isLoading: sourceStatsLoading } = useQuery({
@@ -245,14 +250,15 @@ export default function NewsFeed() {
     // share a cache entry — the watchlist result set changes the
     // moment the user adds/removes a favorite.
     queryKey: watchlistMode
-      ? ['news-watchlist', market, source, dateRange, eventCategories, debouncedSearchInput, importantOnly]
-      : ['news-list', market, source, dateRange, activeSymbol, debouncedSearchInput, importantOnly, eventCategories],
+      ? ['news-watchlist', market, language, source, dateRange, eventCategories, debouncedSearchInput, importantOnly]
+      : ['news-list', market, language, source, dateRange, activeSymbol, debouncedSearchInput, importantOnly, eventCategories],
     initialPageParam: 1, staleTime: 60000, refetchOnWindowFocus: false,
     queryFn: ({ pageParam }) =>
       watchlistMode
         ? newsApi
             .watchlist({
               compact: true, q: debouncedSearchInput || undefined, importance_min: importantOnly ? 4 : undefined,
+              language,
               market: market === 'all' ? undefined : market,
               source,
               from_date: toIso(dateRange?.[0] ?? null, false),
@@ -265,6 +271,7 @@ export default function NewsFeed() {
         : newsApi
             .list({
               compact:true, lookahead: true,
+              language,
               market: market === 'all' ? undefined : market,
               symbol: activeSymbol,
               source,
@@ -417,6 +424,7 @@ export default function NewsFeed() {
   // Active filter count for the mobile 筛选 badge (P3).
   const activeFilterCount =
     (market !== 'all' ? 1 : 0) +
+    (language ? 1 : 0) +
     (source ? 1 : 0) +
     (activeSymbol ? 1 : 0) +
     (debouncedSearchInput ? 1 : 0) +
@@ -427,6 +435,7 @@ export default function NewsFeed() {
 
   const handleResetFilters = () => {
     setMarket('all');
+    setLanguage(undefined);
     setSource(undefined);
     setSearchInput('');
     setActiveSymbol(undefined);
@@ -462,6 +471,15 @@ export default function NewsFeed() {
           popupMatchSelectWidth={false}
           showSearch
           optionFilterProp="label"
+        />
+        <Select
+          aria-label="原文语言"
+          placeholder="原文语言"
+          className="wire-language"
+          allowClear
+          value={language}
+          onChange={setLanguage}
+          options={languageOptions}
         />
         <RangePicker
           value={dateRange}
@@ -542,6 +560,9 @@ export default function NewsFeed() {
           <span>{totalLabel}</span>
           {!!articles.length && <span>最新 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 已评级 {articles.filter(a=>a.importance!=null).length} 条</span>}
           {market === 'world' && <span>国际新闻栏目 · 宏观来源 · 政策事件{!eventCategories.length && !importantOnly && ' · 含未评级稿'}</span>}
+          {language && <Tag closable onClose={() => setLanguage(undefined)}>
+            原文 · {sourceLanguage(language)}（按来源标注）
+          </Tag>}
           {importantOnly && <span>未评级新稿不在结果内</span>}
           {sourceStatsLoading === false && !sourceStats && <span>来源目录暂不可用</span>}
           {isMobile && source && <span>{SOURCE_LABELS[source]?.label || source}</span>}
@@ -595,6 +616,7 @@ export default function NewsFeed() {
                       <div className="wire-meta">
                         <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
                         {MARKET_BADGE[a.market]?.label}
+                        <span title="原文语言，按来源标注">{sourceLanguage(a.language)}</span>
                         {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
                         {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}
                         {a.symbols?.slice(0,3).map(s=><button key={s.symbol} onClick={() => handlePickSymbol(s.symbol)}>{s.name_zh || s.symbol}</button>)}
