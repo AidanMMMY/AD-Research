@@ -153,7 +153,7 @@ def _digest(
 def test_endpoints_require_auth(db_session):
     """未登录（无 auth override）→ 401/403。"""
     with TestClient(app) as c:
-        for path in (BASE, f"{BASE}/latest", f"{BASE}/latest/summary",
+        for path in (BASE, f"{BASE}/radar/week", f"{BASE}/latest", f"{BASE}/latest/summary",
                      f"{BASE}/1", f"{BASE}/1/reading", f"{BASE}/by-date/2026-08-03"):
             assert c.get(path).status_code in (401, 403), path
         assert c.post(f"{BASE}/regenerate", json={}).status_code in (401, 403)
@@ -451,3 +451,17 @@ def test_reading_excludes_private_future_and_late_arrivals(client, db_session):
     report.data_snapshot_json = {"scope": "market_only_v1"}
     db_session.commit()
     assert client.get(f"{BASE}/{report.id}/reading").json()["sections"][0]["news"] == []
+
+
+def test_radar_archive_read_only(client, db_session):
+    from app.models.digest import OpportunityEdition
+
+    path = f"{BASE}/radar/week"
+    assert client.get(path).json()["edition"] is None
+    db_session.add(OpportunityEdition(cutoff=date(2024, 3, 3), payload={"scanned": 123}))
+    db_session.commit()
+    assert client.get(path).json()["edition"] == {"scanned": 123}
+    assert client.get(path + "?cutoff=2024-03-03").json()["edition"]["scanned"] == 123
+    assert client.get(path + "?cutoff=2024-03-10").json()["edition"] is None
+    assert client.get(path + "?cutoff=bogus").status_code == 422
+    assert client.get(BASE).json()["total"] == 0

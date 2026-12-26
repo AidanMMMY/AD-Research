@@ -39,7 +39,7 @@ it('supports closing, keyboard focus return and the published links even with bl
   const trigger = screen.getByRole('button', {name:/最近更新/});
   fireEvent.click(trigger);
   expect(screen.getAllByRole('link').map(a=>a.getAttribute('href'))).toEqual([
-    '/news?language=en', '/news?market=world', '/cninfo-reports?peers=liquor-2025', '/global/global_nasdaq?range=ALL',
+    '/digest?view=radar', '/news?language=en', '/news?market=world', '/cninfo-reports?peers=liquor-2025', '/global/global_nasdaq?range=ALL',
   ]);
   screen.getAllByRole('link')[1].focus();
   fireEvent.keyDown(document,{key:'Escape'});

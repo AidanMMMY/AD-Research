@@ -40,7 +40,7 @@ export default function Coverage({report}: {report: DigestReport}) {
     {automated && <span>{meta.repaired ? '当日补生成 · 原失败记录已保留' : '自动生成'} · 仅用公开资料</span>}
     {windowEnd && <span>资讯截至北京时间 {windowEnd}</span>}
     {snapshot && <span>{dataOnly || automated ? '采集于北京时间' : '数据截至北京时间'} {snapshot}</span>}
-    {report.status === 'partial' && !dataOnly && !manual && !failed.length && !gaps.size &&
+    {report.status === 'partial' && !dataOnly && !manual && !failed.length && !gaps.size && (!meta?.review || meta.review.status === 'passed') &&
       <span>{automated ? '正文篇幅或章节格式未达标。' : '报告未通过全部完整性检查，具体原因未记录。'}</span>}
   </div>;
 }

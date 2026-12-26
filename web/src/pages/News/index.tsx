@@ -579,6 +579,7 @@ export default function NewsFeed() {
             {WORLD_VIEWS.map(view => <button key={view.value} type="button"
               aria-pressed={market === view.value} onClick={() => setMarket(view.value)}>{view.label}</button>)}
           </div>
+          <Link to="/digest?view=radar">商业机会雷达 →</Link>
           {market === 'international' && <span>按国际栏目选取，同一媒体的多语种版本可能同源。</span>}
           {market === 'sea' && <span>按媒体选取，含当地和国际报道。可按原文语言继续筛选。</span>}
           {market === 'sea_trade' && <span>原题提及中国、经贸活动和东南亚地区，或当地财经原题指明对华进出口方向。主体及项目阶段待核。</span>}

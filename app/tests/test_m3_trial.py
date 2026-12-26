@@ -452,3 +452,45 @@ def test_digest_flash_invalid_response_not_published(subscription, monkeypatch, 
         service.generate(day)
     assert calls == ["MiniMax-M3.1-Flash"]
     assert subscription.query(DailyDigest).count() == 0
+
+
+def test_review_subscription_roles_and_daily_priority(subscription, monkeypatch):
+    import json
+
+    from app.services.digest import review
+
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_EVIDENCE_MODEL", "DeepSeek-Flash")
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_REVIEW_MODEL", "MiniMax-M3.1-Flash")
+    calls = []
+
+    def create(**kw):
+        calls.append(kw["model"])
+        request = kw["messages"][-1]["content"]
+        if len(calls) == 1:
+            assert "待核文字" not in request
+            model = "DeepSeek-V4.1-Flash-1214"
+            result = {"quote":"原文证据", "finding":"单位为万元"}
+        else:
+            assert "待核文字" in request
+            model = "MiniMax-M3.1-Flash"
+            result = {"status":"pass", "reason":"与原料一致"}
+        return SimpleNamespace(
+            model=model,
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=8),
+            choices=[SimpleNamespace(finish_reason="stop",message=SimpleNamespace(
+                content=json.dumps({"a":result})))],
+        )
+
+    monkeypatch.setattr("app.services.llm.minimax_provider.OpenAI",
+        lambda **_: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+    client = trial.get_redis_client()
+    monkeypatch.setattr(client, "exists", (lambda fn: lambda *a: 1 if a==("lock:daily_digest",) else fn(*a))(client.exists))
+    monkeypatch.setattr(trial, "get_redis_client", lambda:client)
+    rows = [("a","原文证据 1 万元","待核文字 1 万元")]
+    assert review.verify(rows)["status"] == "pending"
+    with trial.workflow("digest"):
+        result = review.verify(rows)
+    assert calls == ["DeepSeek-Flash", "MiniMax-M3.1-Flash"]
+    assert result["models"] == ["DeepSeek-V4.1-Flash-1214", "MiniMax-M3.1-Flash"]
+    assert result["status"] == "passed"

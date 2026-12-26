@@ -1,3 +1,4 @@
+import OpportunityRadar, { ReviewTrail, periods, parsePeriod } from './OpportunityRadar';
 import Coverage from './Coverage';
 import Reading from './Reading';
 import { useEffect, useMemo, useState } from 'react';
@@ -129,6 +130,21 @@ function TocList({ sections, report, active }: TocProps) {
 }
 
 export default function Digest() {
+  const [params] = useSearchParams();
+  const radar = params.get('view') === 'radar';
+  const day = params.get('date');
+  const period = parsePeriod(params.get('period'));
+  return <>
+    <nav className="edition-switch" aria-label="研报周期">
+      <Link aria-current={!radar ? 'page' : undefined} to={day ? '/digest?date=' + encodeURIComponent(day) : '/digest'}>每日研报</Link>
+      {periods.map(([key, label]) => <Link key={key} aria-current={radar && period === key ? 'page' : undefined}
+        to={'/digest?view=radar&period=' + key + (day ? '&date=' + encodeURIComponent(day) : '')}>机会{label}</Link>)}
+    </nav>
+    {radar ? <OpportunityRadar period={period} /> : <DailyEdition />}
+  </>;
+}
+
+function DailyEdition() {
   const [searchParams, setSearchParams] = useSearchParams();
   const dateParam = searchParams.get('date');
   // ?date=YYYY-MM-DD 按日取，否则取最新一篇；useQuery 放组件内便于 mock api 层
@@ -283,6 +299,7 @@ export default function Digest() {
             )}
             </div>
             <div className="digest-facts">
+            <ReviewTrail review={report.data_snapshot_json?.review} />
             <Coverage report={report} />
             <div className="digest-hero__foot">
               {!allFailed && report.llm_model && report.data_snapshot_json?.edition !== 'public_data_review' && <span>模型 {report.llm_model}</span>}

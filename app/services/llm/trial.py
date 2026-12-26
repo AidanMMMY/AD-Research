@@ -23,7 +23,9 @@ log = logging.getLogger(__name__)
 PREFIX = "llm:m3:trial:"
 WEEK = 7 * 86400
 WINDOW = 5 * 3600
-WORKFLOWS = {"digest", "rating", "news_summary", "news_translate", "report_summary"}
+_IN_DIGEST = ContextVar("digest_owner", default=False)
+REVIEWS = {"report_evidence", "report_review"}
+WORKFLOWS = {*REVIEWS, "digest", "rating", "news_summary", "news_translate", "report_summary"}
 OPTIONAL = {"translate", "summary", "article"}
 _KIND = ContextVar("m3_request_kind", default="")
 
@@ -64,11 +66,13 @@ def workflow(kind):
     with SessionLocal() as db:
         if not db.query(User.id).filter(User.id == int(uid), User.is_active.is_(True)).first():
             raise TrialPaused("Inactive subscription owner")
+    parent = _IN_DIGEST.set(kind == "digest" or _IN_DIGEST.get())
     token = _KIND.set(kind)
     try:
         yield
     finally:
         _KIND.reset(token)
+        _IN_DIGEST.reset(parent)
 
 
 def deferral_reason():
@@ -312,14 +316,15 @@ def reservation():
             raise TrialPaused("M3 cooling down")
         # A scheduled digest may wait for the current operation to finish.
         lock = r.lock(
-            PREFIX + "inflight", timeout=150, blocking_timeout=75 if kind == "digest" else 3
+            PREFIX + "inflight", timeout=150, blocking_timeout=75 if kind in REVIEWS or kind == "digest" else 3
         )
         if not lock.acquire(blocking=kind not in OPTIONAL):
             raise TrialPaused("M3 busy")
         try:
             if r.exists(PREFIX + "pause"):
                 raise TrialPaused("M3 cooling down")
-            if kind in WORKFLOWS - {"digest"} and r.exists("lock:daily_digest"):
+            if (kind in WORKFLOWS - {"digest"} and not (kind in REVIEWS and _IN_DIGEST.get())
+                    and r.exists("lock:daily_digest")):
                 raise TrialPaused("M3 busy")
             _record_attempt(r)
             event = {"at": int(time.time()), "kind": kind}

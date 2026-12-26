@@ -17,7 +17,8 @@
 
 import logging
 import threading
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -25,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db, require_admin
 from app.core.scheduler import run_daily_digest
-from app.models.digest import DailyDigest
+from app.models.digest import DailyDigest, OpportunityEdition
 from app.schemas.auth import UserResponse
 from app.schemas.digest import (
     DigestDetail,
@@ -229,6 +230,27 @@ def regenerate_digest(
 # ------------------------------------------------------------------
 # 按 id 详情（放最后，避免抢占 /latest、/by-date 等静态段）
 # ------------------------------------------------------------------
+
+@router.get("/radar/{period}")
+def periodic_radar(period: Literal["week","month","quarter"], cutoff: date | None = None, db: Session = Depends(get_db)) -> dict:
+    """Read only. Historical views always use the frozen version, never today's news."""
+    from app.services.digest.radar import latest_cutoff
+
+    current = latest_cutoff(datetime.now(SHANGHAI),period)
+    dates = db.scalars(
+        select(OpportunityEdition.cutoff)
+        .where(OpportunityEdition.period==period,OpportunityEdition.cutoff <= current)
+        .order_by(OpportunityEdition.cutoff.desc())
+    ).all()
+    target = cutoff if cutoff is not None else (dates[0] if dates else None)
+    edition = db.get(OpportunityEdition, (period,target)) if target in dates else None
+    return {
+        "dates": dates,
+        "current": current,
+        "edition": edition.payload if edition else None,
+        "created_at": edition.created_at if edition else None,
+    }
+
 
 @router.get("/{digest_id}", response_model=DigestDetail)
 def get_digest_by_id(digest_id: int, db: Session = Depends(get_db)):

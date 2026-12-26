@@ -185,7 +185,7 @@ export const routes: RouteConfig[] = [
   { path: '/news', element: wrap(NewsFeed), auth: true, menu: { name: '资讯', icon: 'ReadOutlined', group: 'research' } },
   { path: '/news/:id', element: wrap(NewsDetail), auth: true },
   // 每日夜间 AI 综合研报（B6, 2026-08-02）：晨读主入口，支持 ?date=YYYY-MM-DD 直达
-  { path: '/digest', element: wrap(Digest), auth: true, menu: { name: '每日研报', icon: 'ReadOutlined', group: 'research' } },
+  { path: '/digest', element: wrap(Digest), auth: true, menu: { name: '研究简报', icon: 'ReadOutlined', group: 'research' } },
   { path: '/research', element: wrap(ResearchNotes), auth: true, menu: { name: 'AI 研究笔记', label: 'AI 研究笔记', icon: 'BulbOutlined', group: 'research' } },
   { path: '/reports', element: wrap(ReportBrowser), auth: true, menu: { name: '组合报告', icon: 'FileTextOutlined', group: 'trade' } },
   { path: '/research-reports', element: wrap(ResearchReports), auth: true, menu: { name: '券商研报', icon: 'FilePdfOutlined', group: 'research' } },

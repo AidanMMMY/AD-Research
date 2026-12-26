@@ -66,6 +66,7 @@ export interface DigestReport {
     repaired?: boolean;
     snapshot_at?: string;
     degraded?: string[];
+    review?: Review;
     package_rows?: Record<string, number>;
   } | null;
   llm_model: string | null;
@@ -110,4 +111,70 @@ export const DIGEST_STALE_TIME = 5 * 60_000;
 /** react-query retry 策略：404 = 空态不重试，其余错误最多重试 2 次。 */
 export function digestRetry(failureCount: number, error: unknown): boolean {
   return !isDigestNotFound(error) && failureCount < 2;
+}
+
+export interface RadarTopic {
+  key: string;
+  subject: string;
+  region: string;
+  lens: string;
+  question: string;
+  risk: string;
+  repeated: boolean;
+  trend: number[];
+  desks: number;
+  prior_count: number | null;
+  symbol?: string;
+  filing?: { title: string; id: string; consistent: boolean; day: string; year: number | null } | null;
+  count: number;
+  evidence: {
+    id: number;
+    title: string;
+    source: string;
+    language: string;
+    published: string;
+    fetched?: string;
+    note: { basis: string; label: string; text: string; url: string } | null;
+  }[];
+}
+
+export type Period = 'week'|'month'|'quarter';
+export interface Review {
+  status: 'passed'|'held'|'pending'|'insufficient'|'restricted'|'off';
+  total?: number;
+  coverage_gap?: boolean;
+  models?: string[];
+  checks?: { key: string; status: string; quote: string; finding: string; reason: string }[];
+}
+export interface PeriodicRadar {
+  current: string;
+  dates: string[];
+  created_at: string | null;
+  edition: {
+    period: Period;
+    review?: Review;
+    archive?: boolean;
+    days: number;
+    calendar_days: number;
+    buckets: string[];
+    lookback: {key:string; question:string; risk:string; prior:string; new:string[]; ids:number[]}[];
+    sources?: {name:string; last:string|null; count:number; success:string|null; status:string|null}[];
+    start: string;
+    cutoff: string;
+    headline: string;
+    summary: string;
+    scanned: number;
+    truncated: boolean;
+    companies: number;
+    regions: number;
+    matches: number;
+    previous: boolean;
+    total: number;
+    topics: RadarTopic[];
+    languages: Record<string, number>;
+  } | null;
+}
+
+export function getRadar(period: Period, cutoff?: string) {
+  return client.get<PeriodicRadar>(BASE + '/radar/' + period, { params: { cutoff } });
 }

@@ -42,6 +42,7 @@ from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
+from app.services.news.observations import SOURCE_TO_JOB as _SOURCE_TO_JOB
 from app.services.news.translation_service import NewsTranslationService
 from app.services.news.world_feeds import (
     INTERNATIONAL_DESKS,
@@ -134,36 +135,16 @@ def _filter_market(stmt, market: str | None):
     if market in ("sea", "sea_trade"):
         stmt = stmt.where(NewsArticle.source.in_(SEA_SOURCES))
         if market == "sea_trade":
-            # Co-occurrence in the original headline only. Never assign a score or issuer.
+            from app.services.news.trade import BUSINESS, CHINA, DIRECTION, REGION, TRADE
+
             title = func.lower(NewsArticle.title)
-            china = r"(^|[^a-z])(china|chinese|trung quốc|tiongkok|rrt|beijing|bắc kinh)([^a-z]|$)"
-            trade = (
-                r"(^|[^a-z])(investments?|invests?|investing|trade|exports?|imports?|tariffs?|factory|factories|"
-                r"supply chain|tenders?|contracts?|ports?|logistics|manufacturing|đầu tư|xuất khẩu|nhập khẩu|"
-                r"thương mại|thuế quan|nhà máy|chuỗi cung ứng|đấu thầu|cửa khẩu|hợp đồng|"
-                r"investasi|ekspor|impor|perdagangan|tarif|pabrik|rantai pasok|tender|kontrak|pelabuhan)([^a-z]|$)"
-            )
-            region = (
-                r"(^|[^a-z])(asean|southeast asia|đông nam á|asia tenggara|việt nam|viet ?nam(ese)?|"
-                r"indonesia[n]?|jakarta|malaysia[n]?|singapore(an)?|thai(land)?|philippines|filipino|"
-                r"cambodia[n]?|laos|myanmar|brunei|timor-leste|hà nội|hanoi|bangkok|kuala lumpur|"
-                r"thái lan|lào|campuchia|singapura|filipina|kamboja)([^a-z]|$)"
-            )
-            # Some business desks omit their home country in directional trade headlines.
-            # This remains a lead. A contract or local counterparty requires separate proof.
-            direction = (
-                r"(^|[^a-z])(exports?.{0,65}to (mainland )?china|imports?.{0,65}from (mainland )?china|"
-                r"xuất khẩu.{0,55}sang trung quốc|nhập khẩu.{0,55}từ trung quốc|"
-                r"ekspor.{0,55}ke tiongkok|impor.{0,55}dari tiongkok)([^a-z]|$)"
-            )
-            business = (
-                "asen_vnexpress_biz", "asen_malay_mail_biz", "asen_businesstoday_my",
-                "global_vnexpress_business", "global_antara_biz",
-            )
             stmt = stmt.where(
-                title.regexp_match(china), title.regexp_match(trade),
-                or_(title.regexp_match(region),
-                    NewsArticle.source.in_(business) & title.regexp_match(direction)),
+                title.regexp_match(CHINA),
+                title.regexp_match(TRADE),
+                or_(
+                    title.regexp_match(REGION),
+                    NewsArticle.source.in_(BUSINESS) & title.regexp_match(DIRECTION),
+                ),
             )
         return stmt
     if market == "world":
@@ -1063,36 +1044,6 @@ _NEWS_SOURCES: list[str] = [
     "bbc_business",
     "arxiv_qfin",
 ]
-
-# Map each NewsArticle source to the scheduler job_id (defined in
-# ``app/core/scheduler.py``). Used to look up the latest ETL log row
-# for that job.
-_SOURCE_TO_JOB: dict[str, str] = {
-    "cninfo": "news_cninfo_10m",
-    "sina_finance": "news_sina_5m",
-    "wechat_zeping": "news_wechat_zeping_15m",
-    "yahoo_finance": "news_yahoo_5m",
-    "cnbc": "news_cnbc_5m",
-    "sec_edgar": "news_sec_edgar_30m",
-    "reddit": "news_reddit_5m",
-    "xueqiu": "news_xueqiu_5m",
-    "coindesk": "news_coindesk_5m",
-    "wallstreetcn": "news_wallstreetcn_5m",
-    "cointelegraph": "news_cointelegraph_5m",
-    "cls": "news_cls_5m",
-    "marketwatch": "news_marketwatch_10m",
-    "zerohedge": "news_zerohedge_15m",
-    "seekingalpha": "news_seekingalpha_10m",
-    "ft": "news_ft_15m",
-    "investing": "news_investing_15m",
-    "decrypt": "news_decrypt_15m",
-    "federal_reserve": "news_federal_reserve_60m",
-    "ecb": "news_ecb_60m",
-    "bankofengland": "news_bankofengland_60m",
-    "bbc_business": "news_bbc_business_15m",
-    "arxiv_qfin": "news_arxiv_qfin_360m",
-}
-
 
 def _source_health_row(db: Session, source: str) -> dict[str, Any]:
     """Build the diagnostics row for a single NewsArticle source."""

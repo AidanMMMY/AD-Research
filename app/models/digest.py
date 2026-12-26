@@ -88,3 +88,26 @@ class DailyDigest(Base):
         return (
             f"<DailyDigest {self.report_date} status={self.status}>"
         )
+
+
+class OpportunityEdition(Base):
+    """One immutable public-research snapshot per Shanghai period and cutoff."""
+
+    __tablename__ = "opportunity_edition"
+    period = Column(String(8), primary_key=True, default="week")
+    cutoff = Column(Date, primary_key=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    payload = Column(JSON, nullable=False)
+
+
+class ReportDelivery(Base):
+    """A recipient fingerprint prevents duplicate sends without persisting an address."""
+
+    __tablename__ = "report_delivery"
+    period = Column(String(8), primary_key=True)
+    cutoff = Column(Date, primary_key=True)
+    address_hash = Column(String(64), primary_key=True)
+    uid = Column(Integer, nullable=False)
+    status = Column(String(16), nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

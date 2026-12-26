@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.models.digest import DailyDigest
 from app.models.notification import NotificationConfig
 from app.models.scoring import ReportMetadata
+from app.services.digest import delivery, review
 from app.services.digest.collector import DigestDataCollector
 from app.services.digest.context import PUBLIC_SCOPE, DigestContext
 from app.services.digest.generator import DigestGenerator, DigestResult
@@ -113,6 +114,10 @@ class DailyDigestService:
             if not any(s.get("status") == "success" and s.get("chars", 0) > 0 for s in result.sections):
                 raise ValueError("No usable digest sections")
             self._apply_result(digest, ctx, result)
+            if review.enabled() and not data_only:
+                # Never deliver a non-subscription replacement via the legacy notifier.
+                digest.data_snapshot_json = {**digest.data_snapshot_json, "review": {"status":"pending"}}
+                digest.status = "partial"
             if data_only:
                 digest.data_snapshot_json = {
                     **digest.data_snapshot_json,
@@ -132,7 +137,7 @@ class DailyDigestService:
             raise
 
         # Never broadcast a data-only replacement for an authored report.
-        if data_only:
+        if data_only or review.enabled():
             return digest
 
         # 通知是旁路：失败不影响已落库的报告
@@ -242,6 +247,9 @@ class DailyDigestService:
             and all(s["status"] == "success" and s["chars"] > 0 for s in result.sections)
         ):
             raise ValueError("Incomplete subscription digest")
+        if review.enabled():
+            with trial.workflow("digest"):
+                meta["review"] = review.review_daily(ctx, result)
         # Re-read instead of overwriting an intervening edition.
         current = self.db.scalar(query.with_for_update().execution_options(populate_existing=True))
         if prior:
@@ -257,7 +265,9 @@ class DailyDigestService:
         else:
             digest = DailyDigest(report_date=target)
             self.db.add(digest)
-        if gaps:
+        verdict = meta.get("review", {})
+        approved = verdict.get("status") == "passed" and result.status == "success"
+        if gaps or (verdict and not approved):
             result.status = "partial"
         digest.started_at = started
         self._apply_result(digest, ctx, result)
@@ -266,6 +276,8 @@ class DailyDigestService:
             "repaired": bool(prior), "coverage_gaps": gaps,
         }
         digest.report_metadata_id = self._upsert_report_metadata(digest).id
+        if approved:
+            delivery.enqueue(self.db, "day", target)
         self.db.commit()
         self.db.refresh(digest)
         return digest

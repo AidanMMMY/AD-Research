@@ -55,6 +55,8 @@ _FLASH = "MiniMax-M3.1-Flash"
 _FLAGSHIP = "MiniMax-M4"
 _ADAPTIVE = {_FLASH, _FLAGSHIP}
 _SUBSCRIPTION_ROUTES = {
+    "report_evidence": ("REPORT_EVIDENCE", {_RATING_MODEL}),
+    "report_review": ("REPORT_REVIEW", {_FLASH}),
     "digest": ("DIGEST", {_DEFAULT_MODEL, _FLASH}),
     "rating": ("RATING", {_DEFAULT_MODEL, _RATING_MODEL}),
     "news_summary": ("NEWS_SUMMARY", {_DEFAULT_MODEL, _RATING_MODEL, _FLASH}),
@@ -221,6 +223,7 @@ class MiniMaxProvider(LLMProvider):
                 allowed.add("DeepSeek-V4.1-Flash-1214")
             if response.model not in allowed or not usage:
                 raise trial.TrialPaused("Unexpected subscription model or missing usage")
+            self.returned_model = response.model
             event.update(
                 model=response.model,
                 input=usage.prompt_tokens or 0,

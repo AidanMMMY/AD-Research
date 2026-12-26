@@ -114,3 +114,12 @@ def test_public_brief_has_explicit_partial_reason(monkeypatch):
     assert result == {"written": 1, "partial_reason": "public_data_brief"}
     assert _resolve_status(result) == "partial"
     assert _resolve_status({**result, "error": "failure"}) == "failed"
+
+
+def test_weekly_radar_schedule(monkeypatch):
+    job = _register_all(monkeypatch)["weekly_opportunity_radar"]
+    assert job["func"] is sched.run_weekly_opportunity_radar
+    assert job["max_instances"] == 1
+    assert str(job["trigger"].timezone) == "Asia/Shanghai"
+    assert "day_of_week='sun'" in str(job["trigger"])
+    assert "hour='7'" in str(job["trigger"]) and "minute='45'" in str(job["trigger"])

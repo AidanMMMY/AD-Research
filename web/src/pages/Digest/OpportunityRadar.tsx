@@ -1,0 +1,121 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link, useSearchParams } from 'react-router-dom';
+import { getRadar, DIGEST_STALE_TIME, type Period, type Review } from '@/api/digest';
+import { SOURCE_LABELS } from '@/components/NewsCard';
+import { sourceLanguage } from '@/utils/newsLanguage';
+import { formatDateTime } from '@/utils/datetime';
+import './radar.css';
+
+export const periods = [['week', '周报'], ['month', '月报'], ['quarter', '季报']] as const;
+export function parsePeriod(v: string | null): Period {
+  return v === 'month' || v === 'quarter' ? v : 'week';
+}
+const labels: Record<string, string> = {
+  overnight_news:'隔夜要闻', macro_policy:'宏观政策', market_recap:'行情', sector_rotation:'板块',
+  watchlist_lens:'重点观察', outlook_risks:'风险展望', summary:'摘要', OVERVIEW:'本期主线',
+};
+const source = (value:string) => SOURCE_LABELS[value]?.label || value;
+const stamp = (value?:string|null) => value ? formatDateTime(value, 'YYYY-MM-DD HH:mm', '') : '无记录';
+const fromReport = {fromList:'/digest'};
+export function ReviewTrail({review}:{review?:Review}) {
+  if (!review || review.status === 'off') return null;
+  const checks = review.checks || [];
+  const label = {passed:'两轮复核通过', held:'存在争议 · 待核', pending:'复核未完成', insufficient:'证据不足', restricted:'材料使用受限'}[review.status];
+  return <details className="review-trail" data-ok={review.status==='passed'}>
+    <summary>{label} {review.total ? ' · ' + checks.filter(v=>v.status==='pass').length + ' / ' + review.total + ' 项通过' : ''}</summary>
+    <p>先独立提取证据，再对照稿件。两轮使用同一批资料，无法替代独立来源。</p>
+    {!!review.models?.length && <small>{review.models.join(' → ')}</small>}
+    {checks.map(c=><div key={c.key}>
+      <strong>{labels[c.key] || c.key} · {c.status==='pass'?'通过':c.status==='conflict'?'冲突':'证据不足'}</strong>
+      <blockquote>{c.quote}</blockquote><p>初核 · {c.finding}</p><p>复核 · {c.reason}</p>
+    </div>)}
+  </details>;
+}
+
+export default function OpportunityRadar({period}:{period:Period}) {
+  const [params,setParams]=useSearchParams();
+  const cutoff=params.get('cutoff') || undefined;
+  const q=useQuery({
+    queryKey:['digest','radar',period,cutoff || 'latest'],
+    queryFn:async ()=>(await getRadar(period,cutoff)).data,
+    staleTime:DIGEST_STALE_TIME, retry:1,
+  });
+  const r=q.data?.edition;
+  const title='中国企业全球商业机会雷达';
+  const unit=period==='quarter'?'月':period==='month'?'段':'天';
+  const prior='/digest?view=radar&period='+period+'&cutoff='+r?.start;
+  return <div className="page-shell digest-page opportunity">
+    <div className="digest-nav">
+      <strong>{title}</strong>
+      {q.data && q.data.dates.length>0 && <select aria-label="切换期次" value={r?.cutoff || ''} onChange={e=>{
+        const next=new URLSearchParams(params);
+        next.set('cutoff',e.target.value);
+        setParams(next);
+      }}>
+        {!r && <option value="" disabled>选择期次</option>}
+        {q.data.dates.map(d=><option value={d} key={d}>截至 {d} 00:00</option>)}
+      </select>}
+    </div>
+    {q.isLoading ? <p role="status">正在读取已保存的版本…</p> : q.isError ?
+      <p role="alert">本期读取失败。 <button onClick={()=>void q.refetch()}>重新读取</button></p> :
+      !r ? <p role="status">{cutoff?'未找到该期存档。':'尚未生成首期，稍后再来看看。'} 浏览不会触发生成。</p> :
+      <>
+        <header className="digest-hero">
+          <div>
+            <div className="digest-hero__meta">{r.archive?'事后重建':'本期快照'} · {r.start} 至 {r.cutoff} 00:00 前 · 北京时间</div>
+            <h1 className="digest-hero__title">{r.headline}</h1>
+            <p className="radar-lead">{r.summary}</p>
+            <div className="digest-hero__foot">原题筛选与编辑规则整理 · 保存于 {stamp(q.data?.created_at)}</div>
+            {r.archive && <p>仅纳入截止前发布并收录的记录。原文后续修订和当时的去重状态无法完整还原。</p>}
+            {r.cutoff!==q.data?.current && <p>正在阅读历史期次</p>}
+          </div>
+          <div className="digest-facts">
+            <div className="radar-stats">{[['扫描原题',r.scanned],['命中原题',r.matches],['主题',r.total]].map(([k,v])=>
+              <div key={k}>{k}<strong>{v.toLocaleString()}</strong></div>)}</div>
+            <p>覆盖 {r.days} / {r.calendar_days} 天 · 词表含 {r.companies} 家企业、{r.regions} 个市场及部分涉华贸易品类。仅链接来源不参与提炼。</p>
+            {(r.truncated || r.days<r.calendar_days) && <p className="digest-correction">{r.truncated?'扫描达到上限。':''}样本覆盖不全，不能据此推断市场沉寂。</p>}
+            <ReviewTrail review={r.review}/>
+            {!!r.sources?.length && <details><summary>来源覆盖 · {r.sources.length} 个观察源</summary>
+              <p>仅统计窗口内样本。任务成功不保证有新增，缺记录也不能证明采集中断。</p>
+              {r.sources.map(s=><p key={s.name}><b>{source(s.name)}</b> · {s.count} 条 · {s.status||'无任务记录'}<br/>最近收录 {stamp(s.last)} · 任务最近成功 {stamp(s.success)}</p>)}
+            </details>}
+          </div>
+        </header>
+        <div className="radar-strip">
+          <strong>上期判断回看</strong>
+          {r.previous?<Link to={prior}>打开上期原版 →</Link>:<span>没有相邻上期快照，暂不判断变化。</span>}
+        </div>
+        {r.lookback.map((p,i)=><details className="radar-past" key={p.key}>
+          <summary>P{i+1} · {p.key} · {p.new.length?'有新标题，待核实进展':'未发现不同原题，仍待核实'}</summary>
+          <p>{p.question} {p.risk}</p><p>上期 · {p.prior}</p>
+          {p.new.map((headline,j)=><p key={p.ids[j]}><Link to={'/news/'+p.ids[j]} state={fromReport}>本期 · {headline}</Link></p>)}
+          <p>{r.review?.checks?.find(v=>v.key==='P'+(i+1))?.finding}</p>
+        </details>)}
+        <div className="radar-strip"><strong>线索与反证 · {r.topics.length} / {r.total}</strong>
+          <span>按{period==='week'?'日':period==='month'?'月初起每 7 天，末段可不足 7 天':'自然月'}统计原题。同题材可能含转载，报道量不能代表订单量。</span></div>
+        {r.topics.map((t,i)=><article className="radar-story" key={t.key}>
+          <div>
+            <small>T{i+1}　{t.region}　/　{t.lens}</small>
+            <h2>{t.subject}</h2>
+            <div>{t.count} 条 · {t.desks} 个来源 · 涉及 {t.trend.filter(n=>n>0).length} {unit}{t.prior_count!=null?' · 上期 '+t.prior_count+' 条':''}</div>
+            <div className="radar-buckets">{t.trend.map((n,j)=><span key={j} data-active={!!n}>{r.buckets[j].slice(5)}<b>{n}</b></span>)}</div>
+          </div>
+          <div>
+            <h3>{t.question}</h3><p>{t.risk}</p>
+            {t.evidence.map(e=>e.note && <p key={e.id}>{e.note.text} <a href={e.note.url} target="_blank" rel="noopener noreferrer">{e.note.label} ↗</a></p>)}
+            {period==='quarter' && <p>披露核对 · {t.symbol ? <Link to={'/cninfo-reports?symbol='+t.symbol}>{t.filing?t.filing.day+' '+t.filing.title:'窗口内未核到可用定期报告'} →</Link>:'暂无可靠发行人映射'}
+              {t.filing && !t.filing.consistent && ' · 年份未核实，禁止据此引用业绩。'} 集团数字不能直接归因到当地业务。</p>}
+          </div>
+          <div className="radar-evidence">
+            {t.evidence.map((e,j)=><details key={e.id} open={j===0}>
+              <summary>{source(e.source)} · {sourceLanguage(e.language)} · {stamp(e.published).slice(5)}</summary>
+              <Link to={'/news/'+e.id} state={fromReport}>{e.title} →</Link>
+              {e.note && <p>核对依据 · {e.note.basis}</p>}
+              <small>收录 {stamp(e.fetched)} · 标题快照，原站可能已修订</small>
+            </details>)}
+            {t.count>t.evidence.length && <small>列出最早及近期共 {t.evidence.length} 条样本</small>}
+          </div>
+        </article>)}
+      </>}
+  </div>;
+}

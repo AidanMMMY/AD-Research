@@ -159,6 +159,9 @@ _ETL_JOB_LOCK_MAP: dict[str, str | list[str]] = {
     "us_stock_enrichment": "us_stock_enrichment",
     "crypto_daily_etl": "crypto_daily_pipeline",
     "weekly_pool_reports": "weekly_pool_reports",
+    "weekly_opportunity_radar": "weekly_opportunity_radar",
+    "monthly_opportunity_radar": "monthly_opportunity_radar",
+    "quarterly_opportunity_radar": "quarterly_opportunity_radar",
     "sw_industry_index_refresh": "sw_industry_index_refresh",
     "etf_scan": "etf_scan",
     "etf_metadata_enrichment": "etf_metadata_enrichment",
@@ -1148,6 +1151,40 @@ def run_research_reminders():
     return 0
 
 
+def run_report_delivery():
+    from app.services.digest.delivery import dispatch_pending
+
+    dispatch_pending()
+
+
+def _run_opportunity_radar(period, *, archive=False):
+    from app.services.digest.radar import publish_edition
+
+    with redis_lock(period + "ly_opportunity_radar", expire_seconds=1800) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "lock_busy", "written": 0}
+        with SessionLocal() as db:
+            result = publish_edition(db, period=period, archive=archive)
+    if result["written"] and not archive:
+        run_report_delivery()
+    return result
+
+
+@record_etl("weekly_opportunity_radar", source="news_article")
+def run_weekly_opportunity_radar():
+    return _run_opportunity_radar("week")
+
+
+@record_etl("monthly_opportunity_radar", source="news_article")
+def run_monthly_opportunity_radar():
+    return _run_opportunity_radar("month")
+
+
+@record_etl("quarterly_opportunity_radar", source="news_article")
+def run_quarterly_opportunity_radar():
+    return _run_opportunity_radar("quarter")
+
+
 def run_daily_digest(target_date: date | None = None, *, repair_failed: bool = False):
     """每日 06:30 (Asia/Shanghai) 生成 AI 综合研报（Daily Digest，B4）。
 
@@ -1211,6 +1248,10 @@ def _run_daily_digest_locked(target_date: date | None = None, *, repair_failed: 
             result["partial_reason"] = EDITION
         else:
             result["failed"] = failed_sections or ["unknown_sections"]
+    if meta.get("review", {}).get("status") in ("pending", "held", "insufficient"):
+        result["partial_reason"] = "review_" + meta["review"]["status"]
+    elif meta.get("review", {}).get("status") == "passed":
+        run_report_delivery()
     print(f"[Scheduler] Daily digest generated: status={status}")
     return result
 
@@ -2069,6 +2110,31 @@ def init_scheduler():
         trigger=CronTrigger(hour=8, minute=30, timezone="Asia/Shanghai"),
         id="score_calculation",
         name="评分日终计算",
+        replace_existing=True,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        run_report_delivery,
+        trigger=CronTrigger(minute="*/5", timezone="Asia/Shanghai"),
+        id="report_delivery", name="研报通知投递恢复", replace_existing=True, max_instances=1,
+    )
+    scheduler.add_job(
+        run_monthly_opportunity_radar,
+        trigger=CronTrigger(day=1, hour=9, minute=15, timezone="Asia/Shanghai"),
+        id="monthly_opportunity_radar", name="中国企业全球商业机会雷达月报",
+        replace_existing=True, max_instances=1,
+    )
+    scheduler.add_job(
+        run_quarterly_opportunity_radar,
+        trigger=CronTrigger(month="1,4,7,10", day=1, hour=10, minute=15, timezone="Asia/Shanghai"),
+        id="quarterly_opportunity_radar", name="中国企业全球商业机会雷达季报",
+        replace_existing=True, max_instances=1,
+    )
+    scheduler.add_job(
+        run_weekly_opportunity_radar,
+        trigger=CronTrigger(day_of_week="sun", hour=7, minute=45, timezone="Asia/Shanghai"),
+        id="weekly_opportunity_radar",
+        name="中国企业全球商业机会雷达周报",
         replace_existing=True,
         max_instances=1,
     )

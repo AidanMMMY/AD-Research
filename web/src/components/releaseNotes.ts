@@ -1,8 +1,14 @@
 // A new reader-facing edition needs a new id. Keep destinations in this build.
 export const releaseNotes = {
-  id: '2026-12-27.1',
+  id: '2026-12-27.2',
   date: '2026-12-27',
   items: [
+    {
+      title: '中国企业全球商业机会雷达',
+      description: '周报追踪线索，月报看延续，季报查披露。可展开两轮复核记录。',
+      action: '打开机会周报',
+      to: '/digest?view=radar',
+    },
     {
       title: '按原文语言找资讯',
       description: '按来源标注的语言筛选，译文不改变原文分类。先看看英文报道。',
