@@ -59,7 +59,9 @@ export interface DigestReport {
   data_snapshot_json?: {
     edition?: string;
     coverage_gaps?: string[];
-    sector_erratum?: { notice: string; corrected_at: string; trade_date: string };
+    sector_erratum?: { notice: string; corrected_at: string; trade_date: string; returns?: Record<string, number> };
+    comparison_dates?: string[];
+    breadth?: { market: string; instrument_type: string; up: number; down: number; flat: number }[];
     window_end?: string;
     repaired?: boolean;
     snapshot_at?: string;
@@ -87,7 +89,15 @@ export function isDigestNotFound(error: unknown): boolean {
 
 const BASE = '/digest';
 
+export interface ReadingSection {
+  news: { id: number; title: string; source: string; published_at: string; cited: boolean; topics: string[] }[];
+  codes: string[];
+  unavailable: number;
+}
+
 export const digestApi = {
+  getReading: (id: number) =>
+    client.get<{id: number; report_date: string; sections: ReadingSection[]}>(`${BASE}/${id}/reading`),
   getList: (params?: { page?: number; page_size?: number }) =>
     client.get<DigestListResponse>(BASE, { params }),
   getLatest: () => client.get<DigestReport>(`${BASE}/latest`),

@@ -154,7 +154,7 @@ def test_endpoints_require_auth(db_session):
     """未登录（无 auth override）→ 401/403。"""
     with TestClient(app) as c:
         for path in (BASE, f"{BASE}/latest", f"{BASE}/latest/summary",
-                     f"{BASE}/1", f"{BASE}/by-date/2026-08-03"):
+                     f"{BASE}/1", f"{BASE}/1/reading", f"{BASE}/by-date/2026-08-03"):
             assert c.get(path).status_code in (401, 403), path
         assert c.post(f"{BASE}/regenerate", json={}).status_code in (401, 403)
 
@@ -411,3 +411,43 @@ def test_trial_replay_check_scoped_to_same_date_and_trial(db_session, monkeypatc
     assert not trial_replay_blocked(db_session, day + timedelta(days=1))
     monkeypatch.delenv("M3_TRIAL_USER_ID")
     assert not trial_replay_blocked(db_session, day)
+
+
+def test_reading_excludes_private_future_and_late_arrivals(client, db_session):
+    from datetime import datetime
+
+    from app.models.etf import ETFInfo
+    from app.services.news._model_loader import NewsArticle
+
+    report = _digest(
+        date(2026, 12, 25),
+        content_md="## 一\n逆回购 [原文](/news/1) [越界](/news/3)\n## 二\n（AAPL.US）与（NONE.US）",
+    )
+    report.data_snapshot_json.update(
+        window_start="2026-12-24T06:30:00+08:00",
+        window_end="2026-12-25T06:30:00+08:00",
+        snapshot_at="2026-12-25T08:00:00+08:00",
+    )
+    private = _digest(date(2026, 12, 24))
+    private.data_snapshot_json = {"scope": "private"}
+    _seed(db_session, [report, private])
+    db_session.add(ETFInfo(code="AAPL.US", name="Apple"))
+    for i, hour, minute, fetched in [
+        (1, 13, 0, 14), (2, 21, 1, 21), (3, 22, 30, 23), (4, 20, 0, 23),
+    ]:
+        db_session.add(NewsArticle(
+            id=i, source_id=str(i), url_hash=str(i), url=f"https://example.org/{i}", title=f"逆回购 {i}",
+            body="not-in-payload", source="cls", published_at=datetime(2026, 12, 24, hour, minute),
+            fetched_at=datetime(2026, 12, 24, fetched, 2),
+        ))
+    db_session.commit()
+    assert client.get(f"{BASE}/{private.id}/reading").status_code == 404
+    resp = client.get(f"{BASE}/{report.id}/reading")
+    assert resp.status_code == 200 and "not-in-payload" not in resp.text
+    first, second = resp.json()["sections"]
+    assert [(n["id"], n["cited"]) for n in first["news"]] == [(1, True), (2, False)]
+    assert first["unavailable"] == 1
+    assert second == {"news": [], "codes": ["AAPL.US"], "unavailable": 0}
+    report.data_snapshot_json = {"scope": "market_only_v1"}
+    db_session.commit()
+    assert client.get(f"{BASE}/{report.id}/reading").json()["sections"][0]["news"] == []

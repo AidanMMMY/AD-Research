@@ -1,6 +1,7 @@
 import Coverage from './Coverage';
-import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import Reading from './Reading';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useSearchParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { Button, DatePicker } from 'antd';
@@ -9,8 +10,6 @@ import './styles.css';
 import { digestApi, isDigestNotFound, digestRetry, DIGEST_STALE_TIME } from '@/api/digest';
 import type { DigestReport, DigestSectionStatus, DigestStatus } from '@/api/digest';
 import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
-import AlloyOrbit from '@/components/AlloyOrbit';
 import Panel from '@/components/Panel';
 import ThemeTag from '@/components/ThemeTag';
 import type { ThemeTagVariant } from '@/components/ThemeTag';
@@ -19,18 +18,6 @@ import LoadingBlock from '@/components/LoadingBlock';
 import Markdown from '@/components/Markdown';
 import { shanghaiDate } from '@/utils/market';
 import { formatDateTime } from '@/utils/datetime';
-
-/**
- * 每日夜间 AI 综合研报（B6，2026-08-02）。
- *
- * 设计要点：
- * - 移动优先：核心场景是手机晨读。竖屏字号/行高/留白优先，
- *   桌面端正文轨收敛到 ~720px 居中（PageShell reading 语义在
- *   本页内联实现，因为还需要给目录留侧栏列）。
- * - 目录从 content_md 的 `##` 标题提取锚点；sections_json 仅用于
- *   给对应章节标注失败状态（按 title 匹配，分节只有 success/failed）。
- * - 历史导航：上一篇/下一篇读取实际历史目录，URL ?date= 直达。
- */
 
 // CJK text and punctuation can touch both sides of a strong delimiter.
 // Normalize paired inline emphasis only. Preserve the original stored report.
@@ -98,19 +85,13 @@ function todayStr(): string {
   return shanghaiDate();
 }
 
-function scrollToAnchor(anchor: string) {
-  const el = typeof document !== 'undefined' ? document.getElementById(anchor) : null;
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-}
-
 interface TocProps {
+  active: number;
   sections: ContentSection[];
   report: DigestReport;
 }
 
-function TocList({ sections, report }: TocProps) {
+function TocList({ sections, report, active }: TocProps) {
   // sections_json 仅作状态角标来源（按 title 匹配），锚点以 content_md 为准。
   // 后端分节状态只有 success/failed；「降级」语义在整篇 status=partial 徽标上。
   const statusByTitle = useMemo(() => {
@@ -124,18 +105,22 @@ function TocList({ sections, report }: TocProps) {
   if (sections.length === 0) return null;
   return (
     <ul className="digest-toc__list">
-      {sections.map((sec) => {
+      {sections.map((sec, i) => {
         const st = statusByTitle.get(sec.title);
         return (
           <li key={sec.anchor}>
-            <button
-              type="button"
+            <Link
+              to={{search: '?date=' + report.report_date, hash: '#' + sec.anchor}}
+              aria-current={active === i ? 'location' : undefined}
               className="digest-toc__item"
-              onClick={() => scrollToAnchor(sec.anchor)}
+              onClick={e => {
+                e.currentTarget.closest('details')?.removeAttribute('open');
+                document.getElementById(sec.anchor)?.scrollIntoView?.();
+              }}
             >
               <span className="digest-toc__title">{sec.title}</span>
               {st === 'failed' && <span className="digest-toc__dot digest-toc__dot--failed" title="生成失败" />}
-            </button>
+            </Link>
           </li>
         );
       })}
@@ -166,6 +151,44 @@ export default function Digest() {
     [allFailed, report?.content_md],
   );
 
+  const { hash } = useLocation();
+  const [active, setActive] = useState(0);
+  const reading = useQuery({
+    queryKey: ['digest', 'reading', report?.id, report?.finished_at],
+    queryFn: async () => (await digestApi.getReading(report!.id)).data,
+    enabled: !!report && sections.length > 0, staleTime: DIGEST_STALE_TIME, retry: false,
+  });
+  const references = reading.data && reading.data.id === report?.id && reading.data.report_date === report.report_date
+    ? reading.data.sections : undefined;
+
+  useEffect(() => {
+    if (!sections.length) return;
+    const nodes = sections.map(s => document.getElementById(s.anchor));
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      let index = 0;
+      nodes.forEach((node, i) => {
+        if (node && node.getBoundingClientRect().top <= 155) index = i;
+      });
+      setActive(index);
+    };
+    const listen = () => { if (!frame) frame = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', listen, true);
+    return () => {
+      window.removeEventListener('scroll', listen, true);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [sections]);
+
+  useEffect(() => {
+    if (!report?.id) return;
+    const target = sections.find(s => '#' + s.anchor === hash)?.anchor;
+    if (target && reading.isPending) return;
+    if (target || hash === '#digest-start') document.getElementById(target ?? 'digest-start')?.scrollIntoView?.();
+  }, [hash, report?.id, sections, reading.isPending]);
+
   const goToDate = (date: string) => setSearchParams({ date });
   const goLatest = () => setSearchParams({});
 
@@ -181,14 +204,8 @@ export default function Digest() {
   const statusMeta = report ? STATUS_META[report.status] ?? STATUS_META.pending : null;
 
   return (
-    <PageShell maxWidth="wide" className="digest-page">
-      <PageHeader
-        eyebrow="资讯与研究"
-        title="每日研报"
-        description="汇总市场、宏观和资讯，计划于每日北京时间 06:30 生成"
-        data-onboard="digest"
-      />
-
+    <PageShell maxWidth="full" className="digest-page">
+      <div id="digest-start" data-onboard="digest" />
       {isPending ? (
         <LoadingBlock size="lg" />
       ) : error && isDigestNotFound(error) ? (
@@ -220,6 +237,7 @@ export default function Digest() {
           {(archive.data?.total ?? 0) > 100 && <p>前后篇导航覆盖最近 100 份，早期资料请按日期查找。</p>}
           {/* 历史导航 */}
           <div className="digest-nav">
+            <strong>每日研报</strong>
             <Button
               size="small"
               icon={<LeftOutlined />}
@@ -249,36 +267,39 @@ export default function Digest() {
           </div>
 
           {/* 首屏：标题 + 状态徽章 + 摘要卡 */}
-          <Panel variant="default" className="digest-hero">
-            <AlloyOrbit />
+          <header className="digest-hero">
+            <div>
             <div className="digest-hero__meta">
               {statusMeta && (
                 <ThemeTag variant={statusMeta.variant}>{statusMeta.label}</ThemeTag>
               )}
-              <span className="digest-hero__date tabular-nums">{report.report_date}</span>
+              <span>研究简报　/　北京时间 06:30 定时</span>
             </div>
-            <h2 className="digest-hero__title">{report.title}</h2>
-            <Coverage report={report} />
+            <h1 className="digest-hero__title">{report.title}</h1>
             {!allFailed && report.summary_md && (
               <div className="digest-hero__summary prose-reading">
                 <Markdown source={digestMarkdown(report.summary_md)} />
               </div>
             )}
+            </div>
+            <div className="digest-facts">
+            <Coverage report={report} />
             <div className="digest-hero__foot">
               {!allFailed && report.llm_model && report.data_snapshot_json?.edition !== 'public_data_review' && <span>模型 {report.llm_model}</span>}
               {report.finished_at && (
                 <span>更新于 {formatDateTime(report.finished_at, 'YYYY-MM-DD HH:mm', '')}</span>
               )}
             </div>
-          </Panel>
-
+            </div>
+          </header>
+          {reading.isError && <p role="status">延伸阅读暂未加载，不影响阅读原稿。 <Button size="small" onClick={() => void reading.refetch()}>重试加载</Button></p>}
           {/* 移动端可折叠目录 */}
           {sections.length > 0 && (
             <details className="digest-toc digest-toc--mobile">
               <summary>
                 <UnorderedListOutlined /> 目录（{sections.length} 个章节）
               </summary>
-              <TocList sections={sections} report={report} />
+              <TocList active={active} sections={sections} report={report} />
             </details>
           )}
 
@@ -286,8 +307,8 @@ export default function Digest() {
             {/* 桌面端粘性侧栏目录 */}
             {sections.length > 0 && (
               <aside className="digest-toc digest-toc--desktop" aria-label="章节目录">
-                <div className="digest-toc__heading">目录</div>
-                <TocList sections={sections} report={report} />
+                <div className="digest-toc__heading">本期目录</div>
+                <TocList active={active} sections={sections} report={report} />
               </aside>
             )}
 
@@ -298,8 +319,9 @@ export default function Digest() {
                   <Markdown source={digestMarkdown(intro)} />
                 </div>
               )}
-              {sections.map((sec) => (
+              {sections.map((sec, i) => (
                 <section key={sec.anchor} id={sec.anchor} className="digest-section">
+                  <div className="digest-copy">
                   <h2 className="digest-section__title">{sec.title}</h2>
                   {report.data_snapshot_json?.sector_erratum?.notice && /板块|今日关注/.test(sec.title) && (
                     <p className="digest-correction" role="note">
@@ -309,11 +331,14 @@ export default function Digest() {
                   <div className="prose-reading">
                     <Markdown source={digestMarkdown(sec.body)} />
                   </div>
+                  </div>
+                  <Reading report={report} title={sec.title} section={references?.[i]} />
                 </section>
               ))}
               {!allFailed && !intro && sections.length === 0 && (
                 <EmptyState title="本篇研报暂无正文" />
               )}
+              {!!sections.length && <Link className="digest-top" to={{search: '?date=' + report.report_date, hash: '#digest-start'}}>↑ 回到摘要</Link>}
             </article>
           </div>
         </>

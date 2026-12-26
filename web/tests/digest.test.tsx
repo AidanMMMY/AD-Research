@@ -26,6 +26,7 @@ vi.mock('@/api/digest', async (importOriginal) => {
     digestApi: {
       getList: vi.fn(),
       getLatest: vi.fn(),
+      getReading: vi.fn().mockResolvedValue({ data: null }),
       getLatestSummary: vi.fn(),
       getByDate: vi.fn(),
     },

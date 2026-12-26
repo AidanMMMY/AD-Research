@@ -241,3 +241,16 @@ def get_digest_by_id(digest_id: int, db: Session = Depends(get_db)):
             status_code=404, detail=f"Digest {digest_id} not found"
         )
     return _to_detail(digest)
+
+
+@router.get("/{digest_id}/reading")
+def get_digest_reading(digest_id: int, db: Session = Depends(get_db)):
+    """Public-issue references, subject to the same audience filter as the report."""
+    from app.services.digest.reading import digest_reading
+
+    row = db.scalar(
+        select(DailyDigest).where(public_digest_filter(), DailyDigest.id == digest_id)
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="研报不存在")
+    return digest_reading(db, row)
