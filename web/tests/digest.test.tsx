@@ -255,3 +255,14 @@ it('前后篇按照实际归档跨过缺报日期', async () => {
   fireEvent.click(previous);
   await waitFor(() => expect(mocked.getByDate).toHaveBeenCalledWith('2026-07-30'));
 });
+
+it('公开数据版标明采集时间并区分自动分析与人工补充', async () => {
+  const report = { ...REPORT, llm_model: null,
+    sections_json: REPORT.sections_json.filter(s => s.status === 'success'),
+    data_snapshot_json: { edition: 'public_data_brief', snapshot_at: '2026-12-25T22:31:00+00:00' } };
+  mocked.getLatest.mockResolvedValue({ data: report } as never);
+  const view = renderWithProviders(<Digest />);
+  expect(await view.findByText(/公开数据版 · 自动分析未开放/)).toBeTruthy();
+  expect(view.getByText('采集于北京时间 2026-12-26 06:31')).toBeTruthy();
+  expect(view.queryByText(/补充版|未通过全部完整性检查/)).toBeNull();
+});

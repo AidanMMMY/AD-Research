@@ -32,6 +32,7 @@ from app.services.digest.prompts import (
     build_section_user_prompt,
     build_summary_user_prompt,
 )
+from app.services.llm.trial import TrialPaused
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,8 @@ class DigestGenerator:
                     return None
                 else:
                     return content.strip()
+            except TrialPaused:
+                raise
             except Exception as exc:  # noqa: BLE001 - LLM 调用各种网络/限流异常
                 logger.warning(
                     "digest LLM attempt %d failed: %s", attempt + 1, exc

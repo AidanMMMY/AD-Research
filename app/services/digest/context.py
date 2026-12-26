@@ -61,7 +61,9 @@ class DigestContext:
         else:
             counts["scores"] = None
         if self.fund_flow is not None:
-            counts["fund_flow"] = len(self.fund_flow.get("sector", []))
+            counts["fund_flow"] = len(self.fund_flow.get("sector") or []) + int(
+                bool(self.fund_flow.get("market"))
+            )
         else:
             counts["fund_flow"] = None
         counts["news"] = self.news.get("total") if self.news is not None else None

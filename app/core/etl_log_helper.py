@@ -176,6 +176,8 @@ def _resolve_status(result: Any) -> str:
         return "failed" if failed < 0 else "partial"
     if result.get("error") is not None:
         return "failed"
+    if result.get("partial_reason"):
+        return "partial"
     return "success"
 
 
@@ -216,7 +218,7 @@ def record_etl(
             # admin dashboards can drill down without re-fetching.
             if isinstance(result, dict):
                 for key in ("per_source", "per_series", "skip_reason",
-                            "failed", "error"):
+                            "failed", "error", "partial_reason"):
                     if result.get(key) is not None:
                         extra[key] = result[key]
             finish_log(

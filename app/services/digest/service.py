@@ -30,6 +30,7 @@ from app.models.scoring import ReportMetadata
 from app.services.digest.collector import DigestDataCollector
 from app.services.digest.context import PUBLIC_SCOPE, DigestContext
 from app.services.digest.generator import DigestGenerator, DigestResult
+from app.services.digest.public_brief import EDITION, build_brief
 from app.services.llm import trial
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ class DailyDigestService:
         re-raise，让调度层 ETLLog 记录失败。
         """
         collector = self.collector or DigestDataCollector(self.db)
-        generator = self.generator or DigestGenerator()
+        data_only = trial.enabled()
 
         from app.services.digest.collector import SHANGHAI
 
@@ -87,6 +88,8 @@ class DailyDigestService:
         if isinstance(collector, DigestDataCollector) and target_date != today:
             raise ValueError("Live digest collection only supports today's date")
 
+        if data_only and trial_replay_blocked(self.db, target_date):
+            raise ValueError("Existing public digest protected")
         digest = self._get_or_create(target_date)
         now = datetime.now(UTC)
         digest.status = "running"
@@ -96,8 +99,19 @@ class DailyDigestService:
 
         try:
             ctx = collector.collect(target_date)
-            result = generator.generate(ctx)
+            if data_only:
+                result = build_brief(ctx)
+            else:
+                result = (self.generator or DigestGenerator()).generate(ctx)
+            if not any(s.get("status") == "success" and s.get("chars", 0) > 0 for s in result.sections):
+                raise ValueError("No usable digest sections")
             self._apply_result(digest, ctx, result)
+            if data_only:
+                digest.data_snapshot_json = {
+                    **digest.data_snapshot_json,
+                    "edition": EDITION,
+                    "snapshot_at": datetime.now(UTC).isoformat(),
+                }
 
             metadata = self._upsert_report_metadata(digest)
             digest.report_metadata_id = metadata.id
@@ -109,6 +123,10 @@ class DailyDigestService:
             digest.finished_at = datetime.now(UTC)
             self.db.commit()
             raise
+
+        # Never broadcast a data-only replacement for an authored report.
+        if data_only:
+            return digest
 
         # 通知是旁路：失败不影响已落库的报告
         try:
@@ -130,6 +148,8 @@ class DailyDigestService:
         B7 在 NotificationService 内部按 report_type=="daily_digest"
         分流到邮件全文 / Telegram 通道。failed 状态不推送。
         """
+        if (digest.data_snapshot_json or {}).get("edition") == EDITION:
+            return []
         if digest.status not in ("success", "partial"):
             logger.info("digest %s status=%s, skip notify", digest.report_date, digest.status)
             return []

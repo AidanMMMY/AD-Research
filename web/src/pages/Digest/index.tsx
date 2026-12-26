@@ -148,9 +148,10 @@ export default function Digest() {
     retry: digestRetry,
   });
 
+  const allFailed = Boolean(report?.sections_json?.length && report.sections_json.every(s => s.status === 'failed'));
   const { intro, sections } = useMemo(
-    () => splitContent(report?.content_md ?? ''),
-    [report?.content_md],
+    () => splitContent(allFailed ? '' : report?.content_md ?? ''),
+    [allFailed, report?.content_md],
   );
 
   const goToDate = (date: string) => setSearchParams({ date });
@@ -246,13 +247,13 @@ export default function Digest() {
             </div>
             <h2 className="digest-hero__title">{report.title}</h2>
             <Coverage report={report} />
-            {report.summary_md && (
+            {!allFailed && report.summary_md && (
               <div className="digest-hero__summary prose-reading">
                 <Markdown source={report.summary_md} />
               </div>
             )}
             <div className="digest-hero__foot">
-              {report.llm_model && report.data_snapshot_json?.edition !== 'public_data_review' && <span>模型 {report.llm_model}</span>}
+              {!allFailed && report.llm_model && report.data_snapshot_json?.edition !== 'public_data_review' && <span>模型 {report.llm_model}</span>}
               {report.finished_at && (
                 <span>更新于 {formatDateTime(report.finished_at, 'YYYY-MM-DD HH:mm', '')}</span>
               )}
@@ -293,7 +294,7 @@ export default function Digest() {
                   </div>
                 </section>
               ))}
-              {!intro && sections.length === 0 && (
+              {!allFailed && !intro && sections.length === 0 && (
                 <EmptyState title="本篇研报暂无正文" />
               )}
             </article>

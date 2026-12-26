@@ -1180,6 +1180,7 @@ def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
     - 否则 success，records_count=1（全局一份报告）。
     """
     from app.services.digest.collector import SHANGHAI
+    from app.services.digest.public_brief import EDITION
     from app.services.digest.service import DailyDigestService, trial_replay_blocked
 
     with SessionLocal() as db:
@@ -1190,6 +1191,7 @@ def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
                 return {"written": 0, "skipped": True, "skip_reason": "personal_trial_existing_digest"}
             digest = DailyDigestService(db).generate(day)
             status = digest.status
+            data_only = (digest.data_snapshot_json or {}).get("edition") == EDITION
             failed_sections = [
                 s.get("key", "?")
                 for s in (digest.sections_json or [])
@@ -1201,7 +1203,10 @@ def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
 
     result: dict[str, Any] = {"written": 1}
     if status == "partial":
-        result["failed"] = failed_sections or ["unknown_sections"]
+        if data_only and not failed_sections:
+            result["partial_reason"] = EDITION
+        else:
+            result["failed"] = failed_sections or ["unknown_sections"]
     print(f"[Scheduler] Daily digest generated: status={status}")
     return result
 

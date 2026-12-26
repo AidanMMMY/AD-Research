@@ -196,3 +196,44 @@ def test_notify_skipped_when_failed(digest_db):
     digest = service.generate(REPORT_DATE)
     digest.status = "failed"
     assert service.notify(digest, digest.report_metadata_id) == []
+
+
+def test_personal_trial_builds_partial_public_brief_without_generation_or_push(
+    digest_db, monkeypatch
+):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("M3_TRIAL_USER_ID", "777")
+    ctx = _fake_ctx()
+    ctx.sector = {"trade_date": "2026-07-31", "sectors": [
+        {"sector": "科技", "return_1m": 0}, {"sector": "缺值", "return_1m": None}
+    ]}
+    ctx.watchlist = {"items": [{"name": "private"}]}
+    ctx.sellside = [{"title": "[fake](https://example.org)", "org_name": "研报", "publish_date": "2026-08-02"}]
+    gen = Mock()
+    service = DailyDigestService(digest_db, collector=FakeCollector(ctx), generator=gen)
+    service.notify = Mock()
+    report = service.generate(REPORT_DATE)
+    digest_db.expire_all()
+    saved = digest_db.get(DailyDigest, report.id)
+    assert saved.status == "partial" and saved.llm_model is None
+    assert saved.data_snapshot_json["edition"] == "public_data_brief"
+    assert "0.00%" in saved.content_md and "科技" in saved.content_md
+    assert all(s not in saved.content_md for s in ("private", "缺值", "[fake]("))
+    with pytest.raises(ValueError, match="protected"):
+        service.generate(REPORT_DATE)
+    gen.generate.assert_not_called()
+    service.notify.assert_not_called()
+
+
+def test_empty_public_brief_cannot_be_notified(digest_db, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("M3_TRIAL_USER_ID", "777")
+    service = DailyDigestService(digest_db, collector=FakeCollector(_fake_ctx()))
+    service.notify = Mock()
+    with pytest.raises(ValueError, match="No dated"):
+        service.generate(REPORT_DATE)
+    assert digest_db.scalar(select(DailyDigest)).status == "failed"
+    assert not digest_db.scalar(select(ReportMetadata))
+    service.notify.assert_not_called()

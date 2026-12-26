@@ -93,3 +93,24 @@ def test_record_etl_decorator_applied():
     assert "daily_digest" in values, (
         f"@record_etl 未生效或 job_id 不匹配（freevars={free_vars}）"
     )
+
+
+def test_public_brief_has_explicit_partial_reason(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.core.etl_log_helper import _resolve_status
+    from app.services.digest import service
+
+    monkeypatch.setattr(sched, "SessionLocal", MagicMock())
+    monkeypatch.setattr(service, "trial_replay_blocked", lambda *_: False)
+    brief = SimpleNamespace(
+        status="partial",
+        sections_json=[{"key": "macro", "status": "success"}],
+        data_snapshot_json={"edition": "public_data_brief"},
+    )
+    monkeypatch.setattr(service.DailyDigestService, "generate", lambda *_: brief)
+    result = sched._run_daily_digest_locked.__wrapped__()
+    assert result == {"written": 1, "partial_reason": "public_data_brief"}
+    assert _resolve_status(result) == "partial"
+    assert _resolve_status({**result, "error": "failure"}) == "failed"
