@@ -230,7 +230,9 @@ class NewsSummaryService:
     ) -> tuple[str | None, int | None]:
         """Single LLM call with one 429 retry — mirrors
         ``NewsTranslationService._call_llm_with_retry``."""
-        for attempt in range(2):
+        from app.services.llm import trial
+
+        for attempt in range(1 if trial.enabled() else 2):
             try:
                 start = time.monotonic()
                 content = provider.chat(
@@ -264,7 +266,7 @@ class NewsSummaryService:
             except Exception as exc:
                 msg = str(exc).lower()
                 is_429 = "429" in msg or "rate" in msg
-                if is_429 and attempt == 0:
+                if is_429 and not trial.enabled() and attempt == 0:
                     logger.warning("News summary LLM 429; retrying in 2s")
                     time.sleep(2.0)
                     continue

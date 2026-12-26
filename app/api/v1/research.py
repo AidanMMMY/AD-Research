@@ -199,7 +199,7 @@ def get_ai_status(
         info.update(setup_url=url, monthly_cost_estimate=cost)
     if trial.enabled():
         info.update(trial.state())
-        info["monthly_cost_estimate"] = "方舟标准 API" if trial.uses_ark() else "个人订阅试用"
+        info["monthly_cost_estimate"] = "方舟标准 API" if trial.uses_ark() else "MiniMax 个人订阅"
     return AIStatusResponse(**info)
 
 

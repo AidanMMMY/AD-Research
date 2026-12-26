@@ -266,3 +266,15 @@ it('公开数据版标明采集时间并区分自动分析与人工补充', asyn
   expect(view.getByText('采集于北京时间 2026-12-26 06:31')).toBeTruthy();
   expect(view.queryByText(/补充版|未通过全部完整性检查/)).toBeNull();
 });
+
+it('M3 补生成分别展示资讯窗口、采集时间和资料缺口', async () => {
+  mocked.getLatest.mockResolvedValue({ data: { ...REPORT,
+    sections_json: REPORT.sections_json.map(s => ({ ...s, status: 'success' })),
+    data_snapshot_json: { edition: 'm3_daily', repaired: true, coverage_gaps: ['sellside'],
+      snapshot_at: '2026-12-26T09:15:00+00:00', window_end: '2026-12-26T06:30:00+08:00' } } } as never);
+  const view = renderWithProviders(<Digest />);
+  expect(await view.findByText('资讯截至北京时间 2026-12-26 06:30')).toBeTruthy();
+  expect(view.getByText('采集于北京时间 2026-12-26 17:15')).toBeTruthy();
+  expect(view.getByText(/当日补生成/)).toBeTruthy();
+  expect(view.getByText(/数据覆盖不足 · 券商研报/)).toBeTruthy();
+});

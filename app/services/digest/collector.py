@@ -199,7 +199,8 @@ class DigestDataCollector:
                 continue
             items = "；".join(
                 f"{i + 1}. {r.get('etf_name')}({r.get('etf_code')}) "
-                f"{float(r.get('composite_score') or 0):.1f}分"
+                + (f"{float(r['composite_score']):.1f}分" if r.get("composite_score") is not None else "评分缺失")
+                + f"（{r.get('trade_date') or '日期未知'}）"
                 for i, r in enumerate(rows)
             )
             lines.append(f"{label}评分 Top10：{items}")

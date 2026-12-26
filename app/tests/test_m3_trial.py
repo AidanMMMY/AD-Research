@@ -15,6 +15,7 @@ OTHER = SimpleNamespace(id=74, role="admin")
 @pytest.fixture
 def gate(monkeypatch):
     monkeypatch.setenv("M3_TRIAL_USER_ID", str(OWNER.id))
+    monkeypatch.delenv("M3_WORKFLOWS_ENABLED", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "glm")
     monkeypatch.setenv("LLM_PROVIDER_CHAIN", "glm")
     monkeypatch.setenv("MINIMAX_CN_API_KEY", "test-only")
@@ -31,6 +32,7 @@ def gate(monkeypatch):
         "samples",
         "quota",
         "events",
+        "outputs",
         "blocked",
         "read",
     ):
@@ -54,40 +56,34 @@ def test_only_selected_identity_no_background_or_alternate(gate):
     assert trial.report()["5h"]["attempts"] == 0
 
 
-def test_reserved_capacity_and_rate(gate):
-    with trial.scope(OWNER, "article"):
-        for _ in range(3):
-            with trial.reservation():
-                pass
-        with pytest.raises(trial.TrialPaused), trial.reservation():
-            pytest.fail()
-    with trial.scope(OWNER, "research"):
-        with trial.reservation() as event:
-            event.update(input=99, output=2)
-        with pytest.raises(trial.TrialPaused), trial.reservation():
-            pytest.fail()
-    assert trial.state()["state"] == "cooldown"
-    assert trial.report()["7d"]["tokens"] == {"input": 99, "output": 2}
-
-
-def test_protect_interactive_and_stop_at_watermark(gate, monkeypatch):
-    monkeypatch.setattr(trial, "quota", lambda r: {"five_pct": 60, "week_pct": 10})
-    with trial.scope(OWNER, "translate"), pytest.raises(trial.TrialPaused), trial.reservation():
-        pytest.fail()
+def test_subscription_does_not_impose_local_attempt_or_watermark_limits(gate, monkeypatch):
+    monkeypatch.setattr(trial, "_fetch", lambda: 1 / 0)
+    gate.set(trial.PREFIX + "quota", '{"five_pct":97,"week_pct":98}')
+    with trial.scope(OWNER, "translate"):
+        for _ in range(50):
+            with trial.reservation() as event:
+                event.update(input=2, output=3)
+    assert trial.state() == {}
+    assert trial.report()["7d"]["tokens"] == {"input": 100, "output": 150}
+    gate.delete(trial.PREFIX + "quota")
     with trial.scope(OWNER, "chat"), trial.reservation():
         pass
-    monkeypatch.setattr(trial, "quota", lambda r: {"five_pct": 10, "week_pct": 85})
+    assert trial.report()["5h"]["attempts"] == 51
+
+
+def test_plan_pause_follows_real_reset(gate, monkeypatch):
+    import time
+
+    reset = int(time.time()) + 244
+    monkeypatch.setattr(trial, "quota", lambda r: {"five_end": reset, "week_end": reset + 5000})
+    err = RuntimeError("discard")
+    err.status_code = 429
+    err.body = {"code": 2056}
     with trial.scope(OWNER, "chat"), pytest.raises(trial.TrialPaused), trial.reservation():
-        pytest.fail()
+        raise err
+    assert trial.state()["state"] == "quota"
+    assert 240 <= trial.state()["retry_after"] <= 244
     assert trial.report()["5h"]["attempts"] == 1
-
-
-def test_failed_read_blocks_spending(gate, monkeypatch):
-    monkeypatch.setattr(trial, "_fetch", lambda: 1 / 0)
-    with trial.scope(OWNER, "chat"), pytest.raises(trial.TrialPaused), trial.reservation():
-        pytest.fail()
-    assert not gate.exists(trial.PREFIX + "inflight")
-    assert not gate.exists(trial.PREFIX + "attempts")
 
 
 @pytest.mark.parametrize(
@@ -118,3 +114,169 @@ def test_cooldown_no_provider_fallback_or_sensitive_telemetry(gate):
     with trial.scope(OWNER, "chat"):
         assert trial.preflight_blocked()
     assert trial.report()["5h"]["local_blocks"] == {"cooldown": 1, "preflight_cooldown": 1}
+
+
+@pytest.fixture
+def subscription(gate, monkeypatch, db_session):
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core import database
+    from app.models.user import User
+
+    monkeypatch.setenv("M3_WORKFLOWS_ENABLED", "1")
+    monkeypatch.setenv("MINIMAX_CN_API_KEY", "sk-cp-" + "local-only")
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+    db_session.add(User(id=OWNER.id, username="mock", is_active=True, password_hash="disabled"))
+    db_session.commit()
+    yield db_session
+
+
+def test_scheduler_rechecks_owner_and_disallows_ark(subscription, monkeypatch):
+    from app.models.user import User
+
+    with trial.workflow("rating"):
+        assert get_llm_provider().provider_names == ["minimax"]
+    with trial.scope(OWNER, "rating"):
+        assert not trial.permitted()
+    subscription.get(User, OWNER.id).is_active = False
+    subscription.commit()
+    with pytest.raises(trial.TrialPaused), trial.workflow("digest"):
+        pytest.fail()
+    monkeypatch.setenv("ALLOY_PERSONAL_TEXT_BACKEND", "ark")
+    assert not trial.workflows()
+
+
+@pytest.mark.parametrize("mode", ["fresh", "failed", "429"])
+def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
+    from datetime import datetime
+    from unittest.mock import Mock
+
+    from app.api.v1.digest import _to_detail
+    from app.models.digest import DailyDigest
+    from app.services.digest.collector import SHANGHAI, DigestDataCollector
+    from app.services.digest.context import PUBLIC_SCOPE, DigestContext
+    from app.services.digest.service import DailyDigestService
+
+    db = subscription
+    day = datetime.now(SHANGHAI).date()
+    ctx = DigestContext(
+        day,
+        *DigestDataCollector.compute_window(day),
+        macro={"items": [{"value": 1}]},
+        facts={"macro": "测试数据"},
+    )
+    old = mode != "fresh"
+    if old:
+        db.add(
+            DailyDigest(
+                report_date=day,
+                status="partial",
+                content_md="空",
+                summary_md="空",
+                data_snapshot_json={"scope": PUBLIC_SCOPE},
+                sections_json=[{"status": "failed"}] * 6,
+            )
+        )
+        db.commit()
+    calls = []
+
+    def create(**kw):
+        assert kw["model"] == "MiniMax-M3"
+        calls.append(kw["max_tokens"])
+        if mode == "429":
+            error = RuntimeError("redacted")
+            error.status_code = 429
+            raise error
+        return SimpleNamespace(
+            model="MiniMax-M3",
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=8),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(
+                        content="测试正文" * 100 if len(calls) <= 6 else "摘要"
+                    ),
+                )
+            ],
+        )
+
+    monkeypatch.setattr(
+        "app.services.llm.minimax_provider.OpenAI",
+        lambda **_: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    service = DailyDigestService(db, collector=SimpleNamespace(collect=lambda d: ctx))
+    service.notify = Mock()
+    if mode == "429":
+        with pytest.raises(trial.TrialPaused):
+            service.generate(day, repair_failed=True)
+        assert len(calls) == 1 and db.query(DailyDigest).one().content_md == "空"
+    else:
+        row = service.generate(day, repair_failed=old)
+        assert row.summary_md == "摘要" and row.llm_model == "MiniMax-M3"
+        assert row.status == "partial" and len(row.sections_json) == 6
+        assert ("prior_failed_run" in row.data_snapshot_json) == old
+        assert "prior_failed_run" not in _to_detail(row).data_snapshot_json
+        with pytest.raises(ValueError, match="protected"):
+            service.generate(day, repair_failed=True)
+        assert len(calls) == 7
+    service.notify.assert_not_called()
+
+
+def test_fresh_rating_writes_once_then_summary_and_translation(subscription, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.services.news import scheduler_jobs
+    from app.services.news._model_loader import NewsArticle
+
+    db = subscription
+    NewsArticle.__table__.create(db.get_bind(), checkfirst=True)
+    monkeypatch.setattr(scheduler_sentiment, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    token = uuid4().hex
+    for offset in (0, 2):
+        db.add(
+            NewsArticle(
+                source="local",
+                source_id=str(offset),
+                url="https://example.org/" + token + str(offset),
+                url_hash=token + str(offset),
+                title="Test news " + token,
+                body="Public article example for a local test. " * 8,
+                language="en",
+                published_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=offset),
+            )
+        )
+    db.commit()
+
+    def create(**kw):
+        val = {
+            "rating": '{"importance":3,"event_category":"macro","symbols":[]}',
+            "news_summary": "测试中文摘要内容，仅用于验证持久化与单次调用。",
+            "news_translate": "测试翻译正文。",
+        }[trial.request_kind()]
+        return SimpleNamespace(
+            model="MiniMax-M3",
+            usage=SimpleNamespace(prompt_tokens=5, completion_tokens=8),
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=val))],
+        )
+
+    monkeypatch.setattr(
+        "app.services.llm.minimax_provider.OpenAI",
+        lambda **_: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    assert scheduler_sentiment.run_news_article_categorization() == 1
+    assert scheduler_sentiment.run_news_article_categorization() == 0
+    assert scheduler_sentiment.run_source_sentiment_backfill(["local"]) == 0
+    new = db.query(NewsArticle).filter_by(source_id="0").one()
+    assert new.importance == 3 and new.sentiment_processed_at
+    assert db.query(NewsArticle).filter_by(source_id="2").one().importance is None
+    assert scheduler_jobs.run_summarize_pending_job.__wrapped__()["written"] == 1
+    assert scheduler_jobs.run_translate_pending_job.__wrapped__()["written"] == 1
+    db.refresh(new)
+    assert new.summary_zh and new.title_zh
+    assert trial.report()["5h"]["actions"]["rating"] == 1

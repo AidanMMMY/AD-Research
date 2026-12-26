@@ -19,8 +19,8 @@ export function aiStatusMessage(data?: AIStatus) {
   const minutes = Math.ceil((data.retry_after ?? 0) / 60);
   const next = minutes > 0 ? `约 ${minutes} 分钟后可再次尝试。` : '';
   if (data.state === 'restricted') return '此账号暂未开放 AI 生成。';
-  if (data.state === 'quota' && data.monthly_cost_estimate === '个人订阅试用') {
-    return '已达到订阅用量保护线，生成暂时暂停。';
+  if (data.state === 'quota' && data.monthly_cost_estimate === 'MiniMax 个人订阅') {
+    return 'MiniMax 订阅额度暂不可用。' + next;
   }
   if (data.state === 'quota') return name + ' 标准 API 额度或资源包不足。' + next;
   if (data.state === 'auth') return name + ' 接口授权失败，请检查服务端凭据与权限。';

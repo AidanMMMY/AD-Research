@@ -58,6 +58,9 @@ export interface DigestReport {
   sections_json: DigestSection[];
   data_snapshot_json?: {
     edition?: string;
+    coverage_gaps?: string[];
+    window_end?: string;
+    repaired?: boolean;
     snapshot_at?: string;
     degraded?: string[];
     package_rows?: Record<string, number>;

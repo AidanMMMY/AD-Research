@@ -140,7 +140,7 @@ class MiniMaxProvider(LLMProvider):
         if self._client is None:
             raise RuntimeError("MiniMax unavailable")
         if trial.enabled() and (len(str(messages)) > 24000 or max_tokens > 4096):
-            raise trial.TrialPaused("M3 prompt exceeds trial limit")
+            raise trial.TrialPaused("M3 prompt exceeds context guard")
         with trial.reservation() as event:
             return self._generate(messages, max_tokens, temperature, event)
 
@@ -150,7 +150,7 @@ class MiniMaxProvider(LLMProvider):
         is_m3 = self.model == _DEFAULT_MODEL
         # M3 chat defaults to extended thinking. The compact JSON and
         # translation tasks must leave room for the actual response.
-        compact = is_m3 and event.get("kind") in {"research", "summary", "translate", "article"}
+        compact = is_m3 and event.get("kind") in {"research", "summary", "translate", "article", *trial.WORKFLOWS}
         response = self._client.chat.completions.create(
             model=self.model,
             messages=messages,

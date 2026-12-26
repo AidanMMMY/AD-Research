@@ -73,7 +73,10 @@ def _to_detail(digest: DailyDigest) -> DigestDetail:
         content_md=digest.content_md,
         # 前端按数组渲染，None → [] 兜底
         sections_json=digest.sections_json or [],
-        data_snapshot_json=digest.data_snapshot_json,
+        data_snapshot_json=(
+            {k: v for k, v in digest.data_snapshot_json.items() if k != "prior_failed_run"}
+            if digest.data_snapshot_json else None
+        ),
         llm_model=digest.llm_model,
         error_msg=digest.error_msg,
         report_metadata_id=digest.report_metadata_id,
@@ -207,8 +210,12 @@ def regenerate_digest(
     if trial_replay_blocked(db, target):
         raise HTTPException(
             status_code=409,
-            detail="今日已有研报记录。个人试用期间不重复生成公共研报，原记录已保留。",
+            detail="今日已有研报记录。已保留原记录，避免重复调用。",
         )
+    from app.services.llm import trial
+
+    if trial.workflows() and not trial.owner(_):
+        raise HTTPException(status_code=403, detail="当前账号无权触发个人订阅生成。")
     threading.Thread(
         target=run_daily_digest,
         kwargs={"target_date": target},

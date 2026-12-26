@@ -49,7 +49,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import DataProviderError
 from app.models.etf import ETFInfo
 from app.models.research import SentimentData
-from app.services.llm import LLMService, get_llm_provider
+from app.services.llm import LLMService, get_llm_provider, trial
 from app.services.news.sentiment import prompts
 from app.services.news.sentiment.cache import SentimentCache
 from app.services.news.sentiment.monitor import LLMPipelineMonitor
@@ -292,6 +292,8 @@ class SentimentPipeline:
         start = time.time()
 
         cached = self.cache.get_article(url)
+        if cached is not None and trial.workflows() and cached.get("importance") not in range(1, 6):
+            cached = None
         if cached is not None:
             self.monitor.record_cache_hit()
             result.cache_hit = True
@@ -335,6 +337,14 @@ class SentimentPipeline:
                 prompts.ENTITY_EXTRACTION_PROMPT.format(title=title, body=body),
                 max_tokens=600,
             )
+            if trial.workflows() and (
+                not isinstance(entity, dict) or type(entity.get("importance")) is not int
+                or entity["importance"] not in range(1, 6)
+                or not isinstance(entity.get("symbols"), list)
+                or not isinstance(entity.get("event_category"), str)
+                or not entity["event_category"].strip()
+            ):
+                raise DataProviderError("Invalid article rating")
             result.entity = entity or {}
             result.importance = self._coerce_importance((entity or {}).get("importance"))
 
@@ -410,7 +420,8 @@ class SentimentPipeline:
             )
             return result
         except Exception as exc:
-            logger.exception("process_article failed for %s", url)
+            logger.warning("Article rating failed (%s)", type(exc).__name__)
+            result.success = False
             result.error = str(exc)
             result.duration_ms = int((time.time() - start) * 1000)
             # 失败标记（10 分钟 TTL）——下次调度周期直接跳过，防烧钱重试。

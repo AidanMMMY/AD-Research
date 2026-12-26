@@ -15,12 +15,15 @@ export default function Coverage({report}: {report: DigestReport}) {
   const degraded = Array.isArray(meta?.degraded) ? meta.degraded : [];
   const gaps = new Set([
     ...degraded.map(key => sources[key]),
+    ...(meta?.coverage_gaps ?? []).map(key => sources[key]),
     ...Object.entries(meta?.package_rows ?? {}).filter(([,count]) => count === 0).map(([key]) => sources[key]),
   ].filter(Boolean));
   const snapshot = meta?.snapshot_at && formatDateTime(meta.snapshot_at.replace(' ', 'T'), 'YYYY-MM-DD HH:mm', '');
+  const automated = meta?.edition === 'm3_daily';
+  const windowEnd = automated && meta.window_end && formatDateTime(meta.window_end, 'YYYY-MM-DD HH:mm', '');
   const dataOnly = meta?.edition === 'public_data_brief';
   const manual = meta?.edition === 'public_data_review';
-  if (report.status !== 'partial' && !manual && !dataOnly && !gaps.size && !failed.length) return null;
+  if (report.status !== 'partial' && !automated && !manual && !dataOnly && !gaps.size && !failed.length) return null;
   return <div className="digest-coverage" aria-label="研报覆盖说明" role="note">
     {dataOnly ? <strong>公开数据版 · 自动分析未开放，仅展示有日期和来源的资料</strong> : failed.length > 0 ? <strong>{failed.length === sections.length
       ? `全部 ${failed.length} 节生成失败，暂无有效正文`
@@ -28,8 +31,10 @@ export default function Coverage({report}: {report: DigestReport}) {
       complete ? <strong>{sections.length} 节正文齐全</strong> : null}
     {gaps.size > 0 && <span>数据覆盖不足 · {[...gaps].join('、')}</span>}
     {manual && <span>公开数据补充版 · 未使用自动模型撰稿</span>}
-    {snapshot && <span>{dataOnly ? '采集于北京时间' : '数据截至北京时间'} {snapshot}</span>}
+    {automated && <span>{meta.repaired ? '当日补生成 · 原失败记录已保留' : '自动生成'} · 仅用公开资料</span>}
+    {windowEnd && <span>资讯截至北京时间 {windowEnd}</span>}
+    {snapshot && <span>{dataOnly || automated ? '采集于北京时间' : '数据截至北京时间'} {snapshot}</span>}
     {report.status === 'partial' && !dataOnly && !manual && !failed.length && !gaps.size &&
-      <span>报告未通过全部完整性检查，具体原因未记录。</span>}
+      <span>{automated ? '正文篇幅或章节格式未达标。' : '报告未通过全部完整性检查，具体原因未记录。'}</span>}
   </div>;
 }

@@ -877,6 +877,7 @@ def _worker_articles_24h(db: Session, job_id: str) -> int:
 
 _WORKER_REASONS = {
     "no_articles", "missing_credentials", "invalid_credentials", "auth_unavailable",
+    "generation_busy", "subscription_cooldown",
     "personal_trial", "provider_unavailable", "http_403_cooldown", "connection_cooldown",
     "lock_in_use", "no_recent_verified_filings", "write_error", "symbol_error",
 }

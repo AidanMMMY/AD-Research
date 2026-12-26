@@ -26,6 +26,8 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.services.llm import trial
+
 logger = logging.getLogger(__name__)
 
 
@@ -58,6 +60,8 @@ def _pending_summary_ids(db, limit: int) -> list[int]:
         .order_by(NewsArticle.importance.desc(), NewsArticle.published_at.desc())
         .limit(limit)
     )
+    if trial.workflows():
+        stmt = stmt.where(*trial.fresh_news(NewsArticle))
     return list(db.execute(stmt).scalars().all())
 
 
@@ -75,7 +79,7 @@ def run_summarize_pending(batch_size: int | None = None) -> dict[str, Any]:
     from app.services.news.summary_service import NewsSummaryService
 
     settings = get_settings()
-    limit = batch_size or settings.news_summary_batch_size
+    limit = 1 if trial.enabled() else (batch_size or settings.news_summary_batch_size)
 
     # Up-front provider gate: no point selecting rows we cannot process.
     provider = get_llm_provider()

@@ -32,6 +32,7 @@ from app.services.digest.prompts import (
     build_section_user_prompt,
     build_summary_user_prompt,
 )
+from app.services.llm import trial
 from app.services.llm.trial import TrialPaused
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,8 @@ class DigestGenerator:
 
     def _call_llm(self, user_prompt: str, max_tokens: int) -> str | None:
         """调用 LLM，最多 1+2 次尝试；失败/占位串返回 None。"""
-        for attempt in range(1 + len(_RETRY_BACKOFF_SECONDS)):
+        scheduled = trial.request_kind() == "digest"
+        for attempt in range(1 if scheduled else 1 + len(_RETRY_BACKOFF_SECONDS)):
             try:
                 content = self.provider.chat(
                     messages=[{"role": "user", "content": user_prompt}],
@@ -123,6 +125,8 @@ class DigestGenerator:
                 logger.warning(
                     "digest LLM attempt %d failed: %s", attempt + 1, exc
                 )
+            if scheduled:
+                raise TrialPaused("Digest output unavailable")
             if attempt < len(_RETRY_BACKOFF_SECONDS):
                 _sleep(_RETRY_BACKOFF_SECONDS[attempt])
         return None
@@ -137,6 +141,9 @@ class DigestGenerator:
             f"{ctx.window_start.strftime('%Y-%m-%d %H:%M')} 至 "
             f"{ctx.window_end.strftime('%Y-%m-%d %H:%M')}（北京时间）"
         )
+        scheduled = trial.request_kind() == "digest"
+        if scheduled:
+            window_text += "。仅为资讯窗口。行情及宏观使用采集时可见的最近有日期样本，切勿称为当天收盘。"
         title = f"{ctx.report_date.strftime('%Y-%m-%d')} 每日综合研报"
 
         section_records: list[dict[str, Any]] = []
@@ -154,6 +161,8 @@ class DigestGenerator:
             # 一次），拼装前剥掉开头的标题行，避免页面上出现双标题。
             if ok:
                 text = _strip_leading_heading(text)
+            if scheduled and (not ok or not text.strip() or SECTION_FALLBACK_TEXT in text):
+                raise TrialPaused("Empty digest section")
             bodies.append((spec, text, ok))
             section_records.append(
                 {
@@ -177,6 +186,8 @@ class DigestGenerator:
         summary = self._call_llm(
             build_summary_user_prompt(content_md), _SUMMARY_MAX_TOKENS
         )
+        if scheduled and not summary:
+            raise TrialPaused("Missing digest summary")
         if not summary:
             first_body = bodies[0][1]
             summary = first_body[:200]

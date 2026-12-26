@@ -207,6 +207,8 @@ def _pending_translation_ids(db, limit: int) -> list[int]:
         .order_by(NewsArticle.published_at.desc())
         .limit(limit)
     )
+    if trial.workflows():
+        stmt = stmt.where(*trial.fresh_news(NewsArticle), body_importance_ok)
     return list(db.execute(stmt).scalars().all())
 
 
@@ -220,9 +222,9 @@ def run_translate_pending(batch_size: int | None = None) -> dict[str, Any]:
     from app.core.database import SessionLocal
 
     settings = get_settings()
-    if trial.enabled():
+    if trial.enabled() and trial.request_kind() != "news_translate":
         return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "personal_trial"}
-    limit = batch_size or settings.news_translation_batch_size
+    limit = 1 if trial.enabled() else (batch_size or settings.news_translation_batch_size)
 
     db = SessionLocal()
     try:
@@ -236,6 +238,16 @@ def run_translate_pending(batch_size: int | None = None) -> dict[str, Any]:
     # Generous budget: the drain tick is allowed to finish its batch.
     # ``max_instances=1`` on the APScheduler registration prevents
     # overlap when a tick runs long.
+    if trial.enabled():
+        # Run inline so that the trusted context cannot be lost in the thread pool.
+        from app.core.redis_client import redis_lock
+
+        with redis_lock(f"news_translate:{ids[0]}", expire_seconds=300) as acquired:
+            if not acquired:
+                return {"fetched": 1, "written": 0, "skip_count": 1}
+            item = _translate_one(ids[0])
+            saved = int(bool(item.get("title_new") or item.get("translated")))
+            return {"fetched": 1, "written": saved, "skip_count": 1 - saved}
     stats = auto_translate_for_ids(ids, time_budget_sec=600)
     return {
         "fetched": len(ids),

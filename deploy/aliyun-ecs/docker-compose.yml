@@ -152,6 +152,7 @@ services:
     environment:
       <<: *backend-env
       # Only the two HTTP services may use the owner-selected text backend.
+      M3_WORKFLOWS_ENABLED: ${M3_WORKFLOWS_ENABLED:-1}
       ALLOY_PERSONAL_TEXT_BACKEND: ${ALLOY_PERSONAL_TEXT_BACKEND:-minimax}
       ALLOY_ARK_ALLOW_BILLING: ${ALLOY_ARK_ALLOW_BILLING:-0}
       ALLOY_ARK_MONTH_CENTS: ${ALLOY_ARK_MONTH_CENTS:-0}
@@ -214,6 +215,7 @@ services:
     environment:
       <<: *backend-env
       # Only the two HTTP services may use the owner-selected text backend.
+      M3_WORKFLOWS_ENABLED: ${M3_WORKFLOWS_ENABLED:-1}
       ALLOY_PERSONAL_TEXT_BACKEND: ${ALLOY_PERSONAL_TEXT_BACKEND:-minimax}
       ALLOY_ARK_ALLOW_BILLING: ${ALLOY_ARK_ALLOW_BILLING:-0}
       ALLOY_ARK_MONTH_CENTS: ${ALLOY_ARK_MONTH_CENTS:-0}

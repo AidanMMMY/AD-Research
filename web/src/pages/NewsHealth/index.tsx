@@ -105,7 +105,8 @@ function workerStatusProps(status: string): { variant: ThemeTagVariant; label: s
 const reasonLabels: Record<string, string> = {
   no_articles: '本次未取回文章', missing_credentials: '未配置访问凭据',
   invalid_credentials: '访问凭据无效', auth_unavailable: '暂时无法验证凭据',
-  personal_trial: '个人试用期间暂停后台生成', provider_unavailable: '模型暂不可用',
+  generation_busy: '等待当前生成任务完成', subscription_cooldown: '订阅接口冷却或暂不可用',
+  personal_trial: '个人订阅后台任务未启用', provider_unavailable: '模型暂不可用',
   http_403_cooldown: '上游拒绝访问（403），每 30 分钟复查',
   connection_cooldown: '连接失败，每 30 分钟复查', lock_in_use: '已有任务在执行',
   no_recent_verified_filings: '近期无已核实披露', write_error: '写入异常', symbol_error: '部分标的获取失败',

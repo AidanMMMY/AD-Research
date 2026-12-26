@@ -1516,9 +1516,15 @@ def run_translate_pending_job() -> dict[str, int]:
     the historical backfill, newest first. Fully fail-safe — an LLM
     outage records a failed run instead of crashing the scheduler.
     """
+    from app.services.llm import trial
     from app.services.news.scheduler_translate_news import run_translate_pending
 
-    return run_translate_pending()
+    with trial.scheduled("news_translate") as ready:
+        if not ready:
+            return {"skipped": True, "skip_reason": trial.deferral_reason(), "written": 0}
+        result = run_translate_pending()
+        trial.record_output("news_translate", result.get("fetched", 0), result.get("written", 0))
+        return result
 
 
 # ── AI summary drain (added 2026-07-29, 方向 D) ──
@@ -1534,9 +1540,11 @@ def run_summarize_pending_job() -> dict[str, Any]:
     from app.services.llm import trial
     from app.services.news.scheduler_summarize_news import run_summarize_pending
 
-    if trial.enabled():
-        return {"skipped": True, "skip_reason": "personal_trial", "written": 0}
-    result = dict(run_summarize_pending())
+    with trial.scheduled("news_summary") as ready:
+        if not ready:
+            return {"skipped": True, "skip_reason": trial.deferral_reason(), "written": 0}
+        result = dict(run_summarize_pending())
+        trial.record_output("news_summary", result.get("fetched", 0), result.get("written", 0))
     if result.get("reason") == "provider_unavailable":
         return {"skipped": True, "skip_reason": "provider_unavailable", "written": 0}
     # A number of skipped articles is not a job-level skip.

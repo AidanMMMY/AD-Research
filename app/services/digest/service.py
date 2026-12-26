@@ -30,6 +30,7 @@ from app.models.scoring import ReportMetadata
 from app.services.digest.collector import DigestDataCollector
 from app.services.digest.context import PUBLIC_SCOPE, DigestContext
 from app.services.digest.generator import DigestGenerator, DigestResult
+from app.services.digest.prompts import SECTIONS
 from app.services.digest.public_brief import EDITION, build_brief
 from app.services.llm import trial
 
@@ -71,7 +72,7 @@ class DailyDigestService:
     # 主流程
     # ------------------------------------------------------------------
 
-    def generate(self, target_date: date | None = None) -> DailyDigest:
+    def generate(self, target_date: date | None = None, *, repair_failed: bool = False) -> DailyDigest:
         """生成指定日期（窗口结束日）的日报；同日重生成走 upsert 覆盖。
 
         整体异常（聚合/生成之外的 DB 错误等）→ status=failed 落库后
@@ -88,6 +89,12 @@ class DailyDigestService:
         if isinstance(collector, DigestDataCollector) and target_date != today:
             raise ValueError("Live digest collection only supports today's date")
 
+        if trial.workflows():
+            if target_date != today:
+                raise ValueError("Subscription digest only supports today")
+            return self._subscription_digest(collector, target_date, repair_failed)
+        if repair_failed:
+            raise ValueError("Subscription workflow unavailable")
         if data_only and trial_replay_blocked(self.db, target_date):
             raise ValueError("Existing public digest protected")
         digest = self._get_or_create(target_date)
@@ -148,7 +155,7 @@ class DailyDigestService:
         B7 在 NotificationService 内部按 report_type=="daily_digest"
         分流到邮件全文 / Telegram 通道。failed 状态不推送。
         """
-        if (digest.data_snapshot_json or {}).get("edition") == EDITION:
+        if (digest.data_snapshot_json or {}).get("edition") in (EDITION, "m3_daily"):
             return []
         if digest.status not in ("success", "partial"):
             logger.info("digest %s status=%s, skip notify", digest.report_date, digest.status)
@@ -184,6 +191,81 @@ class DailyDigestService:
     # ------------------------------------------------------------------
     # 内部
     # ------------------------------------------------------------------
+
+    def _subscription_digest(self, collector, target, repair_failed):
+        """Called under the scheduler's daily lock. Publish only after seven valid outputs."""
+        query = select(DailyDigest).where(DailyDigest.report_date == target)
+        old = self.db.scalar(query)
+        prior = None
+        if old is not None:
+            sections = old.sections_json or []
+            if not (
+                repair_failed
+                and old.status in ("partial", "failed")
+                and (old.data_snapshot_json or {}).get("scope") == PUBLIC_SCOPE
+                and len(sections) == len(SECTIONS)
+                and all(row.get("status") == "failed" for row in sections)
+                and not old.llm_model
+            ):
+                raise ValueError("Existing public digest protected")
+            prior = {
+                "id": old.id, "status": old.status, "sections": sections,
+                "started": old.started_at.isoformat() if old.started_at else None,
+                "finished": old.finished_at.isoformat() if old.finished_at else None,
+                "snapshot": old.data_snapshot_json, "title": old.title,
+                "summary": old.summary_md, "content": old.content_md,
+            }
+        elif repair_failed:
+            raise ValueError("No failed digest to repair")
+        self.db.rollback()
+        started = datetime.now(UTC)
+        with trial.workflow("digest"):
+            if trial.preflight_blocked():
+                raise trial.TrialPaused("MiniMax cooldown")
+            ctx = collector.collect(target)
+            snapshot = datetime.now(UTC)
+            meta = ctx.snapshot_meta()
+            counts = meta["package_rows"]
+            if not any(counts.values()):
+                raise ValueError("No public observations")
+            gaps = [key for key, count in counts.items() if not count or key in ctx.degraded]
+            self.db.rollback()  # Release the connection over the seven sequential HTTP calls.
+            result = (self.generator or DigestGenerator()).generate(ctx)
+        if not (
+            result.llm_model == "MiniMax-M3"
+            and result.summary_md.strip()
+            and result.content_md.strip()
+            and [s["key"] for s in result.sections] == [spec.key for spec in SECTIONS]
+            and all(s["status"] == "success" and s["chars"] > 0 for s in result.sections)
+        ):
+            raise ValueError("Incomplete subscription digest")
+        # Re-read instead of overwriting an intervening edition.
+        current = self.db.scalar(query.with_for_update().execution_options(populate_existing=True))
+        if prior:
+            if (current is None or current.id != prior["id"] or current.status != prior["status"]
+                    or current.sections_json != prior["sections"] or current.data_snapshot_json != prior["snapshot"]
+                    or current.content_md != prior["content"] or current.summary_md != prior["summary"]
+                    or current.title != prior["title"] or current.llm_model):
+                raise ValueError("Digest changed during generation")
+            digest = current
+            meta["prior_failed_run"] = prior
+        elif current is not None:
+            raise ValueError("Existing public digest protected")
+        else:
+            digest = DailyDigest(report_date=target)
+            self.db.add(digest)
+        if gaps:
+            result.status = "partial"
+        digest.started_at = started
+        self._apply_result(digest, ctx, result)
+        digest.data_snapshot_json = {
+            **meta, "edition": "m3_daily", "snapshot_at": snapshot.isoformat(),
+            "repaired": bool(prior), "coverage_gaps": gaps,
+        }
+        digest.report_metadata_id = self._upsert_report_metadata(digest).id
+        self.db.commit()
+        self.db.refresh(digest)
+        return digest
 
     def _get_or_create(self, report_date: date) -> DailyDigest:
         digest = (

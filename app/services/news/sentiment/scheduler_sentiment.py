@@ -182,6 +182,8 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
     from app.services.news._model_loader import NewsArticle
 
     pending = db.query(NewsArticle).filter(NewsArticle.sentiment_processed_at.is_(None))
+    if trial.workflows():
+        pending = pending.filter(*trial.fresh_news(NewsArticle))
     order = (NewsArticle.published_at.desc(), NewsArticle.id.desc())
     if sources is not None:
         live = pending.with_entities(NewsArticle.id).order_by(*order).limit(60)
@@ -210,8 +212,15 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
 
 
 def _rate_pending(limit: int, sources: list[str] | None = None) -> int:
-    if trial.enabled() or limit <= 0 or sources == []:
+    if limit <= 0 or sources == [] or (trial.enabled() and sources is not None):
         return 0
+    with trial.scheduled("rating") as ready:
+        if not ready:
+            return 0
+        return _process_claims(min(limit, 1) if trial.enabled() else limit, sources)
+
+
+def _process_claims(limit: int, sources: list[str] | None) -> int:
     with redis_lock(f"{_LOCK_BATCH}_news", expire_seconds=600) as acquired:
         if not acquired:
             return 0
@@ -228,6 +237,16 @@ def _rate_pending(limit: int, sources: list[str] | None = None) -> int:
 
             results = _run_async(_go())
             ok = sum(1 for r in results if r.success)
+            if trial.workflows():
+                from app.services.news._model_loader import NewsArticle
+
+                saved = db.query(NewsArticle.id).filter(
+                    NewsArticle.id.in_([a["id"] for a in articles]),
+                    NewsArticle.sentiment_processed_at.isnot(None),
+                    NewsArticle.importance.between(1, 5),
+                ).count()
+                ok = min(saved, ok)
+                trial.record_output("rating", len(articles), ok, sum(r.cache_hit for r in results))
             logger.info(
                 "News rating queue=%s claimed=%d successful=%d cache_hits=%d",
                 "live" if sources is None else "backfill",

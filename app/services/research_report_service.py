@@ -416,9 +416,19 @@ class ResearchReportService:
             logger.info("summarize_pending_reports: LLM API key not set, skipping")
             return 0
 
+        from app.services.llm import trial
+
+        fresh = []
+        if trial.workflows():
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+
+            fresh = [ResearchReport.publish_date == datetime.now(ZoneInfo("Asia/Shanghai")).date()]
+            batch_size = max_per_run = 1
+
         rows = (
             self.db.query(ResearchReport)
-            .filter(ResearchReport.summary.is_(None))
+            .filter(ResearchReport.summary.is_(None), *fresh)
             .filter(ResearchReport.summary_attempts < _MAX_SUMMARY_ATTEMPTS)
             .order_by(ResearchReport.publish_date.desc(), ResearchReport.id.asc())
             .limit(batch_size)

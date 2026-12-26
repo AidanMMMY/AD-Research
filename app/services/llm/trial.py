@@ -1,4 +1,4 @@
-"""Personal M3 trial. Only explicit, authenticated actions can reserve generation.
+"""MiniMax subscription workflows. Keep historic Redis keys for usage continuity.
 
 All processes share the durable Redis database. Store numeric usage, times and
 bounded classifications only. Do not put prompts, identities or keys in telemetry.
@@ -23,8 +23,7 @@ log = logging.getLogger(__name__)
 PREFIX = "llm:m3:trial:"
 WEEK = 7 * 86400
 WINDOW = 5 * 3600
-# Conservative local attempt ceilings, independent of shared account percentages.
-LIMITS = ((60, 4), (WINDOW, 12), (WEEK, 48))
+WORKFLOWS = {"digest", "rating", "news_summary", "news_translate", "report_summary"}
 OPTIONAL = {"translate", "summary", "article"}
 _KIND = ContextVar("m3_request_kind", default="")
 
@@ -39,6 +38,83 @@ def enabled():
 
 def uses_ark():
     return enabled() and os.getenv("ALLOY_PERSONAL_TEXT_BACKEND", "minimax") == "ark"
+
+
+def workflows():
+    """Require the configured subscription, never the Ark or pay-as-you-go route."""
+    return (
+        enabled()
+        and not uses_ark()
+        and os.getenv("M3_WORKFLOWS_ENABLED") == "1"
+        and os.getenv("MINIMAX_CN_API_KEY", "").startswith("sk-cp-")
+    )
+
+
+@contextlib.contextmanager
+def workflow(kind):
+    """Trusted scheduler paths only. The owner is checked at each job start."""
+    if not workflows() or kind not in WORKFLOWS:
+        raise TrialPaused("Scheduled subscription unavailable")
+    from app.core.database import SessionLocal
+    from app.models.user import User
+
+    uid = os.environ["M3_TRIAL_USER_ID"].strip()
+    if not uid.isdecimal() or int(uid) <= 0:
+        raise TrialPaused("Invalid subscription owner")
+    with SessionLocal() as db:
+        if not db.query(User.id).filter(User.id == int(uid), User.is_active.is_(True)).first():
+            raise TrialPaused("Inactive subscription owner")
+    token = _KIND.set(kind)
+    try:
+        yield
+    finally:
+        _KIND.reset(token)
+
+
+def deferral_reason():
+    if not workflows():
+        return "personal_trial"  # Existing ETL reason, kept for historical dashboards.
+    if state():
+        return "subscription_cooldown"
+    return "generation_busy"
+
+
+def deferred():
+    """Leave the next generation slot to the digest during its scheduled run."""
+    if not workflows() or state():
+        return True
+    r = get_redis_client()
+    return bool(r.exists("lock:daily_digest", PREFIX + "inflight"))
+
+
+@contextlib.contextmanager
+def scheduled(kind):
+    """Only the registered, fresh-data drains may use the subscription."""
+    from app.core.redis_client import redis_lock
+
+    if not enabled():
+        yield True
+        return
+    if deferred():
+        yield False
+        return
+    with redis_lock("m3_scheduled_news", expire_seconds=600) as acquired:
+        if not acquired or deferred():
+            yield False
+            return
+        with workflow(kind):
+            yield True
+
+
+def fresh_news(article):
+    # News timestamps are naive UTC. Never drain old backlogs on enablement.
+    from datetime import timedelta
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    return (
+        article.published_at.between(now - timedelta(hours=1), now),
+        article.duplicate_of.is_(None),
+    )
 
 
 def request_kind():
@@ -71,6 +147,23 @@ def _append(r, name, event, count):
         pipe.ltrim(key, 0, count - 1)
         pipe.expire(key, WEEK * 2)
         pipe.execute()
+
+
+def record_output(kind, selected, saved, cached=0):
+    if workflows() and kind in WORKFLOWS:
+        with contextlib.suppress(Exception):
+            _append(
+                get_redis_client(),
+                "outputs",
+                {
+                    "kind": kind,
+                    "at": int(time.time()),
+                    "selected": int(selected),
+                    "saved": int(saved),
+                    "cached": int(cached),
+                },
+                12000,
+            )
 
 
 def _percentage(value):
@@ -168,8 +261,9 @@ def _delay(r, reason, q, after):
     r.expire(PREFIX + "failures", WEEK)
     cooldown = min(1800, 90 * 2 ** min(failures - 1, 5))
     if reason == "plan":
-        reset = q["week_end"] if q["week_pct"] >= 90 else q["five_end"]
-        cooldown = max(1800, reset - int(time.time()))
+        reset = q.get("week_end") if q.get("week_pct", 0) >= 100 else q.get("five_end")
+        remaining = int(reset or 0) - int(time.time())
+        cooldown = remaining if remaining > 0 else 1800
     if reason == "account":
         cooldown = 86400
     seconds = max(after, cooldown)
@@ -178,29 +272,13 @@ def _delay(r, reason, q, after):
     return seconds
 
 
-def _budget(r, kind, q):
+def _record_attempt(r):
     now = time.time()
-    low = kind in OPTIONAL
-    if r.exists(PREFIX + "pause"):
-        raise TrialPaused("M3 cooling down")
-    if low and r.exists(PREFIX + "recover"):
-        raise TrialPaused("M3 recovery")
-    if max(q["five_pct"], q["week_pct"]) >= (60 if low else 85):
-        raise TrialPaused("M3 reserve protected")
     key = PREFIX + "attempts"
-    r.zremrangebyscore(key, "-inf", now - WEEK)
-    for period, limit in LIMITS:
-        if r.zcount(key, now - period, "+inf") >= limit:
-            raise TrialPaused("M3 local budget")
-    if low and r.zcount(PREFIX + "optional", now - WINDOW, "+inf") >= 3:
-        raise TrialPaused("M3 interactive reserve")
-    ticket = uuid4().hex
     with r.pipeline() as pipe:
-        pipe.zadd(key, {ticket: now})
+        pipe.zremrangebyscore(key, "-inf", now - WEEK)
+        pipe.zadd(key, {uuid4().hex: now})
         pipe.expire(key, WEEK)
-        if low:
-            pipe.zadd(PREFIX + "optional", {ticket: now})
-            pipe.expire(PREFIX + "optional", WINDOW)
         pipe.execute()
 
 
@@ -230,18 +308,29 @@ def reservation():
     event = None
     try:
         r = get_redis_client()
-        # One generation slot. Only interactive tasks may wait briefly for it.
-        lock = r.lock(PREFIX + "inflight", timeout=150, blocking_timeout=3)
+        if r.exists(PREFIX + "pause"):
+            raise TrialPaused("M3 cooling down")
+        # A scheduled digest may wait for the current operation to finish.
+        lock = r.lock(
+            PREFIX + "inflight", timeout=150, blocking_timeout=75 if kind == "digest" else 3
+        )
         if not lock.acquire(blocking=kind not in OPTIONAL):
             raise TrialPaused("M3 busy")
         try:
-            q = quota(r)
-            _budget(r, kind, q)
+            if r.exists(PREFIX + "pause"):
+                raise TrialPaused("M3 cooling down")
+            if kind in WORKFLOWS - {"digest"} and r.exists("lock:daily_digest"):
+                raise TrialPaused("M3 busy")
+            _record_attempt(r)
             event = {"at": int(time.time()), "kind": kind}
             try:
                 yield event
             except Exception as exc:
                 reason, status, code, after = classify(exc)
+                q = {}
+                if reason == "plan":
+                    with contextlib.suppress(Exception):
+                        q = quota(r)
                 seconds = _delay(r, reason, q, after)
                 event.update(
                     result=reason, http=status or event.get("http"), code=code, cooldown=seconds
@@ -255,7 +344,7 @@ def reservation():
                 r.delete(PREFIX + "failures")
             finally:
                 event["finished"] = int(time.time())
-                _append(r, "events", event, 500)
+                _append(r, "events", event, 15000)
         finally:
             lock.release()
     except TrialPaused as exc:
@@ -264,10 +353,6 @@ def reservation():
                 {
                     "M3 busy": "busy",
                     "M3 cooling down": "cooldown",
-                    "M3 recovery": "recovery",
-                    "M3 reserve protected": "watermark",
-                    "M3 local budget": "local_budget",
-                    "M3 interactive reserve": "interactive_reserve",
                 }.get(str(exc), "usage_check")
             )
         raise
@@ -287,19 +372,9 @@ def state():
         r = get_redis_client()
         ttl = r.ttl(PREFIX + "pause")
         if ttl > 0:
-            return {"available": False, "state": "cooldown", "retry_after": ttl}
-        data = json.loads(r.get(PREFIX + "quota") or "{}")
-        if max(data.get("five_pct", 0), data.get("week_pct", 0)) >= 85:
-            return {"available": False, "state": "quota", "retry_after": 60}
-        now = time.time()
-        for period, limit in reversed(LIMITS):
-            start = r.zrangebyscore(PREFIX + "attempts", now - period, "+inf", withscores=True)
-            if len(start) >= limit:
-                return {
-                    "available": False,
-                    "state": "cooldown",
-                    "retry_after": max(1, int(start[0][1] + period - now) + 1),
-                }
+            reason = r.get(PREFIX + "pause")
+            status = {"plan": "quota", "account": "auth"}.get(reason, "cooldown")
+            return {"available": False, "state": status, "retry_after": ttl}
         return {}
     except Exception:
         return {"available": False, "state": "unknown"}
@@ -318,12 +393,14 @@ def report():
         "pause_seconds": max(0, r.ttl(PREFIX + "pause")),
         "latest": samples[:1],
         "recent": events[:8],
+        "writes": [json.loads(s) for s in r.lrange(PREFIX + "outputs", 0, 11)],
     }
     for label, period in (("5h", WINDOW), ("24h", 86400), ("7d", WEEK)):
         rows = [e for e in events if e["at"] > now - period]
         checks = [s for s in samples if s["at"] > now - period]
         result[label] = {
             "attempts": r.zcount(PREFIX + "attempts", now - period, "+inf"),
+            "events_capped": len(events) >= 15000 and events[-1]["at"] > now - period,
             "results": dict(Counter(e["result"] for e in rows)),
             "provider_http": dict(Counter(str(e["http"]) for e in rows if e.get("http"))),
             "local_blocks": dict(Counter(e["reason"] for e in blocked if e["at"] > now - period)),

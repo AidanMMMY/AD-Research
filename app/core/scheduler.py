@@ -1148,7 +1148,7 @@ def run_research_reminders():
     return 0
 
 
-def run_daily_digest(target_date: date | None = None):
+def run_daily_digest(target_date: date | None = None, *, repair_failed: bool = False):
     """每日 06:30 (Asia/Shanghai) 生成 AI 综合研报（Daily Digest，B4）。
 
     骨架对齐 ``run_weekly_pool_reports``：``redis_lock("daily_digest")``
@@ -1164,11 +1164,11 @@ def run_daily_digest(target_date: date | None = None):
         if not acquired:
             print("⚠️ [SCHEDULER_WARN] Daily digest skipped: lock in use")
             return
-        return _run_daily_digest_locked(target_date)
+        return _run_daily_digest_locked(target_date, repair_failed=repair_failed)
 
 
 @record_etl("daily_digest")
-def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
+def _run_daily_digest_locked(target_date: date | None = None, *, repair_failed: bool = False) -> dict[str, Any]:
     """在 ``daily_digest`` 锁内执行生成，并落一行 ETLLog。
 
     ETLLog 状态语义（对齐 ``record_etl`` 的 dict 约定）：
@@ -1187,9 +1187,11 @@ def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
         try:
             # Recheck under the shared daily lock, including scheduler/admin replays.
             day = target_date or datetime.now(SHANGHAI).date()
-            if trial_replay_blocked(db, day):
+            if not repair_failed and trial_replay_blocked(db, day):
                 return {"written": 0, "skipped": True, "skip_reason": "personal_trial_existing_digest"}
-            digest = DailyDigestService(db).generate(day)
+            service = DailyDigestService(db)
+            digest = service.generate(day, repair_failed=True) if repair_failed else service.generate(day)
+            meta = digest.data_snapshot_json or {}
             status = digest.status
             data_only = (digest.data_snapshot_json or {}).get("edition") == EDITION
             failed_sections = [
@@ -1203,7 +1205,9 @@ def _run_daily_digest_locked(target_date: date | None = None) -> dict[str, Any]:
 
     result: dict[str, Any] = {"written": 1}
     if status == "partial":
-        if data_only and not failed_sections:
+        if meta.get("edition") == "m3_daily" and not failed_sections:
+            result["partial_reason"] = "coverage_gaps" if meta.get("coverage_gaps") else "length_check"
+        elif data_only and not failed_sections:
             result["partial_reason"] = EDITION
         else:
             result["failed"] = failed_sections or ["unknown_sections"]
@@ -1642,7 +1646,11 @@ def run_summarize_pending_reports():
         if not acquired:
             print("⚠️ [SCHEDULER_WARN] Research-reports summarize skipped: lock in use")
             return
-        with SessionLocal() as db:
+        from app.services.llm import trial
+
+        with trial.scheduled("report_summary") as ready, SessionLocal() as db:
+            if not ready:
+                return
             service = ResearchReportService(db)
             count = service.summarize_pending_reports(batch_size=20, max_per_run=20)
             print(f"[Scheduler] Research-reports summarize: {count} summarized")
