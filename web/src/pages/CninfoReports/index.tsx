@@ -1,3 +1,4 @@
+import Evidence from './Evidence';
 import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import QueryFailure from '@/components/QueryFailure';
 import { useAuthStore } from '@/stores/auth';
@@ -143,7 +144,7 @@ const extractionColor = (v: string): string =>
 
 const EXTRACTION_LABEL: Record<string, string> = {
   pending: '待提取',
-  extracted: '已提取',
+  extracted: '有文本',
   failed: '失败',
   downloaded: '已下载',
 };
@@ -265,7 +266,7 @@ export default function CninfoReportsPage() {
       ),
     },
     {
-      title: '财年',
+      title: '登记财年',
       dataIndex: 'fiscal_year',
       width: 80,
       render: (v: number | null) =>
@@ -375,7 +376,7 @@ export default function CninfoReportsPage() {
           options={ADJUNCT_OPTIONS}
         />
         <Select
-          placeholder="财年"
+          placeholder="登记财年"
           allowClear
           value={fiscalYear}
           onChange={(v) => {
@@ -529,11 +530,12 @@ function CninfoReportDetailDrawer({
               + (report.extracted_text_preview ? '&track=1&report=' + report.id : '')}>
               {report.extracted_text_preview ? '引用原文跟踪经营目标' : '记录研究判断'} →
             </Link></p>
-            <Panel variant="minimal" title="正文预览"  className="ad-mt-4">
+            <Evidence report={report} key={report.id} />
+            <Panel variant="minimal" title="正文预览 · 前 500 字"  className="ad-mt-4">
               {report.extracted_text_preview ? (
                 <div className="ad-pre-wrap">{report.extracted_text_preview}</div>
               ) : (
-                <p>当前仅有公告目录，尚无可供对比的正文。</p>
+                <p>尚无可供对比的正文，请查看上方原件状态。</p>
               )}
             </Panel>
             <details className="ad-mt-4">

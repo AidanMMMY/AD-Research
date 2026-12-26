@@ -132,15 +132,16 @@ def download_cninfo_pdfs(
                 # Step 1: ensure metadata exists.  fetch_for_stock is a no-op
                 # when there is no orgId in the lookup table, so this only
                 # hits cninfo for stocks we *can* actually resolve.
-                try:
-                    service.fetch_for_stock(
-                        ts_code,
-                        start_date=cutoff,
-                        end_date=date.today(),
-                    )
-                except Exception as exc:
-                    # Don't blow up the whole shard on a single fetch hiccup.
-                    log.warning("metadata fetch failed for %s: %s", ts_code, exc)
+                if download:
+                    try:
+                        service.fetch_for_stock(
+                            ts_code,
+                            start_date=cutoff,
+                            end_date=date.today(),
+                        )
+                    except Exception as exc:
+                        # Don't blow up the whole shard on a single fetch hiccup.
+                        log.warning("metadata fetch failed for %s: %s", ts_code, exc)
 
                 # Step 2: list pending reports.
                 try:
@@ -149,6 +150,7 @@ def download_cninfo_pdfs(
                         start_date=cutoff,
                         report_type=report_type,
                         only_pending=True,
+                        local_only=not download,
                     )
                 except Exception as exc:
                     log.warning("DB query failed for %s: %s", ts_code, exc)
@@ -161,6 +163,9 @@ def download_cninfo_pdfs(
                     continue
 
                 for report in reports:
+                    if not download and (not report.file_path or not Path(report.file_path).is_file()):
+                        skipped+=1
+                        continue
                     scanned += 1
                     rid = report.id
 
@@ -355,7 +360,7 @@ def reextract_cninfo_md(
             scanned += 1
             try:
                 # 防御：文件已不在盘上（例如删除脚本已清）则跳过。
-                if not row.file_path or not Path(row.file_path).exists():
+                if row.extracted_text or row.md_path or not row.file_path or not Path(row.file_path).exists():
                     skipped += 1
                     continue
                 ok = service.extract_text_for_report(row.id, fmt="md")

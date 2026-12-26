@@ -43,6 +43,7 @@ def test_preserve_and_dedup(db_session, tmp_path, monkeypatch):
     from dataclasses import replace
 
     monkeypatch.setattr(job, "_DEFAULT_PDF_DIR", tmp_path)
+    monkeypatch.setattr(job.evidence, "RESERVE", 0)
     item = feeds.Filing(
         "000333.SZ",
         2026,
@@ -95,6 +96,7 @@ def test_verified_filing_becomes_single_sourced_news(db_session, tmp_path, monke
     from app.services.news.scheduler_jobs import run_cninfo_crawl
 
     monkeypatch.setattr(job, "_DEFAULT_PDF_DIR", tmp_path)
+    monkeypatch.setattr(job.evidence, "RESERVE", 0)
     monkeypatch.setattr(database, "SessionLocal", lambda: db_session)
     item = feeds.Filing(
         "000333.SZ",
@@ -115,3 +117,50 @@ def test_verified_filing_becomes_single_sourced_news(db_session, tmp_path, monke
     assert article.source == "eastmoney_filings"
     assert article.full_content == "本期收入及经营情况"
     assert db_session.query(NewsArticleSymbol).filter_by(match_type="filing_metadata").count() == 1
+
+
+def test_priority_rotation_preserves_higher_tiers():
+    ranks = {"A": 0, "B": 2, "C": 2}
+    one = list(job.schedule_jobs(date(2026, 11, 16), ranks, {}, 17))
+    two = list(job.schedule_jobs(date(2026, 11, 17), ranks, {}, 17))
+    assert one[0][0] == two[0][0] == "A" and one[1][0] != two[1][0]
+
+
+def test_mislabelled_history_never_triggers_duplicate_download(db_session):
+    row = CninfoReport(
+        ts_code="000333.SZ",
+        stock_code="000333",
+        announcement_id="42",
+        adjunct_url="https://example.invalid/42.pdf",
+        announcement_title="2026年半年度报告",
+        announcement_time=job.datetime(2026, 8, 30, tzinfo=job.UTC),
+        fiscal_year=2025,
+        adjunct_type="semi",
+        is_periodic=True,
+        extracted_text="retained",
+    )
+    db_session.add(row)
+    db_session.commit()
+    assert job.existing(db_session, "000333.SZ", 2026, "semi") == [row]
+    assert not job.existing(db_session, "000333.SZ", 2025, "semi")
+
+
+def test_new_text_is_not_sliced_at_legacy_limit(tmp_path, db_session, monkeypatch):
+    monkeypatch.setattr(job, "_DEFAULT_PDF_DIR", tmp_path)
+    monkeypatch.setattr(job.evidence, "RESERVE", 0)
+    item = feeds.Filing(
+        "000333.SZ",
+        2026,
+        "q3",
+        "2026年第三季度报告",
+        date(2026, 10, 30),
+        "eastmoney",
+        "sample",
+        "https://example.invalid",
+    )
+    with pytest.raises(ValueError):
+        job.store(db_session, item, b"pdf", " ")
+    db_session.rollback()
+    text = "x" * 200000 + "closing"
+    assert job.store(db_session, item, b"pdf", text) == 1
+    assert db_session.query(CninfoReport).one().extracted_text == text

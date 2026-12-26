@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
@@ -23,7 +24,8 @@ from app.models.favorite import UserFavorite
 from app.models.pool import ETFPools, PoolMember
 from app.models.research_desk import ResearchCase
 from app.models.trading import LiveTradePosition, PaperTradePosition
-from app.services.cninfo_report_service import _DEFAULT_PDF_DIR, _MAX_TEXT_LEN
+from app.services import filing_evidence as evidence
+from app.services.cninfo_report_service import _DEFAULT_PDF_DIR
 
 SH = ZoneInfo("Asia/Shanghai")
 log = logging.getLogger(__name__)
@@ -91,7 +93,7 @@ def existing(db, code, year, kind):
         select(Report).where(
             Report.ts_code == code,
             Report.adjunct_type == kind,
-            Report.fiscal_year == year,
+            Report.announcement_title.contains(str(year)),
             Report.is_periodic.is_(True),
         )
     ).all()
@@ -103,7 +105,7 @@ def store(db, item, content=None, body=None):
     report = db.scalar(select(Report).where(Report.announcement_id == item.ident))
     if report is not None and (
         report.ts_code != item.code
-        or report.fiscal_year != item.year
+        or feeds.classify(report.announcement_title) != (item.year, item.period, item.revised)
         or report.adjunct_type != item.period
     ):
         raise ValueError("conflicting filing id")
@@ -137,7 +139,14 @@ def store(db, item, content=None, body=None):
             raw_payload=json.dumps({"precision": "day", "revision": item.revised}),
         )
         db.add(report)
+    if content and (not body or not body.strip() or len(body) > evidence.MAX_CHARS):
+        raise ValueError("invalid extracted content")
     if content and body:
+        if (
+            _DEFAULT_PDF_DIR.exists()
+            and shutil.disk_usage(_DEFAULT_PDF_DIR).free < evidence.RESERVE
+        ):
+            raise ValueError("disk reserve")
         digest = hashlib.sha256(content).hexdigest()
         info = json.loads(report.raw_payload or "{}")
         info["verified_copy"] = {
@@ -150,16 +159,27 @@ def store(db, item, content=None, body=None):
         folder.mkdir(exist_ok=True, parents=True)
         dest = folder / (digest + ".pdf")
         if not dest.exists():
-            with NamedTemporaryFile(dir=folder, delete=False) as tmp:
+            with NamedTemporaryFile(dir=folder) as tmp:
                 tmp.write(content)
-            os.chmod(tmp.name, 0o644)
-            os.replace(tmp.name, dest)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                try:
+                    os.link(tmp.name, dest)
+                except FileExistsError:
+                    pass
+        if (
+            dest.is_symlink()
+            or dest.stat().st_size != len(content)
+            or evidence.sha(dest.read_bytes()) != digest
+        ):
+            raise ValueError("stored PDF identity mismatch")
         report.raw_payload = json.dumps(info, ensure_ascii=False)
         report.file_path = str(dest)
         report.file_size = len(content)
         report.extraction_status = "extracted"
         report.extracted_format = "text"
-        report.extracted_text = body[:_MAX_TEXT_LEN]
+        report.extracted_text = body
+        evidence.record_index(_DEFAULT_PDF_DIR, report, "PyMuPDF", acquired=info["verified_copy"])
         report.extracted_at = datetime.now(UTC)
     db.flush()
     return 1
@@ -220,8 +240,15 @@ def schedule_jobs(today, rank, stamps, hour):
     windows = list(periods(today))[:8]
     if hour == 17:
         windows.insert(1, windows.pop(4))
+    # Rotate peers within a tier, never move a low-priority code ahead of holdings.
+    ordered = []
+    for tier in sorted(set(rank.values())):
+        peers = sorted(code for code, value in rank.items() if value == tier)
+        offset = today.toordinal() % len(peers)
+        ordered.extend(peers[offset:] + peers[:offset])
     for index, (end, kind) in enumerate(windows):
-        for code, tier in rank.items():
+        for code in ordered:
+            tier = rank[code]
             stamp = stamps.get(code) if not index else None
             due = date.fromisoformat(stamp) if stamp else None
             if due and due > today:
@@ -291,6 +318,11 @@ def refresh(*, history=False, max_checks=40):
                 cached = None
                 if matches:
                     row = matches[0]
+                    physical, _ = evidence.physical(row, _DEFAULT_PDF_DIR)
+                    if row.file_path and physical != "online":
+                        stats["original_review"] += 1
+                    elif not row.file_path and row.extracted_text:
+                        stats["text_only"] += 1
                     if row.extracted_text:
                         stats["cached"] += 1
                         continue
@@ -307,6 +339,12 @@ def refresh(*, history=False, max_checks=40):
                         row.announcement_id.removeprefix("eastmoney-"),
                         row.adjunct_url,
                     )
+            if (
+                _DEFAULT_PDF_DIR.exists()
+                and shutil.disk_usage(_DEFAULT_PDF_DIR).free < evidence.RESERVE
+            ):
+                stats["disk_reserve"] = 1
+                break
             if int(client.get(PREFIX + "pdf:" + str(today)) or 0) >= 30:
                 stats["budget_exhausted"] = 1
                 break
@@ -326,7 +364,15 @@ def refresh(*, history=False, max_checks=40):
                 stats["unresolved"] += 1
         written = stats["catalogue_new"] + stats["pdf_new"]
         problems = sum(
-            stats[k] for k in ("directory_error", "unresolved", "conflicts", "calendar_error")
+            stats[k]
+            for k in (
+                "directory_error",
+                "unresolved",
+                "conflicts",
+                "calendar_error",
+                "disk_reserve",
+                "original_review",
+            )
         )
         return {
             "written": written,

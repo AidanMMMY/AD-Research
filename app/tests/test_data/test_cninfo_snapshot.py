@@ -206,8 +206,14 @@ def test_cninfo_stores_only_complete_pdf(tmp_path, content):
     target = tmp_path / "existing.pdf"
     target.write_bytes(b"preserve")
     if content.endswith(b"%%EOF"):
-        assert _store_pdf(response, target) == len(content)
-        assert target.read_bytes() == content
+        with pytest.raises(ValueError, match="different original"):
+            _store_pdf(response, target)
+        assert target.read_bytes() == b"preserve"
+        new = tmp_path / "new.pdf"
+        assert _store_pdf(response, new) == len(content)
+        assert _store_pdf(response, new) == len(content)
+        assert new.read_bytes() == content
+        return
     else:
         with pytest.raises(ValueError):
             _store_pdf(response, target)

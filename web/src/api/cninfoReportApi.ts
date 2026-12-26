@@ -33,6 +33,8 @@ export const cninfoReportApi = {
     ),
   get: (id: number) =>
     client.get<CninfoReportDetail>(`/cninfo-reports/${id}`),
+  search: (id: number, q: string) =>
+    client.get<{page: number | null; excerpt: string}[]>(`/cninfo-reports/${id}/evidence`, {params:{q}}),
   getCoverage: () =>
     client.get<CninfoReportCoverage>('/cninfo-reports/coverage'),
   refresh: () =>

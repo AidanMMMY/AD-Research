@@ -169,8 +169,12 @@ def test_list_filter_by_ts_code(client, db_session):
 
 
 def test_list_filter_by_fiscal_year_and_quarter(client, db_session):
-    _seed_report(db_session, announcement_id="A1", fiscal_year=2025, fiscal_quarter=4, adjunct_type="annual")
-    _seed_report(db_session, announcement_id="A2", fiscal_year=2025, fiscal_quarter=2, adjunct_type="semi")
+    _seed_report(
+        db_session, announcement_id="A1", fiscal_year=2025, fiscal_quarter=4, adjunct_type="annual"
+    )
+    _seed_report(
+        db_session, announcement_id="A2", fiscal_year=2025, fiscal_quarter=2, adjunct_type="semi"
+    )
 
     resp = client.get("/api/v1/cninfo-reports?fiscal_year=2025&fiscal_quarter=4")
     assert resp.status_code == 200
@@ -236,9 +240,24 @@ def test_get_detail_404_for_missing(client):
 
 
 def test_coverage_returns_breakdown(client, db_session):
-    _seed_report(db_session, announcement_id="A1", ts_code="600519.SH", fiscal_year=2025, adjunct_type="annual")
-    _seed_report(db_session, announcement_id="A2", ts_code="600519.SH", fiscal_year=2025, adjunct_type="annual", extracted_text="x")
-    _seed_report(db_session, announcement_id="A3", ts_code="601318.SH", fiscal_year=2025, adjunct_type="semi")
+    _seed_report(
+        db_session,
+        announcement_id="A1",
+        ts_code="600519.SH",
+        fiscal_year=2025,
+        adjunct_type="annual",
+    )
+    _seed_report(
+        db_session,
+        announcement_id="A2",
+        ts_code="600519.SH",
+        fiscal_year=2025,
+        adjunct_type="annual",
+        extracted_text="x",
+    )
+    _seed_report(
+        db_session, announcement_id="A3", ts_code="601318.SH", fiscal_year=2025, adjunct_type="semi"
+    )
 
     resp = client.get("/api/v1/cninfo-reports/coverage")
     assert resp.status_code == 200
@@ -264,9 +283,11 @@ def test_refresh_runs_pipeline_as_admin(admin_client, db_session):
     mock_pipeline = MagicMock()
     mock_pipeline.run_with_retry.return_value = MagicMock(success=True, records=11, error=None)
 
-    with patch.object(cninfo_module, "CninfoReportsPipeline", return_value=mock_pipeline), \
-         patch.object(cninfo_module, "redis_lock") as mock_lock, \
-         patch.object(cninfo_module, "SessionLocal", return_value=db_session):
+    with (
+        patch.object(cninfo_module, "CninfoReportsPipeline", return_value=mock_pipeline),
+        patch.object(cninfo_module, "redis_lock") as mock_lock,
+        patch.object(cninfo_module, "SessionLocal", return_value=db_session),
+    ):
         mock_lock.return_value.__enter__.return_value = True
         resp = admin_client.post("/api/v1/cninfo-reports/refresh")
 
@@ -278,9 +299,11 @@ def test_refresh_returns_500_when_pipeline_fails(admin_client, db_session):
     mock_pipeline = MagicMock()
     mock_pipeline.run_with_retry.return_value = MagicMock(success=False, error="boom")
 
-    with patch.object(cninfo_module, "CninfoReportsPipeline", return_value=mock_pipeline), \
-         patch.object(cninfo_module, "redis_lock") as mock_lock, \
-         patch.object(cninfo_module, "SessionLocal", return_value=db_session):
+    with (
+        patch.object(cninfo_module, "CninfoReportsPipeline", return_value=mock_pipeline),
+        patch.object(cninfo_module, "redis_lock") as mock_lock,
+        patch.object(cninfo_module, "SessionLocal", return_value=db_session),
+    ):
         mock_lock.return_value.__enter__.return_value = True
         resp = admin_client.post("/api/v1/cninfo-reports/refresh")
 
@@ -341,9 +364,7 @@ def test_provider_fetch_returns_normalised_records():
 
     fake_response = MagicMock()
     fake_response.status_code = 200
-    fake_response.json.return_value = {
-        "announcements": [_ann("1234"), _ann("1234"), _ann("5678")]
-    }
+    fake_response.json.return_value = {"announcements": [_ann("1234"), _ann("1234"), _ann("5678")]}
 
     with patch("app.data.providers.cninfo_provider.requests.post", return_value=fake_response):
         records = provider.fetch_announcements(
@@ -413,7 +434,9 @@ def test_service_upsert_creates_row(db_session):
         "fiscal_quarter": 4,
         "raw_payload": {"hello": "world"},
     }
-    written = service._upsert(record, ts_code="600519.SH", stock_code="600519", org_id="gssh0600519")
+    written = service._upsert(
+        record, ts_code="600519.SH", stock_code="600519", org_id="gssh0600519"
+    )
     assert written == 1
     row = db_session.query(CninfoReport).filter_by(announcement_id="TEST-1").one()
     assert row.ts_code == "600519.SH"
@@ -448,3 +471,18 @@ def test_service_list_reports_filters_correctly(db_session):
     body = service.list_reports(adjunct_type="annual")
     assert body["total"] == 1
     assert body["items"][0]["announcement_id"] == "A1"
+
+
+def test_read_evidence_text_only(client, db_session):
+    row = _seed_report(
+        db_session,
+        extracted_text="甲" * 199990 + "跨页证据" + "乙" * 6,
+        extraction_status="extracted",
+    )
+    url = f"/api/v1/cninfo-reports/{row.id}"
+    evidence = client.get(url).json()["evidence"]
+    assert evidence["pdf"] == "unlinked" and evidence["possible_cut"]
+    assert not evidence["cold_verified"] and not evidence["indexed"]
+    hit = client.get(url + "/evidence", params={"q": "跨页证据"}).json()[0]
+    assert hit["page"] is None and "跨页证据" in hit["excerpt"]
+    assert client.get(url + "/evidence", params={"q": " "}).status_code == 422

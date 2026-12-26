@@ -32,6 +32,15 @@ export interface CninfoReport {
 export interface CninfoReportDetail extends CninfoReport {
   raw_payload: Record<string, unknown> | null;
   extracted_text_preview: string | null;
+  evidence?: {
+    pdf: string; has_text: boolean; indexed: boolean; sha256?: string; bytes?: number;
+    engine?: string; fallback?: boolean; title_year?: number | null; text_chars: number; revision: boolean;
+    pages?: number; no_text?: number[]; images?: number[]; sparse?: number[]; unreadable?: number[];
+    table_review?: number[]; possible_cut: boolean; size_conflict?: boolean; alignment_review?: boolean;
+    repaired?: boolean; index_error?: boolean; text_matches_pages?: boolean;
+    cells?: { scope: string; field: string; note?: string; header_page: number; page: number;
+      periods: string[]; values: string[] }[];
+  };
 }
 
 export interface CninfoReportListResponse {

@@ -54,9 +54,8 @@ class CninfoReportOut(CninfoReportBase):
 class CninfoReportDetail(CninfoReportOut):
     """Detail view: includes raw upstream payload and a text preview."""
 
-    raw_payload: dict | list | None = Field(
-        None, description="上游公告 JSON (parsed)"
-    )
+    raw_payload: dict | list | None = Field(None, description="上游公告 JSON (parsed)")
+    evidence: dict | None = None
     extracted_text_preview: str | None = Field(
         None,
         max_length=500,

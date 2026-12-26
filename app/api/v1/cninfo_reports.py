@@ -109,6 +109,21 @@ def get_cninfo_report(
     return report
 
 
+@router.get("/{report_id}/evidence")
+def find_evidence(
+    report_id: int,
+    q: str = Query(..., min_length=2, max_length=64),
+    service: CninfoReportService = Depends(get_cninfo_report_service),
+):
+    """Read stored text only. Never download or parse PDFs during browsing."""
+    if len(q.strip()) < 2:
+        raise HTTPException(422, "请输入至少两个字符")
+    results = service.search_pages(report_id, q)
+    if results is None:
+        raise HTTPException(404, "未找到报告")
+    return results
+
+
 @router.get("/{report_id}/download")
 def download_cninfo_report(
     report_id: int,
@@ -127,6 +142,11 @@ def download_cninfo_report(
         raise HTTPException(status_code=404, detail="Cninfo report not found")
 
     file_path = report.get("file_path")
+    info = report.get("evidence", {})
+    if file_path and info.get("pdf") != "online":
+        raise HTTPException(410, "原件需要核验，请勿覆盖或自动重新下载")
+    if not file_path and info.get("has_text"):
+        raise HTTPException(409, "历史文本未关联原件，须核对版本后恢复")
     if not file_path:
         if report.get("source", "cninfo") != "cninfo" or os.getenv("CNINFO_PAUSED") in (
             "1",

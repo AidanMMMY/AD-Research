@@ -29,24 +29,20 @@ from app.data.providers.exchange_provider import ExchangeProvider
 from app.data.providers.tushare_provider import TushareProvider
 from app.models.cninfo_report import CninfoReport
 from app.models.etf import ETFInfo
+from app.services import filing_evidence as evidence
 
 logger = logging.getLogger(__name__)
 
 
 # Local PDF storage directory.  Defaults to ``/data/alloy-research/cninfo_pdfs``
 # (matches the deploy volume mount) but can be overridden via env.
-_DEFAULT_PDF_DIR = Path(
-    os.environ.get("CNINFO_PDF_DIR") or "/data/alloy-research/cninfo_pdfs"
-)
+_DEFAULT_PDF_DIR = Path(os.environ.get("CNINFO_PDF_DIR") or "/data/alloy-research/cninfo_pdfs")
 
 # Markdown 存档目录（B2，2026-08-03）。对齐 PDF 目录的写法：
 # 生产 compose 挂 named volume，本地可用 CNINFO_MD_DIR 覆盖。
-_DEFAULT_MD_DIR = Path(
-    os.environ.get("CNINFO_MD_DIR") or "/data/alloy-research/cninfo_md"
-)
+_DEFAULT_MD_DIR = Path(os.environ.get("CNINFO_MD_DIR") or "/data/alloy-research/cninfo_md")
 
-# Cap on text length stored in ``extracted_text``.  We don't need the full
-# 200-page PDF — 200k chars covers the management discussion + key tables.
+# Historical cut-off used only to flag earlier extractions for review.
 _MAX_TEXT_LEN = 200_000
 
 # Markdown 产物的入库上限。保险丝：实测最大年报 md ~31 万字符，
@@ -60,6 +56,15 @@ _PREVIEW_LEN = 500
 # ---------------------------------------------------------------------------
 # Lazy / fault-tolerant PDF text extraction
 # ---------------------------------------------------------------------------
+
+
+class ParsedText(str):
+    """Preserve compatibility with the existing text parser API."""
+
+    def __new__(cls, value, engine):
+        parsed = super().__new__(cls, value)
+        parsed.engine = engine
+        return parsed
 
 
 def extract_text_with_pdfplumber(file_path: Path) -> str:
@@ -84,16 +89,14 @@ def extract_text_with_pypdf2(file_path: Path) -> str:
         import pypdf  # type: ignore
 
         reader = pypdf.PdfReader(str(file_path))
-        return "\n".join(
-            (page.extract_text() or "") for page in reader.pages
-        )
+        return ParsedText("\n".join((page.extract_text() or "") for page in reader.pages), "pypdf")
     except ImportError:
         try:
             import PyPDF2  # type: ignore
 
             reader = PyPDF2.PdfReader(str(file_path))
-            return "\n".join(
-                (page.extract_text() or "") for page in reader.pages
+            return ParsedText(
+                "\n".join((page.extract_text() or "") for page in reader.pages), "PyPDF2"
             )
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
@@ -116,7 +119,7 @@ def extract_text(file_path: Path) -> str:
     installed.
     """
     try:
-        return extract_text_with_pdfplumber(file_path)
+        return ParsedText(extract_text_with_pdfplumber(file_path), "pdfplumber")
     except ImportError:
         pass
     except Exception as exc:  # pragma: no cover - per-document fault
@@ -130,7 +133,7 @@ def extract_text(file_path: Path) -> str:
         logger.warning("pypdf/PyPDF2 failed for %s: %s", file_path, exc)
 
     try:
-        return extract_text_with_pdfminer(file_path)
+        return ParsedText(extract_text_with_pdfminer(file_path), "pdfminer.six")
     except ImportError as exc:
         raise RuntimeError(
             "No PDF text extractor available — install pdfplumber / pypdf / pdfminer.six"
@@ -166,7 +169,9 @@ def extract_markdown(file_path: Path) -> str:
         import pymupdf4llm
 
         md = pymupdf4llm.to_markdown(str(file_path))
-        return _strip_html_tags(md or "")
+        clean = _strip_html_tags(md or "")
+        if clean.strip():
+            return ParsedText(clean, "pymupdf4llm")
     except ImportError:
         logger.warning(
             "pymupdf4llm not installed — falling back to plain text for %s",
@@ -178,7 +183,8 @@ def extract_markdown(file_path: Path) -> str:
             file_path,
             exc,
         )
-    return _strip_html_tags(extract_text(file_path) or "")
+    plain = extract_text(file_path)
+    return ParsedText(_strip_html_tags(plain or ""), getattr(plain, "engine", "plain"))
 
 
 # ---------------------------------------------------------------------------
@@ -204,9 +210,7 @@ def get_hs300_cs500_universe(
     if ts:
         for index_code in ("000300.SH", "000905.SH"):
             try:
-                weights = provider.fetch_index_weight(
-                    index_code=index_code
-                )
+                weights = provider.fetch_index_weight(index_code=index_code)
                 for row in weights or []:
                     code = row.get("con_code") or row.get("ts_code")
                     if code:
@@ -326,7 +330,7 @@ def cninfo_values(
 
 
 def _store_pdf(response: requests.Response, target: Path) -> int:
-    """Validate the complete stream before replacing any existing file."""
+    """Validate complete stream and never replace a different original."""
     limit = 64 * 1024 * 1024
     size = 0
     partial = None
@@ -344,7 +348,16 @@ def _store_pdf(response: requests.Response, target: Path) -> int:
             fh.seek(max(0, size - 1024))
             if b"%%EOF" not in fh.read():
                 raise ValueError("missing PDF trailer")
-        partial.replace(target)
+        # Keep a differing existing original for investigation, never overwrite.
+        try:
+            os.link(partial, target)
+        except FileExistsError:
+            if (
+                target.is_symlink()
+                or target.stat().st_size != size
+                or evidence.sha(target.read_bytes()) != evidence.sha(partial.read_bytes())
+            ):
+                raise ValueError("different original already stored") from None
     finally:
         if partial:
             partial.unlink(missing_ok=True)
@@ -481,6 +494,8 @@ class CninfoReportService:
             return None
 
         target = target_dir / f"{report.announcement_id}.pdf"
+        if report.extracted_text or (report.file_path and not Path(report.file_path).is_file()):
+            return None
 
         try:
             with cninfo_request(
@@ -500,7 +515,8 @@ class CninfoReportService:
 
         report.file_path = str(target)
         report.file_size = size
-        report.extraction_status = "downloaded"
+        if not report.extracted_text:
+            report.extraction_status = "downloaded"
         self.db.add(report)
         self.db.commit()
         return target
@@ -546,6 +562,8 @@ class CninfoReportService:
 
         if (
             report.source != "cninfo"
+            or report.extracted_text
+            or report.file_path
             or not report.announcement_id.isdigit()
             or not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", report.ts_code)
         ):
@@ -587,22 +605,31 @@ class CninfoReportService:
             target_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:  # pragma: no cover - permissions
             logger.warning("cannot mkdir %s: %s", target_dir, exc)
-            return {"path": None, "source": None, "fallback_used": False,
-                    "error": f"mkdir failed: {exc}"}
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": f"mkdir failed: {exc}",
+            }
         target = target_dir / f"{report.announcement_id}.pdf"
 
         ann_dt = report.announcement_time
         ann_date = parse_announcement_time(ann_dt).date() if ann_dt else None
         if ann_date is None:
-            return {"path": None, "source": None, "fallback_used": False,
-                    "error": "no announcement_time"}
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": "no announcement_time",
+            }
 
         provider = exchange_provider or ExchangeProvider()
         try:
             url = provider.find_report_pdf(
                 report.ts_code,
                 ann_date,
-                title_hint=report.announcement_title, tolerance_days=0,
+                title_hint=report.announcement_title,
+                tolerance_days=0,
             )
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("ExchangeProvider error for %s: %s", report.ts_code, exc)
@@ -615,32 +642,54 @@ class CninfoReportService:
                 report.announcement_id,
                 ann_date.isoformat(),
             )
-            return {"path": None, "source": None, "fallback_used": False,
-                    "error": "no exchange match"}
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": "no exchange match",
+            }
 
+        if target.exists() or target.is_symlink():
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": "existing file requires review",
+            }
         # Step 3: download the candidate URL.
         ok, err, size = provider.download_candidate(url, str(target))
         if not ok:
             logger.info(
                 "fallback: exchange download failed for %s url=%s err=%s",
-                report.ts_code, url, err,
+                report.ts_code,
+                url,
+                err,
             )
-            return {"path": None, "source": None, "fallback_used": False,
-                    "error": f"exchange download failed: {err}"}
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": f"exchange download failed: {err}",
+            }
 
         source_label = "sse" if report.ts_code.endswith(".SH") else "szse"
         report.adjunct_url = url
         report.file_path = str(target)
         report.file_size = size
         report.source = source_label
-        report.extraction_status = "downloaded"
+        if not report.extracted_text:
+            report.extraction_status = "downloaded"
         try:
             self.db.add(report)
             self.db.commit()
         except Exception:  # pragma: no cover - defensive
             self.db.rollback()
-            return {"path": None, "source": None, "fallback_used": False,
-                    "error": "DB commit failed"}
+            return {
+                "path": None,
+                "source": None,
+                "fallback_used": False,
+                "error": "DB commit failed",
+            }
 
         logger.info(
             "fallback: downloaded via %s for %s ann=%s url=%s size=%s",
@@ -662,82 +711,63 @@ class CninfoReportService:
     # ------------------------------------------------------------------
 
     def extract_text_for_report(self, report_id: int, fmt: str = "md") -> bool:
-        """Extract content from the downloaded PDF and store on the ORM row.
-
-        Args:
-            report_id: ``cninfo_reports`` 主键。
-            fmt: ``"md"``（默认，B2 起）走 ``extract_markdown``——
-                markdown 写盘到 ``{MD_DIR}/{stock_code}/{announcement_id}.md``
-                存档，``extracted_text`` 存 md 内容（截到 _MAX_MD_LEN），
-                ``extracted_format='md'``、``md_path`` 落库；
-                ``"text"`` 保持旧行为完全不变（pdfplumber 纯文本级联，
-                截到 _MAX_TEXT_LEN）。
-
-        Returns True if the row's ``extracted_text`` was populated.  The
-        caller is expected to have run ``download_pdf`` first.
-        """
+        """Do not mistake successful parsing for verified visual completeness."""
         report = self.db.get(CninfoReport, report_id)
-        if report is None:
+        if report is None or not report.file_path or report.extracted_text:
             return False
-
-        if not report.file_path:
-            logger.warning(
-                "cninfo: report %s has no file_path — download first",
-                report_id,
-            )
+        path = Path(report.file_path)
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or path.stat().st_size > evidence.MAX_PDF
+            or not path.resolve().is_relative_to(_DEFAULT_PDF_DIR.resolve())
+        ):
             return False
-
-        pdf_path = Path(report.file_path)
-        if not pdf_path.exists():
-            logger.warning("cninfo: pdf file missing at %s", pdf_path)
-            return False
-
         try:
-            if fmt == "md":
-                content = extract_markdown(pdf_path)
-                cap = _MAX_MD_LEN
-            else:
-                content = extract_text(pdf_path)
-                cap = _MAX_TEXT_LEN
+            parsed = extract_markdown(path) if fmt == "md" else extract_text(path)
+            if not parsed or not parsed.strip() or len(parsed) > evidence.MAX_CHARS:
+                raise ValueError("empty or oversized text")
+            engine = getattr(parsed, "engine", "pymupdf4llm" if fmt == "md" else "plain")
+            actual = "md" if engine == "pymupdf4llm" else "text"
+            if actual == "md":
+                rel = f"{report.stock_code}/{report.announcement_id}.md"
+                md = _DEFAULT_MD_DIR / rel
+                if not md.resolve().is_relative_to(_DEFAULT_MD_DIR.resolve()):
+                    raise ValueError("invalid archive path")
+                try:
+                    md.parent.mkdir(parents=True, exist_ok=True)
+                    if md.is_symlink():
+                        raise ValueError("invalid archive file")
+                    if not md.exists():
+                        with NamedTemporaryFile(dir=md.parent) as tmp:
+                            tmp.write(parsed.encode())
+                            tmp.flush()
+                            os.fsync(tmp.fileno())
+                            os.link(tmp.name, md)
+                    if md.read_bytes() != parsed.encode():
+                        raise ValueError("different markdown already stored")
+                    report.md_path = rel
+                except OSError:
+                    logger.warning("filing_md_unavailable report=%s", report_id)
+            report.extracted_text = str(parsed)
+            report.extracted_format = actual
+            report.extraction_status = "extracted"
+            report.extracted_at = datetime.now(UTC)
+            evidence.record_index(_DEFAULT_PDF_DIR, report, engine, fmt != actual)
         except Exception as exc:
-            logger.warning(
-                "cninfo %s extraction failed for %s: %s", fmt, report_id, exc
-            )
-            report.extraction_status = "failed"
-            self.db.add(report)
-            self.db.commit()
+            logger.warning("filing_parse_failed report=%s reason=%s", report_id, type(exc).__name__)
+            if not report.extracted_text:
+                report.extraction_status = "failed"
+                self.db.commit()
             return False
-
-        # Cap to avoid blowing up the column on huge reports.
-        content = (content or "")[:cap]
-        report.extracted_text = content
-        report.extraction_status = "extracted"
-        report.extracted_at = datetime.utcnow()
-
-        if fmt == "md":
-            report.extracted_format = "md"
-            # 写盘失败只记 warning 不判失败：DB（extracted_text）是主存储，
-            # 文件只是存档副本，丢了不影响下游读取。
-            rel_path = f"{report.stock_code}/{report.announcement_id}.md"
-            try:
-                md_file = _DEFAULT_MD_DIR / rel_path
-                md_file.parent.mkdir(parents=True, exist_ok=True)
-                md_file.write_text(content, encoding="utf-8")
-                report.md_path = rel_path
-            except OSError as exc:
-                logger.warning(
-                    "cninfo: md archive write failed for %s (%s): %s — "
-                    "DB row is still the source of truth",
-                    report_id,
-                    rel_path,
-                    exc,
-                )
-        else:
-            report.extracted_format = "text"
-
-        self.db.add(report)
         self.db.commit()
         return True
+
+    def search_pages(self, report_id, query):
+        report = self.db.get(CninfoReport, report_id)
+        if report is None:
+            return None
+        return evidence.search_evidence(_DEFAULT_PDF_DIR, report, query)
 
     # ------------------------------------------------------------------
     # Query helpers
@@ -749,6 +779,7 @@ class CninfoReportService:
         start_date: date,
         report_type: str = "all",
         only_pending: bool = True,
+        local_only: bool = False,
     ) -> list[CninfoReport]:
         """Return ORM rows for one ``ts_code`` that need a PDF download.
 
@@ -773,8 +804,20 @@ class CninfoReportService:
         )
         if report_type in ("annual", "semi", "q1", "q3"):
             stmt = stmt.where(CninfoReport.adjunct_type == report_type)
-        if only_pending:
-            stmt = stmt.where(CninfoReport.file_path.is_(None))
+        if local_only:
+            stmt = stmt.where(
+                CninfoReport.file_path.is_not(None),
+                CninfoReport.md_path.is_(None),
+                CninfoReport.extracted_text.is_(None),
+                CninfoReport.extraction_status.in_(["pending", "downloaded"]),
+            )
+        elif only_pending:
+            stmt = stmt.where(
+                CninfoReport.file_path.is_(None),
+                CninfoReport.extracted_text.is_(None),
+                CninfoReport.md_path.is_(None),
+                CninfoReport.extraction_status == "pending",
+            )
         stmt = stmt.order_by(CninfoReport.announcement_time.desc())
 
         return list(self.db.execute(stmt).scalars().all())
@@ -814,14 +857,10 @@ class CninfoReportService:
             count_stmt = count_stmt.where(CninfoReport.adjunct_type == adjunct_type)
         if start_date:
             stmt = stmt.where(CninfoReport.announcement_time >= start_date)
-            count_stmt = count_stmt.where(
-                CninfoReport.announcement_time >= start_date
-            )
+            count_stmt = count_stmt.where(CninfoReport.announcement_time >= start_date)
         if end_date:
             stmt = stmt.where(CninfoReport.announcement_time <= end_date)
-            count_stmt = count_stmt.where(
-                CninfoReport.announcement_time <= end_date
-            )
+            count_stmt = count_stmt.where(CninfoReport.announcement_time <= end_date)
         if has_text is True:
             stmt = stmt.where(CninfoReport.extracted_text.isnot(None))
             count_stmt = count_stmt.where(CninfoReport.extracted_text.isnot(None))
@@ -838,9 +877,7 @@ class CninfoReportService:
         ts_codes = [r.ts_code for r in rows]
         name_map = self._stock_name_map(ts_codes)
 
-        latest = self.db.execute(
-            select(func.max(CninfoReport.updated_at))
-        ).scalar()
+        latest = self.db.execute(select(func.max(CninfoReport.updated_at))).scalar()
 
         return {
             "items": [_to_out(row, name_map=name_map) for row in rows],
@@ -868,19 +905,20 @@ class CninfoReportService:
 
     def get_coverage(self) -> dict[str, Any]:
         """Return aggregate counts for the dashboard."""
-        total = self.db.execute(
-            select(func.count(CninfoReport.id))
-        ).scalar() or 0
+        total = self.db.execute(select(func.count(CninfoReport.id))).scalar() or 0
 
-        stocks_covered = self.db.execute(
-            select(func.count(distinct(CninfoReport.ts_code)))
-        ).scalar() or 0
+        stocks_covered = (
+            self.db.execute(select(func.count(distinct(CninfoReport.ts_code)))).scalar() or 0
+        )
 
-        stocks_with_text = self.db.execute(
-            select(func.count(distinct(CninfoReport.ts_code))).where(
-                CninfoReport.extracted_text.isnot(None)
-            )
-        ).scalar() or 0
+        stocks_with_text = (
+            self.db.execute(
+                select(func.count(distinct(CninfoReport.ts_code))).where(
+                    CninfoReport.extracted_text.isnot(None)
+                )
+            ).scalar()
+            or 0
+        )
 
         year_rows = self.db.execute(
             select(
@@ -899,9 +937,7 @@ class CninfoReportService:
         ).all()
         adjunct_breakdown = {str(t): int(c) for t, c in adjunct_rows if t}
 
-        latest = self.db.execute(
-            select(func.max(CninfoReport.updated_at))
-        ).scalar()
+        latest = self.db.execute(select(func.max(CninfoReport.updated_at))).scalar()
 
         return {
             "total_reports": int(total),
@@ -994,7 +1030,9 @@ def _to_out(report: CninfoReport, name_map: dict[str, str | None] | None = None)
     }
 
 
-def _to_detail(report: CninfoReport, name_map: dict[str, str | None] | None = None) -> dict[str, Any]:
+def _to_detail(
+    report: CninfoReport, name_map: dict[str, str | None] | None = None
+) -> dict[str, Any]:
     out = _to_out(report, name_map=name_map)
     # raw_payload is stored as TEXT (JSON string); parse for detail view.
     raw = None
@@ -1006,9 +1044,8 @@ def _to_detail(report: CninfoReport, name_map: dict[str, str | None] | None = No
         except (TypeError, ValueError):
             raw = None
     out["raw_payload"] = raw
+    out["evidence"] = evidence.read_evidence(_DEFAULT_PDF_DIR, report)[0]
     out["extracted_text_preview"] = (
-        (report.extracted_text or "")[:_PREVIEW_LEN]
-        if report.extracted_text
-        else None
+        (report.extracted_text or "")[:_PREVIEW_LEN] if report.extracted_text else None
     )
     return out

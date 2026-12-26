@@ -1,0 +1,23 @@
+.filing-evidence {
+  border-block: 1px solid var(--border-default);
+  padding: 14px 0;
+  margin-block: 14px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.filing-evidence h4 { color: var(--text-primary); margin: 0; font-size: 16px; }
+.filing-evidence p { margin: 6px 0; }
+.filing-evidence p span { display: block; color: var(--text-primary); }
+.filing-evidence summary { cursor: pointer; color: var(--accent); padding-block: 6px; }
+.filing-evidence .ant-input-search { margin-block: 10px 4px; width: 100%; }
+.filing-evidence blockquote, .filing-evidence .filing-risk {
+  margin: 10px 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--accent);
+  color: var(--text-primary);
+  white-space: pre-line;
+}
+.filing-evidence .filing-risk { border-color: var(--color-warning-bright); }
