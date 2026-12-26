@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Form, Input, Modal, Spin, message } from 'antd';
+import { Link } from 'react-router-dom';
 import { authApi } from '@/api';
 import { useAuthStore } from '@/stores/auth';
 
@@ -78,6 +79,7 @@ export default function AccountProfile({ onClose }: { onClose: () => void }) {
       ) : (
         <Spin />
       )}
+      {!saving && <Link to="/change-password" onClick={onClose}>修改密码</Link>}
     </Modal>
   );
 }

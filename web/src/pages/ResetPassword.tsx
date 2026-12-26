@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { usePasswordCompletion } from '@/components/auth/usePasswordCompletion';
 import { message } from 'antd';
 import { AxiosError } from 'axios';
 import { LockOutlined, MailOutlined } from '@ant-design/icons';
@@ -9,17 +9,13 @@ import InlineField from '@/components/auth/InlineField';
 import OtpInput from '@/components/auth/OtpInput';
 import PasswordPolicyHints from '@/components/auth/PasswordPolicyHints';
 import { authApi } from '@/api';
-import { useAuthStore } from '@/stores/auth';
-import { meQueryKey } from '@/hooks/useAuth';
 import { validatePassword } from '@/utils/passwordPolicy';
 import { validateEmail } from '@/utils/registrationValidation';
 
 const OTP_LENGTH = 6;
-/** How long the green "reset done" moment lingers before auto-navigating. */
-const SUCCESS_DWELL_MS = 1200;
 const CONFIRM_MISMATCH = '两次输入的密码不一致';
 
-type OtpStatus = 'idle' | 'error' | 'success';
+type OtpStatus = 'idle' | 'error';
 
 interface ResetPayloadCode {
   email: string;
@@ -53,15 +49,9 @@ const NO_ERRORS: SubmitErrors = { email: null, password: null, confirm: null };
  *    back to /forgot-password.
  *  - code mode — direct visit or link failure: email + 6-digit code from the
  *    message body + new password.
- * A successful reset answers with a fresh token pair (auto login — same
- * big-tech pattern as the registration verify page); we persist it exactly
- * like RegisterVerify does (setTokens → localStorage + zustand → me cache)
- * and glide into the dashboard.
  */
 export default function ResetPassword() {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const setTokens = useAuthStore((s) => s.setTokens);
+  const complete = usePasswordCompletion();
   const [searchParams] = useSearchParams();
 
   const linkToken = searchParams.get('token');
@@ -77,14 +67,6 @@ export default function ResetPassword() {
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const navTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current);
-    },
-    [],
-  );
-
   const handleCodeChange = (value: string) => {
     setCode(value);
     setOtpStatus('idle');
@@ -92,7 +74,7 @@ export default function ResetPassword() {
   };
 
   const handleReset = useCallback(async () => {
-    if (submitting || otpStatus === 'success') return;
+    if (submitting) return;
     const emailError = tokenMode ? null : validateEmail(email);
     const passwordError = validatePassword(password);
     const confirmError = confirm !== password ? CONFIRM_MISMATCH : null;
@@ -113,17 +95,11 @@ export default function ResetPassword() {
     setSubmitting(true);
     setNotice(null);
     try {
-      const { data } = await authApi.resetPassword(payload);
-      // 重置即登录：与注册验证页同一套令牌落库方式（localStorage +
-      // zustand）；setTokens 内部会顺带拉取 /auth/me 刷新 user。
-      await setTokens(data.access_token, data.refresh_token);
-      const user = useAuthStore.getState().user ?? data.user;
-      queryClient.setQueryData(meQueryKey(useAuthStore.getState().token), { data: user });
-      setOtpStatus('success');
-      message.success('密码已重置，欢迎回来');
-      navTimerRef.current = window.setTimeout(() => {
-        navigate('/dashboard', { replace: true });
-      }, SUCCESS_DWELL_MS);
+      await authApi.resetPassword(payload);
+      setCode('');
+      setPassword('');
+      setConfirm('');
+      complete();
     } catch (err) {
       const resp = (
         err as AxiosError<{ detail?: string; remaining_attempts?: number }>
@@ -154,46 +130,17 @@ export default function ResetPassword() {
     }
   }, [
     submitting,
-    otpStatus,
     tokenMode,
     linkToken,
     email,
     code,
     password,
     confirm,
-    setTokens,
-    queryClient,
-    navigate,
+    complete,
   ]);
 
   const linkFailText = LINK_FAIL_REASONS[linkError ?? ''] ??
     (linkError ? '链接没有生效，重新申请一封新的即可。' : null);
-
-  // ---- Success beat: green panel, then auto-navigate. ----
-  if (otpStatus === 'success') {
-    return (
-      <AuthPageChrome
-        title="密码已重置"
-        subtitle="新密码已生效，其他设备需要重新登录"
-        hint={
-          <>
-            想重新登录一次？
-            <Link to="/login" className="register-link">
-              去登录
-            </Link>
-          </>
-        }
-      >
-        <div className="register-success" aria-live="polite">
-          <div className="register-success-badge" aria-hidden="true">
-            ✓
-          </div>
-          <h3 className="register-success-title">设置完成</h3>
-          <p className="register-success-text">正在自动登录，带你进入平台…</p>
-        </div>
-      </AuthPageChrome>
-    );
-  }
 
   return (
     <AuthPageChrome
@@ -310,7 +257,7 @@ export default function ResetPassword() {
         onClick={handleReset}
         disabled={submitting || (!tokenMode && code.length !== OTP_LENGTH)}
       >
-        {submitting ? '提交中...' : '重置密码并登录'}
+        {submitting ? '提交中...' : '确认重置密码'}
       </button>
     </AuthPageChrome>
   );

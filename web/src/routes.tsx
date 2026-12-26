@@ -9,6 +9,7 @@ const RegisterVerify = lazy(() => import('./pages/RegisterVerify'));
 // 回跳（?token=…&email=… / ?error=expired|invalid）与验证码两种模式
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const PasswordChanged = lazy(() => import('./pages/PasswordChanged'));
 const ChangePassword = lazy(() => import('./pages/ChangePassword'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const InstrumentList = lazy(() => import('./pages/InstrumentList'));
@@ -136,6 +137,7 @@ export const routes: RouteConfig[] = [
   { path: '/reset-password', element: wrap(ResetPassword), auth: false },
   // 强制改密页（2026-10-24）：must_change_password=true 时 RequireAuth 会
   // 把所有路由弹回这里；无菜单，不出现在侧边栏
+  { path: '/change-password/success', element: wrap(PasswordChanged), auth: false },
   { path: '/change-password', element: wrap(ChangePassword), auth: true },
   // === 首页 ===
   { path: '/dashboard', element: wrap(Dashboard), auth: true, menu: { name: '首页看板', icon: 'HomeOutlined', group: 'home' } },

@@ -162,7 +162,7 @@ def _issue_token_pair(db: Session, user: User) -> tuple[str, str]:
     """Create an access token and persist a new refresh token.
 
     The caller owns the transaction/commit so token issuance can be atomic
-    with login bookkeeping or a password change.
+    with login bookkeeping.
     """
     raw_refresh = _generate_refresh_token()
     now = datetime.now(UTC)
@@ -559,17 +559,19 @@ def forgot_password(
     return {"detail": "reset email sent"}
 
 
-@router.post("/reset-password", response_model=LoginResponse)
+def _end_password_sessions(db: Session, user_id: int) -> None:
+    """Access JWTs are checked against these same session rows by sid."""
+    registration_service.revoke_password_reset_proofs(db, user_id)
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user_id, RefreshToken.revoked.is_(False)
+    ).update({"revoked": True})
+
+
+@router.post("/reset-password", response_model=ChangePasswordResponse)
 def reset_password(
     body: ResetPasswordRequest, http_request: Request, db: Session = Depends(_get_db)
 ):
-    """Verify the email proof, set the new password and sign the user in.
-
-    Proof is either {email, code} (typed OTP) or {token} (the email button
-    JWT). On success every existing refresh token is revoked (admin-reset
-    pattern — other devices are kicked) and a fresh pair is returned so the
-    current browser lands signed-in, avoiding a retype of the new password.
-    """
+    """Verify the email proof and require a fresh login on every device."""
     if not auth_settings.PASSWORD_RESET_ENABLED:
         raise HTTPException(status_code=404, detail="password reset disabled")
 
@@ -641,32 +643,15 @@ def reset_password(
     # verify email never arrived and now I forgot the password").
     if user.email_verified_at is None:
         registration_service.mark_email_verified(db, user)
-    # Admin-reset pattern: revoke every live refresh token, then issue a
-    # fresh pair below so this session continues signed-in while other
-    # devices are logged out.
-    (
-        db.query(RefreshToken)
-        .filter(RefreshToken.user_id == user.id, RefreshToken.revoked.is_(False))
-        .update({"revoked": True})
-    )
-    access_token, raw_refresh = _issue_token_pair(db, user)
+    user.must_change_password = False
+    _end_password_sessions(db, user.id)
     db.commit()
     record(db, user.id, "password_reset")
     clear_login_attempts(user.username)
     logger.info(
         "password_reset_completed: %s", sanitize(f"user_id={user.id} username={user.username}")
     )
-    return LoginResponse(
-        access_token=access_token,
-        refresh_token=raw_refresh,
-        user=UserResponse(
-            id=user.id,
-            username=user.username,
-            nickname=user.nickname,
-            role=user.role,
-            must_change_password=user.must_change_password,
-        ),
-    )
+    return ChangePasswordResponse(detail="密码已重置，请重新登录")
 
 
 @router.get("/reset-link")
@@ -732,13 +717,7 @@ def change_password(
     current_user: UserResponse = Depends(get_current_user_allow_password_change),
     db: Session = Depends(_get_db),
 ):
-    """Change the current user's own password and rotate the session.
-
-    Verifies the old password, enforces the shared password policy and
-    clears ``must_change_password``. Every existing refresh token is
-    revoked, then a fresh access/refresh pair is returned so the current
-    session stays signed in while other devices must log in again.
-    """
+    """Change the password and atomically revoke all existing sessions."""
     client_ip = client_ip_from_headers(dict(http_request.headers)) or (
         http_request.client.host if http_request.client else None
     )
@@ -777,17 +756,7 @@ def change_password(
         user.opening_status = "completed"
         user.opening_expires_at = None
         user.email_verified_at = datetime.now(UTC)
-    registration_service.revoke_password_reset_proofs(db, user.id)
-
-    # Revoke every existing refresh token, including this session's old
-    # token. Issue a replacement pair below so the current browser does
-    # not get logged out when its short-lived access token expires.
-    (
-        db.query(RefreshToken)
-        .filter(RefreshToken.user_id == user.id, RefreshToken.revoked.is_(False))
-        .update({"revoked": True})
-    )
-    access_token, raw_refresh = _issue_token_pair(db, user)
+    _end_password_sessions(db, user.id)
     db.commit()
     record(db, user.id, "password_changed")
     # A successful change proves control of the old password; do not leave
@@ -798,11 +767,7 @@ def change_password(
         "User changed own password: %s",
         sanitize(f"user_id={user.id} username={user.username}"),
     )
-    return ChangePasswordResponse(
-        detail="密码修改成功",
-        access_token=access_token,
-        refresh_token=raw_refresh,
-    )
+    return ChangePasswordResponse(detail="密码修改成功，请重新登录")
 
 
 @router.post("/refresh", response_model=RefreshResponse)

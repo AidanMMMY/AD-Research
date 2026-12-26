@@ -25,14 +25,7 @@ const VERIFIED_USER: UserProfile = {
   must_change_password: false,
 };
 
-const RESET_SUCCESS = {
-  data: {
-    access_token: 'acc-reset',
-    refresh_token: 'ref-reset',
-    token_type: 'bearer',
-    user: VERIFIED_USER,
-  },
-};
+const RESET_SUCCESS = {data:{detail:'密码已重置', reauthenticate:true}};
 
 function renderAt(initialEntry: string, element: React.ReactNode) {
   const queryClient = new QueryClient({
@@ -44,6 +37,7 @@ function renderAt(initialEntry: string, element: React.ReactNode) {
         <Routes>
           <Route path="/forgot-password" element={element} />
           <Route path="/reset-password" element={element} />
+          <Route path="/change-password/success" element={<div>password updated</div>} />
           <Route path="/login" element={<div>login page</div>} />
           <Route path="/dashboard" element={<div>dashboard page</div>} />
         </Routes>
@@ -116,14 +110,14 @@ describe('重置密码页', () => {
 
   afterEach(cleanup);
 
-  it('code 模式：邮箱+验证码+新密码 → 写双令牌自动登录进 dashboard', async () => {
+  it('code 模式：邮箱+验证码+新密码 → 成功后退出并要求重新登录', async () => {
     renderAt('/reset-password?email=a@b.com', <ResetPassword />);
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'fresh-start-2026x' } });
     fireEvent.change(screen.getByLabelText('确认新密码'), {
       target: { value: 'fresh-start-2026x' },
     });
     enterCode('123456');
-    fireEvent.click(screen.getByRole('button', { name: '重置密码并登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认重置密码' }));
 
     await waitFor(() =>
       expect(authApi.resetPassword).toHaveBeenCalledWith({
@@ -132,10 +126,11 @@ describe('重置密码页', () => {
         new_password: 'fresh-start-2026x',
       }),
     );
-    await waitFor(() => expect(localStorage.getItem('token')).toBe('acc-reset'));
-    expect(localStorage.getItem('refresh_token')).toBe('ref-reset');
-    expect(useAuthStore.getState().isAuthenticated).toBe(true);
-    expect(await screen.findByText('dashboard page', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText('password updated')).toBeInTheDocument();
+    expect(localStorage.getItem('token')).toBeNull();
+    expect(localStorage.getItem('refresh_token')).toBeNull();
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(screen.queryByText('dashboard page')).toBeNull();
   });
 
   it('token 模式（邮件链接回跳）：免输验证码直接设新密码', async () => {
@@ -145,7 +140,7 @@ describe('重置密码页', () => {
     fireEvent.change(screen.getByLabelText('确认新密码'), {
       target: { value: 'fresh-start-2026x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '重置密码并登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认重置密码' }));
 
     await waitFor(() =>
       expect(authApi.resetPassword).toHaveBeenCalledWith({
@@ -153,7 +148,8 @@ describe('重置密码页', () => {
         new_password: 'fresh-start-2026x',
       }),
     );
-    await waitFor(() => expect(localStorage.getItem('token')).toBe('acc-reset'));
+    expect(await screen.findByText('password updated')).toBeInTheDocument();
+    expect(localStorage.getItem('token')).toBeNull();
   });
 
   it('链接失败回跳 ?error=expired：说明原因并提供重新申请入口', () => {
@@ -173,7 +169,7 @@ describe('重置密码页', () => {
       target: { value: 'fresh-start-2026x' },
     });
     enterCode('000000');
-    fireEvent.click(screen.getByRole('button', { name: '重置密码并登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认重置密码' }));
 
     expect(await screen.findByText(/还剩 2 次机会/)).toBeInTheDocument();
     const cell = screen.getByLabelText('第 1 位邮箱验证码');
@@ -190,7 +186,7 @@ describe('重置密码页', () => {
       target: { value: 'fresh-start-2026x' },
     });
     enterCode('111111');
-    fireEvent.click(screen.getByRole('button', { name: '重置密码并登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认重置密码' }));
 
     expect(await screen.findByText(/已过期/)).toBeInTheDocument();
   });
@@ -203,7 +199,7 @@ describe('重置密码页', () => {
       },
     });
     enterCode('123456');
-    fireEvent.click(screen.getByRole('button', { name: '重置密码并登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认重置密码' }));
     expect(screen.getByText('两次输入的密码不一致')).toBeInTheDocument();
     expect(authApi.resetPassword).not.toHaveBeenCalled();
   });
@@ -218,7 +214,7 @@ describe('重置密码页', () => {
       target: { value: 'fresh-start-2026x' },
     });
     enterCode('123456');
-    fireEvent.click(screen.getByRole('button', { name: '重置密码并登录' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认重置密码' }));
 
     expect(await screen.findByText('新密码不能与旧密码相同')).toBeInTheDocument();
   });

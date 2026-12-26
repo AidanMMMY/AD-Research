@@ -87,12 +87,7 @@ export const authApi = {
     client.post<RefreshResponse>('/auth/refresh', { refresh_token: refreshToken }),
   logout: () => client.post('/auth/logout'),
   changePassword: (data: { old_password: string; new_password: string }) =>
-    client.post<{
-      detail: string;
-      access_token: string;
-      refresh_token: string;
-      token_type: string;
-    }>('/auth/change-password', data),
+    client.post<{detail: string; reauthenticate: true}>('/auth/change-password', data),
   registerDevice: (data: { device_name: string; platform: string; push_token?: string }) =>
     client.post<DeviceInfo>('/auth/devices', data),
   register: (data: RegisterRequest) => client.post<{ detail: string }>('/auth/register', data),
@@ -105,7 +100,7 @@ export const authApi = {
   forgotPassword: (email: string) =>
     client.post<{ detail: string }>('/auth/forgot-password', { email }),
   resetPassword: (data: ResetPasswordPayload) =>
-    client.post<VerifyRegistrationResponse>('/auth/reset-password', data),
+    client.post<{detail:string; reauthenticate:true}>('/auth/reset-password', data),
   listDevices: () => client.get<DeviceInfo[]>('/auth/devices'),
   removeDevice: (id: number) => client.delete(`/auth/devices/${id}`),
 };

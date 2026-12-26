@@ -110,12 +110,10 @@ class ChangePasswordRequest(BaseModel):
 
 
 class ChangePasswordResponse(BaseModel):
-    """New session tokens keep the current session alive after rotation."""
+    """A password change ends all sessions, including the caller's."""
 
     detail: str
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
+    reauthenticate: bool = True
 
 
 class RefreshResponse(BaseModel):

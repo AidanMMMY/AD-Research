@@ -71,7 +71,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   // Forced first-login password change (2026-10-24): prefer the fresh /me
   // flag over the persisted copy so children cannot mount in the gap before
   // useMe synchronizes the auth store.
-  if (currentUser.must_change_password && location.pathname !== '/change-password') {
+  if (currentUser.must_change_password && !/^\/change-password\/?$/i.test(location.pathname)) {
     return <Navigate to="/change-password" state={destination} replace />;
   }
   return <>{children}</>;
@@ -147,6 +147,9 @@ export default function App() {
               .map((route) => (
                 <Route key={route.path} path={route.path} element={route.element} />
               ))}
+            {routes.filter(r => r.path === '/change-password').map(route =>
+              <Route key={route.path} path={route.path} element={<RequireAuth>{route.element}</RequireAuth>} />
+            )}
             <Route element={
               <RequireAuth>
                 <AppLayout />
@@ -154,7 +157,7 @@ export default function App() {
               </RequireAuth>
             }>
               {routes
-                .filter((r) => r.auth !== false)
+                .filter((r) => r.auth !== false && r.path !== '/change-password')
                 .map((route) => (
                   <Route
                     key={route.path}

@@ -351,14 +351,12 @@ def test_failed_opening_is_unusable_then_reissued_for_first_change(db_session, s
             headers=headers,
         )
         assert result.status_code == 200
-        assert (
-            client.get(
-                "/api/v1/auth/devices",
-                headers={"Authorization": "Bearer " + result.json()["access_token"]},
-            ).status_code
-            == 200
-        )
-        assert not login(chosen).json()["user"]["must_change_password"]
+        assert result.json()["reauthenticate"] is True
+        assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+        new_login = login(chosen).json()
+        assert not new_login["user"]["must_change_password"]
+        headers = {"Authorization": "Bearer " + new_login["access_token"]}
+        assert client.get("/api/v1/auth/devices", headers=headers).status_code == 200
         db_session.expire_all()
         assert db_session.get(User, uid).email_verified_at
         assert db_session.get(User, uid).opening_status == "completed"
@@ -499,7 +497,8 @@ def test_password_change_pending_auth_boundaries_and_new_access(db_session, seed
     member = seeded_users["member"]
     member.must_change_password = True
     db_session.commit()
-    old_access, _ = auth_module._issue_token_pair(db_session, member)
+    old_access, old_refresh = auth_module._issue_token_pair(db_session, member)
+    other_access, other_refresh = auth_module._issue_token_pair(db_session, member)
     db_session.commit()
     old_headers = {"Authorization": f"Bearer {old_access}"}
 
@@ -528,9 +527,19 @@ def test_password_change_pending_auth_boundaries_and_new_access(db_session, seed
                 json={"old_password": USER_PASSWORD, "new_password": "Fr3sh123"},
             )
             assert changed.status_code == 200, changed.text
-            new_access = changed.json()["access_token"]
-            assert client.get("/api/v1/auth/me", headers=old_headers).status_code == 401
-
+            assert set(changed.json()) == {"detail", "reauthenticate"}
+            for access, refresh in [(old_access, old_refresh), (other_access, other_refresh)]:
+                headers = {"Authorization": f"Bearer {access}"}
+                assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+                assert client.get("/api/v1/auth/devices", headers=headers).status_code == 401
+                assert client.post(
+                    "/api/v1/auth/refresh", json={"refresh_token": refresh}
+                ).status_code == 401
+            login = client.post(
+                "/api/v1/auth/login", json={"username": member.username, "password": "Fr3sh123"}
+            )
+            assert login.status_code == 200
+            new_access = login.json()["access_token"]
             # No get_current_user override: this exercises JWT decoding,
             # the DB lookup and the post-change flag through the real path.
             allowed = client.get(
@@ -623,8 +632,7 @@ def test_change_password_full_flow(db_session, seeded_users):
         finally:
             app.dependency_overrides.clear()
     assert resp.status_code == 200, resp.text
-    assert resp.json()["access_token"]
-    assert resp.json()["refresh_token"]
+    assert resp.json()["reauthenticate"] is True
 
     db_session.refresh(member)
     assert member.must_change_password is False
@@ -718,9 +726,7 @@ def test_change_password_weak_new_password_422(db_session, seeded_users):
     assert resp.status_code == 422
 
 
-def test_change_password_rotates_current_session_and_revokes_old_refresh(db_session, seeded_users):
-    """Old refresh tokens die, but the returned replacement keeps the
-    current browser session usable after its access token expires."""
+def test_change_password_ends_current_session_and_revokes_old_refresh(db_session, seeded_users):
     member = seeded_users["member"]
     old_refresh = "old-session-refresh"
     db_session.add(
@@ -739,27 +745,14 @@ def test_change_password_rotates_current_session_and_revokes_old_refresh(db_sess
                 json={"old_password": USER_PASSWORD, "new_password": "An0ther-pass77"},
             )
             assert resp.status_code == 200, resp.text
-            body = resp.json()
-            assert body["access_token"]
-            new_refresh = body["refresh_token"]
-            assert new_refresh != old_refresh
-
-            # Exactly one active token remains: the newly issued session.
-            active = (
+            assert set(resp.json()) == {"detail", "reauthenticate"}
+            assert not (
                 db_session.query(RefreshToken)
                 .filter(RefreshToken.user_id == member.id, RefreshToken.revoked.is_(False))
-                .all()
+                .count()
             )
-            assert len(active) == 1
-            assert active[0].token_hash == auth_module._hash_token(new_refresh)
-
             old_session = client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
             assert old_session.status_code == 401
-
-            new_session = client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh})
-            assert new_session.status_code == 200, new_session.text
-            assert new_session.json()["access_token"]
-            assert new_session.json()["refresh_token"] != new_refresh
         finally:
             app.dependency_overrides.clear()
 

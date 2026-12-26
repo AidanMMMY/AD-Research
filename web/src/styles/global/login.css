@@ -197,3 +197,11 @@
   .login-animated .login-cover p span { font-size: 14px; }
   .login-animated .login-cover .alloy-orbit { width: 120px; bottom: -18px; right: -25px; }
 }
+
+.login-submit.password-confirm { width: 100%; }
+.login-form-hint button.register-link {
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+  cursor: pointer;
+}

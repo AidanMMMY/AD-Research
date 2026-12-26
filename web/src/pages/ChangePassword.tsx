@@ -1,17 +1,12 @@
-import { returnPath } from '@/utils/returnPath';
-import { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Form, Input, message } from 'antd';
+import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Alert, Form, Input } from 'antd';
 import { AxiosError } from 'axios';
-import PageShell from '@/components/PageShell';
-import PageHeader from '@/components/PageHeader';
-import Panel from '@/components/Panel';
-import SectionHeading from '@/components/SectionHeading';
+import AuthPageChrome from '@/components/auth/AuthPageChrome';
+import { usePasswordCompletion } from '@/components/auth/usePasswordCompletion';
 import { authApi } from '@/api';
 import { useAuthStore } from '@/stores/auth';
 import { PASSWORD_RULE_MESSAGE, validatePassword } from '@/utils/passwordPolicy';
-import { meQueryKey } from '@/hooks/useAuth';
 
 interface FormValues {
   old_password: string;
@@ -20,84 +15,54 @@ interface FormValues {
 }
 
 export default function ChangePassword() {
-  const navigate = useNavigate();
-  const destination = returnPath(useLocation().state);
-  const queryClient = useQueryClient();
-  const { user, session, setTokens, setUser } = useAuthStore();
+  const complete = usePasswordCompletion();
+  const { user, session, logout } = useAuthStore();
   const [form] = Form.useForm<FormValues>();
   const [submitting, setSubmitting] = useState(false);
-
+  const [error, setError] = useState('');
+  const busy = useRef(false);
   const forced = user?.must_change_password === true;
 
   const handleSubmit = async (values: FormValues) => {
+    if (busy.current) return;
+    busy.current = true;
     setSubmitting(true);
+    setError('');
     try {
-      const { data } = await authApi.changePassword({
-        old_password: values.old_password,
-        new_password: values.new_password,
-      });
-      // The backend revoked every old refresh token and returned a fresh
-      // pair. Persist it first so this session does not go offline when
-      // the previous access token expires, then clear the forced flag.
-      if (session !== useAuthStore.getState().session) return;
-      await setTokens(data.access_token, data.refresh_token);
-      if (data.access_token !== useAuthStore.getState().token) return;
-      const currentUser = useAuthStore.getState().user;
-      if (currentUser) {
-        const updatedUser = { ...currentUser, must_change_password: false };
-        setUser(updatedUser);
-        // Keep useMe's cached Axios-shaped response in sync; otherwise a
-        // stale cached `must_change_password=true` could redirect us back.
-        queryClient.setQueryData(meQueryKey(useAuthStore.getState().token), {
-          data: updatedUser,
-        });
-      }
-      message.success('密码修改成功，当前会话已保持登录');
-      navigate(destination, { replace: true });
+      await authApi.changePassword({old_password: values.old_password, new_password: values.new_password});
+      form.resetFields();
+      complete();
     } catch (err) {
-      const status = (err as AxiosError)?.response?.status;
-      const detail = (err as AxiosError<{ detail?: string }>)?.response?.data?.detail;
-      if (status === 400) {
-        message.error(detail || '旧密码不正确');
-      } else if (status === 422) {
-        message.error(detail || PASSWORD_RULE_MESSAGE);
-      } else {
-        message.error('密码修改失败，请稍后再试');
+      if (session !== useAuthStore.getState().session) return;
+      const response = (err as AxiosError<{detail?:unknown}>).response;
+      const detail = response?.data?.detail;
+      switch (response?.status) {
+        case 400: setError(forced ? '初始密码不正确，请使用最近一封通知中的密码。' : '当前密码不正确，请重新输入。'); break;
+        case 403: setError('凭据已失效，请联系管理员重新发送通知。'); break;
+        case 422: setError(typeof detail === 'string' ? detail : PASSWORD_RULE_MESSAGE); break;
+        case 429: setError('尝试过于频繁，请稍后再试。'); break;
+        default: setError('未能确认修改结果。请检查网络，必要时用新密码重新登录。');
       }
     } finally {
+      busy.current = false;
       setSubmitting(false);
     }
   };
 
   return (
-    <PageShell maxWidth="reading">
-      <PageHeader
-        title="修改密码"
-        description={
-          forced
-            ? '为保障账号安全，首次登录请先修改密码'
-            : '定期更换密码可以降低账号被盗风险'
-        }
-      />
-
-      <SectionHeading title="设置新密码" />
-      <Panel variant="default" padding="md">
-        {forced && (
-          <Alert
-            type="warning"
-            showIcon
-            style={{ marginBottom: 16 }}
-            message="首次登录需修改密码"
-            description="您当前使用的是初始密码，请设置一个不少于 8 位、同时包含英文字母和数字的新密码。修改成功后其他设备需要重新登录，当前会话会保持登录。"
-          />
-        )}
-        <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
+    <AuthPageChrome animated title={forced ? '设置新密码' : '修改密码'}
+      subtitle={forced ? '首次登录请更换初始密码。完成后需用新密码重新登录。' : '修改成功后，所有设备都需要重新登录。'}
+      hint={forced
+        ? <button className="register-link" type="button" disabled={submitting} onClick={() => void logout()}>退出并返回登录</button>
+        : !submitting && <Link className="register-link" to="/dashboard" replace>取消并返回工作台</Link>}>
+      {error && <Alert type="error" role="alert" message={error} showIcon />}
+      <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false} disabled={submitting}>
           <Form.Item
             name="old_password"
-            label="当前密码"
-            rules={[{ required: true, message: '请输入当前密码' }]}
+            label={forced ? '初始密码' : '当前密码'}
+            rules={[{ required: true, message: forced ? '请输入初始密码' : '请输入当前密码' }]}
           >
-            <Input.Password placeholder="当前密码" autoComplete="current-password" />
+            <Input.Password size="large" placeholder={forced ? '邮件中的初始密码' : '当前密码'} autoComplete="current-password" />
           </Form.Item>
           <Form.Item
             name="new_password"
@@ -112,7 +77,7 @@ export default function ChangePassword() {
               },
             ]}
           >
-            <Input.Password
+            <Input.Password size="large"
               placeholder="至少 8 位，含英文字母和数字"
               autoComplete="new-password"
             />
@@ -131,15 +96,12 @@ export default function ChangePassword() {
               }),
             ]}
           >
-            <Input.Password placeholder="再次输入新密码" autoComplete="new-password" />
+            <Input.Password size="large" placeholder="再次输入新密码" autoComplete="new-password" />
           </Form.Item>
-          <Form.Item style={{ marginBottom: 0 }}>
-            <Button type="primary" htmlType="submit" loading={submitting} block>
-              确认修改
-            </Button>
-          </Form.Item>
-        </Form>
-      </Panel>
-    </PageShell>
+        <button className="login-submit password-confirm" type="submit" disabled={submitting}>
+          {submitting ? '正在修改…' : '确认修改'}
+        </button>
+      </Form>
+    </AuthPageChrome>
   );
 }

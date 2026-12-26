@@ -245,7 +245,7 @@ def test_forgot_password_email_rate_limit(client, db_session, require_redis, fix
 # ── reset-password（code 模式）──
 
 
-def test_reset_password_success_returns_tokens_and_revokes_old_refresh(
+def test_reset_password_requires_login_and_revokes_old_refresh(
     client, db_session, fixed_code
 ):
     user = _create_user(db_session)
@@ -260,22 +260,8 @@ def test_reset_password_success_returns_tokens_and_revokes_old_refresh(
         json={"email": "u1@example.com", "code": fixed_code["code"], "new_password": NEW_PASSWORD},
     )
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["access_token"]
-    assert body["refresh_token"]
-    assert body["token_type"] == "bearer"
-    assert body["user"]["username"] == "aidan1"
-    assert body["user"]["must_change_password"] is False
-
-    payload = jwt.decode(
-        body["access_token"],
-        auth_settings.SECRET_KEY,
-        algorithms=["HS256"],
-        audience=auth_module.ACCESS_AUDIENCE,
-    )
-    assert payload["sub"] == str(body["user"]["id"])
-    assert payload["purpose"] == "access"
-    assert payload["jti"] and payload["sid"]
+    assert set(resp.json()) == {"detail", "reauthenticate"}
+    assert resp.json()["reauthenticate"] is True
 
     # 旧 refresh 全部吊销（另一台设备被踢）
     old_still_valid = (
@@ -283,13 +269,10 @@ def test_reset_password_success_returns_tokens_and_revokes_old_refresh(
         .filter(RefreshToken.user_id == user.id, RefreshToken.revoked.is_(False))
         .count()
     )
-    assert old_still_valid == 1  # 只剩刚签发的新会话
+    assert old_still_valid == 0
     rotated = client.post(f"{API}/refresh", json={"refresh_token": old_refresh})
     assert rotated.status_code == 401
 
-    # 新会话可用 + 旧密码失效、新密码可登录
-    fresh = client.post(f"{API}/refresh", json={"refresh_token": body["refresh_token"]})
-    assert fresh.status_code == 200
     relogin_old = client.post(f"{API}/login", json={"username": "aidan1", "password": OLD_PASSWORD})
     assert relogin_old.status_code == 401
     relogin_new = client.post(f"{API}/login", json={"username": "aidan1", "password": NEW_PASSWORD})
@@ -423,7 +406,7 @@ def test_reset_password_via_token(client, db_session):
     token = _issue_link(db_session, user)
     resp = client.post(f"{API}/reset-password", json={"token": token, "new_password": NEW_PASSWORD})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["refresh_token"]
+    assert resp.json()["reauthenticate"] is True
     replay = client.post(
         f"{API}/reset-password", json={"token": token, "new_password": "another-password42"}
     )

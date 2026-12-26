@@ -18,7 +18,7 @@ vi.mock('@/routes', () => ({
 }));
 vi.mock('@/components/AppLayout', async () => {
   const { Outlet } = await import('react-router-dom');
-  return { default: () => <Outlet /> };
+  return { default: () => <div data-testid="business"><Outlet /></div> };
 });
 vi.mock('@/components/AIHelpProvider', () => ({
   AIHelpProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -94,6 +94,15 @@ describe('RequireAuth 首登强制改密门控', () => {
       expect(screen.getByText('change password page')).toBeInTheDocument();
     });
     expect(screen.queryByText('protected page')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('改密时不挂载工作台，强制改密 %s', async forced => {
+    setPersistedUser(forced);
+    mockMe({ must_change_password: forced });
+    window.history.replaceState({}, '', '/change-password');
+    render(<App />);
+    expect(await screen.findByText('change password page')).toBeInTheDocument();
+    expect(screen.queryByTestId('business')).not.toBeInTheDocument();
   });
 
   it('本次 /me 返回 false 时覆盖持久化的 stale true', async () => {
