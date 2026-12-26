@@ -20,6 +20,8 @@ export default function Coverage({report}: {report: DigestReport}) {
   ].filter(Boolean));
   const snapshot = meta?.snapshot_at && formatDateTime(meta.snapshot_at.replace(' ', 'T'), 'YYYY-MM-DD HH:mm', '');
   const automated = meta?.edition === 'm3_daily';
+  const sample = meta?.news_sample;
+  const legacyNewsClock = automated && !sample && (meta?.package_rows?.news ?? 0) > 0;
   const windowEnd = automated && meta.window_end && formatDateTime(meta.window_end, 'YYYY-MM-DD HH:mm', '');
   const dataOnly = meta?.edition === 'public_data_brief';
   const manual = meta?.edition === 'public_data_review';
@@ -39,6 +41,13 @@ export default function Coverage({report}: {report: DigestReport}) {
     {manual && <span>公开数据补充版 · 未使用自动模型撰稿</span>}
     {automated && <span>{meta.repaired ? '当日补生成 · 原失败记录已保留' : '自动生成'} · 仅用公开资料</span>}
     {windowEnd && <span>资讯截至北京时间 {windowEnd}</span>}
+    {sample?.timezone === 'Asia/Shanghai' && (
+      <span>资讯样本 {sample.high + sample.supplement} 条 · 重要度 ≥ 4 共 {sample.high} 条，3 级补充 {sample.supplement} 条 · 按北京时间发布</span>
+    )}
+    {legacyNewsClock && <div className="digest-correction">
+      <strong>历史时点提示</strong>
+      <div>本期资讯按北京时间划定窗口，旧版撰稿材料中的发布时间使用 UTC。跨日判断请以资讯详情的北京时间为准。</div>
+    </div>}
     {snapshot && <span>{dataOnly || automated ? '采集于北京时间' : '数据截至北京时间'} {snapshot}</span>}
     {report.status === 'partial' && !dataOnly && !manual && !failed.length && !gaps.size && (!meta?.review || meta.review.status === 'passed') &&
       <span>{automated ? '正文篇幅或章节格式未达标。' : '报告未通过全部完整性检查，具体原因未记录。'}</span>}

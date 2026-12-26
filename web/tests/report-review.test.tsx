@@ -14,3 +14,11 @@ it('keeps legacy editions unbadged and pending or contested work visible',()=>{
   expect(parsePeriod('year')).toBe('week');
   expect(parsePeriod('quarter')).toBe('quarter');
 });
+
+it('shows safe failure stage and does not reflect arbitrary diagnostic text', () => {
+  const view = render(<ReviewTrail review={{ status: 'pending', stage: 'evidence', reason: 'quote' }} />);
+  expect(view.getByText(/提取证据阶段 · 引文未能与原始材料逐字对应/)).toBeInTheDocument();
+  view.rerender(<ReviewTrail review={{ status: 'pending', stage: 'review', reason: 'untrusted-debug-text' }} />);
+  expect(view.queryByText(/untrusted-debug-text/)).toBeNull();
+  expect(view.getByText(/复核稿件阶段 · 尚未取得完整复核结果/)).toBeInTheDocument();
+});

@@ -80,5 +80,6 @@ class DigestContext:
             "window_start": self.window_start.isoformat(),
             "window_end": self.window_end.isoformat(),
             "package_rows": counts,
+            **({"news_sample": self.news["sample"]} if self.news and "sample" in self.news else {}),
             "degraded": list(self.degraded),
         }

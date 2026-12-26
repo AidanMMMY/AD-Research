@@ -14,6 +14,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import Coverage from '@/pages/Digest/Coverage';
 import DigestSummaryCard from '@/components/DigestSummaryCard';
 import Digest, { splitContent } from '@/pages/Digest';
 import { digestApi } from '@/api/digest';
@@ -312,4 +313,19 @@ it('延伸阅读失败不影响阅读正文', async () => {
   const view = renderWithProviders(<Digest />);
   expect(await view.findByText(/延伸阅读暂未加载/)).toBeTruthy();
   expect(view.getByText('美股三大指数齐涨。')).toBeTruthy();
+});
+
+it('distinguishes older UTC writing inputs from the new Beijing-time sample without rewriting articles', () => {
+  const archive = { ...REPORT, data_snapshot_json: { edition: 'm3_daily', package_rows: { news: 60 } } };
+  const view = render(<Coverage report={archive} />);
+  expect(view.getByText(/旧版撰稿材料中的发布时间使用 UTC/)).toBeVisible();
+  view.rerender(<Coverage report={{ ...archive, data_snapshot_json: {
+    ...archive.data_snapshot_json, news_sample: { timezone: 'Asia/Shanghai', high: 40, supplement: 20 },
+  } }} />);
+  expect(view.queryByText(/旧版撰稿材料/)).toBeNull();
+  expect(view.getByText(/资讯样本 60 条 · 重要度 ≥ 4 共 40 条，3 级补充 20 条/)).toBeVisible();
+  view.rerender(<Coverage report={{ ...archive, data_snapshot_json: {
+    edition: 'public_data_review', package_rows: {news: 60},
+  } }} />);
+  expect(view.queryByText(/旧版撰稿材料/)).toBeNull();
 });

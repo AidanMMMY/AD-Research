@@ -59,6 +59,7 @@ export interface DigestReport {
   data_snapshot_json?: {
     edition?: string;
     coverage_gaps?: string[];
+    news_sample?: { timezone: string; high: number; supplement: number };
     sector_erratum?: { notice: string; corrected_at: string; trade_date: string; returns?: Record<string, number> };
     comparison_dates?: string[];
     breadth?: { market: string; instrument_type: string; up: number; down: number; flat: number }[];
@@ -141,6 +142,8 @@ export interface RadarTopic {
 export type Period = 'week'|'month'|'quarter';
 export interface Review {
   status: 'passed'|'held'|'pending'|'insufficient'|'restricted'|'off';
+  stage?: 'prepare'|'evidence'|'review';
+  reason?: string;
   total?: number;
   coverage_gap?: boolean;
   models?: string[];

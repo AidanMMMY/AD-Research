@@ -47,6 +47,7 @@ from app.services.digest.context import DigestContext
 # NewsArticle 必须经 _model_loader 导入（见该模块 docstring）。
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.evidence import trusted_link
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ WINDOW_END_TIME = time(6, 30)
 NEWS_HIGH_LIMIT = 40
 NEWS_TOTAL_LIMIT = 60
 
-# 事件分桶：buckets 之外的 event_category（earnings/macro/...）并入 other
+# Keep financial and social themes visible instead of flattening them into politics.
 NEWS_BUCKET_LABELS = {
     "regulation": "监管",
     "geopolitics": "地缘",
@@ -68,6 +69,22 @@ NEWS_BUCKET_LABELS = {
     "election": "选举",
     "trade_war": "贸易",
     "sanction": "制裁",
+    "earnings": "财报",
+    "m&a": "并购",
+    "product": "产品",
+    "macro": "宏观",
+    "guidance": "指引",
+    "analyst": "分析师",
+    "legal": "法律",
+    "rumor": "传闻（未经证实）",
+    "labor": "就业与劳资",
+    "disaster": "灾害与事故",
+    "health": "公共卫生",
+    "supply": "供需与物流",
+    "discovery": "科研突破",
+    "social": "社会事件",
+    "culture": "文化活动",
+    "consumer": "消费变化",
     "other": "其他",
 }
 
@@ -75,6 +92,16 @@ NEWS_BUCKET_LABELS = {
 WATCHLIST_NEWS_LIMIT = 5
 # 卖方研报窗口内最多 10 条
 SELLSIDE_LIMIT = 10
+
+
+def _news_window(ctx: DigestContext):
+    """Use UTC for selection, Shanghai time for the writer and both reviewers."""
+    return (
+        NewsArticle.published_at >= ctx.window_start.astimezone(UTC).replace(tzinfo=None),
+        NewsArticle.published_at < ctx.window_end.astimezone(UTC).replace(tzinfo=None),
+        NewsArticle.duplicate_of.is_(None),
+        NewsArticle.source.not_in(LINK_ONLY_SOURCES),
+    )
 
 
 class DigestDataCollector:
@@ -295,13 +322,7 @@ class DigestDataCollector:
     # ------------------------------------------------------------------
 
     def _collect_news(self, ctx: DigestContext) -> None:
-        # published_at 是 naive UTC —— Shanghai 窗口边界先转 UTC 再去时区
-        start_utc = ctx.window_start.astimezone(UTC).replace(tzinfo=None)
-        end_utc = ctx.window_end.astimezone(UTC).replace(tzinfo=None)
-        window_cond = (
-            (NewsArticle.published_at >= start_utc)
-            & (NewsArticle.published_at < end_utc)
-        )
+        window = _news_window(ctx)
 
         cols = (
             NewsArticle.id,
@@ -319,9 +340,9 @@ class DigestDataCollector:
         high = (
             self.db.execute(
                 select(*cols)
-                .where(window_cond)
+                .where(*window)
                 .where(NewsArticle.importance >= 4)
-                .order_by(NewsArticle.importance.desc(), NewsArticle.published_at.desc())
+                .order_by(NewsArticle.importance.desc(), NewsArticle.published_at.desc(), NewsArticle.id.desc())
                 .limit(NEWS_HIGH_LIMIT)
             )
             .mappings()
@@ -332,9 +353,9 @@ class DigestDataCollector:
             fill = (
                 self.db.execute(
                     select(*cols)
-                    .where(window_cond)
+                    .where(*window)
                     .where(NewsArticle.importance == 3)
-                    .order_by(NewsArticle.published_at.desc())
+                    .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
                     .limit(NEWS_TOTAL_LIMIT - len(rows))
                 )
                 .mappings()
@@ -348,9 +369,21 @@ class DigestDataCollector:
         for r in rows:
             cat = r["event_category"] if r["event_category"] in NEWS_BUCKET_LABELS else "other"
             buckets[cat].append(dict(r))
-        ctx.news = {"buckets": buckets, "total": len(rows)}
+        ctx.news = {
+            "buckets": buckets,
+            "total": len(rows),
+            "sample": {
+                "timezone": "Asia/Shanghai",
+                "high": len(high),
+                "supplement": len(rows) - len(high),
+            },
+        }
 
-        lines = [f"窗口内重要资讯共 {len(rows)} 条，按事件分桶："]
+        lines = [
+            f"窗口内抽取 {len(rows)} 条资讯（重要度 ≥ 4 的 {len(high)} 条，"
+            f"重要度 3 的 {len(rows) - len(high)} 条）。仅为样本，不能据此推断全量或事件频率。"
+            "以下为北京时间的发布时间，不代表事件发生时间。"
+        ]
         for cat, label in NEWS_BUCKET_LABELS.items():
             items = buckets[cat]
             if not items:
@@ -375,8 +408,7 @@ class DigestDataCollector:
                 if row.get("etf_code")
             )
         )
-        start_utc = ctx.window_start.astimezone(UTC).replace(tzinfo=None)
-        end_utc = ctx.window_end.astimezone(UTC).replace(tzinfo=None)
+        window = _news_window(ctx)
 
         items = []
         for code in codes:
@@ -419,10 +451,9 @@ class DigestDataCollector:
                     .where(
                         trusted_link(),
                         NewsArticleSymbol.symbol == code,
-                        NewsArticle.published_at >= start_utc,
-                        NewsArticle.published_at < end_utc,
+                        *window,
                     )
-                    .order_by(NewsArticle.published_at.desc())
+                    .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc())
                     .limit(WATCHLIST_NEWS_LIMIT)
                 )
                 .mappings()
@@ -590,7 +621,11 @@ def _render_news_line(r: dict[str, Any], with_market: bool = True) -> str:
         f"，{label}" if label else ""
     )
     published = r.get("published_at")
-    date_txt = published.strftime("%m-%d %H:%M") if isinstance(published, datetime) else ""
+    date_txt = "发布时间未知"
+    if isinstance(published, datetime):
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=UTC)
+        date_txt = published.astimezone(SHANGHAI).strftime("%Y-%m-%d %H:%M 北京时间")
     market_txt = f"{r.get('market')}/" if with_market and r.get("market") else ""
     summary = r.get("summary_zh")
     summary_txt = f"——{str(summary)[:80]}" if summary else ""

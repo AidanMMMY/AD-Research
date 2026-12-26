@@ -17,12 +17,29 @@ const labels: Record<string, string> = {
 const source = (value:string) => SOURCE_LABELS[value]?.label || value;
 const stamp = (value?:string|null) => value ? formatDateTime(value, 'YYYY-MM-DD HH:mm', '') : '无记录';
 const fromReport = {fromList:'/digest'};
+const pendingReasons: Record<string, string> = {
+  sections: '未能辨认全部章节',
+  duplicate_item: '核对项编号重复',
+  oversize: '单项材料超出核对长度',
+  response: '未取得可用的结构化结果',
+  missing_items: '返回的核对项与送审范围不一致',
+  quote: '引文未能与原始材料逐字对应',
+  finding: '初核判断缺失或格式异常',
+  verdict: '复核结论缺失或格式异常',
+  deferred: '模型调用暂不可用',
+};
 export function ReviewTrail({review}:{review?:Review}) {
   if (!review || review.status === 'off') return null;
   const checks = review.checks || [];
+  const stage = review.stage && {prepare:'准备材料', evidence:'提取证据', review:'复核稿件'}[review.stage];
+  const issue = review.reason && Object.prototype.hasOwnProperty.call(pendingReasons, review.reason) ? pendingReasons[review.reason] : undefined;
   const label = {passed:'两轮复核通过', held:'存在争议 · 待核', pending:'复核未完成', insufficient:'证据不足', restricted:'材料使用受限'}[review.status];
   return <details className="review-trail" data-ok={review.status==='passed'}>
     <summary>{label} {review.total ? ' · ' + checks.filter(v=>v.status==='pass').length + ' / ' + review.total + ' 项通过' : ''}</summary>
+    {review.status === 'pending' && <p>
+      {stage && stage + '阶段 · '}{issue || '尚未取得完整复核结果'}。
+      {checks.length > 0 && '以下仅列出已完成核对的项目。'}
+    </p>}
     <p>先独立提取证据，再对照稿件。两轮使用同一批资料，无法替代独立来源。</p>
     {!!review.models?.length && <small>{review.models.join(' → ')}</small>}
     {checks.map(c=><div key={c.key}>

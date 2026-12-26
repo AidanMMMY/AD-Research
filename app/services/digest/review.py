@@ -28,6 +28,14 @@ def enabled():
     return os.getenv("REPORT_DUAL_REVIEW") == "1"
 
 
+def _unique_object(pairs):
+    # json.loads normally lets the last verdict silently override an earlier one.
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError("duplicate key in review response")
+    return values
+
+
 def _call(kind, system, data, models):
     with trial.workflow(kind):
         provider = MiniMaxProvider()
@@ -45,7 +53,7 @@ def _call(kind, system, data, models):
         )
         models[kind] = provider.returned_model
         raw = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", result, flags=re.I)
-        return json.loads(raw)
+        return json.loads(raw, object_pairs_hook=_unique_object)
 
 
 def verify(rows, *, specialist=False):
@@ -66,8 +74,13 @@ def verify(rows, *, specialist=False):
     models = {}
     checks = []
     outcome = "passed"
+    stage = "prepare"
+    reason = "duplicate_item"
     try:
+        if len({row[0] for row in rows}) != len(rows):
+            raise ValueError("duplicate item")
         batches = []
+        reason = "oversize"
         for row in rows:
             size = len(json.dumps(row, ensure_ascii=False))
             if size > 19500:
@@ -81,20 +94,26 @@ def verify(rows, *, specialist=False):
             batches[-1].append(row)
         for batch in batches:
             raw = {key: facts for key, facts, _ in batch}
+            stage, reason = "evidence", "response"
             first = _call(_STEPS[0], extract, raw, models)
+            reason = "missing_items"
             if not isinstance(first, dict) or first.keys() != raw.keys():
                 raise ValueError("incomplete extraction")
             for key, fact in raw.items():
+                reason = "quote"
                 quote = first[key]["quote"]
-                finding = first[key]["finding"]
                 if (
                     not isinstance(quote, str)
                     or not 4 <= len(quote.strip()) <= 120
+                    or len(quote.splitlines()) != 1
                     or quote not in fact
                 ):
                     raise ValueError("invalid evidence")
+                reason = "finding"
+                finding = first[key]["finding"]
                 if not isinstance(finding, str) or not 4 <= len(finding.strip()) <= 300:
                     raise ValueError("invalid extraction")
+            stage, reason = "review", "response"
             second = _call(
                 _STEPS[1],
                 check,
@@ -104,15 +123,17 @@ def verify(rows, *, specialist=False):
                 },
                 models,
             )
+            reason = "missing_items"
             if not isinstance(second, dict) or second.keys() != raw.keys():
                 raise ValueError("incomplete review")
+            reason = "verdict"
             for key in raw:
                 status = second[key]["status"]
-                reason = second[key]["reason"]
+                explanation = second[key]["reason"]
                 if (
                     status not in ("pass", "unknown", "conflict")
-                    or not isinstance(reason, str)
-                    or not 4 <= len(reason.strip()) <= 300
+                    or not isinstance(explanation, str)
+                    or not 4 <= len(explanation.strip()) <= 300
                 ):
                     raise ValueError("invalid verdict")
                 if status != "pass":
@@ -121,7 +142,7 @@ def verify(rows, *, specialist=False):
                     {
                         "key": key,
                         "status": status,
-                        "reason": reason,
+                        "reason": explanation,
                         "quote": first[key]["quote"],
                         "finding": first[key]["finding"],
                     }
@@ -134,7 +155,8 @@ def verify(rows, *, specialist=False):
             "checks": checks,
             "completed": len(checks),
             "total": len(rows),
-            "reason": "deferred" if isinstance(exc, trial.TrialPaused) else "incomplete",
+            "stage": stage,
+            "reason": "deferred" if isinstance(exc, trial.TrialPaused) else reason,
         }
     return {
         "status": outcome,

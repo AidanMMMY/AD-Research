@@ -309,3 +309,47 @@ def test_sector_returns_render_as_percent_and_spread_as_percentage_points(monkey
     data.update(sectors=[], market_avg={"return_1m": 0})
     collector._collect_sector(ctx)
     assert "缺失" in ctx.facts["sector"] and "0.00%" not in ctx.facts["sector"]
+
+
+def test_digest_sample_time_and_source_boundaries(digest_db):
+    from app.services.news.world_feeds import LINK_ONLY_SOURCES
+
+    ctx = _ctx()
+    db = digest_db
+    collector = DigestDataCollector(db)
+    ctx.scores = {"cn_a": [{"etf_code": "510300.SH"}]}
+    instant = WINDOW_END_UTC - timedelta(minutes=1)
+    original = _add_article(
+        db, source_id="original", published_at=instant, importance=4, event_category="product"
+    )
+    db.flush()
+    duplicate = _add_article(db, source_id="duplicate", published_at=instant, importance=5)
+    duplicate.duplicate_of = original.id
+    restricted = _add_article(db, source_id="restricted", published_at=instant, importance=5)
+    restricted.source = next(iter(LINK_ONLY_SOURCES))
+    db.flush()
+    for item in (original, duplicate, restricted):
+        db.add(NewsArticleSymbol(article_id=item.id, symbol="510300.SH"))
+    db.commit()
+
+    collector._collect_news(ctx)
+    collector._collect_watchlist(ctx)
+    for key in ("news", "watchlist"):
+        assert "2026-08-03 06:29 北京时间" in ctx.facts[key]
+        assert "original" in ctx.facts[key]
+        assert "duplicate" not in ctx.facts[key] and "restricted" not in ctx.facts[key]
+    assert "【产品】1 条" in ctx.facts["news"] and "仅为样本" in ctx.facts["news"]
+    assert ctx.snapshot_meta()["news_sample"] == {
+        "timezone": "Asia/Shanghai", "high": 1, "supplement": 0,
+    }
+
+
+def test_news_time_conversion_respects_aware_clock_and_year_boundary():
+    from app.services.digest.collector import _render_news_line
+
+    for instant in (
+        datetime(2026, 12, 31, 17, 15),
+        datetime(2027, 1, 1, 1, 15, tzinfo=SHANGHAI),
+    ):
+        assert "2027-01-01 01:15 北京时间" in _render_news_line({"published_at": instant})
+    assert "发布时间未知" in _render_news_line({})

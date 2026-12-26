@@ -94,3 +94,110 @@ def test_outbox(db_session, monkeypatch, mode):
         assert not calls and row.status == "skipped"
     else:
         assert len(calls) == 1 and row.status == mode
+
+
+def test_ambiguous_model_verdict_is_not_accepted(monkeypatch):
+    from contextlib import nullcontext
+
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setattr(review.trial, "workflow", lambda _: nullcontext())
+    monkeypatch.setattr(review.trial, "preflight_blocked", lambda: False)
+    responses = [
+        ("DeepSeek-Flash", '{"a":{"quote":"测试证据","finding":"测试判断"}}'),
+        ("MiniMax-M3.1-Flash", '{"a":{"status":"conflict","status":"pass","reason":"不能覆盖"}}'),
+    ]
+
+    def provider():
+        model, raw = responses.pop(0)
+        return SimpleNamespace(
+            is_available=True, returned_model=model, model=model, complete=lambda *a, **k: raw
+        )
+
+    monkeypatch.setattr(review, "MiniMaxProvider", provider)
+    verdict = review.verify([("a", "测试证据", "草稿")])
+    assert verdict["status"] == "pending" and verdict["checks"] == []
+    assert verdict["stage"] == "review" and verdict["reason"] == "response"
+    assert not responses and "不能覆盖" not in str(verdict)
+
+
+def test_review_rejects_duplicate_items_before_provider_call(monkeypatch):
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setattr(review, "_call", lambda *_: pytest.fail("unexpected call"))
+    result = review.verify([("x", "材料一", "摘要一"), ("x", "材料二", "摘要二")])
+    assert result["status"] == "pending" and result["reason"] == "duplicate_item"
+    assert result["stage"] == "prepare" and result["total"] == 2
+
+
+def test_review_pending_reason_never_exposes_invalid_model_payload(monkeypatch):
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+
+    def call(kind, *_):
+        if kind == "report_evidence":
+            return {key: {"quote": "测试证据", "finding": "测试判断"} for key in ("a", "b")}
+        return {
+            "a": {"status": "conflict", "reason": "原币单位不一致"},
+            "b": {"status": "invalid", "reason": "bad-provider-response"},
+        }
+
+    monkeypatch.setattr(review, "_call", call)
+    result = review.verify([("a", "测试证据", "草稿"), ("b", "测试证据", "草稿")])
+    assert result["reason"] == "verdict" and result["stage"] == "review"
+    assert result["status"] == "pending" and result["completed"] == 1
+    assert result["checks"][0]["status"] == "conflict"
+    assert "bad-provider-response" not in str(result)
+
+
+@pytest.mark.parametrize("mode", ["pass", "held", "missing", "repeat", "same_model", "private"])
+def test_readonly_daily_audit(db_session, mode):
+    from app.models.digest import DailyDigest
+    from app.services.digest.context import PUBLIC_SCOPE
+    from scripts.audit_daily_digest import audit
+
+    day = datetime.now(delivery.SH).date()
+    checks = [
+        {
+            "key": key,
+            "quote": "private text",
+            "finding": "first",
+            "reason": "second",
+            "status": "pass",
+        }
+        for key in [*(s.key for s in SECTIONS), "summary"]
+    ]
+    if mode == "held":
+        checks[-1]["status"] = "conflict"
+    if mode == "missing":
+        checks[-1]["quote"] = " "
+    if mode == "repeat":
+        checks[-1]["key"] = checks[0]["key"]
+    meta = {
+        "scope": "legacy_private" if mode == "private" else PUBLIC_SCOPE,
+        "edition": "m3_daily",
+        "package_rows": {"news": 60, "sellside": 0},
+        "review": {
+            "models": ["alpha", "alpha" if mode == "same_model" else "beta"],
+            "status": "held" if mode == "held" else "passed",
+            "total": 7,
+            "checks": checks,
+        },
+    }
+    db_session.add(
+        DailyDigest(
+            report_date=day,
+            status="partial",
+            summary_md="private text",
+            content_md="private text",
+            sections_json=[{"key": s.key, "status": "success", "chars": 12} for s in SECTIONS],
+            data_snapshot_json=meta,
+        )
+    )
+    db_session.flush()
+    result = audit(db_session, day)
+    assert "private text" not in str(result)
+    if mode == "private":
+        assert result == {"visible": False, "day": day.isoformat(), "delivery": {}}
+        return
+    assert result["sections_in_order"] and result["legacy_utc_news"]
+    assert result["missing_packages"] == ["sellside"]
+    assert result["review_trail_complete"] == (mode in ("pass", "held"))
+    assert result["review_pass_confirmed"] == (mode == "pass")
