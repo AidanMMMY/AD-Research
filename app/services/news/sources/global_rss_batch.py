@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -221,8 +222,11 @@ class _Feed:
     market: str
 
 
-async def _world_links(client: httpx.AsyncClient, feed: _Feed, limit: int) -> list[RawArticle]:
+async def _world_links(
+    client: httpx.AsyncClient, feed: _Feed, limit: int, *, diagnostics: Counter[str] | None = None
+) -> list[RawArticle]:
     """One request per hourly tick. No redirects, historical import or body downloads."""
+    counts = diagnostics if diagnostics is not None else Counter()
     async with client.stream(
         "GET",
         feed.url,
@@ -234,6 +238,7 @@ async def _world_links(client: httpx.AsyncClient, feed: _Feed, limit: int) -> li
         data = bytearray()
         async for chunk in response.aiter_bytes():
             if len(data) + len(chunk) > 2_000_000:
+                counts["oversized"] += 1
                 raise ValueError("oversized RSS feed")
             data.extend(chunk)
     articles = parse_rss_items(
@@ -243,32 +248,47 @@ async def _world_links(client: httpx.AsyncClient, feed: _Feed, limit: int) -> li
         market=feed.market,
         require_publication_time=True,
         max_items=50,
+        diagnostics=counts,
     )
     now = datetime.now(UTC)
     host = ARTICLE_HOSTS.get(feed.slug, urlsplit(feed.url).netloc)
     # The French public-service feed can carry a Paris-midnight publication stamp.
     window = timedelta(hours=24) if feed.slug == "service_public_fr" else timedelta(minutes=90)
     links: dict[str, RawArticle] = {}
-    for article in sorted(articles, key=lambda a: a.published_at, reverse=True):
+    for position, article in enumerate(sorted(articles, key=lambda a: a.published_at, reverse=True)):
         if len(links) >= min(3, limit):
+            counts["not_checked"] = len(articles) - position
             break
         if not now - window <= article.published_at <= now:
+            counts["future" if article.published_at > now else "older"] += 1
             continue
-        if not article.url.startswith(f"https://{host}/") or len(article.url) > 1000:
+        if not article.url.startswith(f"https://{host}/"):
+            counts["origin_mismatch"] += 1
+            continue
+        if len(article.url) > 1000:
+            counts["too_long"] += 1
             continue
         if feed.slug.startswith("medium_"):
             # Multiple topic feeds can point to one article with different tracking parameters.
             url = urlsplit(article.url)
-            if not url.path.strip("/") or not article.author:
+            if not url.path.strip("/"):
+                counts["missing_fields"] += 1
+                continue
+            if not article.author:
+                counts["missing_author"] += 1
                 continue
             article.url = url._replace(query="", fragment="").geturl()
             article.source_id = article.url
         if len(article.source_id or "") > 500 or len(article.title) > 1000:
+            counts["too_long"] += 1
             continue
         article.body = article.body_html = None
         article.author = article.author[:200] if article.author else None
         article.extra.update(publisher=feed.display_name, feed_url=feed.url, link_only=True)
-        links.setdefault(article.url, article)
+        if article.url in links:
+            counts["duplicate_url"] += 1
+        else:
+            links[article.url] = article
     return list(links.values())
 
 

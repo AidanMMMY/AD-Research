@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import UTC, datetime, timezone, tzinfo
 from email.utils import parsedate_to_datetime
 
@@ -226,6 +227,7 @@ def parse_rss_items(
     tz_override: tzinfo | None = None,
     default_category: str | None = None,
     require_publication_time: bool = False,
+    diagnostics: Counter[str] | None = None,
 ) -> list[RawArticle]:
     """Parse an RSS/Atom feed and return a list of :class:`RawArticle`.
 
@@ -242,6 +244,7 @@ def parse_rss_items(
             re-interpreted in this timezone instead (see
             :func:`_extract_pub_date`).
         require_publication_time: Drop undated items instead of assigning crawl time.
+        diagnostics: Optional per-response counts. Never include publisher content.
         default_category: Fallback ``extra["category"]`` when the item
             itself carries no ``<category>``/``dc:subject`` tag. Used by
             the wechat batch2/3 crawlers to persist the row-level
@@ -255,8 +258,12 @@ def parse_rss_items(
         try:
             root = ET.fromstring(_recover_xml(xml_text))
         except ET.ParseError as exc:
+            if diagnostics is not None:
+                diagnostics["invalid_xml"] += 1
             logger.warning("%s RSS parse error: %s", source, exc)
             return []
+        if diagnostics is not None:
+            diagnostics["recovered_xml"] += 1
         logger.info("%s RSS parsed after malformed-XML recovery", source)
 
     channel = root.find("channel")
@@ -275,8 +282,18 @@ def parse_rss_items(
             if not items and root.tag.endswith("RDF"):
                 items = root.findall("item")
 
+    sample = items[:max_items] if max_items else items
+    if diagnostics is not None:
+        diagnostics["sampled"] = len(sample)
+        if not items:
+            recognized = (
+                (root.tag == "rss" and channel is not None)
+                or root.tag in ("feed", f"{{{_RSS_NAMESPACES['atom']}}}feed")
+                or root.tag in ("RDF", f"{{{_RSS_NAMESPACES['rdf']}}}RDF")
+            )
+            diagnostics["empty_feed" if recognized else "unsupported_feed"] += 1
     out: list[RawArticle] = []
-    for item in items[:max_items] if max_items else items:
+    for item in sample:
         # Bare names cover RSS 2.0 items; the rss10 variants cover
         # RSS 1.0 (RDF) documents whose default namespace is
         # purl.org/rss/1.0; the Atom-namespace variants cover
@@ -290,6 +307,8 @@ def parse_rss_items(
         link = _extract_link(item)
         guid = _extract_guid(item)
         if not title or not link:
+            if diagnostics is not None:
+                diagnostics["missing_fields"] += 1
             logger.debug("%s RSS item skipped: missing title or link", source)
             continue
 
@@ -331,6 +350,8 @@ def parse_rss_items(
         )
         if published_at is None:
             if require_publication_time:
+                if diagnostics is not None:
+                    diagnostics["undated"] += 1
                 continue
             published_at = datetime.now(tz=UTC)
 

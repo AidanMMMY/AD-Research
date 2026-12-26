@@ -159,16 +159,21 @@
   border: 1px solid var(--border-default); border-radius: 6px;
 }
 
-.wire-catalog { flex-basis: 100%; }
+.wire-catalog { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .wire-catalog summary { cursor: pointer; color: var(--text-primary); }
 .wire-catalog > div {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr));
   gap: 0 18px;
+  max-height: min(42dvh, 420px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .wire-catalog button {
   text-align: start;
-  padding: 10px 0;
+  padding: 9px 10px;
+  font: inherit;
+  outline-offset: -2px;
   background: none;
   color: inherit;
   border: 0;
@@ -177,7 +182,11 @@
   overflow-wrap: anywhere;
 }
 .wire-catalog b { color: var(--text-primary); }
-.wire-catalog button:hover b { text-decoration: underline; }
+.wire-catalog button:is(:hover,:focus-visible) b { text-decoration: underline; }
+.wire-catalog button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 .wire-catalog span { display: block; }
 .wire-meta span { overflow-wrap: anywhere; }
 .wire-desks .wire-focus { flex-basis: 100%; }

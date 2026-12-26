@@ -615,7 +615,7 @@ export default function NewsFeed() {
                 onClick={()=>handleSetMarket(view.value)}>{view.label}</button>)}
             </div>)}
           {market==='open' && <span>不按题材、评分或标的筛选。按来源轮流展示截至所选结束时间前 24 小时的最近 15,000 条，组内按时间排序。</span>}
-          {fieldViews.includes(market) && market!=='open' && <Discovery market={market} choose={setSource}/>}
+          {fieldViews.includes(market) && market!=='open' && <Discovery market={market} selected={source} choose={setSource}/>}
           <Link to="/digest?view=radar">商业机会雷达 →</Link>
           {fieldViews.includes(market) && market!=='open' && <span>{market === 'opinion' ? 'Medium 主题订阅 · 作者个人观点，可能需要会员阅读。' : '按来源栏目筛选 · 仅收录原题和链接，未补录往期内容。'} <Link to="/digest?view=experts">查看跨领域跟踪 →</Link></span>}
           {market === 'international' && <span>按国际栏目选取，同一媒体的多语种版本可能同源。</span>}

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections import Counter
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
@@ -29,6 +30,20 @@ def cooldown(response):
         return default
 
 
+def _read_status(raw):
+    """A missing or malformed cached observation must not hide the other feeds."""
+    if not raw:
+        return None
+    try:
+        status = json.loads(raw)
+        if not isinstance(status, dict) or not isinstance(status.get("result"), str):
+            return None
+        datetime.fromisoformat(status["at"])
+        return status
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
 def catalog():
     entries = [f for f in FIELD_FEEDS if feed_enabled(f[0])]
     try:
@@ -41,7 +56,7 @@ def catalog():
             "label": f[1],
             "language": f[3],
             "desk": f[5],
-            "last": json.loads(records[i]) if i < len(records) and records[i] else None,
+            "last": _read_status(records[i]) if i < len(records) else None,
         }
         for i, f in enumerate(entries)
     ]
@@ -64,11 +79,15 @@ async def scan(slot, *, client, state, write, feeds=FIELD_FEEDS, pause=1):
             await asyncio.sleep(pause)
         attempted += 1
         status = {"at": datetime.now(UTC).isoformat(), "found": 0, "written": 0}
+        counts = Counter()
         try:
             async with asyncio.timeout(12):
-                articles = await _world_links(client, feed, 3)
+                articles = await _world_links(client, feed, 3, diagnostics=counts)
             status["found"] = len(articles)
-            if articles:
+            if counts["invalid_xml"] or counts["unsupported_feed"]:
+                status["result"] = "invalid_xml" if counts["invalid_xml"] else "unsupported_feed"
+                errors += 1
+            elif articles:
                 status["written"] = write(articles)
                 status["latest"] = articles[0].published_at.isoformat()
                 written += status["written"]
@@ -85,7 +104,9 @@ async def scan(slot, *, client, state, write, feeds=FIELD_FEEDS, pause=1):
                 state.set(host, "1", ex=cooldown(exc.response))
         except Exception as exc:
             errors += 1
-            status["result"] = type(exc).__name__
+            status["result"] = "oversized" if counts["oversized"] else type(exc).__name__
+        if counts:
+            status["diagnostics"] = dict(counts)
         state.set(key, json.dumps(status), ex=7 * 86400)
     return {
         "attempted": attempted,
