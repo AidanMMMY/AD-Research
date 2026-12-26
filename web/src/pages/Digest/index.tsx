@@ -32,6 +32,12 @@ import { formatDateTime } from '@/utils/datetime';
  * - 历史导航：上一篇/下一篇读取实际历史目录，URL ?date= 直达。
  */
 
+// CommonMark cannot close strong emphasis after punctuation immediately
+// followed by a letter. Keep stored model output and code blocks intact.
+function summaryMarkdown(text: string): string {
+  return text.replace(/^(\*\*[^*\n]+[。！？：；，]\*\*)(?=[\p{L}\p{N}])/gmu, '$1 ');
+}
+
 const STATUS_META: Record<DigestStatus, { label: string; variant: ThemeTagVariant }> = {
   pending: { label: '生成中', variant: 'default' },
   running: { label: '生成中', variant: 'accent' },
@@ -249,7 +255,7 @@ export default function Digest() {
             <Coverage report={report} />
             {!allFailed && report.summary_md && (
               <div className="digest-hero__summary prose-reading">
-                <Markdown source={report.summary_md} />
+                <Markdown source={summaryMarkdown(report.summary_md)} />
               </div>
             )}
             <div className="digest-hero__foot">

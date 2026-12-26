@@ -271,7 +271,7 @@ def test_fresh_rating_writes_once_then_summary_and_translation(subscription, mon
         assert kw["model"] == (rating_model if trial.request_kind() == "rating" else "MiniMax-M3")
         assert kw["extra_body"] == {"thinking": {"type": "disabled"}}
         val = {
-            "rating": '{"importance":3,"event_category":"macro","symbols":[]}',
+            "rating": '{"importance":3,"event_category":"macro","symbols":[{"symbol":"5026.T"}]}',
             "news_summary": "测试中文摘要内容，仅用于验证持久化与单次调用。",
             "news_translate": "测试翻译正文。",
         }[trial.request_kind()]
@@ -352,3 +352,27 @@ def test_subscription_rating_rejects_wrong_model_without_retry(subscription, mon
     stats = trial.report()["5h"]["by_workflow"]["rating"]
     assert stats["calls"] == 1 and stats["ok"] == 0
     assert stats["requested_models"] == {"DeepSeek-Flash": 1}
+
+
+def test_subscription_filters_unlisted_and_unrequested_sentiment(subscription):
+    from app.models.etf import ETFInfo
+    from app.services.news.sentiment.sentiment_pipeline import PipelineResult, SentimentPipeline
+
+    subscription.add(ETFInfo(code="AAPL.US", name="Apple"))
+    subscription.commit()
+    with trial.workflow("rating"):
+        pipeline = SentimentPipeline(subscription)
+        result = PipelineResult(
+            url="https://example.org/article",
+            success=True,
+            entity={"symbols": [None, {"symbol": "5026.T"}, {"symbol": "AAPL"}]},
+            sentiment=[
+                {"symbol": "5026.T", "score": 0.4},
+                {"symbol": "AAPL.US", "score": 0.1},
+                {"symbol": "MSFT", "score": -1},
+            ],
+        )
+        pipeline._filter_cached_symbols(result)
+        assert result.symbols == ["AAPL"]
+        assert result.entity["symbols"] == [{"symbol": "AAPL"}]
+        assert result.sentiment == [{"symbol": "AAPL.US", "score": 0.1}]

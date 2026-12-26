@@ -303,6 +303,8 @@ class SentimentPipeline:
             result.impact = cached.get("impact")
             result.symbols = cached.get("symbols") or []
             result.importance = cached.get("importance", 0)
+            if trial.workflows():
+                self._filter_cached_symbols(result)
             # Heal-stamp: rows processed before 2026-10-12 could enter the
             # cache without ever stamping ``news_article`` (the old backfill
             # bailed out when no symbols were extracted), which stranded them
@@ -349,6 +351,9 @@ class SentimentPipeline:
             result.importance = self._coerce_importance((entity or {}).get("importance"))
 
             raw_symbols = (entity or {}).get("symbols") or []
+            if trial.workflows():
+                raw_symbols = self._listed_symbols(raw_symbols)
+                result.entity["symbols"] = raw_symbols
             symbols_for_prompt = [
                 f"{s.get('symbol')} ({s.get('market', '?')})"
                 for s in raw_symbols
@@ -371,6 +376,8 @@ class SentimentPipeline:
                     sent = [sent]
                 if isinstance(sent, list):
                     result.sentiment = sent
+                    if trial.workflows():
+                        result.sentiment = self._linked_sentiment(result)
                 else:
                     result.sentiment = []
             else:
@@ -503,10 +510,38 @@ class SentimentPipeline:
         except ValueError:
             return symbol[:20]
 
+    def _listed_symbols(self, entries: list) -> list[dict]:
+        """Only spend the sentiment call on symbols the platform can resolve."""
+        candidates = [
+            item for item in entries
+            if isinstance(item, dict) and isinstance(item.get("symbol"), str)
+            and 0 < len(item["symbol"]) <= 20 and item["symbol"].strip()
+        ]
+        codes = [self._to_internal_code(item["symbol"]) for item in candidates]
+        listed = self._valid_instrument_codes(codes)
+        return [item for item, code in zip(candidates, codes, strict=True) if code in listed]
+
+    def _linked_sentiment(self, result: PipelineResult) -> list[dict]:
+        allowed = {self._to_internal_code(symbol) for symbol in result.symbols}
+        return [
+            item for item in result.sentiment
+            if isinstance(item, dict) and isinstance(item.get("symbol"), str)
+            and 0 < len(item["symbol"]) <= 20
+            and self._to_internal_code(item["symbol"]) in allowed
+        ]
+
+    def _filter_cached_symbols(self, result: PipelineResult) -> None:
+        entity = result.entity or {}
+        listed = self._listed_symbols(entity.get("symbols") or [])
+        result.entity = {**entity, "symbols": listed}
+        result.symbols = [item["symbol"] for item in listed]
+        result.sentiment = self._linked_sentiment(result)
+
     def _valid_instrument_codes(self, codes: list[str]) -> set[str]:
         """Return the subset of ``codes`` present in ``etf_info``.
 
-        Fails open (returns every code) when the lookup itself breaks —
+        Subscription workflows require successful validation. Legacy callers
+        fail open (return every code) when the lookup itself breaks —
         the FK constraint at commit time is still the last line of
         defence, and the existing commit guard logs and rolls back.
         """
@@ -517,6 +552,8 @@ class SentimentPipeline:
             rows = self.db.query(ETFInfo.code).filter(ETFInfo.code.in_(unique)).all()
             return {r[0] for r in rows}
         except Exception as exc:  # pragma: no cover - defensive
+            if trial.workflows():
+                raise DataProviderError("Instrument lookup unavailable") from exc
             logger.warning("instrument code validation query failed: %s", exc)
             return set(unique)
 
