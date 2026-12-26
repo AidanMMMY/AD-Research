@@ -602,7 +602,8 @@ class ETFService:
             self.db.query(
                 ETFHolding.holdings_as_of_date.label("as_of"),
                 func.count(ETFHolding.id).label("cnt"),
-                func.coalesce(func.sum(ETFHolding.weight), 0).label("sum_w"),
+                func.sum(ETFHolding.weight).label("sum_w"),
+                func.count(ETFHolding.weight).label("known"),
                 func.max(ETFHolding.source).label("src"),
             )
             .filter(
@@ -617,7 +618,7 @@ class ETFService:
             {
                 "holdings_as_of_date": r.as_of,
                 "holding_count": int(r.cnt),
-                "total_weight": float(r.sum_w) if r.sum_w is not None else None,
+                "total_weight": float(r.sum_w) if r.known == r.cnt and r.sum_w is not None else None,
                 "source": r.src,
             }
             for r in rows
@@ -667,6 +668,7 @@ class ETFService:
 
         entries: list[dict] = []
         added = removed = increased = decreased = unchanged = 0
+        unknown = 0
         from_total = 0.0
         to_total = 0.0
         for hcode in codes:
@@ -688,8 +690,11 @@ class ETFService:
             elif t is None:
                 status = "removed"
                 removed += 1
+            elif f_w is None or t_w is None:
+                status = "unknown"
+                unknown += 1
             else:
-                delta = 0.0 if f_w is None and t_w is None else (t_w or 0.0) - (f_w or 0.0)
+                delta = t_w - f_w
                 # 1bp (0.0001) tolerance for floating-point noise
                 if delta > 0.0001:
                     status = "increased"
@@ -737,6 +742,8 @@ class ETFService:
             )
         )
 
+        from_known = bool(from_rows) and all(r.weight is not None for r in from_rows)
+        to_known = bool(to_rows) and all(r.weight is not None for r in to_rows)
         return {
             "from_date": from_date,
             "to_date": to_date,
@@ -746,9 +753,10 @@ class ETFService:
             "increased_count": increased,
             "decreased_count": decreased,
             "unchanged_count": unchanged,
-            "total_weight_change": (to_total - from_total) or None,
-            "from_total_weight": from_total or None,
-            "to_total_weight": to_total or None,
+            "unknown_count": unknown,
+            "total_weight_change": to_total - from_total if from_known and to_known else None,
+            "from_total_weight": from_total if from_known else None,
+            "to_total_weight": to_total if to_known else None,
         }
 
     def upsert_holdings(

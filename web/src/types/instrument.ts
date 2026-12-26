@@ -185,6 +185,7 @@ export interface ETFHoldingDiffResponse {
   removed_count: number;
   increased_count: number;
   decreased_count: number;
+  unknown_count?: number;
   unchanged_count: number;
   total_weight_change: number | null;
   from_total_weight: number | null;

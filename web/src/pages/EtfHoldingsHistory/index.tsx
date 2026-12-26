@@ -13,7 +13,7 @@
  *   │ PageHeader  (标的 + 名称 + 简要描述)                │
  *   ├──────────────────────────────────────────────────┤
  *   │ KPI row       (最新期 / 上期 / 累计变化 / 期数)    │
- *   │ Sparkline     (累计前 10 权重走势)                │
+ *   │ Sparkline     (已披露持仓权重合计 · 仅含权重完整期)                │
  *   ├──────────────────────────────────────────────────┤
  *   │ Timeline +   (左侧日期列)                         │
  *   │ Snapshots     (右侧选中期的快照表格)               │
@@ -27,9 +27,9 @@
  *   - GET /api/v1/etfs/{code}/holdings?date=YYYY-MM-DD
  *   - GET /api/v1/etfs/{code}/holdings/diff?from=…&to=…
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Segmented, Space, Table, Tag, Tooltip, message } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -66,6 +66,7 @@ type ViewMode = 'snapshot' | 'diff';
 export default function EtfHoldingsHistoryPage() {
   const { code = '' } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  const client = useQueryClient();
 
   const instrumentQ = useInstrumentDetail(code);
 
@@ -81,10 +82,9 @@ export default function EtfHoldingsHistoryPage() {
   const latestDate = snapshots[0]?.holdings_as_of_date ?? null;
 
   // -- Selected snapshot (timeline → table) --------------------------------
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  useEffect(() => {
-    if (selectedDate === null && latestDate) setSelectedDate(latestDate);
-  }, [latestDate, selectedDate]);
+  const [selection, setSelection] = useState<{ code: string; date: string }>();
+  const selectedDate = selection?.code === code && snapshots.some(s => s.holdings_as_of_date === selection.date)
+    ? selection.date : latestDate;
 
   const holdingsQ = useQuery({
     queryKey: ['etf-holdings', code, selectedDate],
@@ -103,16 +103,24 @@ export default function EtfHoldingsHistoryPage() {
   // -- View mode (snapshot vs diff) ----------------------------------------
   const [view, setView] = useState<ViewMode>('snapshot');
 
-  // -- Derived KPI: 最新期前10合计权重（对当前选中期的 holdings 求和）--------
-  const totalWeightLatest = useMemo(() => {
-    if (!holdingsQ.data?.holdings) return null;
-    return holdingsQ.data.holdings.reduce((acc, h) => acc + (h.weight ?? 0), 0);
-  }, [holdingsQ.data]);
+  // Compare consecutive reports, independent of the selected detail table.
+  const totalWeightLatest = snapshots[0]?.total_weight ?? null;
 
   // -- Handlers ------------------------------------------------------------
-  const handleRefresh = () => {
-    snapshotsQ.refetch();
-    holdingsQ.refetch();
+  const handleRefresh = async () => {
+    const result = await snapshotsQ.refetch();
+    if (result.isError || (selectedDate && view === 'snapshot' && (await holdingsQ.refetch()).isError)) {
+      message.error('刷新失败，请稍后重试');
+      return;
+    }
+    if (view === 'diff') {
+      try {
+        await client.invalidateQueries({ queryKey: ['etf-holdings-diff', code] }, { throwOnError: true });
+      } catch {
+        message.error('持仓对比刷新失败');
+        return;
+      }
+    }
     message.success('已刷新');
   };
 
@@ -189,7 +197,7 @@ export default function EtfHoldingsHistoryPage() {
         align: 'right',
         render: (v: number | null) => (
           <span className="tabular-nums ad-text-tertiary">
-            {v === null ? NULL_PLACEHOLDER : `${(v / 1e8).toFixed(2)} 亿`}
+            {v == null || !Number.isFinite(v) ? NULL_PLACEHOLDER : `${(v / 1e8).toFixed(2)} 亿`}
           </span>
         ),
       },
@@ -231,7 +239,7 @@ export default function EtfHoldingsHistoryPage() {
             ? `${instrument.market ?? ''} · ${instrument.category ?? 'ETF'} · ${
                 instrument.underlying_index ?? ''
               }`
-            : '查看 ETF 季度披露的前十大持仓变化、累计权重走势与单期明细。'
+            : '查看 ETF 季度披露的持仓变化、累计权重走势与单期明细。'
         }
         extra={
           <Space>
@@ -243,8 +251,8 @@ export default function EtfHoldingsHistoryPage() {
         }
         tutorial={
           <>
-            左侧时间线选择披露期，右侧是当期前十大持仓；切换到 <b>对比</b> 模式
-            可任意挑两期做新增 / 减少 / 加权变化的 diff。KPI 卡显示最新期 / 上期权重与累计变化。
+            选择披露期查看当期持仓，切换到 <b>两期对比</b> 查看披露名单和权重变化。
+            名单变化不代表实际买卖。任一期权重缺失时不计算合计差值。
           </>
         }
       />
@@ -253,12 +261,12 @@ export default function EtfHoldingsHistoryPage() {
       <EtfHoldingsKpiRow
         snapshots={snapshots}
         latestTotalWeight={totalWeightLatest}
-        loading={snapshotsQ.isLoading || holdingsQ.isLoading}
+        loading={snapshotsQ.isLoading}
       />
 
       {/* Sparkline — cumulative top-10 weight trend */}
       <Panel
-        title="累计前 10 权重走势"
+        title="已披露持仓权重合计 · 仅含权重完整期"
         extra={
           <span className="ad-text-small ad-text-tertiary">
             {snapshots.filter((s) => typeof s.total_weight === 'number').length} 个披露期
@@ -272,7 +280,7 @@ export default function EtfHoldingsHistoryPage() {
       {/* Mode switch */}
       <div className="ehh-mode-switch">
         <SectionHeading
-          title={view === 'snapshot' ? '单期持仓' : '两期对比 (diff)'}
+          title={view === 'snapshot' ? '单期持仓' : '两期对比'}
           eyebrow={view === 'snapshot' ? 'Snapshot' : 'Diff'}
         />
         <Segmented
@@ -293,6 +301,8 @@ export default function EtfHoldingsHistoryPage() {
             <Panel title="披露期">
               {snapshotsQ.isLoading ? (
                 <LoadingBlock size="md" />
+              ) : snapshotsQ.isError ? (
+                <EmptyState title="披露期加载失败" description="请稍后刷新重试" />
               ) : snapshots.length === 0 ? (
                 <EmptyState
                   title="尚无披露期"
@@ -306,7 +316,7 @@ export default function EtfHoldingsHistoryPage() {
                       <li key={s.holdings_as_of_date}>
                         <button
                           type="button"
-                          onClick={() => setSelectedDate(s.holdings_as_of_date)}
+                          onClick={() => setSelection({ code, date: s.holdings_as_of_date })}
                           aria-pressed={isActive}
                           className={`ehh-timeline-btn${isActive ? ' ehh-timeline-btn--active' : ''}`}
                         >
@@ -349,6 +359,8 @@ export default function EtfHoldingsHistoryPage() {
             >
               {holdingsQ.isLoading ? (
                 <LoadingBlock size="md" label="加载持仓中…" />
+              ) : holdingsQ.isError || snapshotsQ.isError ? (
+                <EmptyState title="持仓加载失败" description="请稍后刷新重试" />
               ) : !holdingsQ.data || holdingsQ.data.holdings.length === 0 ? (
                 <EmptyState
                   title="该期暂无持仓数据"

@@ -26,7 +26,7 @@ class _FakeInsert:
         self.rows = None
         self.excluded = SimpleNamespace(
             holding_name=None,
-            weight=None,
+            weight=table.c.weight,
             shares=None,
             market_value=None,
             holdings_as_of_date=None,

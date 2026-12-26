@@ -11,13 +11,12 @@
  * 深链页 ``/etfs/:code/holdings-history`` 与标的详情页的 EtfHoldingsModule
  * 共用这三块，后端端点零改动（见 ``api/etfHoldingsHistory.ts``）。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { DatePicker, Space, Table, Tooltip } from 'antd';
+import { Select, Space, Table, Tooltip } from 'antd';
 import { ArrowRightOutlined, DiffOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import dayjs from 'dayjs';
 import Panel from '@/components/Panel';
 import StatCard from '@/components/StatCard';
 import EmptyState from '@/components/EmptyState';
@@ -41,10 +40,11 @@ const STATUS_META: Record<
   string,
   { label: string; variant: 'success' | 'error' | 'warning' | 'neutral' | 'default' }
 > = {
-  added: { label: '新增', variant: 'success' },
-  removed: { label: '减少', variant: 'error' },
-  increased: { label: '加仓', variant: 'success' },
-  decreased: { label: '减仓', variant: 'warning' },
+  added: { label: '新披露', variant: 'neutral' },
+  removed: { label: '本期未见', variant: 'neutral' },
+  increased: { label: '权重上升', variant: 'success' },
+  decreased: { label: '权重下降', variant: 'warning' },
+  unknown: { label: '权重缺失', variant: 'neutral' },
   unchanged: { label: '不变', variant: 'neutral' },
 };
 
@@ -55,10 +55,7 @@ const STATUS_META: Record<
 export interface EtfHoldingsKpiRowProps {
   /** Snapshot list, newest first (from /holdings/snapshots). */
   snapshots: ETFHoldingSnapshot[] | undefined;
-  /**
-   * 最新期前 10 合计权重。调用方决定来源——深链页用当前选中期的
-   * holdings 求和，详情页模块直接用 snapshots[0].total_weight。
-   */
+  /** Aggregate of the latest disclosed rows, null if incomplete. */
   latestTotalWeight: number | null;
   loading?: boolean;
 }
@@ -88,11 +85,11 @@ export function EtfHoldingsKpiRow({
             loading={loading}
           />
           <StatCard
-            title="累计前10权重变化 (本期 vs 上期)"
+            title="最新两期差（百分点）"
             value={
               totalWeightDelta === null
                 ? NULL_PLACEHOLDER
-                : `${totalWeightDelta > 0 ? '+' : ''}${(totalWeightDelta * 100).toFixed(2)}%`
+                : `${totalWeightDelta > 0 ? '+' : ''}${(totalWeightDelta * 100).toFixed(2)}`
             }
             loading={loading}
           />
@@ -115,13 +112,8 @@ export interface EtfHoldingsWeightTrendProps {
 export function EtfHoldingsWeightTrend({ snapshots, loading = false }: EtfHoldingsWeightTrendProps) {
   const isMobile = useIsMobile();
 
-  // Sparkline series: cumulative top-10 weight per period, oldest → newest
-  const sparklineData = useMemo(() => {
-    return (snapshots ?? EMPTY_ARRAY)
-      .map((s) => s.total_weight)
-      .filter((w): w is number => typeof w === 'number')
-      .reverse();
-  }, [snapshots]);
+  const known = (snapshots ?? EMPTY_ARRAY).filter(s => typeof s.total_weight === 'number');
+  const sparklineData = known.map(s => s.total_weight as number).reverse();
 
   if (loading) {
     return (
@@ -137,8 +129,8 @@ export function EtfHoldingsWeightTrend({ snapshots, loading = false }: EtfHoldin
         title="暂无权重走势数据"
         description={
           sparklineData.length === 1
-            ? '仅有 1 期披露数据，需 ≥2 期才能绘制走势。'
-            : '该 ETF 尚未披露任何季度的持仓。'
+            ? '仅有 1 期权重完整，至少需要 2 期。'
+            : '暂无可汇总的完整权重。'
         }
       />
     );
@@ -149,12 +141,12 @@ export function EtfHoldingsWeightTrend({ snapshots, loading = false }: EtfHoldin
         <Sparkline data={sparklineData} width="100%" height={isMobile ? 32 : 48} />
       </div>
       <div className="ehh-sparkline-stats">
-        <span className="ad-text-small ad-text-tertiary">最近一期</span>
+        <span className="ad-text-small ad-text-tertiary">{known[0].holdings_as_of_date}</span>
         <span className="tabular-nums ad-text-primary">
           {fmtWeight(sparklineData[sparklineData.length - 1])}
         </span>
         <span className="ad-text-small ad-text-tertiary">
-          最早一期 {fmtWeight(sparklineData[0])}
+          {known[known.length - 1].holdings_as_of_date} · {fmtWeight(sparklineData[0])}
         </span>
       </div>
     </div>
@@ -181,14 +173,11 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
   const navigate = useNavigate();
   const colorConvention = useSettingsStore((s) => s.colorConvention);
 
-  const [diffFrom, setDiffFrom] = useState<string | null>(null);
-  const [diffTo, setDiffTo] = useState<string | null>(null);
-  useEffect(() => {
-    if (snapshots && snapshots.length >= 2 && diffFrom === null && diffTo === null) {
-      setDiffFrom(snapshots[1].holdings_as_of_date);
-      setDiffTo(snapshots[0].holdings_as_of_date);
-    }
-  }, [snapshots, diffFrom, diffTo]);
+  const dates = (snapshots ?? EMPTY_ARRAY).map(s => s.holdings_as_of_date);
+  const [selection, setSelection] = useState<{ code: string; from: string; to: string }>();
+  const valid = selection?.code === code && dates.includes(selection.from) && dates.includes(selection.to);
+  const diffFrom = valid ? selection.from : dates[1];
+  const diffTo = valid ? selection.to : dates[0];
 
   const diffQ = useQuery({
     queryKey: ['etf-holdings-diff', code, diffFrom, diffTo],
@@ -260,7 +249,7 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
         ),
       },
       {
-        title: '权重变化',
+        title: '变化 (百分点)',
         dataIndex: 'weight_change',
         key: 'weight_change',
         width: 120,
@@ -281,7 +270,7 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
           return (
             <span className={`tabular-nums ${riseClass.replace('theme-tag--', 'ad-color-')}`}>
               {sign}
-              {(v * 100).toFixed(2)}%
+              {(v * 100).toFixed(2)}
             </span>
           );
         },
@@ -310,23 +299,21 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
   );
 
   const pickerBody = (
-    <Space size="middle" wrap>
-      <span className="ad-text-small ad-text-tertiary">From</span>
-      <DatePicker
-        value={diffFrom ? dayjs(diffFrom) : null}
-        onChange={(d) => setDiffFrom(d ? d.format('YYYY-MM-DD') : null)}
-        format="YYYY-MM-DD"
+    <Space size="small" wrap>
+      <Select
+        aria-label="较早披露期"
+        value={diffFrom}
         placeholder="较早披露期"
-        disabledDate={(d) => (diffTo ? d.isAfter(dayjs(diffTo)) : false)}
+        onChange={from => setSelection({ code, from, to: diffTo })}
+        options={dates.filter(d => d < diffTo).map(value => ({ value, label: value }))}
       />
       <ArrowRightOutlined className="ad-text-tertiary" />
-      <span className="ad-text-small ad-text-tertiary">To</span>
-      <DatePicker
-        value={diffTo ? dayjs(diffTo) : null}
-        onChange={(d) => setDiffTo(d ? d.format('YYYY-MM-DD') : null)}
-        format="YYYY-MM-DD"
+      <Select
+        aria-label="较晚披露期"
+        value={diffTo}
         placeholder="较晚披露期"
-        disabledDate={(d) => (diffFrom ? d.isBefore(dayjs(diffFrom)) : false)}
+        onChange={to => setSelection({ code, from: diffFrom, to })}
+        options={dates.filter(d => d > diffFrom).map(value => ({ value, label: value }))}
       />
     </Space>
   );
@@ -343,32 +330,35 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
   );
 
   const resultExtra = diffQ.data ? (
-    <Space>
-      <Tooltip title="新增的持仓">
-        <ThemeTag variant="success">+{diffQ.data.added_count} 新增</ThemeTag>
+    <Space wrap>
+      {!!diffQ.data.unknown_count && <ThemeTag variant="warning">{diffQ.data.unknown_count} 项权重缺失</ThemeTag>}
+      <Tooltip title="上期名单未见，无法据此判断实际买入">
+        <ThemeTag variant="neutral">{diffQ.data.added_count} 新披露</ThemeTag>
       </Tooltip>
-      <Tooltip title="被剔除的持仓">
-        <ThemeTag variant="error">-{diffQ.data.removed_count} 减少</ThemeTag>
+      <Tooltip title="本期名单未见，无法据此判断实际卖出">
+        <ThemeTag variant="neutral">{diffQ.data.removed_count} 本期未见</ThemeTag>
       </Tooltip>
-      <Tooltip title="合计权重差 (to_total − from_total)">
+      <Tooltip title="任一期有缺失权重时，不计算合计差值">
         <ThemeTag variant="accent">
           权重{' '}
           {diffQ.data.total_weight_change === null
             ? NULL_PLACEHOLDER
             : `${diffQ.data.total_weight_change > 0 ? '+' : ''}${(
                 diffQ.data.total_weight_change * 100
-              ).toFixed(2)}%`}
+              ).toFixed(2)} 个百分点`}
         </ThemeTag>
       </Tooltip>
     </Space>
   ) : undefined;
 
   const resultBody = diffQ.isLoading ? (
-    <LoadingBlock size="md" label="计算 diff 中…" />
+    <LoadingBlock size="md" label="对比持仓中…" />
+  ) : diffQ.isError ? (
+    <EmptyState title="持仓对比加载失败" description="请稍后刷新重试" />
   ) : !diffQ.data || diffQ.data.entries.length === 0 ? (
     <EmptyState
-      title="无 diff 数据"
-      description="请选择两个不同的披露期进行对比"
+      title="暂无对比数据"
+      description="至少需要两个有持仓明细的披露期"
     />
   ) : (
     <div className="ad-table-scroll">

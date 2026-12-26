@@ -172,8 +172,9 @@ class ETFHoldingDiffEntry(BaseModel):
     ``status`` is one of:
 
     * ``unchanged`` — holding existed in both periods
-    * ``added`` — only in ``to`` (new position)
-    * ``removed`` — only in ``from`` (exited)
+    * ``added`` — only disclosed in ``to``
+    * ``removed`` — only disclosed in ``from``
+    * ``unknown`` — in both, weight missing in at least one period
     * ``increased`` / ``decreased`` — in both, weight went up / down
     """
 
@@ -202,6 +203,7 @@ class ETFHoldingDiffResponse(BaseModel):
     removed_count: int
     increased_count: int
     decreased_count: int
+    unknown_count: int = 0
     unchanged_count: int
     total_weight_change: float | None = None
     from_total_weight: float | None = None

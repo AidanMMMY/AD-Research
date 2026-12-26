@@ -216,7 +216,7 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
           <>
             <div className="type-aware-weight-trend">
               <div className="ad-text-small ad-text-tertiary type-aware-weight-trend__label">
-                累计前 10 权重走势
+                已披露持仓权重合计 · 仅含权重完整期
               </div>
               <EtfHoldingsWeightTrend snapshots={snapshots} loading={snapshotsLoading} />
             </div>

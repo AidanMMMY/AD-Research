@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC
 
 import pandas as pd
+from sqlalchemy import case, func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -76,11 +77,16 @@ class ETFHoldingsPipeline(ETLPipeline):
             result.records = records
             result.success = bool(records) or not self._rejected_snapshots
             status = "success"
+            if self._missing_weights:
+                result.quality = status = "partial"
+                result.warnings.append("Incoming weights missing")
+                self._log.extra_data = {"missing_input_weights": self._missing_weights}
             if self._rejected_snapshots:
                 status = "partial" if records else "failed"
                 result.quality = status
                 result.warnings.append("Invalid weight: withheld entire ETF snapshot")
-                self._log.extra_data = {"rejected_snapshots": self._rejected_snapshots,
+                self._log.extra_data = {"missing_input_weights": self._missing_weights,
+                                        "rejected_snapshots": self._rejected_snapshots,
                                         "reason": "invalid_weight"}
                 if not records:
                     result.error = "No valid snapshots after weight checks"
@@ -435,6 +441,7 @@ class ETFHoldingsPipeline(ETLPipeline):
         one source covers a stock that entry is preserved untouched.
         """
         self._rejected_snapshots = 0
+        self._missing_weights = 0
         if df is None or df.empty:
             return 0
 
@@ -475,19 +482,20 @@ class ETFHoldingsPipeline(ETLPipeline):
         # Weight is a fraction. Reject ambiguous units before sorting/dedup.
         # Keep the prior snapshot intact, never publish a partial basket or
         # let one corrupt weight abort inserts for unrelated ETFs.
-        if "weight" in df:
-            weights = pd.to_numeric(df["weight"], errors="coerce")
-            invalid = df["weight"].notna() & ~weights.between(0, 1).fillna(False)
-            if invalid.any():
-                keys = [df["etf_code"], pd.to_datetime(df["snapshot_date"]).dt.date]
-                discard = invalid.groupby(keys, dropna=False).transform("any")
-                self._rejected_snapshots = int(invalid.groupby(keys, dropna=False).any().sum())
-                logger.warning("ETF snapshots withheld for invalid weight: %d", self._rejected_snapshots)
-                weights = weights.loc[~discard]
-                df = df.loc[~discard].copy()
-                if df.empty:
-                    return 0
-            df["weight"] = weights
+        if "weight" not in df:
+            df["weight"] = None
+        weights = pd.to_numeric(df["weight"], errors="coerce")
+        invalid = df["weight"].notna() & ~weights.between(0, 1).fillna(False)
+        if invalid.any():
+            keys = [df["etf_code"], pd.to_datetime(df["snapshot_date"]).dt.date]
+            discard = invalid.groupby(keys, dropna=False).transform("any")
+            self._rejected_snapshots = int(invalid.groupby(keys, dropna=False).any().sum())
+            logger.warning("ETF snapshots withheld for invalid weight: %d", self._rejected_snapshots)
+            weights = weights.loc[~discard]
+            df = df.loc[~discard].copy()
+            if df.empty:
+                return 0
+        df["weight"] = weights
 
         # 2026-07-26 (cont'd): after normalisation the same stock may
         # appear twice within a single extract batch (Eastmoney entry
@@ -499,7 +507,7 @@ class ETFHoldingsPipeline(ETLPipeline):
             by=["weight", "source"],
             ascending=[False, True],
             key=lambda col: (
-                col.fillna(0)
+                col.fillna(-1)
                 if col.name == "weight"
                 else col.astype(str).map(SOURCE_PRIORITY).fillna(99)
             ),
@@ -508,6 +516,8 @@ class ETFHoldingsPipeline(ETLPipeline):
             subset=["etf_code", "snapshot_date", "holding_code"],
             keep="first",
         )
+
+        self._missing_weights = int(df["weight"].isna().sum())
 
         # Build the upsert payload. ``snapshot_date`` is also mirrored
         # to ``holdings_as_of_date`` for backwards compatibility.
@@ -560,12 +570,15 @@ class ETFHoldingsPipeline(ETLPipeline):
         stmt = stmt.on_conflict_do_update(
             constraint="uq_etf_holding_snapshot_code",
             set_={
-                "holding_name": stmt.excluded.holding_name,
-                "weight": stmt.excluded.weight,
-                "shares": stmt.excluded.shares,
-                "market_value": stmt.excluded.market_value,
+                "holding_name": func.coalesce(stmt.excluded.holding_name, table.c.holding_name),
+                "weight": func.coalesce(stmt.excluded.weight, table.c.weight),
+                "shares": func.coalesce(stmt.excluded.shares, table.c.shares),
+                "market_value": func.coalesce(stmt.excluded.market_value, table.c.market_value),
                 "holdings_as_of_date": stmt.excluded.holdings_as_of_date,
-                "source": stmt.excluded.source,
+                "source": func.coalesce(
+                    case((stmt.excluded.weight.is_(None), table.c.source)),
+                    stmt.excluded.source, table.c.source
+                ),
             },
         )
         try:

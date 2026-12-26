@@ -61,17 +61,26 @@ def _poll_cooldown(db, job_id: str) -> str | None:
             .filter(
                 ETLLog.job_name == job_id,
                 ETLLog.status.in_(("success", "failed", "partial")),
-                ETLLog.start_time >= now - timedelta(hours=2),
+                ETLLog.start_time >= now - timedelta(days=15),
             )
             .order_by(ETLLog.start_time.desc(), ETLLog.id.desc())
-            .limit(3)
+            .limit(14)
             .all()
         )
-        if len(recent) == 3 and all(s == "failed" and msg == error for s, msg, _ in recent):
+        consecutive = 0
+        for status, message, _ in recent:
+            if status != "failed" or message != error:
+                break
+            consecutive += 1
+        if consecutive >= 3:
+            minutes = 30
+            for threshold, delay in ((6, 120), (10, 720), (14, 1440)):
+                if consecutive >= threshold:
+                    minutes = delay
             last = recent[0].start_time
             if last.tzinfo is None:
                 last = last.replace(tzinfo=UTC)
-            if last + timedelta(minutes=30) > now:
+            if last + timedelta(minutes=minutes) > now:
                 return reason
     except Exception:
         logger.warning("Poll history unavailable for %s", job_id)

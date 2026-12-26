@@ -28,7 +28,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import aliased
 
 from app.core.database import SessionLocal
-from app.core.redis_client import redis_lock
+from app.core.redis_client import get_redis_client, redis_lock
 from app.models.research import SentimentData
 from app.services.llm import trial
 from app.services.news.sentiment import LLMPipelineMonitor, SentimentPipeline
@@ -177,150 +177,74 @@ def run_sentiment_low_latency(window_minutes: int = 5) -> int:
             db.close()
 
 
-def run_news_article_categorization(limit: int = 60) -> int:
-    """Categorize recent ``news_article`` rows not yet seen by the LLM.
+def _claim_articles(db, limit: int, sources: list[str] | None):
+    """Exclude the live queue from catch-up. Avoid charging again on failed persistence."""
+    from app.services.news._model_loader import NewsArticle
 
-    This job wires the LLM sentiment pipeline directly to the crawler-
-    generated ``news_article`` table so that geopolitics / central_bank /
-    election / trade_war / sanction categories are populated for the
-    Global Markets page and downstream event-driven strategies.
+    pending = db.query(NewsArticle).filter(NewsArticle.sentiment_processed_at.is_(None))
+    order = (NewsArticle.published_at.desc(), NewsArticle.id.desc())
+    if sources is not None:
+        live = pending.with_entities(NewsArticle.id).order_by(*order).limit(60)
+        pending = pending.filter(
+            NewsArticle.source.in_(sources), ~NewsArticle.id.in_(live)
+        )
+    rows = pending.order_by(*order).limit(limit).all()
+    articles = [
+        {
+            "id": row.id,
+            "url": row.url or f"news:{row.id}",
+            "title": row.title or "",
+            "body": row.body or row.full_content or row.summary or "",
+            "published_at": row.published_at,
+        }
+        for row in rows
+    ]
+    db.rollback()  # Never hold the connection over Redis or provider I/O.
+    if not articles:
+        return []
+    with get_redis_client().pipeline(transaction=False) as pipe:
+        for article in articles:
+            pipe.set(f"news:rating:claim:{article['id']}", "1", ex=900, nx=True)
+        claimed = pipe.execute()
+    return [item for item, granted in zip(articles, claimed, strict=True) if granted]
 
-    Throughput (2026-08-25): batch 30 → 60 + concurrency 5 → 10. The
-    old settings theoretically allowed 43k rows/day but MiniMax queues
-    server-side (30-160s/call under load), so real throughput was
-    ~14k/day against a ~12k/day inflow — zero headroom, and measured
-    ``importance`` coverage sat at ~15% of rows. The translation body
-    gate and summary gate both key off ``importance``, so coverage
-    directly controls how much of the archive those drains can ever
-    reach. Token-neutral: every article is still processed exactly once.
 
-    Selection set (2026-10-12): switched from ``event_category IS NULL``
-    to ``sentiment_processed_at IS NULL``. The pipeline now stamps the
-    triage outcome (category / importance / processed-at) even when no
-    symbols were extracted, so ``sentiment_processed_at`` is the only
-    trustworthy "has the LLM seen this row" marker — a row whose entity
-    extraction legitimately returns a null category must not be
-    re-selected forever. Rows stranded by the old writeback bug heal
-    via the pipeline's cache-hit backfill without re-burning tokens.
-    """
-    if trial.enabled():
+def _rate_pending(limit: int, sources: list[str] | None = None) -> int:
+    if trial.enabled() or limit <= 0 or sources == []:
         return 0
     with redis_lock(f"{_LOCK_BATCH}_news", expire_seconds=600) as acquired:
         if not acquired:
-            logger.info("[NewsArticleCategorization] Skipped: lock in use")
             return 0
-        db = SessionLocal()
-        try:
-            from app.services.news._model_loader import NewsArticle
-
-            recent = (
-                db.query(NewsArticle)
-                .filter(NewsArticle.sentiment_processed_at.is_(None))
-                .order_by(desc(NewsArticle.published_at))
-                .limit(limit)
-                .all()
-            )
-            articles = [
-                {
-                    "id": r.id,
-                    "url": r.url or f"news:{r.id}",
-                    "title": r.title or "",
-                    "body": r.body or r.summary or "",
-                    "published_at": r.published_at,
-                }
-                for r in recent
-            ]
+        with SessionLocal() as db:
+            articles = _claim_articles(db, limit, sources)
             if not articles:
                 return 0
-
-            # Release the pooled connection pinned by the SELECT above
-            # before the (potentially minutes-long) LLM batch phase;
-            # the pipeline lazily re-acquires one per ``_persist`` commit.
-            db.rollback()
-
             pipe = SentimentPipeline(db)
 
             async def _go():
-                return await pipe.process_batch(articles, concurrency=10)
+                return await asyncio.wait_for(
+                    pipe.process_batch(articles, concurrency=2), timeout=540
+                )
 
             results = _run_async(_go())
             ok = sum(1 for r in results if r.success)
             logger.info(
-                "[NewsArticleCategorization] processed=%d success=%d cache_hits=%d",
-                len(results),
-                ok,
-                sum(1 for r in results if r.cache_hit),
+                "News rating queue=%s claimed=%d successful=%d cache_hits=%d",
+                "live" if sources is None else "backfill",
+                len(articles), ok, sum(1 for r in results if r.cache_hit),
             )
             return ok
-        finally:
-            db.close()
+
+
+def run_news_article_categorization(limit: int = 60) -> int:
+    return _rate_pending(limit)
 
 
 def run_source_sentiment_backfill(sources: list[str], limit: int = 500) -> int:
-    """Backfill LLM sentiment for unprocessed ``news_article`` rows.
-
-    Unlike ``run_news_article_categorization`` (which only handles rows
-    lacking ``event_category``), this task targets rows that have never
-    been touched by the sentiment pipeline at all
-    (``sentiment_processed_at IS NULL``).  It is intended for one-off or
-    low-frequency catch-up runs after new sources are added.
-    """
+    """Only older articles. Keep the newest 60 for the interactive feed."""
     if not sources:
         return 0
-    source_list = list(sources)
-    if trial.enabled():
-        return 0
-    with redis_lock(f"{_LOCK_BATCH}_news_backfill", expire_seconds=600) as acquired:
-        if not acquired:
-            logger.info("[NewsSentimentBackfill] Skipped: lock in use")
-            return 0
-        db = SessionLocal()
-        try:
-            from app.services.news._model_loader import NewsArticle
-
-            rows = (
-                db.query(NewsArticle)
-                .filter(NewsArticle.source.in_(source_list))
-                .filter(NewsArticle.sentiment_processed_at.is_(None))
-                .order_by(desc(NewsArticle.published_at))
-                .limit(limit)
-                .all()
-            )
-            articles = [
-                {
-                    "id": r.id,
-                    "url": r.url or f"news:{r.id}",
-                    "title": r.title or "",
-                    "body": r.body or r.full_content or r.summary or "",
-                    "published_at": r.published_at,
-                }
-                for r in rows
-            ]
-            if not articles:
-                return 0
-
-            # Release the pooled connection pinned by the SELECT above
-            # before the (potentially minutes-long) LLM batch phase;
-            # the pipeline lazily re-acquires one per ``_persist`` commit.
-            db.rollback()
-
-            pipe = SentimentPipeline(db)
-
-            async def _go():
-                return await pipe.process_batch(articles, concurrency=5)
-
-            results = _run_async(_go())
-            ok = sum(1 for r in results if r.success)
-            logger.info(
-                "[NewsSentimentBackfill] sources=%s processed=%d success=%d cache_hits=%d",
-                source_list,
-                len(results),
-                ok,
-                sum(1 for r in results if r.cache_hit),
-            )
-            return ok
-        finally:
-            db.close()
+    return _rate_pending(limit, sources)
 
 
 # Chinese financial news sources that were added in 2026-07.  Used by the
@@ -437,6 +361,7 @@ def init_sentiment_jobs(scheduler: BackgroundScheduler) -> None:
     )
     scheduler.add_job(
         run_news_article_categorization,
+        kwargs={"limit": 10},
         trigger=IntervalTrigger(minutes=1),
         id="news_article_categorization_1m",
         name="新闻事件分类-1分钟",
@@ -471,7 +396,7 @@ def init_sentiment_jobs(scheduler: BackgroundScheduler) -> None:
         max_instances=1,
     )
     scheduler.add_job(
-        lambda: run_source_sentiment_backfill(_CHINESE_BACKFILL_SOURCES, limit=500),
+        lambda: run_source_sentiment_backfill(_CHINESE_BACKFILL_SOURCES, limit=5),
         trigger=IntervalTrigger(hours=6),
         id="news_sentiment_backfill_6h",
         name="中文新闻情绪补跑-6小时",
