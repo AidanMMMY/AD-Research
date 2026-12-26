@@ -62,6 +62,7 @@ const PRIMARY_CODES: string[] = [
   // ── Cross-border Index (US — FRED) ──
   'global_sp500',
   'global_nasdaq',
+  'global_ndx',
   'global_dow',
   // ── A-share (akshare) ──
   'global_shcomp',

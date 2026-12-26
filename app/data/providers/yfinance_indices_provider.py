@@ -74,10 +74,8 @@ class IndexMeta:
 # Finance's canonical symbols (caret-prefixed for indices).
 GLOBAL_INDEX_REGISTRY: list[IndexMeta] = [
     IndexMeta("^GSPC",  "global_sp500",  "标普500",         "S&P 500"),
-    # 纳斯达克综合指数（^IXIC）→ global_nasdaq，与 FRED NASDAQCOM 同 code 同语义。
-    # 2026-08-08：此前误用 ^NDX（纳指100）映射 global_ndx，而前端三处 tile
-    # 用的是 global_nasdaq——实时端点永远返回不了该 code，纳斯达克 tile 只能
-    # 靠 FRED 兜底（且 global_ndx 无任何消费方）。
+    # Keep the Composite and the Nasdaq-100 independent on both data paths.
+    IndexMeta("^NDX",   "global_ndx",      "纳斯达克100指数",   "Nasdaq-100"),
     IndexMeta("^IXIC",  "global_nasdaq", "纳斯达克综合指数", "NASDAQ Composite"),
     IndexMeta("^DJI",   "global_dow",    "道琼斯工业指数",   "Dow Jones Industrial Average"),
     IndexMeta("^HSI",   "global_hsi",    "恒生指数",        "Hang Seng Index"),
