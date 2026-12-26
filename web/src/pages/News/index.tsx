@@ -46,7 +46,16 @@ const { RangePicker } = DatePicker;
 
 const PAGE_SIZE = 20;
 
-const MARKET_OPTIONS: { label: string; value: NewsMarket | 'all' | 'world' }[] = [
+const WORLD_VIEWS = [
+  { value: 'world', label: '综合' },
+  { value: 'international', label: '国际栏目' },
+  { value: 'sea', label: '东南亚媒体' },
+  { value: 'sea_trade', label: '涉华经贸' },
+] as const;
+type FeedView = NewsMarket | 'all' | typeof WORLD_VIEWS[number]['value'];
+const isWorldView = (value: FeedView) => WORLD_VIEWS.some(view => view.value === value);
+
+const MARKET_OPTIONS: { label: string; value: FeedView }[] = [
   { label: '全部', value: 'all' },
   { label: 'A 股', value: 'cn_a' },
   { label: '美股', value: 'us' },
@@ -155,8 +164,8 @@ function HotSymbolSidebar({
 export default function NewsFeed() {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [market, setMarket] = useState<NewsMarket | 'all' | 'world'>(
-    (searchParams.get('market') as NewsMarket | 'all' | 'world' | null) ?? 'all'
+  const [market, setMarket] = useState<FeedView>(
+    (searchParams.get('market') as FeedView | null) ?? 'all'
   );
   const [language, setLanguage] = useState(() =>
     languageOptions.find(option => option.value === searchParams.get('language'))?.value
@@ -192,9 +201,9 @@ export default function NewsFeed() {
     if (searchParams.get('market') === 'global') return ['geopolitics', 'central_bank', 'election', 'trade_war', 'sanction'];
     return [];
   });
-  const handleSetMarket = (next: NewsMarket | 'all' | 'world') => {
+  const handleSetMarket = (next: FeedView) => {
     setMarket(next);
-    if (next === 'world' || market === 'global' || market === 'world') setEventCategories([]);
+    if (isWorldView(next) || market === 'global' || isWorldView(market)) setEventCategories([]);
   };
   const debouncedSearchInput = useDebounce(searchInput, 300);
 
@@ -236,6 +245,15 @@ export default function NewsFeed() {
     }));
   }, [sourceStats]);
 
+  // Avoid an unbounded archive scan for newly added languages and sparse desks.
+  // Show the effective scope and allow any explicit dates to override it.
+  const recentOnly = !dateRange?.[0] && !dateRange?.[1] && (
+    market === 'sea_trade' || market === 'sea' || market === 'international' ||
+    (language && !['zh', 'en', 'ja', 'ko'].includes(language))
+  );
+  const since = recentOnly ? dayjs().subtract(6, 'day').format('YYYY-MM-DD') : undefined;
+  const fromDate = toIso(since ? dayjs(since) : dateRange?.[0], false);
+
   // Article list with infinite scroll.
   const {
     data,
@@ -250,8 +268,8 @@ export default function NewsFeed() {
     // share a cache entry — the watchlist result set changes the
     // moment the user adds/removes a favorite.
     queryKey: watchlistMode
-      ? ['news-watchlist', market, language, source, dateRange, eventCategories, debouncedSearchInput, importantOnly]
-      : ['news-list', market, language, source, dateRange, activeSymbol, debouncedSearchInput, importantOnly, eventCategories],
+      ? ['news-watchlist', market, language, source, dateRange, since, eventCategories, debouncedSearchInput, importantOnly]
+      : ['news-list', market, language, source, dateRange, since, activeSymbol, debouncedSearchInput, importantOnly, eventCategories],
     initialPageParam: 1, staleTime: 60000, refetchOnWindowFocus: false,
     queryFn: ({ pageParam }) =>
       watchlistMode
@@ -261,7 +279,7 @@ export default function NewsFeed() {
               language,
               market: market === 'all' ? undefined : market,
               source,
-              from_date: toIso(dateRange?.[0] ?? null, false),
+              from_date: fromDate,
               to_date: toIso(dateRange?.[1] ?? null, true),
               event_category: eventCategories.length > 0 ? eventCategories : undefined,
               page: pageParam,
@@ -275,7 +293,7 @@ export default function NewsFeed() {
               market: market === 'all' ? undefined : market,
               symbol: activeSymbol,
               source,
-              from_date: toIso(dateRange?.[0] ?? null, false),
+              from_date: fromDate,
               to_date: toIso(dateRange?.[1] ?? null, true),
               q: debouncedSearchInput || undefined,
               importance_min: importantOnly ? 4 : undefined,
@@ -451,8 +469,8 @@ export default function NewsFeed() {
   const filterControls = (
     <>
         <Segmented
-          value={market}
-          onChange={(v) => handleSetMarket(v as NewsMarket | 'all' | 'world')}
+          value={isWorldView(market) ? 'world' : market}
+          onChange={(v) => handleSetMarket(v as FeedView)}
           options={market === 'global' ? MARKET_OPTIONS.map(o => o.value === 'world' ? {label: '全球宏观', value: 'global'} : o) : MARKET_OPTIONS}
           className="news-market-segmented"
         />
@@ -556,7 +574,24 @@ export default function NewsFeed() {
           </FilterSheetButton>}
         </div>
         {!isMobile && <><div className="wire-filters">{filterControls}</div>{politicalChips}</>}
+        {isWorldView(market) && <section className="wire-desks" aria-label="全球观察范围">
+          <div className="wire-focus" role="group" aria-label="报道视角">
+            {WORLD_VIEWS.map(view => <button key={view.value} type="button"
+              aria-pressed={market === view.value} onClick={() => setMarket(view.value)}>{view.label}</button>)}
+          </div>
+          {market === 'international' && <span>按国际栏目选取，同一媒体的多语种版本可能同源。</span>}
+          {market === 'sea' && <span>按媒体选取，含当地和国际报道。可按原文语言继续筛选。</span>}
+          {market === 'sea_trade' && <span>原题提及中国、经贸活动和东南亚地区，或当地财经原题指明对华进出口方向。主体及项目阶段待核。</span>}
+          {(market === 'sea' || market === 'sea_trade') && <nav aria-label="东南亚官方核对入口">
+            <span>查一手资料 ↗</span>
+            <a target="_blank" rel="noopener noreferrer" href="https://moit.gov.vn/tin-tuc/thi-truong-nuoc-ngoai">越南工贸部</a>
+            <a target="_blank" rel="noopener noreferrer" href="https://satudata.kemendag.go.id/data-informasi/perdagangan-luar-negeri/ekspor-non-migas-negara">印尼出口目的地</a>
+            <a target="_blank" rel="noopener noreferrer" href="https://www.boi.go.th/th/index/">泰国投资促进委员会</a>
+            <a target="_blank" rel="noopener noreferrer" href="https://open.dosm.gov.my/ms-MY/dashboard/external-trade">马来西亚外贸统计</a>
+          </nav>}
+        </section>}
         <div className="wire-state">
+          {since && <span>近 7 天 · 可自选日期</span>}
           <span>{totalLabel}</span>
           {!!articles.length && <span>最新 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 已评级 {articles.filter(a=>a.importance!=null).length} 条</span>}
           {market === 'world' && <span>国际新闻栏目 · 宏观来源 · 政策事件{!eventCategories.length && !importantOnly && ' · 含未评级稿'}</span>}
@@ -591,7 +626,7 @@ export default function NewsFeed() {
           ) : articles.length === 0 ? (
             <EmptyState
               title="暂无符合筛选条件的资讯"
-              description="尝试调整上方筛选条件、清空关键词或切换市场"
+              description={market === 'sea_trade' ? '没有符合地区和经贸条件的原题，可调整日期或切换到东南亚媒体。' : '尝试调整上方筛选条件、清空关键词或切换市场'}
             />
           ) : (
             <>
@@ -612,10 +647,11 @@ export default function NewsFeed() {
                         onClick={() => reader.toggle(a.id)}>
                         <span>{a.title_zh || a.title}</span><span aria-hidden="true" className="wire-chevron" />
                       </button>
+                      {market === 'sea_trade' && a.title_zh && a.title_zh !== a.title && <p><small>原题</small> {a.title}</p>}
                       {a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
                       <div className="wire-meta">
                         <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
-                        {MARKET_BADGE[a.market]?.label}
+                        {a.link_only ? '原文索引' : !isWorldView(market) && MARKET_BADGE[a.market]?.label}
                         <span title="原文语言，按来源标注">{sourceLanguage(a.language)}</span>
                         {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
                         {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}

@@ -161,7 +161,7 @@ services:
       ALLOY_ARK_STANDARD_API_KEY: ${ALLOY_ARK_STANDARD_API_KEY:-}
       ARK_PILOT_ENABLED: ${ARK_PILOT_ENABLED:-0}
       # Headlines only, no backfill. Set an explicit empty value to pause both feeds.
-      NEWS_WORLD_RSS_SOURCES: ${NEWS_WORLD_RSS_SOURCES-global_agencia_brasil,global_mongabay,global_orf_news,global_orf_science,global_service_public_fr,global_elpais_internacional,global_chequeado}
+      NEWS_WORLD_RSS_SOURCES: ${NEWS_WORLD_RSS_SOURCES-global_agencia_brasil,global_mongabay,global_orf_news,global_orf_science,global_service_public_fr,global_elpais_internacional,global_chequeado,global_vnexpress_world,global_antara_biz,global_voices_it,global_pressenza_de,global_voices_es,global_vnexpress_business,global_antara_world,global_pressenza_fr,global_voices_fr,global_pressenza_it}
       ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
       # Limit glibc heap fragmentation across scheduler/HTTP threads.
       MALLOC_ARENA_MAX: "2"

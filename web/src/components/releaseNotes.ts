@@ -11,7 +11,7 @@ export const releaseNotes = {
     },
     {
       title: '从全球观察发现线索',
-      description: '一起浏览国际新闻、宏观来源和政策事件，也能看到尚未评级的稿件。',
+      description: '切换国际栏目、东南亚媒体与涉华经贸线索，查阅当地官方资料。',
       action: '打开全球观察',
       to: '/news?market=world',
     },

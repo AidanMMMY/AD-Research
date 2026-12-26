@@ -33,7 +33,7 @@ export function ArticleMeta({ item }: {item:NewsArticle}) {
     <time dateTime={item.published_at}>{formatDateTime(item.published_at, 'YYYY-MM-DD HH:mm', '发布时间未知')} 北京时间</time>
     <span title="按采集来源标注，译文不改变原文分类">原文 · {sourceLanguage(item.language)}</span>
     {item.author && <span>{item.author}</span>}
-    {MARKET_BADGE[item.market] && <span>{MARKET_BADGE[item.market].label}</span>}
+    {!item.link_only && MARKET_BADGE[item.market] && <span>{MARKET_BADGE[item.market].label}</span>}
     <span>{item.importance ? '重要度 ' + item.importance + '/5' : '未评级'}</span>
   </div>;
 }
@@ -43,7 +43,10 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
 }) {
   const { original, label, translation, stale } = articleText(item);
   const [preferOriginal, setPreferOriginal] = useState(stale);
-  if (item.link_only) return <p className="story-original">仅收录标题与出处，请到来源网站阅读原文。</p>;
+  if (item.link_only) return <p className="story-original">仅收录标题与出处，请到来源网站阅读原文。
+    {item.source.startsWith('global_voices_') && <> · Global Voices <a target="_blank" rel="noopener noreferrer" href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></>}
+    {item.source.startsWith('global_pressenza_') && <> · <a target="_blank" rel="noopener noreferrer" href="https://www.pressenza.com/it/informazioni/">Pressenza 授权说明</a></>}
+  </p>;
   const language = (item.language || '').toLowerCase();
   const foreign = !!language && !/^(zh|cn)(-|$)/.test(language);
   const translated = !!translation && (!original || !preferOriginal);

@@ -43,7 +43,12 @@ from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
 from app.services.news.translation_service import NewsTranslationService
-from app.services.news.world_feeds import LINK_ONLY_SOURCES
+from app.services.news.world_feeds import (
+    INTERNATIONAL_DESKS,
+    LINK_ONLY_SOURCES,
+    MIXED_DESKS,
+    SEA_SOURCES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +94,7 @@ def _expand_market_filter(market: str | None) -> tuple[str | None, tuple[str, ..
 
 # "world" is a discovery view. Source selection is not a political label.
 _WORLD_DESKS = (
-    "global_france24", "asen_france24_en", "asen_nyt_world",
+    *INTERNATIONAL_DESKS, "global_france24", "asen_france24_en", "asen_nyt_world",
     "asen_dw_world", "asen_npr_world", "asen_guardian_world",
 )
 _WORLD_TOPICS = (
@@ -98,8 +103,8 @@ _WORLD_TOPICS = (
 
 
 # These are original-source tags. Never infer language from translated text.
-LanguageFilter = Literal["zh", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "other", "unknown"]
-_LANGUAGE_CODES = ("zh", "cn", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar")
+LanguageFilter = Literal["zh", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "it", "vi", "id", "th", "ms", "fil", "tl", "km", "my", "lo", "other", "unknown"]
+_LANGUAGE_CODES = ("zh", "cn", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "it", "vi", "id", "th", "ms", "fil", "tl", "km", "my", "lo")
 _UNKNOWN_CODES = ("", "und", "unknown", "unk", "none", "null", "zxx", "auto")
 
 
@@ -108,20 +113,62 @@ def _filter_language(stmt, language: LanguageFilter | None):
         return stmt
     tag = func.replace(func.lower(func.trim(func.coalesce(NewsArticle.language, ""))), "_", "-")
     # Compare complete primary subtags only, including zh-Hant and en_US.
-    primary = case((func.substr(tag, 3, 1) == "-", func.substr(tag, 1, 2)), else_=tag)
+    primary = case(
+        (func.substr(tag, 3, 1) == "-", func.substr(tag, 1, 2)),
+        (func.substr(tag, 4, 1) == "-", func.substr(tag, 1, 3)), else_=tag,
+    )
     if language == "unknown":
         return stmt.where(primary.in_(_UNKNOWN_CODES))
     if language == "other":
         return stmt.where(primary.notin_(_LANGUAGE_CODES + _UNKNOWN_CODES))
     if language == "zh":
         return stmt.where(primary.in_(("zh", "cn")))
+    if language in ("tl", "fil"):
+        return stmt.where(primary.in_(("tl", "fil")))
     return stmt.where(primary == language)
 
 
 def _filter_market(stmt, market: str | None):
+    if market == "international":
+        return stmt.where(NewsArticle.source.in_(_WORLD_DESKS))
+    if market in ("sea", "sea_trade"):
+        stmt = stmt.where(NewsArticle.source.in_(SEA_SOURCES))
+        if market == "sea_trade":
+            # Co-occurrence in the original headline only. Never assign a score or issuer.
+            title = func.lower(NewsArticle.title)
+            china = r"(^|[^a-z])(china|chinese|trung quốc|tiongkok|rrt|beijing|bắc kinh)([^a-z]|$)"
+            trade = (
+                r"(^|[^a-z])(investments?|invests?|investing|trade|exports?|imports?|tariffs?|factory|factories|"
+                r"supply chain|tenders?|contracts?|ports?|logistics|manufacturing|đầu tư|xuất khẩu|nhập khẩu|"
+                r"thương mại|thuế quan|nhà máy|chuỗi cung ứng|đấu thầu|cửa khẩu|hợp đồng|"
+                r"investasi|ekspor|impor|perdagangan|tarif|pabrik|rantai pasok|tender|kontrak|pelabuhan)([^a-z]|$)"
+            )
+            region = (
+                r"(^|[^a-z])(asean|southeast asia|đông nam á|asia tenggara|việt nam|viet ?nam(ese)?|"
+                r"indonesia[n]?|jakarta|malaysia[n]?|singapore(an)?|thai(land)?|philippines|filipino|"
+                r"cambodia[n]?|laos|myanmar|brunei|timor-leste|hà nội|hanoi|bangkok|kuala lumpur|"
+                r"thái lan|lào|campuchia|singapura|filipina|kamboja)([^a-z]|$)"
+            )
+            # Some business desks omit their home country in directional trade headlines.
+            # This remains a lead. A contract or local counterparty requires separate proof.
+            direction = (
+                r"(^|[^a-z])(exports?.{0,65}to (mainland )?china|imports?.{0,65}from (mainland )?china|"
+                r"xuất khẩu.{0,55}sang trung quốc|nhập khẩu.{0,55}từ trung quốc|"
+                r"ekspor.{0,55}ke tiongkok|impor.{0,55}dari tiongkok)([^a-z]|$)"
+            )
+            business = (
+                "asen_vnexpress_biz", "asen_malay_mail_biz", "asen_businesstoday_my",
+                "global_vnexpress_business", "global_antara_biz",
+            )
+            stmt = stmt.where(
+                title.regexp_match(china), title.regexp_match(trade),
+                or_(title.regexp_match(region),
+                    NewsArticle.source.in_(business) & title.regexp_match(direction)),
+            )
+        return stmt
     if market == "world":
         return stmt.where(or_(
-            NewsArticle.market == "macro",
+            (NewsArticle.market == "macro") & NewsArticle.source.notin_(MIXED_DESKS),
             NewsArticle.source.in_(_WORLD_DESKS),
             NewsArticle.event_category.in_(_WORLD_TOPICS),
         ))
@@ -292,7 +339,7 @@ def list_news(
     market: str | None = Query(
         None,
         description=(
-            "Filter by market. Allowed values: cn_a | us | crypto | macro | world (international desks and policy), "
+            "Filter by market. Allowed values: cn_a | us | crypto | macro | world | international | sea | sea_trade, "
             "or the frontend sentinel ``global`` which is mapped to "
             "the union of all concrete markets."
         ),
@@ -372,7 +419,7 @@ def list_news(
 
     # The compact discovery feed uses one extra observation for infinite scroll.
     # Avoid counting the whole archive for each scroll or scanning large texts twice.
-    preview = lookahead and compact and (language is not None or market == "world" or bool(q and q.strip()))
+    preview = lookahead and compact and (language is not None or market in ("world", "international", "sea", "sea_trade") or bool(q and q.strip()))
     if compact:
         stmt = stmt.options(defer(NewsArticle.body), defer(NewsArticle.summary),
                             defer(NewsArticle.translated_zh), defer(NewsArticle.full_content))
@@ -419,7 +466,7 @@ def list_watchlist_news(
     compact: bool = False,
     q: str | None = Query(None, max_length=200),
     importance_min: int | None = Query(None, ge=1, le=5),
-    market: str | None = Query(None, description="Filter by market (cn_a | us | crypto | macro | global | world)"),
+    market: str | None = Query(None, description="Filter by market (cn_a | us | crypto | macro | global | world | international | sea | sea_trade)"),
     source: str | None = Query(None, description="Filter by source id (e.g. xinhua_rss)"),
     from_date: str | None = Query(None, description="ISO-8601 lower bound on published_at"),
     to_date: str | None = Query(None, description="ISO-8601 upper bound on published_at"),

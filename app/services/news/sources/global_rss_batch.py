@@ -52,6 +52,7 @@ from app.services.news.crawler.types import RawArticle
 from app.services.news.sources.rss_common import parse_rss_items
 from app.services.news.world_feeds import (
     ARTICLE_HOSTS,
+    DESK_FEEDS,
     LINK_ONLY_SOURCES,
     WORLD_FEEDS,
     feed_enabled,
@@ -195,6 +196,10 @@ GLOBAL_RSS_BATCHES: dict[str, list[tuple[str, str, str, str, str]]] = {
     chr(ord("a") + i): GLOBAL_RSS_FEEDS[i * _BATCH_SIZE : (i + 1) * _BATCH_SIZE]
     for i in range((len(GLOBAL_RSS_FEEDS) + _BATCH_SIZE - 1) // _BATCH_SIZE)
 }
+
+for _key, _feed in DESK_FEEDS.items():
+    GLOBAL_RSS_BATCHES[_key].append(_feed)
+GLOBAL_RSS_FEEDS = [feed for batch in GLOBAL_RSS_BATCHES.values() for feed in batch]
 
 # 已知时区标注错误的 feed（2026-08-01 生产事故排查结论）：
 # nocutnews 的 <dc:date> 是韩国本地墙钟时间（KST, UTC+9）却标注 "GMT"，

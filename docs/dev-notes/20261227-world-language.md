@@ -33,3 +33,32 @@
 ## 版本反馈
 
 [最近更新](../../web/src/components/ReleaseUpdates.tsx)随顶栏展示。[可维护清单](../../web/src/components/releaseNotes.ts)仅写本版已提供的用户入口。打开面板记录当前浏览器、当前账号、当前版本的已读状态，清空站点存储或换设备会重新显示未读。每批值得提示的变更应更新版次、日期、摘要和跳转路径，发布前核对目标页面。无自动弹窗、邮件或模型调用。
+
+## 从不同语言看世界，同步跟踪东南亚经贸
+
+12 月 27 日 03:05 读回 [856fb34](https://github.com/AidanMMMY/AD-Research/actions/runs/51993245741) 的线上版本。主资源含「最近更新」及版次，未登录访问两条业务接口均返回 401。用线上首页资源与同名构建分包、隔离身份和资讯样本验证桌面和手机。ECS 调度环境启用 7 个标题来源，单次只读检查 ORF 综合 3 条、El País 国际 1 条符合时窗，另外三个栏目当时 0 条。生产语言接口抽取英文和中文各 20 条均符合字段，英文中 3 条已有中文译题。此处未验证历史语言标注准确率。
+
+### 编辑选择与证据
+
+- [国际栏目](https://www.alloyresearch.net/news?market=international)按明确国际栏目或跨国报道网络筛选。综合中的宏观事件可以来自本土栏目。法国公共服务等不会凭 macro 存储桶进入综合。多语种同稿不能相互印证。
+- [东南亚媒体](https://www.alloyresearch.net/news?market=sea)汇总越南、印尼、泰国、马来西亚和新加坡的选定栏目，也有当地英文媒体的全球报道。来源地、原文语言和事件地点分别理解。
+- [涉华经贸](https://www.alloyresearch.net/news?market=sea_trade)关注当地原题中的中国、地区与经贸活动。初筛 5 条有 4 条仅为中国或中美宏观议题，收紧后要求明确地区或当地财经栏目指明对华进出口方向。弱匹配会漏掉公司简称、地名和地方政策。对华流向仍可能来自第三国，涉华也不等于大陆企业已受益。仅用原题提示，永不直接进投资评分。
+- 优先核查大陆对手方、供应链位置、项目地点、币种、环节与披露日期，区分会谈、签约、审批、投产和实际出货。反证包括产地限制、关税、退单或延期。向[越南工贸部](https://moit.gov.vn/tin-tuc/thi-truong-nuoc-ngoai)、[印尼贸易部](https://satudata.kemendag.go.id/data-informasi/perdagangan-luar-negeri/ekspor-non-migas-negara)、[泰国 BOI](https://www.boi.go.th/th/index/)及[马来西亚统计局](https://open.dosm.gov.my/ms-MY/dashboard/external-trade)查证。四个外链不计为自动采集。
+- 越、印尼、泰、马来、菲律宾文与他加禄文合组、高棉、缅、老挝语及意语新增筛选。首次看这些低频来源默认近七个日历日，可自选日期。泰、马来优先评估公开许可、署名与稳定更新，其余先核语种与来源，选项不代表有稿。
+
+### 新增十个栏目，四个出版网络
+
+单次公开 RSS 窗口，2026-12-27 北京时间凌晨。数字为窗口内近七日可见数 / 有日期样本数，不是全站流量，不能计作生产新增。
+
+|出版方|栏目与可见数|取舍|
+|---|---|---|
+|[VnExpress](https://vnexpress.net/rss)|越南文国际 50/50、财经 50/50|限个人非营利用途，保留来源与原链。|
+|[ANTARA](https://www.antaranews.com/rss)|印尼文国际 20/20、商业 20/20|世界总频道 0/20，经济总频道混有其他域名，选子栏目。|
+|[Global Voices](https://it.globalvoices.org/)|意 3/10、法 1/10、西 10/10|采用各站 CC BY 3.0 归属。德语样本最近日期 2025-07-15，暂不启用。|
+|[Pressenza](https://www.pressenza.com/it/informazioni/)|国际栏目德 7/20、法 12/20、意 7/20|以和平倡议等视角补充，不作为公司事实的单一证据。保留标题与可得署名、出处和原链。|
+
+[ANSA](https://www.ansa.it/sito/static/ansa_rss.html)、[Tagesschau](https://www.tagesschau.de/infoservices/rssfeeds)和[Le Monde](https://www.lemonde.fr/le-monde-et-vous/article/2025/07/14/les-flux-rss-du-monde-fr_5498778_3237.html)有高价值国际报道，未确认可供多账户展示，未新增自动分发。
+
+### 运行与回退
+
+使用原 B 至 K 十个小时组，每组最多新增一个请求，限时、限体积、严格日期、HTTPS 原站校验、每源每轮最多 3 条 90 分钟内标题。不下载正文、抓图或额外请求模型。每周按网络核对新鲜度、独立事件、原生报道比例、误命中与可核实地区线索，不以同稿多语言数替代独立信源数。供稿受夜间停更、时区与部署重启影响。单源回退从 NEWS_WORLD_RSS_SOURCES 移除对应项。整批回退保留原 L 组七项并重建调度实例，保留链接隔离名单，避免直接降级造成历史链接被补采。

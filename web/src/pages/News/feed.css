@@ -106,3 +106,44 @@
 @media (height < 635px) {
   .wire-sources { position: static; }
 }
+
+.wire-desks, .wire-desks nav, .wire-focus {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.wire-desks {
+  margin-block: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.wire-desks nav { flex-basis: 100%; }
+.wire-focus { gap: 2px; }
+
+.wire-focus button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 7px 10px;
+  font: inherit;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.wire-focus button:hover, .wire-focus button:focus-visible { text-decoration: underline; }
+.wire-focus button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentcolor 10%, transparent);
+  font-weight: 650;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+@container feed (max-width: 480px) {
+  .wire-focus { display: grid; grid-template-columns: auto auto auto auto; width: 100%; }
+  .wire-focus button { padding-inline: 2px; min-height: 42px; }
+  .wire-desks nav { gap: 6px 12px; }
+}

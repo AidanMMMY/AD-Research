@@ -15,7 +15,21 @@ from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.sentiment import scheduler_sentiment
 from app.services.news.sources.global_rss_batch import GLOBAL_RSS_BATCHES, GlobalRssBatchCrawler
 from app.services.news.translation_service import NewsTranslationService
-from app.services.news.world_feeds import LINK_ONLY_SOURCES, WORLD_FEEDS
+from app.services.news.world_feeds import DESK_FEEDS, LINK_ONLY_SOURCES, WORLD_FEEDS
+
+
+def test_desk_opt_in_is_per_source_and_uses_existing_batches(monkeypatch):
+    for key, (slug, _, _, language, _) in DESK_FEEDS.items():
+        source = f"global_{slug}"
+        assert source in LINK_ONLY_SOURCES
+        monkeypatch.delenv("NEWS_WORLD_RSS_SOURCES", raising=False)
+        assert all(f.slug != slug for f in GlobalRssBatchCrawler(key).feeds)
+        monkeypatch.setenv("NEWS_WORLD_RSS_SOURCES", source)
+        assert [
+            (f.slug, f.language) for batch in GLOBAL_RSS_BATCHES
+            for f in GlobalRssBatchCrawler(batch).feeds if f"global_{f.slug}" in LINK_ONLY_SOURCES
+        ] == [(slug, language)]
+        assert GlobalRssBatchCrawler(key).feeds[-1].slug == slug
 
 
 def test_explicit_opt_in(monkeypatch):

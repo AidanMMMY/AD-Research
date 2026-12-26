@@ -448,6 +448,37 @@ class TestNewsApi:
         for action in ("fetch-content", "translate"):
             assert api_client.post(f"{url}/{action}").status_code == 409
 
+    def test_sea_discovery_uses_original_headline_and_desk(self, api_client, news_db):
+        rows = _seed_articles(news_db, n=9)
+        for row, (source, tag, title) in zip(rows, [
+            ("global_vnexpress_business", "vi-VN", "Thương mại Việt Nam với Trung Quốc"),
+            ("global_antara_biz", "id_ID", "Investasi Tiongkok di Indonesia naik"),
+            ("global_vnexpress_world", "vi", "Thế giới"),
+            ("global_service_public_fr", "fr", "Service public"),
+            ("asen_malay_mail_biz", "en", "Exports to China rise"),
+            ("asen_thaiger", "en", "US-China trade truce"),
+            ("asen_thaiger", "en", "Indochina factory in Thailand"),
+            ("other", "fil-PH", "China trade"),
+            ("other", "km", "Other"),
+        ], strict=True):
+            row.source, row.language, row.title = source, tag, title
+            row.event_category, row.market = None, "macro"
+        rows[2].title_zh = "中国贸易"
+        news_db.commit()
+
+        def ids(**params):
+            response = api_client.get("/api/v1/news", params=params)
+            assert response.status_code == 200
+            return [item["id"] for item in response.json()["items"]]
+
+        assert ids(market="sea_trade") == [rows[i].id for i in [0, 1, 4]]
+        assert ids(market="sea", language="vi") == [rows[0].id, rows[2].id]
+        assert ids(market="sea_trade", language="id") == [rows[1].id]
+        assert ids(market="international") == [rows[2].id]
+        assert ids(market="world", language="fr") == []
+        assert ids(language="fil") == ids(language="tl") == [rows[7].id]
+        assert ids(language="km") == [rows[8].id]
+
     def test_original_language_preserves_translated_and_unknown(self, api_client, news_db):
         rows = _seed_articles(news_db, n=8)
         for item, tag in zip(rows, ["en_US", "EN", "zh-Hant", "cn", "it", "und", "", "fr"], strict=True):
@@ -456,7 +487,7 @@ class TestNewsApi:
         rows[0].translated_zh = "中文译文"
         rows[0].market = "macro"
         news_db.commit()
-        for tag, indices in {"en": [0, 1], "zh": [2, 3], "other": [4], "unknown": [5, 6], "fr": [7]}.items():
+        for tag, indices in {"en": [0, 1], "zh": [2, 3], "it": [4], "other": [], "unknown": [5, 6], "fr": [7]}.items():
             page = api_client.get("/api/v1/news", params={"language": tag}).json()
             assert page["total"] == len(indices)
             assert [row["id"] for row in page["items"]] == [rows[i].id for i in indices]
