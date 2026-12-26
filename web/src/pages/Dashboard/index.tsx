@@ -229,8 +229,8 @@ function Flow() {
           </Link>
         )) : <PanelMessage query={signals}>暂无资金信号</PanelMessage>}
       </div>
-      {premium?.premium_rate != null ? <Link className="desk-premium" to="/fund-flow">
-        ETF 溢价首位 · {premium.ts_code}
+      {premium?.premium_rate != null ? <Link className="desk-premium" to={`/fund-flow?tab=etf&order=-premium_rate&date=${premium.trade_date}`}>
+        ETF 折溢价最高 · {premium.ts_code}
         <b className={tone(premium.premium_rate)}>{formatPercentRaw(premium.premium_rate)}</b>
       </Link> : <PanelMessage query={etf}>暂无 ETF 溢价数据</PanelMessage>}
     </section>

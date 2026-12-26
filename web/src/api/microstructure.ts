@@ -112,6 +112,8 @@ export interface MicrostructureSummary {
   };
   margin: {
     trade_date?: string | null;
+    samples?: number;
+    exchanges?: string[];
     total_financing_balance?: number;
     total_securities_balance?: number;
   };

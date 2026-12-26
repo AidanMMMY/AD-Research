@@ -122,6 +122,7 @@ class EtfFundFlowListResponse(BaseModel):
     """ETF 资金流列表响应。"""
 
     items: list[EtfFundFlowOut]
+    coverage: dict[str, int] | None = None
     total: int
     page: int
     page_size: int

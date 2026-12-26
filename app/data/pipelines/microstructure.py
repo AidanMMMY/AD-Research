@@ -7,7 +7,7 @@ akshare:
   extreme moves / activity.
 * 沪深港通 (Stock Connect) - Northbound / Southbound capital flows.
 * 融资融券 (margin trading) - per-stock margin balance per
-  trade date for both SSE and SZSE.
+  trade date from SSE. The SZSE eligibility list supplies no balances.
 * 限售解禁 (restricted-share release) - upcoming unlock schedule
   per stock.
 
@@ -16,18 +16,20 @@ abort the other three. The pipeline overrides the base ``run()`` so
 that 4 sub-tasks run independently with their own try/except guards
 instead of one all-or-nothing transaction.
 
-Scheduled at 18:30 Asia/Shanghai (after market close + after daily
+Scheduled at 19:30 Asia/Shanghai (after market close + after daily
 indicator ETL + before after-market research notes).
 """
 
 import logging
 from datetime import date, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 import pandas as pd
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.core.calendar import is_trading_day
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.models.microstructure import (
     HsgtFlow,
@@ -48,8 +50,10 @@ def _coerce_date(value: Any) -> date | None:
     """Best-effort conversion of an akshare date-like value to ``date``."""
     if value is None:
         return None
-    if isinstance(value, float) and pd.isna(value):
+    if pd.isna(value):
         return None
+    if isinstance(value, (int, float)) and float(value).is_integer():
+        value = str(int(value))
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -68,22 +72,13 @@ def _coerce_date(value: Any) -> date | None:
 
 def _coerce_numeric(value: Any) -> float | None:
     """Best-effort conversion to ``float`` for monetary / ratio fields."""
-    if value is None:
-        return None
-    if isinstance(value, float) and pd.isna(value):
-        return None
     if isinstance(value, str):
-        s = value.strip().replace(",", "").replace("%", "")
-        if not s:
-            return None
-        try:
-            return float(s)
-        except (ValueError, TypeError):
-            return None
+        value = value.strip().replace(",", "").replace("%", "")
     try:
-        return float(value)
-    except (ValueError, TypeError):
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
         return None
+    return number if isfinite(number) else None
 
 
 def _coerce_int(value: Any) -> int | None:
@@ -169,6 +164,12 @@ def _to_lhb_upserts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _connect_yuan(value: Any) -> float | None:
+    """AKShare stock_hsgt_fund_flow_summary_em reports both monetary fields in 亿元."""
+    amount = _coerce_numeric(value)
+    return amount * 100_000_000 if amount is not None else None
+
+
 def _to_hsgt_upserts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Map raw eastmoney HSGT rows to HsgtFlow upsert dicts.
 
@@ -191,33 +192,39 @@ def _to_hsgt_upserts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "type": board,
             "buy_amount": None,
             "sell_amount": None,
-            "net_amount": _coerce_numeric(r.get("资金净流入")),
-            "balance": _coerce_numeric(r.get("当日资金余额")),
+            "net_amount": _connect_yuan(r.get("资金净流入")),
+            "balance": _connect_yuan(r.get("当日资金余额")),
             "source": "akshare",
         })
 
+    # A conflicting duplicate cannot safely be selected or added to the total.
+    unique: dict[tuple[date, str], dict[str, Any]] = {}
+    for row in rows:
+        key = (row["trade_date"], row["type"])
+        if unique.setdefault(key, row) != row:
+            raise ValueError("conflicting northbound observations")
+    rows = list(unique.values())
     # Build 北向 aggregate per trade_date.
     out = list(rows)
     by_date: dict[date, list[dict[str, Any]]] = {}
     for r in rows:
         by_date.setdefault(r["trade_date"], []).append(r)
     for d, group in by_date.items():
-        net = 0.0
-        bal: float | None = None
-        seen_net = False
-        for g in group:
-            n = g["net_amount"]
-            if n is not None:
-                net += float(n)
-                seen_net = True
-            if g["balance"] is not None:
-                bal = (bal or 0.0) + float(g["balance"])
+        # Never represent the only available leg as a combined total.
+        if len(group) != 2 or len({g["type"] for g in group}) != 2:
+            continue
+        net = sum(g["net_amount"] for g in group) if all(
+            g["net_amount"] is not None for g in group
+        ) else None
+        bal = sum(g["balance"] for g in group) if all(
+            g["balance"] is not None for g in group
+        ) else None
         out.append({
             "trade_date": d,
             "type": "北向",
             "buy_amount": None,
             "sell_amount": None,
-            "net_amount": net if seen_net else None,
+            "net_amount": net,
             "balance": bal,
             "source": "akshare",
         })
@@ -225,35 +232,24 @@ def _to_hsgt_upserts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _to_margin_upserts(records: list[dict[str, Any]], exchange: str) -> list[dict[str, Any]]:
-    """Map raw eastmoney / SSE / SZSE margin rows to MarginBalance upsert dicts."""
+    """Accept only dated SSE balances. Eligibility alone supplies no financing evidence."""
+    if exchange != "SSE":
+        return []
     out: list[dict[str, Any]] = []
     for r in records:
-        if exchange == "SSE":
-            trade_date = _coerce_date(r.get("信用交易日期"))
-            code = r.get("标的证券代码")
-            name = r.get("标的证券简称")
-            fin_bal = _coerce_numeric(r.get("融资余额"))
-            fin_buy = _coerce_numeric(r.get("融资买入额"))
-            sec_bal = None
-            sec_sell = _coerce_numeric(r.get("融券卖出量"))
-        else:
-            # SZSE returns the underlying securities list (no balance columns).
-            # We still persist the (date, ts_code) skeleton so the unique
-            # constraint is established; balance columns are left NULL.
-            trade_date = None
-            code = r.get("证券代码")
-            name = r.get("证券简称")
-            fin_bal = None
-            fin_buy = None
-            sec_bal = None
-            sec_sell = None
-
-        ts_code = _code_to_ts_code(code)
-        if not ts_code or not name or not trade_date:
+        trade_date = _coerce_date(r.get("信用交易日期"))
+        ts_code = _code_to_ts_code(r.get("标的证券代码"))
+        name = r.get("标的证券简称")
+        fin_bal = _coerce_numeric(r.get("融资余额"))
+        if not (ts_code and len(ts_code) == 9 and ts_code.endswith(".SH") and name and trade_date):
             continue
-
+        if fin_bal is None or fin_bal < 0:
+            continue
+        fin_buy = _coerce_numeric(r.get("融资买入额"))
+        sec_bal = None
+        sec_sell = _coerce_numeric(r.get("融券卖出量"))
         out.append({
-            "trade_date": trade_date,  # may be None for SZSE skeleton rows
+            "trade_date": trade_date,
             "ts_code": ts_code,
             "name": str(name),
             "financing_balance": fin_bal,
@@ -317,11 +313,13 @@ class MicrostructurePipeline(ETLPipeline):
 
         super().__init__(provider=AkshareProvider(), db=db)
         self.target_date = target_date or date.today()
+        self.connect_warning: str | None = None
 
     # -- overrides ------------------------------------------------------------
 
     def run(self) -> ETLResult:
         """Run the 4 micro-structure sub-tasks independently."""
+        self.connect_warning = None
         result = ETLResult()
         self._create_log()
 
@@ -334,32 +332,49 @@ class MicrostructurePipeline(ETLPipeline):
             ("restricted", self._run_restricted),
         )
 
-        any_success = False
+        failed: list[str] = []
         try:
             for name, fn in sub_tasks:
                 try:
                     written = fn()
                     results[name] = written
-                    if written > 0:
-                        any_success = True
                     logger.info("MicrostructurePipeline[%s]: upserted %d rows", name, written)
                 except Exception as exc:
                     # One sub-task failure must NOT block the others.
-                    logger.exception("MicrostructurePipeline[%s] failed: %s", name, exc)
-                    result.warnings.append(f"{name}: {exc}")
+                    self.db.rollback()
+                    failed.append(name)
+                    logger.warning("MicrostructurePipeline[%s] failed: %s", name, type(exc).__name__)
+                    result.warnings.append(f"{name}: {type(exc).__name__}")
                     results[name] = 0
 
             result.records = sum(results.values())
-            # All four sub-tasks failing is still considered a failure;
-            # otherwise we treat the run as best-effort success.
-            result.success = any_success or all(v == 0 for v in results.values())
-            self._update_log(
-                status="success" if result.success else "partial",
-                records=result.records,
-                error=None if result.success else "; ".join(result.warnings) or "all sub-tasks empty",
-            )
+            if is_trading_day(self.target_date) and not results["margin"] and "margin" not in failed:
+                result.warnings.append("margin: no dated SSE financing balances")
+            if self.connect_warning and "hsgt" not in failed:
+                result.warnings.append(self.connect_warning)
+            if len(failed) == len(sub_tasks):
+                result.quality = "failed"
+            elif result.warnings:
+                result.quality = "partial"
+            else:
+                result.quality = "success" if result.records else "skipped"
+            result.success = bool(result.records) or result.quality == "skipped"
+            result.defer_retry = "independent_subtasks" if not result.success else None
+            self._log.extra_data = {
+                "date": self.target_date.isoformat(),
+                "counts": results,
+                "failed": failed,
+                "quality": result.quality,
+                "margin_scope": "SSE",
+            }
+            reason = "; ".join(result.warnings) or None
+            if not result.success:
+                result.error = reason
+            self._update_log(status=result.quality, records=result.records, error=reason)
         except Exception as exc:
-            error_msg = str(exc)
+            self.db.rollback()
+            result.quality = "failed"
+            error_msg = type(exc).__name__
             result.success = False
             result.error = error_msg
             self._update_log(status="failed", error=error_msg)
@@ -384,14 +399,10 @@ class MicrostructurePipeline(ETLPipeline):
         end = self.target_date
         start = end - timedelta(days=2)  # 2-day buffer covers T+1 disclosure lag
         upserts: list[dict[str, Any]] = []
-        try:
-            df = ak.stock_lhb_detail_em(
-                start_date=start.strftime("%Y%m%d"),
-                end_date=end.strftime("%Y%m%d"),
-            )
-        except Exception:
-            logger.exception("ak.stock_lhb_detail_em failed")
-            return 0
+        df = ak.stock_lhb_detail_em(
+            start_date=start.strftime("%Y%m%d"),
+            end_date=end.strftime("%Y%m%d"),
+        )
         for u in _to_lhb_upserts(_df_to_records(df)):
             upserts.append(u)
         return self._upsert_lhb(upserts)
@@ -400,44 +411,29 @@ class MicrostructurePipeline(ETLPipeline):
         """Refresh ``hsgt_flows`` for the latest trading day."""
         import akshare as ak
 
-        try:
-            df = ak.stock_hsgt_fund_flow_summary_em()
-        except Exception:
-            logger.exception("ak.stock_hsgt_fund_flow_summary_em failed")
-            return 0
+        df = ak.stock_hsgt_fund_flow_summary_em()
         records = _df_to_records(df)
         if self.target_date:
             target = self.target_date
             records = [r for r in records if _coerce_date(r.get("交易日")) == target]
         upserts = _to_hsgt_upserts(records)
+        if upserts:
+            total = next((item for item in upserts if item["type"] == "北向"), None)
+            if not total or total["net_amount"] is None:
+                self.connect_warning = "hsgt: incomplete northbound observations"
+            elif all(item["net_amount"] == 0 for item in upserts):
+                self.connect_warning = "hsgt: unverified all-zero northbound observations"
         return self._upsert_hsgt(upserts)
 
     def _run_margin(self) -> int:
-        """Refresh ``margin_balances`` for SSE (real balances) + SZSE (skeleton)."""
+        """Read dated SSE details. The SZSE eligibility list has no balances or dates."""
         import akshare as ak
 
-        written = 0
-        # SSE — one date's worth of margin detail (real numeric fields).
-        try:
-            df_sse = ak.stock_margin_detail_sse(date=self.target_date.strftime("%Y%m%d"))
-            written += self._upsert_margin(_to_margin_upserts(_df_to_records(df_sse), exchange="SSE"))
-        except Exception:
-            logger.exception("ak.stock_margin_detail_sse failed")
-
-        # SZSE — underlying securities list (no date column / no balances).
-        # We still persist rows with trade_date=NULL so the (date, ts_code)
-        # unique key is established and the table is queryable.
-        try:
-            df_szse = ak.stock_margin_underlying_info_szse(
-                date=self.target_date.strftime("%Y%m%d")
-            )
-            written += self._upsert_margin(
-                _to_margin_upserts(_df_to_records(df_szse), exchange="SZSE")
-            )
-        except Exception:
-            logger.exception("ak.stock_margin_underlying_info_szse failed")
-
-        return written
+        if not is_trading_day(self.target_date):
+            return 0
+        frame = ak.stock_margin_detail_sse(date=self.target_date.strftime("%Y%m%d"))
+        rows = _to_margin_upserts(_df_to_records(frame), exchange="SSE")
+        return self._upsert_margin([r for r in rows if r["trade_date"] == self.target_date])
 
     def _run_restricted(self) -> int:
         """Refresh ``restricted_releases`` for the next 60 days."""
@@ -445,14 +441,10 @@ class MicrostructurePipeline(ETLPipeline):
 
         end = self.target_date + timedelta(days=60)
         start = self.target_date
-        try:
-            df = ak.stock_restricted_release_detail_em(
-                start_date=start.strftime("%Y%m%d"),
-                end_date=end.strftime("%Y%m%d"),
-            )
-        except Exception:
-            logger.exception("ak.stock_restricted_release_detail_em failed")
-            return 0
+        df = ak.stock_restricted_release_detail_em(
+            start_date=start.strftime("%Y%m%d"),
+            end_date=end.strftime("%Y%m%d"),
+        )
         upserts = _to_restricted_upserts(_df_to_records(df))
         return self._upsert_restricted(upserts)
 

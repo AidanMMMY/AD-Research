@@ -272,7 +272,12 @@ def list_etf(
         trade_date = _latest_trade_date(db, EtfFundFlow)
 
     stmt = select(EtfFundFlow)
-    count_stmt = select(func.count(EtfFundFlow.id))
+    count_stmt = select(
+        func.count(EtfFundFlow.id),
+        func.count(EtfFundFlow.shares_outstanding).filter(EtfFundFlow.shares_outstanding > 0),
+        func.count(EtfFundFlow.inferred_net_inflow),
+        func.count(EtfFundFlow.premium_rate),
+    )
 
     if ts_code:
         stmt = stmt.where(EtfFundFlow.ts_code == ts_code)
@@ -287,13 +292,14 @@ def list_etf(
         EtfFundFlow.trade_date.desc(),
     )
 
-    total = db.execute(count_stmt).scalar() or 0
+    total, shares, estimates, premiums = db.execute(count_stmt).one()
     rows = db.execute(
         stmt.offset((page - 1) * page_size).limit(page_size)
     ).scalars().all()
 
     return {
         "items": _named_rows(db, rows, _etf_to_dict),
+        "coverage": {"shares": shares, "estimates": estimates, "premiums": premiums},
         "total": int(total),
         "page": page,
         "page_size": page_size,

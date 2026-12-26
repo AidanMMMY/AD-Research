@@ -14,15 +14,37 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import date
+from math import isfinite
 from typing import Any
 
 from app.data.providers.fund_flow_provider import (
+    _coerce_date,
     _coerce_float,
     _RateLimiter,
 )
+
+
+def _snapshot_date(value: Any) -> date | None:
+    # Require a complete provider date. pandas.NaT is truthy and cannot be a session.
+    raw = str(value).strip().removesuffix(".0").removesuffix(" 00:00:00")
+    if not re.fullmatch(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}", raw):
+        return None
+    parsed = _coerce_date(raw)
+    return parsed if type(parsed) is date else None
+
+
+def _positive(value: Any) -> float | None:
+    n = _coerce_float(value)
+    return n if n is not None and isfinite(n) and n > 0 else None
+
+
+def _premium(price: float | None, nav: float | None) -> float | None:
+    return (price / nav - 1) * 100 if price and nav else None
+
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +86,7 @@ class EtfFlowProvider:
 
         字段映射: ``代码`` → ``ts_code``，``最新价`` → ``price``，``最新份额``
         → ``shares_outstanding``，``成交额`` → ``turnover``，``IOPV实时估值``
-        → ``net_value``，``基金折价率`` → ``premium_rate``。
+        → ``net_value``，用同一行的市价和估值计算折溢价率。
         """
         import akshare as ak
 
@@ -90,7 +112,7 @@ class EtfFlowProvider:
         out: list[dict[str, Any]] = []
         for _, row in df.iterrows():
             raw_code = str(row.get("代码", "")).strip()
-            if not raw_code:
+            if len(raw_code) != 6 or not raw_code.isdigit():
                 continue
 
             if raw_code.startswith("5"):
@@ -100,21 +122,19 @@ class EtfFlowProvider:
             else:
                 continue
 
-            price = _coerce_float(row.get("最新价"))
-            net_value = _coerce_float(row.get("IOPV实时估值"))
-            # akshare 字段: 基金折价率 已经是百分数形式 (e.g. -0.42 表示 -0.42%)
-            # 如果没有 IOPV，则用 1 + 折价率 推算 (市价/净值 - 1)
-            premium_rate = _coerce_float(row.get("基金折价率"))
-            if premium_rate is None and price and net_value and net_value != 0:
-                premium_rate = (price - net_value) / net_value * 100.0
-
+            trade_date = _snapshot_date(row.get("数据日期"))
+            if not trade_date:
+                continue
+            price = _positive(row.get("最新价"))
+            net_value = _positive(row.get("IOPV实时估值"))
+            premium_rate = _premium(price, net_value)
             out.append({
                 "ts_code": ts_code,
-                "trade_date": date.today(),
+                "trade_date": trade_date,
                 "price": price,
                 "net_value": net_value,
                 "premium_rate": premium_rate,
-                "shares_outstanding": _coerce_float(row.get("最新份额")),
+                "shares_outstanding": _positive(row.get("最新份额")),
                 "turnover": _coerce_float(row.get("成交额")),
             })
         return out
@@ -146,10 +166,20 @@ class EtfFlowProvider:
         if df is None or df.empty:
             return []
 
+        # Headers can be newest-first. Never substitute a previous NAV for a blank cell.
+        dated = [
+            (day, col) for col in df.columns
+            if isinstance(col, str) and col.endswith("-单位净值")
+            and (day := _snapshot_date(col.removesuffix("-单位净值"))) is not None
+        ]
+        if not dated:
+            logger.warning("ETF daily data has no dated NAV columns")
+            return []
+        trade_date, nav_column = max(dated)
         out: list[dict[str, Any]] = []
         for _, row in df.iterrows():
             raw_code = str(row.get("基金代码", "")).strip()
-            if not raw_code or not raw_code.isdigit():
+            if len(raw_code) != 6 or not raw_code.isdigit():
                 continue
             if raw_code.startswith("5"):
                 ts_code = f"{raw_code}.SH"
@@ -158,27 +188,14 @@ class EtfFlowProvider:
             else:
                 continue
 
-            price = _coerce_float(row.get("市价"))
-            # 单位净值列名带日期前缀 — 取第二个单位净值 (今日)
-            # 实际上 ak 输出列名是 f"{show_day[0]}-单位净值" (昨日) 和
-            # f"{show_day[2]}-单位净值" (今日)，我们用 "单位净值" 后缀匹配
-            net_value: float | None = None
-            for col_name in row.index:
-                if isinstance(col_name, str) and col_name.endswith("-单位净值"):
-                    # 第二个 (今日) 优先；index 倒序匹配
-                    val = _coerce_float(row.get(col_name))
-                    if val is not None and val > 0:
-                        net_value = val
-                        # continue; let last match win (today's column is later)
-            if net_value is None:
-                net_value = _coerce_float(row.get("单位净值"))
-            premium_rate = _coerce_float(row.get("折价率"))
-            if premium_rate is None and price and net_value and net_value != 0:
-                premium_rate = (price - net_value) / net_value * 100.0
-
+            price = _positive(row.get("市价"))
+            net_value = _positive(row.get(nav_column))
+            if price is None and net_value is None:
+                continue
+            premium_rate = _premium(price, net_value)
             out.append({
                 "ts_code": ts_code,
-                "trade_date": date.today(),
+                "trade_date": trade_date,
                 "price": price,
                 "net_value": net_value,
                 "premium_rate": premium_rate,
@@ -210,10 +227,11 @@ class EtfFlowProvider:
 
         for row in today:
             ts_code = row.get("ts_code")
-            cur_shares = row.get("shares_outstanding")
-            price = row.get("price")
-            if ts_code in prev_map and cur_shares is not None:
-                delta = float(cur_shares) - float(prev_map[ts_code])
+            cur_shares = _positive(row.get("shares_outstanding"))
+            prev_shares = _positive(prev_map.get(ts_code))
+            price = _positive(row.get("price"))
+            if prev_shares is not None and cur_shares is not None:
+                delta = cur_shares - prev_shares
                 row["shares_change"] = delta
                 if price is not None:
                     row["inferred_net_inflow"] = delta * float(price)

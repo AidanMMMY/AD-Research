@@ -377,9 +377,9 @@ export default function MicrostructurePage() {
         />
         {!hideMargin && <StatCard
           loading={overview.isPending}
-          title="融资余额合计"
+          title={summary?.margin?.exchanges?.join(',') === 'SSE' ? '上交所样本融资余额' : '样本融资余额'}
           value={formatMoney(summary?.margin?.total_financing_balance)}
-          suffix={summary?.margin?.trade_date ?? undefined}
+          suffix={[summary?.margin?.trade_date, summary?.margin?.samples ? `${summary.margin.samples} 条` : null].filter(Boolean).join(' · ')}
         />}
         <StatCard
           loading={overview.isPending}
@@ -416,7 +416,7 @@ export default function MicrostructurePage() {
               {{
                 lhb:(day || '全部历史')+' · 按披露净买额降序 · 同股可多次上榜，跨周期金额不可相加',
                 hsgt:'近 30 天市场汇总，不受个股及日期筛选影响'+(uncheckedCount ? ' · '+uncheckedCount+' 条缺买卖分项，原始零值待核' : ''),
-                margin:(selected || '全部历史')+' · 融资余额为存量，未披露不计为零',
+                margin:(selected || '全部历史')+' · 当前采集上交所样本，融资余额为存量，缺值不计为零',
                 releases:(selected || from && '今日起' || '全部历史')+' · 计划解禁数量不代表实际减持量',
               }[tab]}
             </div>

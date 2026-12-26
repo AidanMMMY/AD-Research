@@ -180,7 +180,7 @@ class MicrostructureSummaryResponse(BaseModel):
     """
 
     as_of: date | None = Field(
-        None, description="汇总基准日 (四个分类中最近一个有数据的日期)"
+        None, description="汇总基准日 (龙虎榜、互联互通、融资融券的最近观测日，不计未来解禁日)"
     )
     lhb: dict[str, Any] = Field(
         default_factory=dict,

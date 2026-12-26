@@ -135,7 +135,8 @@ export interface SignalListParams {
 }
 
 /** Backend list endpoints wrap rows in an envelope `{items, total, ...}`. */
-export type ListEnvelope<T> = T[] | { items: T[]; total?: number };
+export type EtfCoverage = { shares: number; estimates: number; premiums: number };
+export type ListEnvelope<T> = T[] | { items: T[]; total?: number; coverage?: EtfCoverage };
 
 /** Unwrap a list endpoint body into a plain row array, tolerating both shapes. */
 function unwrapList<T>(data: ListEnvelope<T> | null | undefined): T[] {
@@ -226,7 +227,10 @@ export function useFlowPage<T, P extends object>(
     queryFn: async () => {
       const {data} = await load(params);
       const items = unwrapList(data);
-      return {items, total: Array.isArray(data) ? items.length : data.total ?? items.length};
+      return {
+        items, total: Array.isArray(data) ? items.length : data.total ?? items.length,
+        coverage: Array.isArray(data) ? undefined : data.coverage,
+      };
     },
     enabled,
     ...SHARED_OPTIONS,

@@ -233,14 +233,9 @@ def get_summary(db: Session) -> dict[str, Any]:
     Each section is best-effort: a missing section means no fresh data
     was available for that data class on the latest trade date.
     """
-    # 1. Latest trade date with any data
-    latest_date = (
-        db.execute(select(func.max(LhbRecord.trade_date))).scalar()
-        or db.execute(select(func.max(HsgtFlow.trade_date))).scalar()
-        or db.execute(select(func.max(MarginBalance.trade_date))).scalar()
-    )
-
-    summary: dict[str, Any] = {"as_of": latest_date}
+    # Upcoming release dates are not market observations.
+    summary: dict[str, Any] = {}
+    observed_days: list[date] = []
 
     # 2. LHB top 5 net-buy / net-sell stocks for the latest day
     try:
@@ -248,6 +243,7 @@ def get_summary(db: Session) -> dict[str, Any]:
             select(func.max(LhbRecord.trade_date))
         ).scalar()
         if lhb_day is not None:
+            observed_days.append(lhb_day)
             # Same security can appear under several reasons and overlapping windows.
             rows = db.execute(
                 select(LhbRecord)
@@ -286,6 +282,7 @@ def get_summary(db: Session) -> dict[str, Any]:
     try:
         hsgt_day = db.execute(select(func.max(HsgtFlow.trade_date))).scalar()
         if hsgt_day is not None:
+            observed_days.append(hsgt_day)
             flows = db.execute(
                 select(HsgtFlow).where(HsgtFlow.trade_date == hsgt_day)
             ).scalars().all()
@@ -309,14 +306,23 @@ def get_summary(db: Session) -> dict[str, Any]:
     try:
         margin_day = db.execute(select(func.max(MarginBalance.trade_date))).scalar()
         if margin_day is not None:
+            observed_days.append(margin_day)
             totals = db.execute(
                 select(
-                    func.coalesce(func.sum(MarginBalance.financing_balance), 0),
-                    func.coalesce(func.sum(MarginBalance.securities_balance), 0),
+                    func.sum(MarginBalance.financing_balance),
+                    func.sum(MarginBalance.securities_balance),
+                    func.count(MarginBalance.financing_balance),
                 ).where(MarginBalance.trade_date == margin_day)
             ).one()
             summary["margin"] = {
                 "trade_date": margin_day.isoformat() if margin_day else None,
+                "samples": int(totals[2]),
+                "exchanges": list(db.scalars(
+                    select(distinct(MarginBalance.exchange)).where(
+                        MarginBalance.trade_date == margin_day,
+                        MarginBalance.financing_balance.isnot(None),
+                    ).order_by(MarginBalance.exchange)
+                )),
                 "total_financing_balance": float(totals[0]) if totals[0] is not None else None,
                 "total_securities_balance": float(totals[1]) if totals[1] is not None else None,
             }
@@ -350,6 +356,7 @@ def get_summary(db: Session) -> dict[str, Any]:
         logger.warning("get_summary.release failed: %s", exc)
         summary["release"] = {}
 
+    summary["as_of"] = max(observed_days, default=None)
     return summary
 
 

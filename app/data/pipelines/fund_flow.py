@@ -21,11 +21,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.core.calendar import is_trading_day
+from app.core.calendar import is_trading_day, previous_trading_day
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.data.providers.eastmoney_fund_flow_provider import (
     EastMoneyFundFlowProvider,
@@ -143,6 +143,7 @@ class FundFlowPipeline(ETLPipeline):
         self.target_date = target_date or _shanghai_today()
         self._ff_provider = FundFlowProvider()
         self._etf_provider = EtfFlowProvider()
+        self.etf_coverage: dict[str, int] = {}
         self._signals_provider = FlowSignalsProvider()
         # Per-sub-task counts (populated during run())
         self.sub_task_counts: dict[str, int] = {
@@ -155,6 +156,7 @@ class FundFlowPipeline(ETLPipeline):
         """Run 4 sub-tasks independently with try/except guards."""
         result = ETLResult()
         self.sub_task_warnings.clear()
+        self.etf_coverage.clear()
         self._create_log()
         try:
             if self.target_date > _shanghai_today():
@@ -223,6 +225,7 @@ class FundFlowPipeline(ETLPipeline):
                 "expected": len(sub_tasks),
                 "actual": len(sub_tasks) - len(empty_tasks),
                 "counts": results,
+                "etf_coverage": self.etf_coverage,
             }
             error_msg = "; ".join(result.warnings) or None
             if empty_tasks:
@@ -416,12 +419,21 @@ class FundFlowPipeline(ETLPipeline):
         if not merged:
             return 0
 
-        # 拉昨日的 shares_outstanding 做差分
+        for row in merged:
+            price, nav = row.get("price"), row.get("net_value")
+            row["premium_rate"] = (price / nav - 1) * 100 if price and nav else None
         prev_shares_map = self._fetch_prev_shares_map(self.target_date)
         merged = self._etf_provider.compute_shares_change_and_inflow(
             merged, [{"ts_code": k, "shares_outstanding": v} for k, v in prev_shares_map.items()]
         )
 
+        shares = sum(r.get("shares_outstanding") is not None for r in merged)
+        estimates = sum(r.get("inferred_net_inflow") is not None for r in merged)
+        self.etf_coverage = {"rows": len(merged), "shares": shares, "estimates": estimates}
+        if not shares:
+            self.sub_task_warnings.append("etf: missing dated shares for all rows")
+        elif not estimates:
+            self.sub_task_warnings.append("etf: no adjacent share pairs with valid price")
         return self._upsert_etf(merged)
 
     def _run_signals(self) -> int:
@@ -535,21 +547,16 @@ class FundFlowPipeline(ETLPipeline):
 
     def _fetch_prev_shares_map(self, target_date: date) -> dict[str, float]:
         """读 ETF 上一交易日的 shares_outstanding。"""
-        # 找最近的 trade_date < target_date 且有 shares_outstanding 的行
-        stmt = (
-            select(EtfFundFlow.ts_code, EtfFundFlow.shares_outstanding, EtfFundFlow.trade_date)
-            .where(EtfFundFlow.trade_date < target_date)
-            .where(EtfFundFlow.shares_outstanding.isnot(None))
-            .order_by(EtfFundFlow.trade_date.desc())
-            .limit(2000)
+        previous = previous_trading_day(target_date)
+        if previous is None:
+            return {}
+        rows = self.db.execute(
+            select(EtfFundFlow.ts_code, EtfFundFlow.shares_outstanding).where(
+                EtfFundFlow.trade_date == previous,
+                EtfFundFlow.shares_outstanding > 0,
+            )
         )
-        rows = self.db.execute(stmt).all()
-        # 取每个 ts_code 的最新一条
-        latest: dict[str, float] = {}
-        for ts, shares, _d in rows:
-            if ts and ts not in latest and shares is not None:
-                latest[ts] = float(shares)
-        return latest
+        return {code: float(shares) for code, shares in rows}
 
     # -----------------------------------------------------------------
     # Upsert helpers
@@ -632,17 +639,26 @@ class FundFlowPipeline(ETLPipeline):
         normalized = [{col: r.get(col) for col in columns} for r in deduped]
 
         stmt = insert(EtfFundFlow).values(normalized)
-        excluded = insert(EtfFundFlow).excluded
+        excluded = stmt.excluded
+        # A sparse rerun must not erase same-session observations or keep stale ratios.
+        price = func.coalesce(excluded.price, EtfFundFlow.price)
+        nav = func.coalesce(excluded.net_value, EtfFundFlow.net_value)
+        delta = case(
+            (excluded.shares_outstanding.is_(None), EtfFundFlow.shares_change),
+            else_=excluded.shares_change,
+        )
         stmt = stmt.on_conflict_do_update(
             index_elements=["ts_code", "trade_date"],
             set_={
-                "price": excluded.price,
-                "net_value": excluded.net_value,
-                "premium_rate": excluded.premium_rate,
-                "shares_outstanding": excluded.shares_outstanding,
-                "shares_change": excluded.shares_change,
-                "turnover": excluded.turnover,
-                "inferred_net_inflow": excluded.inferred_net_inflow,
+                "price": price,
+                "net_value": nav,
+                "premium_rate": case(((price > 0) & (nav > 0), (price - nav) * 100 / nav)),
+                "shares_outstanding": func.coalesce(
+                    excluded.shares_outstanding, EtfFundFlow.shares_outstanding
+                ),
+                "shares_change": delta,
+                "turnover": func.coalesce(excluded.turnover, EtfFundFlow.turnover),
+                "inferred_net_inflow": delta * price,
             },
         )
         self.db.execute(stmt)

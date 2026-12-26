@@ -292,6 +292,7 @@ export default function FundFlowPage() {
   const individualLoading = individualQuery.isLoading;
   const sectorLoading = sectorQuery.isLoading;
   const etfLoading = etfQuery.isLoading;
+  const coverage = tab === 'etf' ? etfQuery.data?.coverage : undefined;
   const etfMissing = tab === 'etf' && etfRows.length > 0 && etfRows.every(row => row.inferred_net_inflow == null);
   const detailDate = active.data?.items[0]?.trade_date;
   const signalDate = signalRows[0]?.trade_date;
@@ -581,7 +582,7 @@ export default function FundFlowPage() {
       render: (v: number) => (v != null ? v.toFixed(3) : NULL_PLACEHOLDER),
     },
     {
-      title: 'IOPV',
+      title: '净值 / IOPV',
       dataIndex: 'net_value',
       key: 'net_value',
       width: 100,
@@ -892,7 +893,7 @@ export default function FundFlowPage() {
           现价 {record.price != null ? record.price.toFixed(3) : NULL_PLACEHOLDER}
         </span>
         <span className="tabular-nums mobile-list-item__meta">
-          IOPV {record.net_value != null ? record.net_value.toFixed(3) : NULL_PLACEHOLDER}
+          净值或估值 {record.net_value != null ? record.net_value.toFixed(3) : NULL_PLACEHOLDER}
         </span>
       </div>
     </div>
@@ -1033,9 +1034,16 @@ export default function FundFlowPage() {
         </section> : <section aria-label="资金流向明细">
         <div className="capital-meta">{detailDate || dateParam || '—'} · {active.data?.total ?? '—'} 条
           {tab==='sector' && ' · 点击名称查看近 30 日资金，板块分类与申万有别'}
-          {tab==='etf' && ' · 按份额变化估算净流入'}
+          {tab==='etf' && (coverage
+            ? ` · 有份额 ${coverage.shares} · 可估净流入 ${coverage.estimates} · 有折溢价 ${coverage.premiums}`
+            : ' · 按份额变化估算净流入')}
         </div>
-        {etfMissing && <p className="market-note" role="status">本页缺少净流入估算，可切换到溢价或折价排序。</p>}
+        {etfMissing && <p className="market-note" role="status">
+          {coverage?.estimates === 0
+            ? (coverage.shares === 0 ? '当日未取得份额，无法推算净流入。' : '缺少连续两个交易日的份额或当日价格，无法推算净流入。')
+            : '本页缺少净流入估算。'}
+          {coverage?.premiums !== 0 && '可按折溢价查看价格偏离，折溢价不代表申赎方向。'}
+        </p>}
         <div className="market-tools">
           <Segmented value={tab === 'etf' ? etfOrder : fundsOrder}
             options={tab === 'etf' ? [{label:'净流入',value:'-inferred_net_inflow'},{label:'溢价优先',value:'-premium_rate'},{label:'折价优先',value:'premium_rate'}]
@@ -1193,7 +1201,7 @@ export default function FundFlowPage() {
                           emptyText: (
                             <EmptyState
                               title="ETF 暂无资金流数据"
-                              description="折溢价率基于 IOPV 与现价估算"
+                              description="折溢价率基于净值或 IOPV 与市价估算"
                             />
                           ),
                         }}
@@ -1216,7 +1224,7 @@ export default function FundFlowPage() {
                         emptyText: (
                           <EmptyState
                             title="ETF 暂无资金流数据"
-                            description="折溢价率基于 IOPV 与现价估算"
+                            description="折溢价率基于净值或 IOPV 与市价估算"
                           />
                         ),
                       }}
@@ -1259,7 +1267,7 @@ export default function FundFlowPage() {
                         <FallOutlined /> AkShare
                       </div>
                       <div className="fund-flow__source-desc">
-                        提供 ETF 份额变化、IOPV 与个股资金流，同源去重后入库。
+                        ETF 净流入按相邻交易日份额差乘当日价格估算。折溢价按市价相对净值或 IOPV 的偏离计算。
                       </div>
                     </div>
                     <div className="fund-flow__source">
