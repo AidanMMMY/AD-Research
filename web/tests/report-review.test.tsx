@@ -22,3 +22,9 @@ it('shows safe failure stage and does not reflect arbitrary diagnostic text', ()
   expect(view.queryByText(/untrusted-debug-text/)).toBeNull();
   expect(view.getByText(/复核稿件阶段 · 尚未取得完整复核结果/)).toBeInTheDocument();
 });
+
+it('distinguishes provider length truncation from quota and from a conflicting claim', () => {
+  render(<ReviewTrail review={{ status: 'pending', stage: 'evidence', reason: 'output_truncated', total: 7 }} />);
+  expect(screen.getByText(/提取证据阶段 · 模型输出达到长度上限，未采纳截断结果/)).toBeInTheDocument();
+  expect(screen.queryByText(/两轮复核通过/)).toBeNull();
+});

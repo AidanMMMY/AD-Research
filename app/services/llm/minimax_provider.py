@@ -241,6 +241,8 @@ class MiniMaxProvider(LLMProvider):
                 value = getattr(getattr(usage, details, None), key, None)
                 if type(value) is int and value >= 0:
                     event[field] = value
+            if finish == "length" and event.get("kind") in trial.REVIEWS:
+                raise trial.OutputTruncated("Subscription output truncated")
             if (
                 not choice
                 or choice.finish_reason != "stop"

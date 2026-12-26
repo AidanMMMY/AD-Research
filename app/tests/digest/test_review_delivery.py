@@ -201,3 +201,20 @@ def test_readonly_daily_audit(db_session, mode):
     assert result["missing_packages"] == ["sellside"]
     assert result["review_trail_complete"] == (mode in ("pass", "held"))
     assert result["review_pass_confirmed"] == (mode == "pass")
+
+
+def test_shared_feed_cannot_ground_an_unrelated_section(monkeypatch):
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    shared = "news " + ("本期资讯" * 300)
+    rows = [("a", shared, "正文"), ("b", shared, "正文"), ("c", "板块证据", "正文")]
+    calls = []
+
+    def extract(kind, system, data, models):
+        calls.append(kind)
+        assert data["核对项"]["c"] == "板块证据"
+        return {key: {"quote": "本期资讯", "finding": "测试结果"} for key, *_ in rows}
+
+    monkeypatch.setattr(review, "_call", extract)
+    verdict = review.verify(rows, shared_news=shared)
+    assert verdict["status"] == "pending" and verdict["reason"] == "quote"
+    assert calls == ["report_evidence"]

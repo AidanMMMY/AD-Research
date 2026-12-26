@@ -494,3 +494,58 @@ def test_review_subscription_roles_and_daily_priority(subscription, monkeypatch)
     assert calls == ["DeepSeek-Flash", "MiniMax-M3.1-Flash"]
     assert result["models"] == ["DeepSeek-V4.1-Flash-1214", "MiniMax-M3.1-Flash"]
     assert result["status"] == "passed"
+
+
+@pytest.mark.parametrize("finish", ["stop", "length"])
+def test_daily_evidence_size_and_truncation(subscription, monkeypatch, finish):
+    import json
+
+    from app.services.digest import review
+
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_EVIDENCE_MODEL", "DeepSeek-Flash")
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_REVIEW_MODEL", "MiniMax-M3.1-Flash")
+    news = "news " + "一条有来源的公开资讯\n" * 570 + "期末证据"
+    rows = [
+        ("overnight_news", "截至同一时点\n" + news, "稿件甲"),
+        ("macro_policy", "宏观指标原文\n" + news, "稿件乙"),
+    ]
+    calls = []
+
+    def create(**kw):
+        calls.append(kw["model"])
+        payload = json.loads(kw["messages"][-1]["content"])
+        assert payload["共用资讯包"] == news
+        assert list(payload["核对项"]) == [r[0] for r in rows]
+        assert kw["messages"][-1]["content"].count("期末证据") == (1 if len(calls) == 1 else 3)
+        assert "只输出 2 项" in kw["messages"][0]["content"]
+        if len(calls) == 1:
+            assert kw["max_tokens"] == 4096 and "稿件甲" not in str(payload)
+            result = {"quote": "期末证据", "finding": "有来源的文字", "extra": "不应传递"}
+        else:
+            assert "稿件乙" in str(payload) and "不应传递" not in str(payload)
+            result = {"status": "pass", "reason": "证据与稿件相符"}
+        return SimpleNamespace(
+            model=kw["model"],
+            usage=SimpleNamespace(prompt_tokens=8345, completion_tokens=4096 if finish == "length" else 190),
+            choices=[SimpleNamespace(
+                finish_reason=finish, message=SimpleNamespace(
+                    content=json.dumps({k: result for k in payload["核对项"]})
+                ),
+            )],
+        )
+
+    monkeypatch.setattr(
+        "app.services.llm.minimax_provider.OpenAI",
+        lambda **_: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+    )
+    with trial.workflow("digest"):
+        verdict = review.verify(rows, shared_news=news)
+    if finish == "length":
+        assert verdict["status"] == "pending" and verdict["stage"] == "evidence"
+        assert verdict["reason"] == "output_truncated" and not verdict["checks"]
+        assert calls == ["DeepSeek-Flash"]
+        assert trial.state()["retry_after"] > 0
+    else:
+        assert verdict["status"] == "passed" and len(verdict["checks"]) == 2
+        assert calls == ["DeepSeek-Flash", "MiniMax-M3.1-Flash"]

@@ -21,6 +21,7 @@ const pendingReasons: Record<string, string> = {
   sections: '未能辨认全部章节',
   duplicate_item: '核对项编号重复',
   oversize: '单项材料超出核对长度',
+  output_truncated: '模型输出达到长度上限，未采纳截断结果',
   response: '未取得可用的结构化结果',
   missing_items: '返回的核对项与送审范围不一致',
   quote: '引文未能与原始材料逐字对应',

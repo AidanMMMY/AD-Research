@@ -37,6 +37,7 @@ def _unique_object(pairs):
 
 
 def _call(kind, system, data, models):
+    daily_extraction = trial.request_kind() == "digest" and kind == _STEPS[0]
     with trial.workflow(kind):
         provider = MiniMaxProvider()
         if not provider.is_available or trial.preflight_blocked():
@@ -45,10 +46,14 @@ def _call(kind, system, data, models):
             raise ValueError("wrong reviewer")
         if kind == "report_evidence" and provider.model != "DeepSeek-Flash":
             raise ValueError("wrong extractor")
+        payload = json.dumps(data, ensure_ascii=False)
+        # The 2026-12-27 daily extraction exhausted 2,200 tokens. Stay inside
+        # the existing provider cap and never retry an incomplete response.
+        long_extraction = daily_extraction and len(payload) > 6000
         result = provider.complete(
-            json.dumps(data, ensure_ascii=False),
+            payload,
             system=_SAFE + system,
-            max_tokens=2200,
+            max_tokens=4096 if long_extraction else 2200,
             temperature=0.1,
         )
         models[kind] = provider.returned_model
@@ -56,7 +61,30 @@ def _call(kind, system, data, models):
         return json.loads(raw, object_pairs_hook=_unique_object)
 
 
-def verify(rows, *, specialist=False):
+def _batch_call(kind, instruction, data, models, shared_news):
+    keys = json.dumps(list(data), ensure_ascii=False)
+    instruction += (
+        f"本批只输出 {len(data)} 项，对象的键必须恰为 {keys}。"
+        "每项只给一组结果，不要对材料中的每条新闻逐条输出。"
+    )
+    # The same daily feed can appear in multiple chapters. Keep the complete
+    # source once, and only replace exact copies in evidence, never in drafts.
+    if shared_news:
+        extracting = kind == _STEPS[0]
+        marker = "【见共用资讯包】"
+        sources = {k: v if extracting else v["原料"] for k, v in data.items()}
+        targets = [k for k, text in sources.items() if shared_news in text and k != "summary"]
+        if len(targets) > 1 and all(marker not in text for text in sources.values()):
+            packed = dict(data)
+            for key in targets:
+                compact = sources[key].replace(shared_news, marker, 1)
+                packed[key] = compact if extracting else {**data[key], "原料": compact}
+            data = {"共用资讯包": shared_news, "核对项": packed}
+            instruction += "只在标有【见共用资讯包】的核对项使用该包。共用资讯包本身不作为核对项。"
+    return _call(kind, instruction, data, models)
+
+
+def verify(rows, *, specialist=False, shared_news=None):
     extract, check = _EXTRACT, _CHECK
     if specialist:
         extract += (
@@ -95,7 +123,7 @@ def verify(rows, *, specialist=False):
         for batch in batches:
             raw = {key: facts for key, facts, _ in batch}
             stage, reason = "evidence", "response"
-            first = _call(_STEPS[0], extract, raw, models)
+            first = _batch_call(_STEPS[0], extract, raw, models, shared_news)
             reason = "missing_items"
             if not isinstance(first, dict) or first.keys() != raw.keys():
                 raise ValueError("incomplete extraction")
@@ -113,8 +141,9 @@ def verify(rows, *, specialist=False):
                 finding = first[key]["finding"]
                 if not isinstance(finding, str) or not 4 <= len(finding.strip()) <= 300:
                     raise ValueError("invalid extraction")
+                first[key] = {"quote": quote, "finding": finding}
             stage, reason = "review", "response"
-            second = _call(
+            second = _batch_call(
                 _STEPS[1],
                 check,
                 {
@@ -122,6 +151,7 @@ def verify(rows, *, specialist=False):
                     for k, facts, draft in batch
                 },
                 models,
+                shared_news,
             )
             reason = "missing_items"
             if not isinstance(second, dict) or second.keys() != raw.keys():
@@ -149,6 +179,10 @@ def verify(rows, *, specialist=False):
                 )
     except Exception as exc:
         # Provider exception text can contain sensitive payload. Never store or emit it.
+        if isinstance(exc, trial.OutputTruncated):
+            reason = "output_truncated"
+        elif isinstance(exc, trial.TrialPaused):
+            reason = "deferred"
         return {
             "status": "pending",
             "models": list(models.values()),
@@ -156,7 +190,7 @@ def verify(rows, *, specialist=False):
             "completed": len(checks),
             "total": len(rows),
             "stage": stage,
-            "reason": "deferred" if isinstance(exc, trial.TrialPaused) else reason,
+            "reason": reason,
         }
     return {
         "status": outcome,
@@ -245,4 +279,5 @@ def review_daily(ctx, result):
         facts = "\n".join(k + " " + (ctx.facts.get(k) or "本项数据缺失") for k in spec.facts_keys)
         rows.append((spec.key, f"截至 {ctx.window_end.isoformat()}\n" + facts, body))
     rows.append(("summary", result.content_md, result.summary_md))
-    return verify(rows)
+    news = ctx.facts.get("news") or ""
+    return verify(rows, shared_news="news " + news if len(news) > 1000 else None)

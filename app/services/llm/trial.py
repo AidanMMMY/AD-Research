@@ -34,6 +34,10 @@ class TrialPaused(RuntimeError):
     """Safe for application logs. Upstream exception bodies must not escape."""
 
 
+class OutputTruncated(TrialPaused):
+    """A verified subscription response exhausted its completion allowance."""
+
+
 def enabled():
     return bool(os.getenv("M3_TRIAL_USER_ID", "").strip())
 
@@ -343,6 +347,8 @@ def reservation():
                 log.warning(
                     "M3 paused reason=%s http=%s code=%s seconds=%s", reason, status, code, seconds
                 )
+                if isinstance(exc, OutputTruncated):
+                    raise OutputTruncated("Subscription output truncated") from None
                 raise TrialPaused("M3 temporarily unavailable") from None
             else:
                 event.update(result="ok", http=200)
