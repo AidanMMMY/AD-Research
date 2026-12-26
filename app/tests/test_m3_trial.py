@@ -16,6 +16,7 @@ OTHER = SimpleNamespace(id=74, role="admin")
 def gate(monkeypatch):
     monkeypatch.setenv("M3_TRIAL_USER_ID", str(OWNER.id))
     monkeypatch.delenv("M3_WORKFLOWS_ENABLED", raising=False)
+    monkeypatch.delenv("MINIMAX_SUBSCRIPTION_RATING_MODEL", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "glm")
     monkeypatch.setenv("LLM_PROVIDER_CHAIN", "glm")
     monkeypatch.setenv("MINIMAX_CN_API_KEY", "test-only")
@@ -237,7 +238,9 @@ def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
     service.notify.assert_not_called()
 
 
-def test_fresh_rating_writes_once_then_summary_and_translation(subscription, monkeypatch):
+@pytest.mark.parametrize("rating_model", ["MiniMax-M3", "DeepSeek-Flash"])
+def test_fresh_rating_writes_once_then_summary_and_translation(subscription, monkeypatch, rating_model):
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_RATING_MODEL", rating_model)
     from datetime import UTC, datetime, timedelta
 
     from sqlalchemy.orm import sessionmaker
@@ -265,13 +268,15 @@ def test_fresh_rating_writes_once_then_summary_and_translation(subscription, mon
     db.commit()
 
     def create(**kw):
+        assert kw["model"] == (rating_model if trial.request_kind() == "rating" else "MiniMax-M3")
+        assert kw["extra_body"] == {"thinking": {"type": "disabled"}}
         val = {
             "rating": '{"importance":3,"event_category":"macro","symbols":[]}',
             "news_summary": "测试中文摘要内容，仅用于验证持久化与单次调用。",
             "news_translate": "测试翻译正文。",
         }[trial.request_kind()]
         return SimpleNamespace(
-            model="MiniMax-M3",
+            model=kw["model"],
             usage=SimpleNamespace(prompt_tokens=5, completion_tokens=8),
             choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=val))],
         )
@@ -309,3 +314,41 @@ def test_usage_detail_absence_is_unknown_and_writes_are_independent():
     assert stats["rating"]["writes"] is None
     assert stats["news_summary"]["calls"] == 0
     assert stats["news_summary"]["writes"] == {"selected": 1, "cached": 1, "saved": 0}
+
+
+def test_deepseek_is_not_a_general_subscription_override(subscription, monkeypatch):
+    from app.services.llm.minimax_provider import MiniMaxProvider
+
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_RATING_MODEL", "DeepSeek-Flash")
+    with trial.workflow("rating"):
+        scoped = MiniMaxProvider()
+        assert scoped.model == "DeepSeek-Flash"
+    with trial.workflow("digest"):
+        assert MiniMaxProvider(model="DeepSeek-Flash").model == "MiniMax-M3"
+        with pytest.raises(trial.TrialPaused, match="scope changed"):
+            scoped.complete("test")
+    with trial.scope(OWNER, "chat"):
+        assert MiniMaxProvider(model="DeepSeek-Flash").model == "MiniMax-M3"
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_RATING_MODEL", "unapproved-model")
+    with trial.workflow("rating"), pytest.raises(trial.TrialPaused, match="Unknown"):
+        MiniMaxProvider()
+    assert trial.report()["5h"]["attempts"] == 0
+
+
+def test_subscription_rating_rejects_wrong_model_without_retry(subscription, monkeypatch):
+    from app.services.llm.minimax_provider import MiniMaxProvider
+
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_RATING_MODEL", "DeepSeek-Flash")
+
+    def create(**kwargs):
+        assert kwargs["model"] == "DeepSeek-Flash"
+        return SimpleNamespace(model="MiniMax-M3", usage=None, choices=[])
+
+    with trial.workflow("rating"):
+        provider = MiniMaxProvider()
+        monkeypatch.setattr(provider._client.chat.completions, "create", create)
+        with pytest.raises(trial.TrialPaused):
+            provider.complete("test")
+    stats = trial.report()["5h"]["by_workflow"]["rating"]
+    assert stats["calls"] == 1 and stats["ok"] == 0
+    assert stats["requested_models"] == {"DeepSeek-Flash": 1}

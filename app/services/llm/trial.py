@@ -401,6 +401,8 @@ def _by_workflow(rows, writes):
             }
         result[kind] = {
             "calls": len(events),
+            "requested_models": dict(Counter(e["requested"] for e in events if e.get("requested"))),
+            "returned_models": dict(Counter(e["model"] for e in events if e.get("model"))),
             "ok": sum(e["result"] == "ok" for e in events),
             "http_429": sum(e.get("http") == 429 for e in events),
             "tokens": tokens,

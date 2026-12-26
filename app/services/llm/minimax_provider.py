@@ -38,6 +38,7 @@ def _strip_think(text: str) -> str:
 
 logger = logging.getLogger(__name__)
 _DEFAULT_MODEL = "MiniMax-M3"
+_RATING_MODEL = "DeepSeek-Flash"
 # Global endpoint (for users outside China)
 _BASE_URL = "https://api.minimax.io/v1"
 # China endpoint
@@ -48,6 +49,16 @@ _NO_KEY_MSG = (
     "获取 Key: https://platform.minimax.io/\n"
     "模型: minimax-m3"
 )
+
+
+def _subscription_model() -> str:
+    """Only the scheduled rating workflow can opt into MiniMax's third-party model."""
+    if trial.request_kind() == "rating" and trial.workflows():
+        selected = os.getenv("MINIMAX_SUBSCRIPTION_RATING_MODEL") or _DEFAULT_MODEL
+        if selected not in {_DEFAULT_MODEL, _RATING_MODEL}:
+            raise trial.TrialPaused("Unknown subscription rating model")
+        return selected
+    return _DEFAULT_MODEL
 
 
 class MiniMaxProvider(LLMProvider):
@@ -62,7 +73,7 @@ class MiniMaxProvider(LLMProvider):
         api_key = os.getenv("MINIMAX_CN_API_KEY", "") or os.getenv("MINIMAX_API_KEY", "")
         if trial.enabled():
             api_key = os.getenv("MINIMAX_CN_API_KEY", "")
-            model = _DEFAULT_MODEL
+            model = _subscription_model()
         self._available = bool(api_key) and trial.permitted() and not trial.uses_ark()
 
         # Use China endpoint if:
@@ -141,6 +152,8 @@ class MiniMaxProvider(LLMProvider):
             raise RuntimeError("MiniMax unavailable")
         if trial.enabled() and (len(str(messages)) > 24000 or max_tokens > 4096):
             raise trial.TrialPaused("M3 prompt exceeds context guard")
+        if trial.enabled() and self.model != _subscription_model():
+            raise trial.TrialPaused("Subscription scope changed")
         with trial.reservation() as event:
             return self._generate(messages, max_tokens, temperature, event)
 
@@ -150,7 +163,15 @@ class MiniMaxProvider(LLMProvider):
         is_m3 = self.model == _DEFAULT_MODEL
         # M3 chat defaults to extended thinking. The compact JSON and
         # translation tasks must leave room for the actual response.
-        compact = is_m3 and event.get("kind") in {"research", "summary", "translate", "article", *trial.WORKFLOWS}
+        if trial.enabled():
+            event["requested"] = self.model
+        compact = (is_m3 or self.model == _RATING_MODEL) and event.get("kind") in {
+            "research",
+            "summary",
+            "translate",
+            "article",
+            *trial.WORKFLOWS,
+        }
         response = self._client.chat.completions.create(
             model=self.model,
             messages=messages,
@@ -164,8 +185,11 @@ class MiniMaxProvider(LLMProvider):
             event["http"] = 200
             finish = choice.finish_reason if choice else None
             event["finish"] = finish if finish in ("stop", "length", "content_filter") else "other"
-            if response.model != _DEFAULT_MODEL or not usage:
-                raise trial.TrialPaused("Unexpected M3 response")
+            allowed = {self.model}
+            if self.model == _RATING_MODEL:
+                allowed.add("DeepSeek-V4.1-Flash-1214")
+            if response.model not in allowed or not usage:
+                raise trial.TrialPaused("Unexpected subscription model or missing usage")
             event.update(
                 model=response.model,
                 input=usage.prompt_tokens or 0,
@@ -184,7 +208,7 @@ class MiniMaxProvider(LLMProvider):
                 or choice.finish_reason != "stop"
                 or not _strip_think(choice.message.content or "").strip()
             ):
-                raise trial.TrialPaused("Invalid M3 output")
+                raise trial.TrialPaused("Invalid subscription output")
         logger.info(
             "MiniMax requested=%s returned=%s finish=%s input_tokens=%s output_tokens=%s",
             self.model,
