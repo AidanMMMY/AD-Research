@@ -3021,7 +3021,10 @@ def init_scheduler():
     # fresh articles inline; this job is the safety net.
     try:
         from app.services.news.batch_translation import enabled as batch_translation_enabled
-        from app.services.news.scheduler_jobs import run_multilingual_translation, run_translate_pending_job
+        from app.services.news.scheduler_jobs import (
+            run_multilingual_translation,
+            run_translate_pending_job,
+        )
 
         multilingual = batch_translation_enabled()
         scheduler.add_job(

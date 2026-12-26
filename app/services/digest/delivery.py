@@ -12,7 +12,7 @@ from sqlalchemy import and_, or_, select, update
 
 from app.config import get_settings
 from app.core.database import SessionLocal
-from app.models.digest import DailyDigest, OpportunityEdition, ReportDelivery
+from app.models.digest import DailyDigest, ReportDelivery
 from app.models.user import User
 from app.schemas.user import UserCreateRequest
 from app.services import transactional_email as mail
