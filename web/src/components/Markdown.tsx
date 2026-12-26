@@ -29,7 +29,7 @@ export default function Markdown({ source }: { source: string }) {
 
 /**
  * 资讯正文的统一渲染管线（DR1, 2026-08-03）——detail 页与
- * NewsDetailDrawer 共用，避免"详情页清理、抽屉不清理"的双轨漂移。
+ * NewsPreview 共用，避免"详情页清理、预览不清理"的双轨漂移。
  *
  * 一条管线 = ``prepareNewsBody``（think 块 / 重复标题行 / 3+ 连换行
  * 清理，见 utils/text.ts）+ ``prose-reading`` editorial 阅读容器 +

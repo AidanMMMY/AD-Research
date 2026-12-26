@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, keepPreviousData } from '@tanstack/react-query';
 import { Button, Spin, Tag } from 'antd';
 import {
@@ -9,9 +9,9 @@ import {
   type LearningArticle,
   type LearningDifficulty,
 } from '@/api/learning';
-import type { NewsArticle } from '@/types/news';
+import { useInlineNews } from '@/components/useInlineNews';
 import NewsCard from '@/components/NewsCard';
-import NewsDetailDrawer from '@/components/NewsDetailDrawer';
+import NewsPreview from '@/components/NewsPreview';
 import EmptyState from '@/components/EmptyState';
 import LoadingBlock from '@/components/LoadingBlock';
 import { useArticleStateActions } from './useArticleState';
@@ -29,7 +29,7 @@ const DIFFICULTY_OPTIONS: { key: '' | LearningDifficulty; label: string }[] = [
  * 学习中心「知识库」feed (2026-08-02).
  *
  * Topic chip strip (中文标签 + 文章计数) + article list reusing the
- * shared ``NewsCard`` / ``NewsDetailDrawer`` from the /news page.
+ * shared ``NewsCard`` / ``NewsPreview`` from the /news page.
  * Ordering is server-side (importance first) — we render as-is.
  *
  * Resilience: the ``/learning/*`` endpoints may 404 while the backend
@@ -39,9 +39,15 @@ const DIFFICULTY_OPTIONS: { key: '' | LearningDifficulty; label: string }[] = [
  */
 export default function KnowledgeFeed() {
   const navigate = useNavigate();
-  const [topic, setTopic] = useState<string>('');
-  const [difficulty, setDifficulty] = useState<'' | LearningDifficulty>('');
-  const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
+  const [params, setParams] = useSearchParams();
+  const topic = params.get('topic') || '';
+  const difficulty = DIFFICULTY_OPTIONS.find(d => d.key === params.get('difficulty'))?.key ?? '';
+  const filter = (key: 'topic' | 'difficulty', value: string) => {
+    const query = new URLSearchParams(params);
+    if (value) query.set(key, value);
+    else query.delete(key);
+    setParams(query, {replace:true});
+  };
 
   // Per-topic counts for the chip strip. On failure we fall back to the
   // static taxonomy without counts — the feed below still works.
@@ -114,6 +120,8 @@ export default function KnowledgeFeed() {
 
   // Symbol chips on cards pivot to the full /news feed filtered by that
   // symbol (the knowledge feed has no per-symbol filter of its own).
+  const reader = useInlineNews('learning:' + topic + ':' + difficulty, articles.length > 0);
+
   const handlePickSymbol = (sym: string) => {
     navigate(`/news?symbol=${encodeURIComponent(sym)}`);
   };
@@ -132,7 +140,7 @@ export default function KnowledgeFeed() {
         </span>
         <Tag.CheckableTag
           checked={topic === ''}
-          onChange={() => setTopic('')}
+          onChange={() => filter('topic', '')}
           className={`ad-status-chip ${topic === '' ? 'ad-status-chip--active' : ''}`}
         >
           全部
@@ -143,7 +151,7 @@ export default function KnowledgeFeed() {
             <Tag.CheckableTag
               key={t.key}
               checked={checked}
-              onChange={() => setTopic(checked ? '' : t.key)}
+              onChange={() => filter('topic', checked ? '' : t.key)}
               className={`ad-status-chip ${checked ? 'ad-status-chip--active' : ''}`}
             >
               {t.label}
@@ -168,7 +176,7 @@ export default function KnowledgeFeed() {
             <Tag.CheckableTag
               key={d.key || 'all'}
               checked={checked}
-              onChange={() => setDifficulty(d.key)}
+              onChange={() => filter('difficulty', d.key)}
               className={`ad-status-chip ${checked ? 'ad-status-chip--active' : ''}`}
             >
               {d.label}
@@ -199,15 +207,22 @@ export default function KnowledgeFeed() {
           </div>
           <div className="ad-news-feed">
             {articles.map((a) => (
-              <NewsCard
-                key={a.id}
-                article={a}
-                onOpen={setSelectedArticle}
-                onPickSymbol={handlePickSymbol}
-                showBookmark
-                onToggleBookmark={toggleBookmark}
-                showDifficulty
-              />
+              <div key={a.id}>
+                <NewsCard
+                  disclosure={reader.trigger(a.id)}
+                  article={a}
+                  onOpen={item => {
+                    if (reader.selected !== item.id) markRead(item);
+                    reader.toggle(item.id);
+                  }}
+                  onPickSymbol={handlePickSymbol}
+                  showBookmark
+                  onToggleBookmark={toggleBookmark}
+                  showDifficulty
+                />
+                {reader.selected === a.id &&
+                  <NewsPreview article={a} {...reader.panel(a.id)} onPickSymbol={handlePickSymbol} />}
+              </div>
             ))}
           </div>
           <div className="learning-knowledge__more">
@@ -222,12 +237,6 @@ export default function KnowledgeFeed() {
         </>
       )}
 
-      <NewsDetailDrawer
-        article={selectedArticle}
-        onClose={() => setSelectedArticle(null)}
-        onPickSymbol={handlePickSymbol}
-        onRead={markRead}
-      />
     </div>
   );
 }

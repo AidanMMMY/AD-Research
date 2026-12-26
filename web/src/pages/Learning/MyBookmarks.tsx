@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
 import { Button, Spin } from 'antd';
 import { learningApi, type LearningArticle } from '@/api/learning';
-import type { NewsArticle } from '@/types/news';
+import { useInlineNews } from '@/components/useInlineNews';
 import NewsCard from '@/components/NewsCard';
-import NewsDetailDrawer from '@/components/NewsDetailDrawer';
+import NewsPreview from '@/components/NewsPreview';
 import EmptyState from '@/components/EmptyState';
 import LoadingBlock from '@/components/LoadingBlock';
 import { useArticleStateActions } from './useArticleState';
@@ -21,7 +21,6 @@ const PAGE_SIZE = 20;
  */
 export default function MyBookmarks() {
   const navigate = useNavigate();
-  const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
   const { toggleBookmark, markRead } = useArticleStateActions();
 
   const {
@@ -54,6 +53,8 @@ export default function MyBookmarks() {
 
   const total = data?.pages?.[0]?.total ?? 0;
 
+  const reader = useInlineNews('bookmarks', articles.length > 0);
+
   const handlePickSymbol = (sym: string) => {
     navigate(`/news?symbol=${encodeURIComponent(sym)}`);
   };
@@ -81,15 +82,22 @@ export default function MyBookmarks() {
           </div>
           <div className="ad-news-feed">
             {articles.map((a) => (
-              <NewsCard
-                key={a.id}
-                article={a}
-                onOpen={setSelectedArticle}
-                onPickSymbol={handlePickSymbol}
-                showBookmark
-                onToggleBookmark={toggleBookmark}
-                showDifficulty
-              />
+              <div key={a.id}>
+                <NewsCard
+                  disclosure={reader.trigger(a.id)}
+                  article={a}
+                  onOpen={item => {
+                    if (reader.selected !== item.id) markRead(item);
+                    reader.toggle(item.id);
+                  }}
+                  onPickSymbol={handlePickSymbol}
+                  showBookmark
+                  onToggleBookmark={toggleBookmark}
+                  showDifficulty
+                />
+                {reader.selected === a.id &&
+                  <NewsPreview article={a} {...reader.panel(a.id)} onPickSymbol={handlePickSymbol} />}
+              </div>
             ))}
           </div>
           <div className="learning-knowledge__more">
@@ -104,12 +112,6 @@ export default function MyBookmarks() {
         </>
       )}
 
-      <NewsDetailDrawer
-        article={selectedArticle}
-        onClose={() => setSelectedArticle(null)}
-        onPickSymbol={handlePickSymbol}
-        onRead={markRead}
-      />
     </div>
   );
 }

@@ -59,7 +59,7 @@ export function collapseBlankRuns(text: string): string {
  * 资讯正文的统一渲染前管线（DR1, 2026-08-03）：
  * ``cleanNewsFullContent``（think 块 + 重复标题行）→ ``collapseBlankRuns``
  * （3+ 连换行折叠）。中文译文 / 原文 full_content 都要过同一条管线，
- * detail 页与 NewsDetailDrawer 共用，避免两边清理规则漂移。
+ * detail 页与 NewsPreview 共用，避免两边清理规则漂移。
  */
 export function prepareNewsBody(text: string, title?: string | null): string {
   return collapseBlankRuns(cleanNewsFullContent(text, title));

@@ -1,23 +1,8 @@
-/**
- * NewsDetailDrawer 双语渲染测试（2026-08-02）。
- *
- * 背景：用户截图反馈——韩文文章（global_donga）库里 title_zh /
- * translated_zh 齐全，但详情抽屉从头到尾只渲染原文（title/full_content），
- * 列表卡片却是中文优先，抽屉成了翻译盲区。修复后抽屉与
- * pages/News/detail.tsx 同模式：中文标题优先 + 中文译文默认 +
- * 中文/原文切换 + 翻译未就绪时 slim 提示（绝不留空白）。
- *
- * 覆盖：
- *  - 有译文：标题中文优先 + 「原文标题」次行 + 正文默认中文译文；
- *  - 切到「原文」后显示原始 full_content；
- *  - 无译文非中文：显示「暂无中文译文」提示且原文仍可见（无空白面板）；
- *  - 中文文章：不出现语言切换条/提示。
- */
 import { describe, it, expect, afterEach } from 'vitest';
 import React from 'react';
 import { cleanup, render, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import NewsDetailDrawer from '@/components/NewsDetailDrawer';
+import NewsPreview from '@/components/NewsPreview';
 import type { NewsArticle } from '@/types/news';
 
 // vitest.config 设了 globals:false，@testing-library 的自动 cleanup
@@ -73,19 +58,17 @@ function makeArticle(overrides: Partial<NewsArticle> = {}): NewsArticle {
 
 const noop = () => {};
 
-function renderDrawer(article: NewsArticle) {
+function renderPreview(article: NewsArticle) {
   return render(
     <MemoryRouter>
-      <NewsDetailDrawer article={article} onClose={noop} onPickSymbol={noop} />
+      <NewsPreview id="preview" article={article} onClose={noop} onReadFull={noop} onPickSymbol={noop} />
     </MemoryRouter>,
   );
 }
 
-describe('NewsDetailDrawer 双语渲染', () => {
-  it('有译文：中文标题优先 + 原文标题次行 + 正文默认中文译文', () => {
-    const { getByText, getAllByText, queryByText } = renderDrawer(makeArticle());
-    // 标题（抽屉 header 与 aria 可能出现多处，至少一处可见）
-    expect(getAllByText('金淑爆料顶级明星真面目').length).toBeGreaterThan(0);
+describe('NewsPreview 双语渲染', () => {
+  it('译文默认可读，保留来源标题', () => {
+    const { getByText, queryByText } = renderPreview(makeArticle());
     // 原文标题次行
     expect(getByText(/原文标题：김숙, 톱스타 실체 폭로/)).toBeTruthy();
     // 正文默认中文译文，原文默认不渲染
@@ -97,14 +80,14 @@ describe('NewsDetailDrawer 双语渲染', () => {
   });
 
   it('切到「原文」后显示原始 full_content', () => {
-    const { getByText, queryByText } = renderDrawer(makeArticle());
+    const { getByText, queryByText } = renderPreview(makeArticle());
     fireEvent.click(getByText('KO 原文'));
     expect(getByText(/코미디언 김숙이 과거/)).toBeTruthy();
     expect(queryByText(/喜剧演员金淑提到了过去一位顶级明星的态度/)).toBeNull();
   });
 
   it('无译文非中文：显示暂无中文译文提示且原文仍可见（无空白面板）', () => {
-    const { getByText } = renderDrawer(
+    const { getByText } = renderPreview(
       makeArticle({ translated_zh: null, title_zh: null }),
     );
     expect(getByText(/暂无中文译文，当前显示原文/)).toBeTruthy();
@@ -113,7 +96,7 @@ describe('NewsDetailDrawer 双语渲染', () => {
   });
 
   it('中文文章：不出现语言切换条与翻译提示', () => {
-    const { queryByText } = renderDrawer(
+    const { queryByText } = renderPreview(
       makeArticle({
         language: 'zh',
         title: '测试中文标题',
@@ -128,13 +111,13 @@ describe('NewsDetailDrawer 双语渲染', () => {
 });
 
 it('正文先于清理标记到达时直接阅读，不推测后台任务', () => {
-  const view = renderDrawer(makeArticle({ translated_zh: null, ai_cleanup_status: null }));
+  const view = renderPreview(makeArticle({ translated_zh: null, ai_cleanup_status: null }));
   expect(view.getByText('已收录正文')).toBeTruthy();
   expect(view.queryByText(/翻译进行中|尚未抓取正文|正在翻译/)).toBeNull();
 });
 
 it('正文更新后旧译文保留可选，默认展示最新原文', () => {
-  const view = renderDrawer(makeArticle({ full_content_fetched_at: '2026-08-03T00:00:00Z' }));
+  const view = renderPreview(makeArticle({ full_content_fetched_at: '2026-08-03T00:00:00Z' }));
   expect(view.getByText(/可能只覆盖摘录/)).toBeTruthy();
   expect(view.getByText(/코미디언 김숙이 과거/)).toBeTruthy();
   fireEvent.click(view.getByText('中文译文'));
@@ -142,9 +125,28 @@ it('正文更新后旧译文保留可选，默认展示最新原文', () => {
 });
 
 it('提取失败时只展示摘录，原文入口过滤危险协议', () => {
-  const view = renderDrawer(makeArticle({ url: 'javascript:void(0)', translated_zh:null,
+  const view = renderPreview(makeArticle({ url: 'javascript:void(0)', translated_zh:null,
     ai_cleanup_status: 'failed', body: '来源的短摘要' }));
   expect(view.getByText('来源摘录')).toBeTruthy();
   expect(view.getByText('来源的短摘要')).toBeTruthy();
-  expect(view.queryByText(/코미디언 김숙이 과거|已收录正文|查看原文/)).toBeNull();
+  expect(view.queryByText(/코미디언 김숙이 과거|已收录正文|来源网站/)).toBeNull();
+});
+
+it('限制预览长度，区分外部原文和站内详情，不创建遮罩或加载外部图片', () => {
+  const view = renderPreview(makeArticle({ translated_zh: '![封面](https://example.com/pic) ' + '重要信息'.repeat(300) + '尾注' }));
+  expect(view.queryByRole('dialog')).toBeNull();
+  expect(view.queryByRole('img')).toBeNull();
+  expect(view.queryByText(/尾注/)).toBeNull();
+  expect(view.getByText(/节选/)).toBeTruthy();
+  expect(view.getByRole('link', {name:/站内详情/}).getAttribute('href')).toBe('/news/5315156');
+  expect(view.getByRole('link', {name:/来源网站/}).getAttribute('target')).toBe('_blank');
+});
+
+it('加载失败仍可前往站内详情并用 Escape 收起', () => {
+  let closed = false;
+  const view = render(<MemoryRouter><NewsPreview article={makeArticle()} id="story" failed
+    onReadFull={noop} onClose={() => { closed = true; }} /></MemoryRouter>);
+  expect(view.getByRole('alert')).toBeTruthy();
+  fireEvent.keyDown(view.getByRole('link', {name:/站内详情/}), {key:'Escape'});
+  expect(closed).toBe(true);
 });

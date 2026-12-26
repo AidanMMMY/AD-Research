@@ -1,8 +1,7 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { List, Tag, Badge, Spin, Skeleton, Tooltip } from 'antd';
-import { LinkOutlined, StarFilled } from '@ant-design/icons';
+import { StarFilled } from '@ant-design/icons';
 import { newsApi } from '@/api/news';
 import type { NewsArticle, SentimentLabel } from '@/types/news';
 import {
@@ -11,7 +10,8 @@ import {
 } from '@/utils/datetime';
 import Panel from './Panel';
 import EmptyState from './EmptyState';
-import NewsDetailDrawer from './NewsDetailDrawer';
+import NewsPreview from './NewsPreview';
+import { useInlineNews } from './useInlineNews';
 
 const SENTIMENT_COLORS: Record<SentimentLabel, string> = {
   positive: 'var(--color-rise)',
@@ -46,11 +46,6 @@ function formatRelative(iso: string): string {
  */
 export default function NewsListPanel({ symbol, limit = 10, bare = false }: NewsListPanelProps) {
   const navigate = useNavigate();
-  // 阅读面板内选中的文章——与 /news 列表统一：点击原地开
-  // NewsDetailDrawer，不再整页跳 /news/:id（抽屉页脚保留
-  // 「打开完整页面」作为深链出口）。
-  const [selected, setSelected] = useState<NewsArticle | null>(null);
-
   const { data, isLoading, isError } = useQuery({
     queryKey: ['news-by-symbol', symbol, limit],
     queryFn: () =>
@@ -61,6 +56,7 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
     staleTime: 60_000,
   });
 
+  const reader = useInlineNews('instrument:' + symbol, !!data?.length);
   const body = isError ? (
     <EmptyState title="加载失败" description="请稍后重试或检查网络" />
   ) : isLoading ? (
@@ -69,29 +65,19 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
     <EmptyState title={`暂无 ${symbol} 的相关资讯`} description="该标的暂时没有收录到有效资讯" />
   ) : (
     <List
-      className="ad-list-compact"
+      rowKey="id" className="ad-list-compact"
       dataSource={data}
       renderItem={(a: NewsArticle) => {
         const filled = a.importance ? Math.max(0, Math.min(5, a.importance)) : 0;
         return (
-          <List.Item
-            className="news-list-panel__item"
-            role="button"
-            tabIndex={0}
-            aria-label={`${a.title} — 打开资讯详情`}
-            onClick={() => setSelected(a)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setSelected(a);
-              }
-            }}
-          >
-            <List.Item.Meta
-              title={
-                <div className="news-list-panel__title-row">
+          <List.Item className="news-list-panel__item">
+            <div className="news-panel-line">
+              <button className="news-panel-trigger" type="button" {...reader.trigger(a.id)}
+                onClick={() => reader.toggle(a.id)}
+                onKeyDown={e => {if(e.key === 'Escape' && reader.selected === a.id) reader.toggle(a.id);}}>
+                <span className="news-list-panel__title-row">
                   <span className="news-list-panel__title-text">
-                    {a.title}
+                    {a.title_zh || a.title}
                   </span>
                   {a.sentiment_label && (
                     <Badge
@@ -106,9 +92,8 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
                       }
                     />
                   )}
-                </div>
-              }
-              description={
+                </span>
+              </button>
                 <div className="news-list-panel__meta">
                   <span className="news-list-panel__meta-text">{a.source}</span>
                   <span className="news-list-panel__meta-dot">·</span>
@@ -130,61 +115,28 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
                   {a.event_category && (
                     <Tag className="news-list-panel__category">{a.event_category}</Tag>
                   )}
-                  <span className="news-list-panel__spacer" />
-                  <Tooltip title="原文">
-                    <LinkOutlined
-                      className="news-list-panel__link"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        window.open(a.url, '_blank', 'noopener,noreferrer');
-                      }}
-                    />
-                  </Tooltip>
                 </div>
-              }
-            />
+              {reader.selected === a.id && <NewsPreview article={a} {...reader.panel(a.id)} showSummary
+                onPickSymbol={sym => navigate('/news?symbol=' + encodeURIComponent(sym))} />}
+            </div>
           </List.Item>
         );
       }}
     />
   );
 
-  // 面板内没有 feed 筛选语境——抽屉 chip 旁的筛选按钮退化为跳
-  // /news?symbol=... 全量列表（与「查看全部」出口一致）。
-  const drawer = (
-    <NewsDetailDrawer
-      article={selected}
-      onClose={() => setSelected(null)}
-      onPickSymbol={(sym) =>
-        navigate(`/news?symbol=${encodeURIComponent(sym)}`)
-      }
-    />
-  );
-
-  if (bare)
-    return (
-      <div>
-        {body}
-        {drawer}
-      </div>
-    );
+  if (bare) return body;
 
   return (
     <Panel
       variant="minimal"
       title="相关新闻"
       extra={
-        <span
-          className="news-list-panel__extra"
-          onClick={() => navigate(`/news?symbol=${encodeURIComponent(symbol)}`)}
-        >
-          查看全部 →
-        </span>
+        <Link className="news-list-panel__extra" to={'/news?symbol=' + encodeURIComponent(symbol)}>查看全部 →</Link>
       }
       padding="md"
     >
       {body}
-      {drawer}
     </Panel>
   );
 }

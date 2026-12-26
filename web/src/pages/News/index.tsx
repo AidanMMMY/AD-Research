@@ -1,7 +1,7 @@
 import './styles.css';
 import { normalizeSentimentScore, SENTIMENT_COLORS, SENTIMENT_LABELS } from '@/utils/sentiment';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useSearchParams, useNavigationType } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Input,
@@ -35,7 +35,8 @@ import Panel from '@/components/Panel';
 import EmptyState from '@/components/EmptyState';
 import ErrorState from '@/components/ErrorState';
 import { EventCategoryTag, SOURCE_LABELS, MARKET_BADGE } from '@/components/NewsCard';
-import NewsDetailDrawer from '@/components/NewsDetailDrawer';
+import NewsPreview from '@/components/NewsPreview';
+import { useInlineNews } from '@/components/useInlineNews';
 import LoadingBlock from '@/components/LoadingBlock';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -150,7 +151,6 @@ function HotSymbolSidebar({
 
 export default function NewsFeed() {
   const isMobile = useIsMobile();
-  const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [market, setMarket] = useState<NewsMarket | 'all'>(
     (searchParams.get('market') as NewsMarket | 'all' | null) ?? 'all'
@@ -191,11 +191,6 @@ export default function NewsFeed() {
     if (next === 'global') setEventCategories(POLITICAL_CATEGORIES.map(c => c.value));
     else if (market === 'global') setEventCategories([]);
   };
-  const preview = useQuery({
-    queryKey: ['news-detail', selectedArticle?.id],
-    queryFn: async () => (await newsApi.get(selectedArticle!.id)).data,
-    enabled: !!selectedArticle, staleTime: 60000, retry:false,
-  });
   const debouncedSearchInput = useDebounce(searchInput, 300);
 
   // Sync URL params when filters change.
@@ -385,32 +380,13 @@ export default function NewsFeed() {
       .slice(0, 10);
   }, [articles]);
 
-  const action = useNavigationType();
-  const restore = useRef(action === 'POP' ? window.history.state?.newsAnchor : undefined);
-  useEffect(() => {
-    if (!restore.current || !articles.length) return;
-    const anchor = restore.current;
-    restore.current = undefined;
-    const node = document.getElementById('headline-' + anchor.id);
-    if (node) {
-      requestAnimationFrame(() => {
-        node.scrollIntoView?.({block:'start'});
-        const parent = node.closest('.app-layout__content');
-        const offset = node.getBoundingClientRect().top - anchor.top;
-        if (parent && parent.scrollHeight > parent.clientHeight) parent.scrollBy(0, offset);
-        else window.scrollBy(0,offset);
-        node.querySelector('button')?.focus({preventScroll:true});
-      });
-    }
-  }, [articles]);
-  const remember = (id: number) => {
-    const top = document.getElementById('headline-' + id)?.getBoundingClientRect().top;
-    if (top !== undefined) window.history.replaceState({...window.history.state, newsAnchor:{id,top}}, '');
-  };
-  const handleOpen = (a: NewsArticle) => {
-    remember(a.id);
-    setSelectedArticle(a);
-  };
+  const reader = useInlineNews('feed:' + searchParams.toString(), articles.length > 0);
+  const preview = useQuery({
+    queryKey: ['news-detail', reader.selected],
+    queryFn: async () => (await newsApi.get(reader.selected!)).data,
+    enabled: reader.selected != null && articles.some(item => item.id === reader.selected),
+    staleTime: 60000, retry:false, refetchOnWindowFocus:false,
+  });
 
   const handlePickSymbol = (sym: string) => {
     setWatchlistMode(false);
@@ -585,15 +561,20 @@ export default function NewsFeed() {
               {articles.map((a,index) => {
                 const date = formatDateTime(a.published_at, 'YYYY-MM-DD','时间未知');
                 const first = index === 0 || date !== formatDateTime(articles[index-1].published_at, 'YYYY-MM-DD', '时间未知');
+                const open = reader.selected === a.id;
                 return <div key={a.id}>
                   {first && <h2 className="wire-date">{date} 北京时间</h2>}
-                  <article className="wire-item" id={'headline-' + a.id}>
+                  <article className="wire-item" data-expanded={open} id={'headline-' + a.id}>
                     <div className="wire-time">
                       <time dateTime={a.published_at}>{formatDateTime(a.published_at,'HH:mm','—')}</time>
                       <span data-important={(a.importance ?? 0) >= 4}>{a.importance ? '重要度 '+a.importance : '未评级'}</span>
                     </div>
                     <div>
-                      <button className="wire-head" onClick={() => handleOpen(a)}>{a.title_zh || a.title}</button>
+                      <button type="button" className="wire-head" {...reader.trigger(a.id)}
+                        onKeyDown={e=>{if (open && e.key === 'Escape') reader.toggle(a.id);}}
+                        onClick={() => reader.toggle(a.id)}>
+                        <span>{a.title_zh || a.title}</span><span aria-hidden="true" className="wire-chevron" />
+                      </button>
                       {a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
                       <div className="wire-meta">
                         <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
@@ -601,9 +582,11 @@ export default function NewsFeed() {
                         {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
                         {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}
                         {a.symbols?.slice(0,3).map(s=><button key={s.symbol} onClick={() => handlePickSymbol(s.symbol)}>{s.name_zh || s.symbol}</button>)}
-                        <Link to={'/news/'+a.id} state={{fromList:'/news'}} onClick={()=>remember(a.id)}>阅读全文 →</Link>
+                        {!open && <Link to={'/news/'+a.id} state={{fromList:'/news'}} onClick={()=>reader.remember(a.id)}>阅读全文 →</Link>}
                       </div>
                     </div>
+                    {open && <NewsPreview {...reader.panel(a.id)} article={preview.data ?? a}
+                      loading={preview.isLoading} failed={preview.isError} />}
                   </article>
                 </div>;
               })}
@@ -634,12 +617,6 @@ export default function NewsFeed() {
         </div>
       </div>
 
-      <NewsDetailDrawer
-        article={selectedArticle && (preview.data ?? selectedArticle)}
-        loading={preview.isLoading} failed={preview.isError}
-        onClose={() => setSelectedArticle(null)}
-        onPickSymbol={handlePickSymbol}
-      />
     </PageShell>
   );
 }

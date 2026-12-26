@@ -36,8 +36,8 @@ export function ArticleMeta({ item }: {item:NewsArticle}) {
   </div>;
 }
 
-export function ArticleReading({item, pending = false, actions}: {
-  item: NewsArticle; pending?: boolean; actions?: React.ReactNode;
+export function ArticleReading({item, pending = false, actions, preview = 0, hideSummary = false}: {
+  item: NewsArticle; pending?: boolean; actions?: React.ReactNode; preview?:number; hideSummary?:boolean;
 }) {
   const { original, label, translation, stale } = articleText(item);
   const [preferOriginal, setPreferOriginal] = useState(stale);
@@ -45,8 +45,13 @@ export function ArticleReading({item, pending = false, actions}: {
   const foreign = !!language && !/^(zh|cn)(-|$)/.test(language);
   const translated = !!translation && (!original || !preferOriginal);
   const summary = item.summary_zh?.trim();
+  const text = translated ? translation : original;
+  const plain = preview ? text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(^|\n)\s*#{1,6}\s+/g, '$1').replace(/\*\*|__/g, '').replace(/\s+/g,' ').trim() : '';
+  const short = Array.from(plain.slice(0, preview * 2)).slice(0, preview).join('');
+  const more = plain.length > short.length;
   return <div className="story-reading">
-    {summary && summary !== original && summary !== translation &&
+    {!hideSummary && summary && summary !== original && summary !== translation &&
       <div className="story-summary"><small>AI 摘要 · 已缓存</small><p>{summary}</p></div>}
     <div className="story-bar">
       {translation && original && <Segmented
@@ -57,8 +62,11 @@ export function ArticleReading({item, pending = false, actions}: {
     </div>
     {stale && <small>译文早于最近一次正文更新，可能只覆盖摘录。</small>}
     {foreign && !translation && !pending && original && <small>暂无中文译文，当前显示原文</small>}
-    {!translated && item.ai_cleanup_status === 'failed' && <small>未能提取正文，可到来源网站查看。</small>}
-    {(original || translation) && <Markdown source={translated ? translation : original} />}
+    {!translated && item.ai_cleanup_status === 'failed' && <small>未能提取正文{originalUrl(item.url) ? '，可到来源网站查看。' : '。'}</small>}
+    {preview ? <>
+      {short && <p className="news-preview__text">{short}{more && '…'}</p>}
+      {more && <small>节选 · 在完整页面继续阅读</small>}
+    </> : text && <Markdown source={text} />}
   </div>;
 }
 

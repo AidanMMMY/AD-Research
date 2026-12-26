@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Tag, Space, Button, Collapse, Input, Tabs } from 'antd';
 import {
   ReadOutlined,
@@ -93,22 +93,18 @@ const SCENARIOS: Scenario[] = [
 
 export default function Learning() {
   const navigate = useNavigate();
-  const location = useLocation();
-
-  // M20: 当从 Dashboard 「查看知识图谱」chip 跳过来时，自动展开「术语速查」面板。
-  const wantsTermsPanel = useMemo(
-    () => new URLSearchParams(location.search).get('panel') === 'terms',
-    [location.search]
-  );
+  const [params, setParams] = useSearchParams();
+  const wantsTermsPanel = params.get('panel') === 'terms';
   const [panelOpen, setPanelOpen] = useState(wantsTermsPanel);
-
-  // 2026-08-02 学习中心: 顶部 Tab —「知识库」(主题文章流, 默认) /
-  // 「我的收藏」(P1 稍后读列表) /「学习路径」(今日一课 + 场景教程 +
-  // 术语速查)。术语速查 deep link (?panel=terms) 落在「学习路径」里，
-  // 所以带参到达时强制切到该 Tab。
-  const [activeTab, setActiveTab] = useState<'feed' | 'bookmarks' | 'path'>(
-    wantsTermsPanel ? 'path' : 'feed'
-  );
+  const tab = params.get('tab');
+  const activeTab = wantsTermsPanel ? 'path' : tab === 'bookmarks' || tab === 'path' ? tab : 'feed';
+  const changeTab = (next: string) => {
+    const query = new URLSearchParams(params);
+    if (next === 'feed') query.delete('tab');
+    else query.set('tab', next);
+    if (next !== 'path') query.delete('panel');
+    setParams(query, {replace:true});
+  };
 
   // Adjust state during render (React docs pattern) instead of a
   // setState-in-effect: re-open the panel when the user re-arrives
@@ -118,7 +114,6 @@ export default function Learning() {
     setPrevWantsTermsPanel(wantsTermsPanel);
     if (wantsTermsPanel) {
       setPanelOpen(true);
-      setActiveTab('path');
     }
   }
 
@@ -142,7 +137,7 @@ export default function Learning() {
 
       <Tabs
         activeKey={activeTab}
-        onChange={(k) => setActiveTab(k as 'feed' | 'bookmarks' | 'path')}
+        onChange={changeTab}
         className="ad-mb-5"
         items={[
           {

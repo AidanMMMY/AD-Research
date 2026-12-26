@@ -31,7 +31,7 @@ import './NewsCard.css';
  * ``styles/global/pages-tools.css``, so no CSS moves with this file.
  *
  * This module also hosts the shared news meta helpers the detail
- * drawer needs (``NewsDetailDrawer.tsx`` imports them from here):
+ * preview needs (``NewsPreview.tsx`` imports them from here):
  * ``SOURCE_LABELS`` / ``MARKET_BADGE`` / ``EventCategoryTag`` /
  * ``ImportanceStars`` / ``formatBigNumber``.
  */
@@ -160,7 +160,7 @@ export function formatBigNumber(n: number): string {
  * 标的 chip —— 全站统一点击语义：点 chip 跳 ``/instruments/:symbol``
  * 标的详情；原「点击 chip 筛选 feed」挪到 chip 旁的独立小图标按钮
  * （FilterOutlined，title="筛选该标的"）。NewsCard 与
- * NewsDetailDrawer 共用本组件，保证两端行为一致。
+ * NewsPreview 共用本组件，保证两端行为一致。
  *
  * 单独成组件的另一个原因：``useNavigate`` 需要 Router 上下文，而
  * NewsCard 的部分单测在无 Router 环境渲染——symbols 为空时本组件
@@ -234,6 +234,7 @@ const DIFFICULTY_LABELS: Record<string, string> = {
 export default function NewsCard({
   article,
   onOpen,
+  disclosure,
   onPickSymbol,
   showBookmark = false,
   onToggleBookmark,
@@ -241,6 +242,7 @@ export default function NewsCard({
 }: {
   article: NewsArticle;
   onOpen: (a: NewsArticle) => void;
+  disclosure?: {id:string; 'aria-expanded':boolean; 'aria-controls'?:string};
   onPickSymbol: (sym: string) => void;
   /**
    * 学习中心 P1（2026-08-02）：是否渲染收藏（稍后读）按钮。
@@ -296,12 +298,13 @@ export default function NewsCard({
     // with the full button contract (role + tabIndex + Enter/Space).
     <div
       className="ad-news-card"
+      {...disclosure}
       role="button"
       tabIndex={0}
       aria-label={article.title_zh ?? article.title}
       onClick={() => onOpen(article)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (e.key === 'Enter' || e.key === ' ' || (e.key === 'Escape' && disclosure?.['aria-expanded'])) {
           e.preventDefault();
           onOpen(article);
         }

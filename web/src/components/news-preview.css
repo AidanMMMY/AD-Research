@@ -1,0 +1,38 @@
+.news-preview {
+  min-width: 0;
+  padding: 1px 0 0;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: auto;
+  color: var(--text-primary);
+}
+.news-preview .story-bar { margin-top: 0; padding-block: 6px; border: 0; }
+.news-preview .story-original { font-size: 13px; margin: 4px 0; }
+.news-preview .story-reading .news-preview__text {
+  font-size: 16px;
+  color: var(--text-primary);
+  line-height: 1.8;
+  max-width: 46em;
+  margin: 4px 0;
+  white-space: pre-line;
+}
+.news-preview__actions { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; margin-top: 8px; font-size: 14px; }
+.news-preview__actions a,.news-preview__actions button { padding: 7px 0; cursor: pointer; color: var(--text-secondary); }
+.news-preview__actions a:first-child { color: var(--accent); font-weight: 600; }
+.news-preview__actions button { border: 0; background: none; margin-left: auto; }
+.news-preview__actions :is(button,a):hover { text-decoration: underline; text-underline-offset: 3px; }
+.news-preview :focus-visible,[aria-controls][aria-expanded="true"].wire-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (width <= 680px) {
+  .news-preview .story-reading .news-preview__text { font-size: 15px; line-height: 1.75; }
+  .news-preview__actions { gap: 3px 14px; }
+  .news-preview__actions a,.news-preview__actions button { padding-block: 11px; }
+}
+
+.news-panel-line { width: 100%; min-width: 0; cursor: auto; }
+.news-panel-trigger { display: block; padding: 6px 0; color: var(--text-primary); background: transparent; border: 0; width: 100%; cursor: pointer; text-align: left; }
+.news-panel-trigger .news-list-panel__title-text { white-space: normal; overflow-wrap: anywhere; font-weight: 600; font-size: 15px; }
+.news-panel-trigger:hover .news-list-panel__title-text,.news-panel-trigger[aria-expanded="true"] .news-list-panel__title-text { color: var(--accent); }
+.news-panel-trigger .news-list-panel__title-row::after { content: "⌄"; font-size: 16px; color: var(--text-secondary); }
+.news-panel-trigger[aria-expanded="true"] .news-list-panel__title-row::after { transform: rotate(180deg); }
+.news-panel-line .news-list-panel__meta { flex-wrap: wrap; }

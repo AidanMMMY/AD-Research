@@ -43,3 +43,12 @@
 @container feed (width < 930px) {
   .wire-layout .dashboard-side-stack { max-height: none; overflow: visible; }
 }
+
+.wire-item[data-expanded="true"] { box-shadow: inset 3px 0 var(--accent); background: var(--bg-elevated); }
+.wire-item .news-preview { grid-column: 2; margin-top: -10px; }
+.wire-item .wire-head { display: flex; align-items: baseline; gap: 14px; justify-content: space-between; }
+.wire-chevron { flex: none; width: 8px; height: 8px; border: solid var(--text-secondary); border-width: 0 1.5px 1.5px 0; transform: translateY(-3px) rotate(45deg); margin-right: 5px; }
+.wire-head[aria-expanded="true"] .wire-chevron { transform: rotate(225deg); border-color: var(--accent); }
+@container feed (width < 615px) {
+  .wire-item .news-preview { grid-column: 1 / -1; margin: 0 6px 0 12px; }
+}
