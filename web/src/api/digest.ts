@@ -175,6 +175,7 @@ export interface PeriodicRadar {
     matches: number;
     previous: boolean;
     total: number;
+    overview_keys?: string[];
     topics: RadarTopic[];
     languages: Record<string, number>;
   } | null;

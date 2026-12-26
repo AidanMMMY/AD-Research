@@ -41,6 +41,7 @@ def correct_issue(db):
         topics=topics,
         version=2,
         focus="马来西亚",
+        overview_keys=[t["key"] for t in topics if "/马来西亚/" in t["key"]],
         headline="马来西亚车市 · 区分组装计划与渠道开业",
         summary="据当地报道，比亚迪计划在马来西亚开展本地组装。长城汽车的居銮网点已于 12 月 6 日开业。两者都不能证明本周新增订单或当地需求增长。",
         correction="保留三项有来源核对记录的主题。印度报道标题使用交付、内文使用出口，撤下该数量。专利、诉讼和上市预告缺少进一步证据，移入原版待核。",

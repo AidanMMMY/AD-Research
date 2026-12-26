@@ -1,6 +1,6 @@
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it} from 'vitest';
-import {parsePeriod, ReviewTrail} from '@/pages/Digest/OpportunityRadar';
+import {parsePeriod, RadarVerdict, ReviewTrail} from '@/pages/Digest/OpportunityRadar';
 
 afterEach(cleanup);
 it('keeps legacy editions unbadged and pending or contested work visible',()=>{
@@ -27,4 +27,54 @@ it('distinguishes provider length truncation from quota and from a conflicting c
   render(<ReviewTrail review={{ status: 'pending', stage: 'evidence', reason: 'output_truncated', total: 7 }} />);
   expect(screen.getByText(/提取证据阶段 · 模型输出达到长度上限，未采纳截断结果/)).toBeInTheDocument();
   expect(screen.queryByText(/两轮复核通过/)).toBeNull();
+});
+
+
+const disagreement = { key:'T2', status:'conflict', quote:'原题称交付', finding:'引用的是出口', reason:'统计口径不同' };
+
+it('places the exact model concern next to its topic and keeps the citation reachable', () => {
+  const review = {status:'held' as const, checks:[disagreement]};
+  const view = render(<RadarVerdict item="T2" review={review}/>);
+  expect(screen.getByText(/T2 · 复核有分歧/)).toBeVisible();
+  expect(screen.getByText(/统计口径不同/)).toBeVisible();
+  fireEvent.click(screen.getByText('查看核对依据'));
+  expect(screen.getByText('原题称交付')).toBeVisible();
+  view.rerender(<RadarVerdict item="P2" review={review}/>);
+  expect(screen.queryByText(/统计口径不同/)).toBeNull();
+  expect(screen.getByText(/P2 · 暂无完整核对记录/)).toBeVisible();
+});
+
+it('does not present a disputed legacy overview as a correction by the editor', () => {
+  const review = {status:'held' as const, checks:[{...disagreement, key:'OVERVIEW'}]};
+  const view = render(<RadarVerdict item="OVERVIEW" review={review}/>);
+  expect(screen.getByText(/旧版未单列主线材料/)).toBeVisible();
+  expect(screen.getByText(/统计口径不同/)).not.toBeVisible();
+  view.rerender(<RadarVerdict item="OVERVIEW" scope={['甲/印度/渠道']} review={review}/>);
+  expect(screen.getByText(/统计口径不同/)).toBeVisible();
+  expect(screen.getByText(/甲\/印度\/渠道/)).toBeInTheDocument();
+});
+
+it('distinguishes completed checks in a partial report from missing and duplicate results', () => {
+  const pass = {...disagreement, status:'pass', reason:'题目和材料一致'};
+  const review = {status:'pending' as const, checks:[pass]};
+  const view = render(<RadarVerdict item="T2" review={review}/>);
+  expect(screen.getByText('T2 · 材料核对通过')).toBeVisible();
+  for (const checks of [[pass,pass], [{...pass, quote:''}], [{...pass,status:'other'}], []]) {
+    view.rerender(<RadarVerdict item="T2" review={{...review,checks}}/>);
+    expect(screen.getByText(/暂无完整核对记录/)).toBeVisible();
+    expect(screen.queryByText(/材料核对通过/)).toBeNull();
+  }
+  view.rerender(<RadarVerdict item="T2"/>);
+  expect(view.container).toBeEmptyDOMElement();
+  view.rerender(<RadarVerdict item="T2" review={{status:'off'}}/>);
+  expect(view.container).toBeEmptyDOMElement();
+});
+
+it('does not certify an incomplete edition in the review index', () => {
+  const pass = {...disagreement, status:'pass'};
+  render(<ReviewTrail index={{T2:'制造', OVERVIEW:'主线'}} review={{status:'passed', total:2, checks:[pass]}}/>);
+  expect(screen.getByText(/核对记录不完整/)).toBeVisible();
+  expect(screen.queryByText(/两轮复核通过/)).toBeNull();
+  fireEvent.click(screen.getByText(/核对记录不完整/));
+  expect(screen.getByRole('button',{name:/主线.*待核/})).toBeVisible();
 });

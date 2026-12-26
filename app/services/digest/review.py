@@ -238,14 +238,27 @@ def review_radar(payload):
             )
         )
     if payload["topics"]:
+        keys = payload.get("overview_keys")
+        topics = payload["topics"]
+        if keys is None:
+            # Old snapshots did not record the headline's topic membership.
+            indices = [
+                i
+                for i, t in enumerate(topics)
+                if not payload.get("focus") or t["region"] == payload["focus"]
+            ]
+        else:
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                return {"status": "pending", "stage": "prepare", "reason": "overview_scope"}
+            indices = [i for i, t in enumerate(topics) if t["key"] in keys]
+            if [topics[i]["key"] for i in indices] != keys or len(set(keys)) != len(keys):
+                return {"status": "pending", "stage": "prepare", "reason": "overview_scope"}
+        if not indices or any(not rows[i][1].strip() for i in indices):
+            return {"status": "pending", "stage": "prepare", "reason": "overview_scope"}
         rows.append(
             (
                 "OVERVIEW",
-                "\n".join(
-                    rows[i][1]
-                    for i, t in enumerate(payload["topics"])
-                    if not payload.get("focus") or t["region"] == payload["focus"]
-                ),
+                "\n".join(rows[i][1] for i in indices),
                 payload["headline"] + " " + payload["summary"],
             )
         )

@@ -272,21 +272,32 @@ def _snapshot(db: Session, cutoff: date, period: str = "week") -> dict:
             if any(e["note"] for e in topic["evidence"]):
                 notes[topic["region"]] += 1
     focus = max(regions, key=lambda r: (notes[r], len(regions[r])), default=None)
+    # Freeze the exact inputs used to compose the headline. A regional
+    # label alone cannot separate automotive activity from commodity trade.
+    overview_keys = []
     if focus and len(regions[focus]) > 1:
+        overview_keys = [
+            t["key"] for t in featured if t["region"] == focus and t["lens"] != "对华贸易"
+        ]
         featured.sort(key=lambda t: t["region"] != focus)
         names = "、".join(sorted(regions[focus]))
         headline = f"{focus} · {names}的进展能否带来新增需求？"
         summary = f"本期有 {len(regions[focus])} 家企业涉及同一市场。先核对各自所处的阶段，再看当地行业总量和竞争对手份额，区分需求扩张与品牌替代。"
     elif featured:
         first = featured[0]
+        focus = first["region"]
+        overview_keys = [first["key"]]
         headline = f"{first['subject']} · {first['region']}的{first['lens']}线索"
         summary = first["question"]
     else:
         headline = "本期没有符合条件的线索"
         summary = "当前原题与词表没有形成匹配。请结合来源覆盖核查，不能由此推断市场没有变化。"
-    if {"比亚迪/马来西亚/本地制造", "长城汽车/马来西亚/渠道建设"} <= {
+    local_auto = {"比亚迪/马来西亚/本地制造", "长城汽车/马来西亚/渠道建设"}
+    if local_auto <= {
         t["key"] for t in featured if any(i["note"] for i in t["evidence"])
     }:
+        focus = "马来西亚"
+        overview_keys = [t["key"] for t in featured if t["key"] in local_auto]
         headline = "马来西亚车市：组装计划与渠道扩张，哪一步能转化为订单？"
         summary = "比亚迪指向本地组装，长城汽车扩展销售与售后网络。前者要等产线和采购落地，后者要看单店销量。两条报道都不能直接证明当地汽车需求上升。"
     lookback = []
@@ -332,7 +343,8 @@ def _snapshot(db: Session, cutoff: date, period: str = "week") -> dict:
         "days": len(days),
         "calendar_days": (cutoff - first_date).days,
         "headline": headline,
-        "focus":focus if focus and len(regions[focus])>1 else (featured[0]["region"] if featured else None),
+        "focus": focus,
+        "overview_keys": overview_keys,
         "summary": summary,
         "version": 1,
         "start": first_date.isoformat(),
@@ -384,8 +396,13 @@ def publish_edition(
             raise
         return {"skipped": True, "skip_reason": "already_published", "written": 0}
     status = payload["review"]["status"]
+    reason = None
+    if status not in ("off", "passed"):
+        reason = "review_" + status
+    elif payload["review"].get("coverage_gap"):
+        reason = "coverage_gaps"
     return {
-        **({"partial_reason": "review_" + status} if status not in ("off", "passed") else {}),
+        **({"partial_reason": reason} if reason else {}),
         "written": 1,
         "scanned": payload["scanned"],
         "topics": payload["total"],

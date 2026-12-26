@@ -155,6 +155,7 @@ def _resolve_status(result: Any) -> str:
     * ``result['failed']`` is a non-empty list, or a non-zero error
       counter (e.g. FRED's ``"failed": -1``) → ``'partial'`` /
       ``'failed'`` (a non-list signal we treat as ``failed``)
+    * An empty failure list does not override error or partial_reason.
     * otherwise → ``'success'``
     """
     if not isinstance(result, dict):
@@ -162,14 +163,14 @@ def _resolve_status(result: Any) -> str:
     if result.get("skipped"):
         return "skipped"
     failed = result.get("failed")
-    if isinstance(failed, list):
+    if isinstance(failed, list) and failed:
         # The macro refreshers use ``['__job__']`` as a sentinel for
         # "the whole batch crashed" (typically via the outermost
         # ``except`` guard). Treat that as a hard failure rather than
         # a partial success.
         if failed == ["__job__"]:
             return "failed"
-        return "partial" if failed else "success"
+        return "partial"
     if isinstance(failed, int) and failed != 0:
         # Macro-job convention: -1 means "the whole job crashed" while
         # a positive int means "N series failed but the job survived".

@@ -99,3 +99,115 @@ def test_periods_and_observability(db_session):
     assert payload["topics"][0]["filing"] is None
     assert payload["sources"][0]["last"] is None and payload["matches"] == 2
     assert radar._snapshot(db_session, date(2026, 9, 1), "month")["matches"] == 1
+
+
+def test_overview_tracks_only_its_own_subjects_without_dropping_other_checks(
+    db_session, monkeypatch
+):
+    from app.services.digest import review
+
+    _add(db_session, 10, "BYD assembly in Malaysia")
+    _add(db_session, 11, "GWM Malaysia opens a showroom")
+    _add(db_session, 12, "BYD receives a patent in Malaysia")
+    _add(db_session, 13, "BYD announces deliveries in India")
+    monkeypatch.setattr(radar, "annotation", lambda *_: {"basis": "原始资料", "text": "待核"})
+    item = radar._snapshot(db_session, CUTOFF)
+    assert item["focus"] == "马来西亚"
+    assert set(item["overview_keys"]) == {"比亚迪/马来西亚/本地制造", "长城汽车/马来西亚/渠道建设"}
+    calls = []
+
+    def capture(rows):
+        calls.append(rows)
+        return {"status": "held"}
+
+    monkeypatch.setattr(review, "verify", capture)
+    assert review.review_radar(item)["status"] == "held"
+    (rows,) = calls
+    assert [r[0] for r in rows] == ["T1", "T2", "T3", "T4", "OVERVIEW"]
+    assert "patent" in str(rows[:-1]) and "India" in str(rows[:-1])
+    overview = rows[-1][1]
+    assert "assembly" in overview and "showroom" in overview
+    assert "patent" not in overview and "India" not in overview
+    for bad in ([], 13, [None], ["unmatched"], [item["overview_keys"][0]] * 2):
+        assert review.review_radar({**item, "overview_keys": bad}) == {
+            "status": "pending",
+            "stage": "prepare",
+            "reason": "overview_scope",
+        }
+    assert len(calls) == 1
+
+
+def test_single_and_regional_overview_membership(db_session):
+    _add(db_session, 1, "BYD assembly in Malaysia")
+    _add(db_session, 2, "BYD opens a showroom in Malaysia")
+    single = radar._snapshot(db_session, CUTOFF)
+    assert single["overview_keys"] == [single["topics"][0]["key"]]
+    _add(db_session, 3, "GWM Malaysia opens a showroom")
+    _add(db_session, 4, "BYD factory in Thailand")
+    regional = radar._snapshot(db_session, CUTOFF)
+    assert len(regional["topics"]) == 4
+    assert len(regional["overview_keys"]) == 3
+    assert all("/马来西亚/" in key for key in regional["overview_keys"])
+
+
+def test_empty_failure_list_does_not_mask_review_hold_or_error():
+    from app.core.etl_log_helper import _resolve_status
+
+    logged = {"written": 1, "failed": [], "partial_reason": "review_held"}
+    assert _resolve_status(logged) == "partial"
+    assert _resolve_status({**logged, "error": "failed"}) == "failed"
+    assert _resolve_status({**logged, "failed": ["__job__"]}) == "failed"
+    assert _resolve_status({**logged, "skipped": True}) == "skipped"
+    assert _resolve_status({"failed": []}) == "success"
+    assert _resolve_status({"failed": ["scan_cap"]}) == "partial"
+
+
+def test_passed_review_with_missing_days_is_not_an_unqualified_success(db_session, monkeypatch):
+    from app.core.etl_log_helper import _resolve_status
+    from app.services.digest import delivery, review
+
+    _add(db_session, 1, "BYD assembly in Malaysia")
+    monkeypatch.setattr(review, "verify", lambda _: {"status": "passed"})
+    monkeypatch.setattr(delivery, "enqueue", lambda *_: (_ for _ in ()).throw(AssertionError()))
+    result = radar.publish_edition(db_session, NOW)
+    assert result["written"] == 1 and result["partial_reason"] == "coverage_gaps"
+    assert _resolve_status(result) == "partial"
+
+
+def test_audit_reports_effective_version_without_replaying_or_emitting_content(db_session):
+    from app.models.digest import ReportDelivery
+    from scripts.audit_opportunity_radar import audit, review_counts
+
+    check = {"status": "pass", "quote": "private", "finding": "private", "reason": "private"}
+    checks = [{**check, "key": k} for k in ("T1", "P2", "OVERVIEW")]
+    review = {"status": "passed", "total": 3, "models": ["alpha", "beta"], "checks": checks}
+    payload = {
+        "topics": [{"key": "private"}],
+        "lookback": [{"new": []}, {"new": ["private"]}],
+        "days": 7,
+        "calendar_days": 7,
+        "summary": "private",
+        "review": review,
+    }
+    assert review_counts(payload)["review_pass_confirmed"]
+    for diff in (
+        {"checks": checks[:2]},
+        {"checks": [checks[0], checks[0], checks[2]]},
+        {"models": ["alpha", " Alpha "]},
+        {"checks": [checks[0], checks[1], {**checks[2], "status": "unknown"}]},
+    ):
+        assert not review_counts({**payload, "review": {**review, **diff}})["review_pass_confirmed"]
+    for name, state in (("week", "held"), ("week_v2", "pending")):
+        data = {**payload, "review": {**review, "status": state}}
+        db_session.add(OpportunityEdition(period=name, cutoff=CUTOFF, payload=data))
+    db_session.add(
+        ReportDelivery(
+            period="week", cutoff=CUTOFF, uid=7, address_hash="private", status="accepted"
+        )
+    )
+    db_session.flush()
+    out = audit(db_session, "week", CUTOFF)
+    assert out["week"]["selected"] and not out["week_v2"]["selected"]
+    assert out["delivery"] == {"accepted": 1}
+    assert "private" not in str(out)
+    assert "week" not in audit(db_session, "week", CUTOFF - radar.WEEK)
