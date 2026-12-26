@@ -8,6 +8,8 @@ PE, PB) from the stock_fundamental table.
 
 from collections.abc import Iterable
 from datetime import date as _date
+from itertools import groupby
+from math import isfinite
 
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
@@ -15,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.cache import cache_get, cache_set
 from app.models.etf import ETFHolding, ETFInfo, StockFundamental
 from app.schemas.etf import ETFFilterParams, ETFInfoResponse, ETFListResponse
+from app.services.holding_evidence import comparison_issues, snapshot_evidence
 from app.services.instrument_library import attach_bars, ordered, size_expression
 from app.services.venues import venue, venue_filter
 
@@ -456,175 +459,73 @@ class ETFService:
     # ------------------------------------------------------------------
 
     def get_holdings(self, code: str) -> dict:
-        """Return the latest holdings snapshot for an ETF.
-
-        Only returns rows belonging to the most recent reporting period
-        so callers never see mixed snapshots from different quarters.
-
-        Response shape::
-
-            {
-                "holdings": [
-                    {
-                        "etf_code": str,
-                        "holding_code": str,
-                        "holding_name": str | None,
-                        "weight": float | None,
-                        "shares": float | None,
-                        "market_value": float | None,
-                        "holdings_as_of_date": date | None,
-                    },
-                    ...
-                ],
-                "holdings_as_of_date": date | None,
-            }
-
-        The top-level ``holdings_as_of_date`` is the max of the per-row
-        ``holdings_as_of_date`` so callers can render a single "as of"
-        hint without having to scan the list. Returns ``None`` for the
-        field when no row carries a date (pre-migration snapshots).
-
-        Backwards-compat: the call is purely additive — callers that
-        ignore the new field keep working unchanged.
-        """
-        # 2026-07-26: only return the latest snapshot period. Before this
-        # fix the method returned ALL rows across every historical period,
-        # causing duplicate holding_code entries when the ETF had data from
-        # multiple reporting quarters.
+        """Use the same evidence policy for the latest and dated snapshots."""
         latest_date = (
             self.db.query(func.max(ETFHolding.holdings_as_of_date))
             .filter(ETFHolding.etf_code == code)
             .scalar()
         )
-        if latest_date is None:
-            rows = (
-                self.db.query(ETFHolding)
-                .filter(ETFHolding.etf_code == code)
-                .order_by(ETFHolding.weight.desc().nullslast())
-                .all()
-            )
-        else:
-            rows = (
-                self.db.query(ETFHolding)
-                .filter(
-                    ETFHolding.etf_code == code,
-                    ETFHolding.holdings_as_of_date == latest_date,
-                )
-                .order_by(ETFHolding.weight.desc().nullslast())
-                .all()
-            )
-        name_map = self._holding_name_map([h.holding_code for h in rows])
-        # 2026-07-26: deduplicate by base stock code (strip ".SZ"/".SH").
-        # The raw data source sometimes returns the same holding twice —
-        # once with exchange suffix (300502.SZ) and once without (300502),
-        # with nearly identical weights. Keep the row with the higher weight.
-        deduped: dict[str, dict] = {}
-        for h in rows:
-            base_code = h.holding_code.split(".")[0] if "." in h.holding_code else h.holding_code
-            w = float(h.weight) if h.weight is not None else 0
-            existing = deduped.get(base_code)
-            existing_w = float(existing.weight) if existing and existing.weight is not None else 0
-            if existing is None or w > existing_w:
-                deduped[base_code] = h
-        holdings = [
-            {
-                "etf_code": h.etf_code,
-                "holding_code": h.holding_code,
-                "holding_name": name_map.get(h.holding_code, h.holding_name),
-                "weight": float(h.weight) if h.weight is not None else None,
-                "shares": float(h.shares) if h.shares is not None else None,
-                "market_value": float(h.market_value)
-                if h.market_value is not None
-                else None,
-                "holdings_as_of_date": h.holdings_as_of_date,
-            }
-            for h in deduped.values()
-        ]
-        as_of = max(
-            (h.holdings_as_of_date for h in rows if h.holdings_as_of_date),
-            default=None,
-        )
-        return {"holdings": holdings, "holdings_as_of_date": as_of}
+        return self.get_holdings_by_date(code, latest_date)
 
-    def get_holdings_by_date(self, code: str, as_of_date) -> dict:
-        """Return the holdings for an ETF on a specific reporting date.
-
-        Mirrors :py:meth:`get_holdings` but filters to a single
-        ``holdings_as_of_date`` snapshot. Rows with NULL
-        ``holdings_as_of_date`` are intentionally excluded — they
-        represent pre-migration data that cannot be attributed to any
-        specific quarter.
-
-        The top-level ``holdings_as_of_date`` echoes the requested
-        date so the frontend can render a stable "as of" hint even
-        when the underlying data has gaps. The new ``snapshot_date``
-        field is populated with the same value for callers that have
-        migrated to the upsert identity column.
-        """
+    def get_holdings_by_date(self, code: str, as_of_date: _date | None) -> dict:
+        """Keep every original row, including ambiguous codes and legacy undated rows."""
         rows = (
             self.db.query(ETFHolding)
             .filter(
                 ETFHolding.etf_code == code,
                 ETFHolding.holdings_as_of_date == as_of_date,
             )
-            .order_by(ETFHolding.weight.desc().nullslast())
+            .order_by(ETFHolding.weight.desc().nullslast(), ETFHolding.holding_code, ETFHolding.id)
             .all()
         )
+        evidence = snapshot_evidence(rows, as_of_date)
         name_map = self._holding_name_map([h.holding_code for h in rows])
         holdings = [
             {
                 "etf_code": h.etf_code,
                 "holding_code": h.holding_code,
-                "holding_name": name_map.get(h.holding_code, h.holding_name),
-                "weight": float(h.weight) if h.weight is not None else None,
+                "holding_name": h.holding_name or name_map.get(h.holding_code),
+                "weight": float(h.weight) if h.weight is not None and isfinite(h.weight) else None,
                 "shares": float(h.shares) if h.shares is not None else None,
-                "market_value": float(h.market_value)
-                if h.market_value is not None
-                else None,
+                "market_value": float(h.market_value) if h.market_value is not None else None,
                 "holdings_as_of_date": h.holdings_as_of_date,
-                "snapshot_date": h.holdings_as_of_date,
+                "snapshot_date": h.snapshot_date,
+                "source": h.source,
             }
             for h in rows
         ]
         return {
+            **evidence,
             "holdings": holdings,
             "holdings_as_of_date": as_of_date,
-            "snapshot_date": as_of_date,
+            "snapshot_date": None if "date_conflict" in evidence["quality_issues"] else as_of_date,
         }
 
     def list_holdings_snapshots(self, code: str) -> list[dict]:
-        """Return the list of distinct reporting-period snapshots.
-
-        For each ``holdings_as_of_date`` we return the row count and
-        the sum of weights (when available) so the frontend can render
-        a timeline without re-fetching every snapshot. Sorted newest
-        first.
-        """
+        """Audit all periods in one narrow query, without selecting a winning source."""
         rows = (
             self.db.query(
-                ETFHolding.holdings_as_of_date.label("as_of"),
-                func.count(ETFHolding.id).label("cnt"),
-                func.sum(ETFHolding.weight).label("sum_w"),
-                func.count(ETFHolding.weight).label("known"),
-                func.max(ETFHolding.source).label("src"),
+                ETFHolding.holdings_as_of_date,
+                ETFHolding.snapshot_date,
+                ETFHolding.holding_code,
+                ETFHolding.weight,
+                ETFHolding.source,
             )
             .filter(
                 ETFHolding.etf_code == code,
                 ETFHolding.holdings_as_of_date.isnot(None),
             )
-            .group_by(ETFHolding.holdings_as_of_date)
             .order_by(ETFHolding.holdings_as_of_date.desc())
-            .all()
         )
-        return [
-            {
-                "holdings_as_of_date": r.as_of,
-                "holding_count": int(r.cnt),
-                "total_weight": float(r.sum_w) if r.known == r.cnt and r.sum_w is not None else None,
-                "source": r.src,
-            }
-            for r in rows
-        ]
+        snapshots = []
+        for day, group in groupby(rows, key=lambda r: r.holdings_as_of_date):
+            period = list(group)
+            snapshots.append({
+                "holdings_as_of_date": day,
+                "holding_count": len(period),
+                **snapshot_evidence(period, day),
+            })
+        return snapshots
 
     def diff_holdings(
         self,
@@ -666,13 +567,21 @@ class ETFService:
         from_idx = _index(from_rows)
         to_idx = _index(to_rows)
         codes = set(from_idx) | set(to_idx)
+        before = snapshot_evidence(from_rows, from_date)
+        after = snapshot_evidence(to_rows, to_date)
+        issues = comparison_issues(before, after, from_date, to_date, codes)
+        # Legacy consumers can still compare the very same named observations
+        # with missing weights. Never infer membership changes from partial data.
+        if issues and (
+            from_idx.keys() != to_idx.keys()
+            or set(issues) - {"missing_weight", "under_ten", "unknown_source"}
+        ):
+            codes = set()
         name_map = self._holding_name_map(codes)
 
         entries: list[dict] = []
         added = removed = increased = decreased = unchanged = 0
         unknown = 0
-        from_total = 0.0
-        to_total = 0.0
         for hcode in codes:
             f = from_idx.get(hcode)
             t = to_idx.get(hcode)
@@ -680,11 +589,6 @@ class ETFService:
             t_w = float(t.weight) if (t is not None and t.weight is not None) else None
             f_s = float(f.shares) if (f is not None and f.shares is not None) else None
             t_s = float(t.shares) if (t is not None and t.shares is not None) else None
-
-            if f_w is not None:
-                from_total += f_w
-            if t_w is not None:
-                to_total += t_w
 
             if f is None:
                 status = "added"
@@ -744,9 +648,10 @@ class ETFService:
             )
         )
 
-        from_known = bool(from_rows) and all(r.weight is not None for r in from_rows)
-        to_known = bool(to_rows) and all(r.weight is not None for r in to_rows)
+        from_total = before["total_weight"] if codes else None
+        to_total = after["total_weight"] if codes else None
         return {
+            "quality_issues": issues,
             "from_date": from_date,
             "to_date": to_date,
             "entries": entries,
@@ -756,9 +661,9 @@ class ETFService:
             "decreased_count": decreased,
             "unchanged_count": unchanged,
             "unknown_count": unknown,
-            "total_weight_change": to_total - from_total if from_known and to_known else None,
-            "from_total_weight": from_total if from_known else None,
-            "to_total_weight": to_total if to_known else None,
+            "total_weight_change": (to_total - from_total if from_total is not None and to_total is not None else None),
+            "from_total_weight": from_total,
+            "to_total_weight": to_total,
         }
 
     def upsert_holdings(

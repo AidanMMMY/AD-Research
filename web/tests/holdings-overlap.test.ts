@@ -17,6 +17,14 @@ describe('ETF disclosed holdings', () => {
     expect(summary.stocks.find(s => s.code === '600000')?.exposure).toBeCloseTo(.07);
     expect(summary.funds[0].skipped).toBe(1);
   });
+  it('does not turn conflicting venue suffixes or share classes into overlap', () => {
+    const result = analyzeHoldings([
+      {...a, holdings:[holding('000001.SH', .2), holding('BRK.A', .1)]},
+      {...b, holdings:[holding('000001.SZ', .2), holding('BRK.B', .1)]},
+    ])!;
+    expect(result.stocks).toHaveLength(4);
+    expect(result.pairs[0].overlap).toBe(0);
+  });
   it('rejects unusable weights and empty fund data', () => {
     expect(analyzeHoldings([a,{...b,allocation:0}])).toBeNull();
     expect(analyzeHoldings([a,{...b,holdings:[holding('C',null)]}])).toBeNull();

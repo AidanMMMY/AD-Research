@@ -9,12 +9,12 @@
  *   - ``EtfHoldingsDiffView``    — 两期持仓 diff（自带 from/to 状态与查询）
  *
  * 深链页 ``/etfs/:code/holdings-history`` 与标的详情页的 EtfHoldingsModule
- * 共用这三块，后端端点零改动（见 ``api/etfHoldingsHistory.ts``）。
+ * 共用同一套来源与数据质量口径（见 ``api/etfHoldingsHistory.ts``）。
  */
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Select, Space, Table, Tooltip } from 'antd';
+import { Alert, Select, Space, Table, Tooltip } from 'antd';
 import { ArrowRightOutlined, DiffOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import Panel from '@/components/Panel';
@@ -28,10 +28,10 @@ import { etfHoldingsHistoryApi } from '@/api/etfHoldingsHistory';
 import { useSettingsStore } from '@/stores/settings';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { NULL_PLACEHOLDER } from '@/utils/format';
-import { fmtShares, fmtWeight, isNavigableCode } from '@/utils/etfHoldings';
+import { comparableRun, evidenceReason, fmtShares, fmtWeight, holdingBasis, holdingSource, isNavigableCode } from '@/utils/etfHoldings';
 import { clickableProps } from '@/utils/a11y';
 import './EtfHoldingsAnalytics.css';
-import type { ETFHoldingDiffEntry, ETFHoldingSnapshot } from '@/types/instrument';
+import type { ETFHoldingDiffEntry, ETFHoldingResponse, ETFHoldingSnapshot } from '@/types/instrument';
 
 const EMPTY_ARRAY: never[] = [];
 
@@ -52,27 +52,35 @@ const STATUS_META: Record<
 // KPI row
 // ---------------------------------------------------------------------------
 
+export function HoldingEvidence({ data }: { data: ETFHoldingResponse }) {
+  const reason = evidenceReason(data.quality_issues);
+  const sources = Object.entries(data.source_counts ?? {})
+    .map(([name, count]) => holdingSource(name) + ' ' + count + ' 条（' + holdingBasis(name) + '）').join(' · ');
+  return (
+    <div className="ehh-evidence" role="status">
+      {reason && <strong>{reason}，仅展示原始记录，暂停合计与对比。</strong>}
+      <span>{sources || '来源待核对'} · 共 {data.holdings.length} 条{!reason && ' · 仅为已披露部分'}</span>
+    </div>
+  );
+}
+
 export interface EtfHoldingsKpiRowProps {
   /** Snapshot list, newest first (from /holdings/snapshots). */
   snapshots: ETFHoldingSnapshot[] | undefined;
-  /** Aggregate of the latest disclosed rows, null if incomplete. */
-  latestTotalWeight: number | null;
   loading?: boolean;
 }
 
 export function EtfHoldingsKpiRow({
   snapshots,
-  latestTotalWeight,
   loading = false,
 }: EtfHoldingsKpiRowProps) {
   const list = snapshots ?? EMPTY_ARRAY;
   const latestDate = list[0]?.holdings_as_of_date ?? null;
   const previous = list[1] ?? null;
 
-  const totalWeightDelta = useMemo(() => {
-    if (latestTotalWeight === null || previous?.total_weight == null) return null;
-    return latestTotalWeight - previous.total_weight;
-  }, [latestTotalWeight, previous]);
+  const comparable = comparableRun(list);
+  const totalWeightDelta = comparable.length >= 2
+    ? comparable[0].total_weight! - comparable[1].total_weight! : null;
 
   return (
     <div className="ehh-kpi-row">
@@ -80,12 +88,12 @@ export function EtfHoldingsKpiRow({
       {list.length >= 2 && (
         <>
           <StatCard
-            title="上期"
+            title="上一记录期"
             value={previous?.holdings_as_of_date ?? NULL_PLACEHOLDER}
             loading={loading}
           />
           <StatCard
-            title="最新两期差（百分点）"
+            title="两期权重差（百分点）"
             value={
               totalWeightDelta === null
                 ? NULL_PLACEHOLDER
@@ -95,7 +103,7 @@ export function EtfHoldingsKpiRow({
           />
         </>
       )}
-      <StatCard title="可用期数" value={list.length} loading={loading} />
+      <StatCard title="收录期数" value={list.length} loading={loading} />
     </div>
   );
 }
@@ -112,7 +120,7 @@ export interface EtfHoldingsWeightTrendProps {
 export function EtfHoldingsWeightTrend({ snapshots, loading = false }: EtfHoldingsWeightTrendProps) {
   const isMobile = useIsMobile();
 
-  const known = (snapshots ?? EMPTY_ARRAY).filter(s => typeof s.total_weight === 'number');
+  const known = comparableRun(snapshots ?? EMPTY_ARRAY);
   const sparklineData = known.map(s => s.total_weight as number).reverse();
 
   if (loading) {
@@ -123,16 +131,14 @@ export function EtfHoldingsWeightTrend({ snapshots, loading = false }: EtfHoldin
     );
   }
   if (sparklineData.length < 2) {
-    // A single point would draw a meaningless flat line — compact empty state.
+    const next = snapshots?.[known.length];
+    const reason = next && (evidenceReason(next.quality_issues) || '来源不同');
     return (
-      <EmptyState
-        title="暂无权重走势数据"
-        description={
-          sparklineData.length === 1
-            ? '仅有 1 期权重完整，至少需要 2 期。'
-            : '暂无可汇总的完整权重。'
-        }
-      />
+      <div className="ehh-evidence" role="status">
+        {known.length === 1 && <b>{known[0].holdings_as_of_date} · {fmtWeight(known[0].total_weight)}</b>}
+        <span>{reason && next ? next.holdings_as_of_date + ' ' + reason + '。' : ''}
+          需相邻两期同源，且各有十条有效权重。</span>
+      </div>
     );
   }
   return (
@@ -141,6 +147,7 @@ export function EtfHoldingsWeightTrend({ snapshots, loading = false }: EtfHoldin
         <Sparkline data={sparklineData} width="100%" height={isMobile ? 32 : 48} />
       </div>
       <div className="ehh-sparkline-stats">
+        <span className="ad-text-small ad-text-secondary">{holdingSource(known[0].source)} · {holdingBasis(known[0].source)}</span>
         <span className="ad-text-small ad-text-tertiary">{known[0].holdings_as_of_date}</span>
         <span className="tabular-nums ad-text-primary">
           {fmtWeight(sparklineData[sparklineData.length - 1])}
@@ -329,8 +336,11 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
     </Space>
   );
 
-  const resultExtra = diffQ.data ? (
+  const reason = evidenceReason(diffQ.data?.quality_issues);
+  const diffSource = snapshots?.find(item => item.holdings_as_of_date === diffTo)?.source;
+  const resultExtra = diffQ.data && !reason && !diffQ.isError ? (
     <Space wrap>
+      <span className="ad-text-small ad-text-secondary">{holdingSource(diffSource)} · {holdingBasis(diffSource)}</span>
       {!!diffQ.data.unknown_count && <ThemeTag variant="warning">{diffQ.data.unknown_count} 项权重缺失</ThemeTag>}
       <Tooltip title="上期名单未见，无法据此判断实际买入">
         <ThemeTag variant="neutral">{diffQ.data.added_count} 新披露</ThemeTag>
@@ -355,6 +365,9 @@ export function EtfHoldingsDiffView({ code, snapshots, bare = false }: EtfHoldin
     <LoadingBlock size="md" label="对比持仓中…" />
   ) : diffQ.isError ? (
     <EmptyState title="持仓对比加载失败" description="请稍后刷新重试" />
+  ) : diffQ.data && reason ? (
+    <Alert type="warning" message="这两期暂不可比"
+      description={reason + '。可切换到单期明细核对来源，或另选两期。'} />
   ) : !diffQ.data || diffQ.data.entries.length === 0 ? (
     <EmptyState
       title="暂无对比数据"

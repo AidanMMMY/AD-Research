@@ -122,8 +122,8 @@ def get_etf_holdings(
 ):
     """Return holdings for an ETF, optionally scoped to a single reporting period.
 
-    With no ``date`` param: returns the latest top-N holdings (existing
-    behaviour, backwards-compatible).
+    With no ``date`` param, returns the latest raw disclosure. Check
+    ``quality_issues`` before using it for concentration or comparison.
 
     With ``date=YYYY-MM-DD``: returns the holdings snapshot whose
     ``holdings_as_of_date`` equals the requested date. The endpoint
@@ -178,9 +178,8 @@ def diff_etf_holdings(
     Returns per-holding weight + share deltas, status (added /
     removed / increased / decreased / unchanged), and aggregate
     counters. ``from`` is the earlier date and ``to`` is the later
-    date; the result is meaningless if the dates are swapped, but
-    the endpoint does not enforce ordering so the caller stays in
-    control.
+    date; inspect ``quality_issues`` before using the counters.
+    Missing or reversed periods and inconsistent sources withhold comparisons.
     """
     if not service.get_etf(code):
         raise HTTPException(status_code=404, detail=f"ETF {code} not found")

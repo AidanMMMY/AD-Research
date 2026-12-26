@@ -10,13 +10,26 @@ export function analyzeHoldings(baskets: Basket[]) {
   const total = baskets.reduce((sum, b) => sum + b.allocation, 0);
   if (baskets.length < 2 || new Set(baskets.map(b => b.fund)).size !== baskets.length ||
       !Number.isFinite(total) || baskets.some(b => !(b.allocation > 0))) return null;
+  // Preserve explicit venue identity whenever a six-digit code is ambiguous.
+  const venues = new Map<string, Set<string>>();
+  for (const { holdings } of baskets) {
+    for (const row of holdings) {
+      const match = /^(\d{6})\.(SH|SS|SZ|BJ)$/.exec(row.holding_code.trim().toUpperCase());
+      if (!match) continue;
+      const seen = venues.get(match[1]) ?? new Set<string>();
+      seen.add(match[2] === 'SS' ? 'SH' : match[2]);
+      venues.set(match[1], seen);
+    }
+  }
   const names = new Map<string, string>();
   const funds = baskets.map(({ fund, allocation, holdings }) => {
     const weights = new Map<string, number>();
     let skipped = 0;
     for (const row of holdings) {
       // Only normalize explicit mainland codes. Never collapse US class suffixes.
-      const id = row.holding_code.trim().toUpperCase().replace(/^(\d{6})\.(SH|SS|SZ|BJ)$/, '$1');
+      const raw = row.holding_code.trim().toUpperCase().replace(/^(\d{6})\.SS$/, '$1.SH');
+      const bare = raw.replace(/^(\d{6})\.(SH|SZ|BJ)$/, '$1');
+      const id = (venues.get(bare)?.size ?? 0) > 1 ? raw : bare;
       const weight = row.weight;
       if (!id || !weight || !Number.isFinite(weight) || weight < 0 || weight > 1) {
         skipped++;

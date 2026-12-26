@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios';
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Button,
@@ -9,7 +9,6 @@ import {
   Select,
   Space,
   Table,
-  Tag,
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -25,10 +24,10 @@ import { useCryptoSignals } from '@/hooks/useCrypto';
 import {
   EtfHoldingsDiffView,
   EtfHoldingsKpiRow,
+  HoldingEvidence,
   EtfHoldingsWeightTrend,
 } from '@/components/EtfHoldingsAnalytics';
-import { mergeHoldings } from '@/utils/etfHoldings';
-import { formatRelative } from '@/utils/datetime';
+import { holdingSource, isNavigableCode } from '@/utils/etfHoldings';
 import './TypeAwareModules.css';
 import type { ETFHoldingSnapshot } from '@/types/instrument';
 import type { InstrumentInfo } from '@/types/instrument';
@@ -83,22 +82,18 @@ function HoldingsSnapshotPicker({
 }) {
   const options = useMemo(() => {
     const list: { label: React.ReactNode; value: string }[] = [
-      { label: '最新 (auto)', value: '__latest__' },
+      { label: '最新报告期', value: '__latest__' },
     ];
     if (snapshots && snapshots.length) {
       for (const s of snapshots) {
         const date = s.holdings_as_of_date;
-        const relative = formatRelative(`${date}T00:00:00`);
         list.push({
           value: date,
           label: (
             <span className="type-aware-option">
               <span className="tabular-nums">{date}</span>
               <span className="ad-text-small ad-text-tertiary">
-                {relative || '刚刚'}
-              </span>
-              <span className="ad-text-small ad-text-tertiary">
-                · {s.holding_count}只
+                · {s.holding_count} 条{s.quality_issues?.length ? ' · 待核' : ''}
               </span>
             </span>
           ),
@@ -117,6 +112,7 @@ function HoldingsSnapshotPicker({
   return (
     <Select
       size="small"
+      aria-label="持仓报告期"
       className="type-aware-picker"
       value={value ?? '__latest__'}
       loading={snapshotsLoading}
@@ -135,7 +131,7 @@ function HoldingsSnapshotPicker({
  *   - 「明细 / 对比」Segmented：明细 = 单期快照表；对比 = 两期 diff
  *     （新增/减少/加仓/减仓，复用 EtfHoldingsAnalytics）
  *   - KPI 行（最新期/上期/累计权重变化/期数）+ 累计前10权重 sparkline
- *   - 明细表走 mergeHoldings 防御性去重（bare vs suffixed 代码）
+ *   - 原样展示各来源明细，不推断代码等价关系
  *   - 「持仓历史对比 →」深链到 /etfs/:code/holdings-history 完整页
  */
 function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
@@ -163,18 +159,11 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
 
   const snapshots = holdingsSnapshotsData?.items;
 
-  // 防御性去重：'300750' 与 '300750.SZ' 是同一只票（与深链页共用实现）
-  const mergedHoldings = useMemo(
-    () => mergeHoldings(holdingsData?.holdings ?? []).slice(0, 10),
-    [holdingsData],
-  );
-
-  // KPI 的最新期权重直接取快照元数据，避免为 KPI 多发一次 holdings 请求
-  const latestTotalWeight = snapshots?.[0]?.total_weight ?? null;
+  const rows = holdingsData?.holdings ?? [];
 
   return (
     <Panel
-      title="前十大持仓"
+      title="披露持仓"
       padding="md"
       extra={
         <Space size={8} wrap>
@@ -195,19 +184,17 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
               onChange={setSelectedSnapshotDate}
             />
           )}
-          <Button
-            type="link"
-            size="small"
-            onClick={() => navigate(`/etfs/${instrument.code}/holdings-history`)}
+          <Link
+            className="type-aware-history"
+            to={`/etfs/${instrument.code}/holdings-history` + (selectedSnapshotDate ? `?date=${selectedSnapshotDate}` : '')}
           >
             持仓历史对比 →
-          </Button>
+          </Link>
         </Space>
       }
     >
       <EtfHoldingsKpiRow
         snapshots={snapshots}
-        latestTotalWeight={latestTotalWeight}
         loading={snapshotsLoading}
       />
       <div key={view} className="ehh-mode-fade">
@@ -216,7 +203,7 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
           <>
             <div className="type-aware-weight-trend">
               <div className="ad-text-small ad-text-tertiary type-aware-weight-trend__label">
-                已披露持仓权重合计 · 仅含权重完整期
+                披露权重合计 · 最近连续同源记录
               </div>
               <EtfHoldingsWeightTrend snapshots={snapshots} loading={snapshotsLoading} />
             </div>
@@ -224,7 +211,7 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
               <Skeleton active paragraph={{ rows: 6 }} />
             ) : holdingsError ? (
               <Alert type="error" message="加载持仓数据失败" />
-            ) : !mergedHoldings.length ? (
+            ) : !holdingsData || !rows.length ? (
               <EmptyState
                 title="暂无持仓数据"
                 description={
@@ -235,12 +222,13 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
               />
             ) : (
               <div>
+                <HoldingEvidence data={holdingsData} />
                 <Table
-                  dataSource={mergedHoldings.map((h, idx) => ({ ...h, key: idx }))}
+                  dataSource={rows.map((h, idx) => ({ ...h, key: idx }))}
                   pagination={false}
                   size="small"
                   scroll={{ x: 'max-content' }}
-                  onRow={(row) => ({
+                  onRow={(row) => !isNavigableCode(row.holding_code) ? {} : ({
                     onClick: () => navigate(`/instruments/${row.holding_code}`),
                     onKeyDown: (e: React.KeyboardEvent<HTMLTableRowElement>) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -269,11 +257,14 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
                       render: (v: number | null) => (v != null ? `${(v * 100).toFixed(2)}%` : '—'),
                     },
                     {
+                      title: '来源', dataIndex: 'source', render: holdingSource,
+                    },
+                    {
                       title: '持股数',
                       dataIndex: 'shares',
                       key: 'shares',
                       align: 'right',
-                      // 移动端只留 代码/名称/权重 3 列（2026-08-03 移动端审计）
+                      // Keep the source beside the observed weight on mobile.
                       responsive: ['md'],
                       render: (v: number | null) => (v != null ? v.toLocaleString() : '—'),
                     },
@@ -294,19 +285,6 @@ function EtfHoldingsModule({ instrument }: { instrument: InstrumentInfo }) {
                     },
                   ]}
                 />
-                {holdingsData?.holdings_as_of_date && (
-                  <div className="type-aware-footer">
-                    <span>报告期：{holdingsData.holdings_as_of_date}</span>
-                    {selectedSnapshotDate && holdingsData.holdings_as_of_date !== selectedSnapshotDate && (
-                      <Tag color="processing">非默认快照</Tag>
-                    )}
-                    {holdingsData.holdings_as_of_date && (
-                      <span className="type-aware-footer-sub">
-                        ({formatRelative(`${holdingsData.holdings_as_of_date}T00:00:00`) || '刚刚'})
-                      </span>
-                    )}
-                  </div>
-                )}
               </div>
             )}
           </>
@@ -687,7 +665,7 @@ export default function TypeAwareModules({ instrument }: TypeAwareModulesProps) 
   const kind = getInstrumentModuleKind(instrument.instrument_type);
   switch (kind) {
     case 'holdings':
-      return <EtfHoldingsModule instrument={instrument} />;
+      return <EtfHoldingsModule key={instrument.code} instrument={instrument} />;
     case 'fundamentals':
       return <StockFundamentalsModule instrument={instrument} />;
     case 'market-data':

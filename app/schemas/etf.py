@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ETFInfoBase(BaseModel):
@@ -133,9 +133,17 @@ class ETFHoldingItem(BaseModel):
     market_value: float | None = None
     holdings_as_of_date: date | None = None
     snapshot_date: date | None = None
+    source: str | None = None
 
 
-class ETFHoldingResponse(BaseModel):
+class ETFHoldingEvidence(BaseModel):
+    source: str | None = None
+    source_counts: dict[str, int] = Field(default_factory=dict)
+    quality_issues: list[str] = Field(default_factory=list)
+    total_weight: float | None = None
+
+
+class ETFHoldingResponse(ETFHoldingEvidence):
     """Holdings response with the reporting-period echo.
 
     ``snapshot_date`` is the upsert identity used internally; the
@@ -148,7 +156,7 @@ class ETFHoldingResponse(BaseModel):
     snapshot_date: date | None = None
 
 
-class ETFHoldingSnapshotItem(BaseModel):
+class ETFHoldingSnapshotItem(ETFHoldingEvidence):
     """A single reporting-period snapshot descriptor.
 
     Returned by ``GET /etfs/{code}/holdings/snapshots`` so the frontend
@@ -157,8 +165,6 @@ class ETFHoldingSnapshotItem(BaseModel):
 
     holdings_as_of_date: date
     holding_count: int
-    total_weight: float | None = None
-    source: str | None = None
 
 
 class ETFHoldingSnapshotListResponse(BaseModel):
@@ -199,6 +205,7 @@ class ETFHoldingDiffResponse(BaseModel):
 
     from_date: date | None = None
     to_date: date | None = None
+    quality_issues: list[str] = Field(default_factory=list)
     entries: list[ETFHoldingDiffEntry]
     added_count: int
     removed_count: int

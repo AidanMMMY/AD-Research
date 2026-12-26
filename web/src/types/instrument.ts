@@ -118,7 +118,16 @@ export interface IndicatorData {
   return_1y?: number;
 }
 
+export interface ETFHoldingEvidence {
+  source?: string | null;
+  source_counts?: Record<string, number>;
+  quality_issues?: string[];
+  total_weight?: number | null;
+}
+
 export interface ETFHoldingItem {
+  source?: string | null;
+  snapshot_date?: string | null;
   etf_code: string;
   holding_code: string;
   holding_name: string | null;
@@ -128,7 +137,7 @@ export interface ETFHoldingItem {
   holdings_as_of_date: string | null;
 }
 
-export interface ETFHoldingResponse {
+export interface ETFHoldingResponse extends ETFHoldingEvidence {
   holdings: ETFHoldingItem[];
   holdings_as_of_date: string | null;
 }
@@ -137,20 +146,14 @@ export interface ETFHoldingResponse {
  * One row in the per-ETF holdings-snapshot index returned by
  * ``GET /etfs/{code}/holdings/snapshots``. The list is ordered newest
  * first so the frontend can default to the latest period without
- * sorting. ``holding_count`` lets the UI render a quick weight hint
- * ("10 holdings") next to the date in the selector. ``total_weight``
- * is the sum of holding weights for the period (typically close to
- * 1.0 for the top-10 disclosed window, less for sparse snapshots).
+ * sorting. Counts include all raw rows. Do not treat subtotals as
+ * comparable without a clean evidence check.
  */
-export interface ETFHoldingSnapshot {
+export interface ETFHoldingSnapshot extends ETFHoldingEvidence {
   /** ISO date string of the period the holdings are reported as of. */
   holdings_as_of_date: string;
   /** Number of holdings rows in that snapshot. */
   holding_count: number;
-  /** Sum of `weight` across the period, in decimal fraction (0.42 = 42%). */
-  total_weight?: number | null;
-  /** Optional data source tag (csindex, sse, manual, …). */
-  source?: string | null;
 }
 
 export interface ETFHoldingSnapshotsResponse {
@@ -179,6 +182,7 @@ export interface ETFHoldingDiffEntry {
 }
 
 export interface ETFHoldingDiffResponse {
+  quality_issues?: string[];
   from_date: string | null;
   to_date: string | null;
   entries: ETFHoldingDiffEntry[];

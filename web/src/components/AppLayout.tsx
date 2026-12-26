@@ -578,14 +578,17 @@ export default function AppLayout() {
     const current = taskFor(path);
     if (!current) return null;
     const base = current.path;
-    const tail = path.slice(base.length + 1);
+    const holdings = path.match(/^\/etfs\/([^/]+)\/holdings-history\/?$/);
+    const tail = holdings ? '' : path.slice(base.length + 1);
     const items: { label: string; path?: string }[] = [{ label: '今日', path: '/dashboard' }];
     const task = current.task;
     if (task.label !== labelFor(base) && task.paths.length > 1) {
       items.push({ label: task.label, path: task.paths[0] });
     }
     items.push({ label: tail ? DYNAMIC_SEGMENTS[base.slice(1)] || labelFor(base) : labelFor(base), path: base });
-    if (tail) items.push({ label: tail });
+    if (holdings) {
+      items.push({ label: holdings[1], path: '/instruments/' + holdings[1] }, { label: '持仓历史' });
+    } else if (tail) items.push({ label: tail });
     return items;
   }, [location.pathname]);
 

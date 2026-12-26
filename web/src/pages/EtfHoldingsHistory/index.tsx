@@ -6,14 +6,14 @@
  * 2026-07-27 合并改版：独立「ETF 持仓」菜单已并入标的详情页持仓模块
  * （TypeAwareModules → EtfHoldingsModule），本页降级为深链完整视图。
  * KPI / 权重走势 / 两期 diff 已抽为共享组件 ``components/EtfHoldingsAnalytics``，
- * 去重与格式化工具在 ``utils/etfHoldings.ts``。
+ * 来源核验与格式化工具在 ``utils/etfHoldings.ts``。
  *
  * Layout (light-clean, no glass effects):
  *   ┌──────────────────────────────────────────────────┐
  *   │ PageHeader  (标的 + 名称 + 简要描述)                │
  *   ├──────────────────────────────────────────────────┤
  *   │ KPI row       (最新期 / 上期 / 累计变化 / 期数)    │
- *   │ Sparkline     (已披露持仓权重合计 · 仅含权重完整期)                │
+ *   │ Sparkline     (披露权重合计 · 最近连续同源记录)                │
  *   ├──────────────────────────────────────────────────┤
  *   │ Timeline +   (左侧日期列)                         │
  *   │ Snapshots     (右侧选中期的快照表格)               │
@@ -28,9 +28,9 @@
  *   - GET /api/v1/etfs/{code}/holdings/diff?from=…&to=…
  */
 import { useMemo, useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Segmented, Space, Table, Tag, Tooltip, message } from 'antd';
+import { Button, Segmented, Space, Table, Tag, message } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import PageShell from '@/components/PageShell';
@@ -41,17 +41,16 @@ import EmptyState from '@/components/EmptyState';
 import LoadingBlock from '@/components/LoadingBlock';
 import ThemeTag from '@/components/ThemeTag';
 import LastUpdated from '@/components/LastUpdated';
-import InstrumentCodeTag from '@/components/InstrumentCodeTag';
 import {
   EtfHoldingsDiffView,
   EtfHoldingsKpiRow,
+  HoldingEvidence,
   EtfHoldingsWeightTrend,
 } from '@/components/EtfHoldingsAnalytics';
 import { useInstrumentDetail } from '@/hooks/useInstrumentList';
 import { etfHoldingsHistoryApi } from '@/api/etfHoldingsHistory';
 import { NULL_PLACEHOLDER } from '@/utils/format';
-import { fmtShares, fmtWeight, isNavigableCode, mergeHoldings } from '@/utils/etfHoldings';
-import { clickableProps } from '@/utils/a11y';
+import { fmtShares, fmtWeight, isNavigableCode, holdingSource, usableSnapshot, comparableRun } from '@/utils/etfHoldings';
 import './styles.css';
 import type { ETFHoldingItem, ETFHoldingSnapshot } from '@/types/instrument';
 
@@ -82,9 +81,11 @@ export default function EtfHoldingsHistoryPage() {
   const latestDate = snapshots[0]?.holdings_as_of_date ?? null;
 
   // -- Selected snapshot (timeline → table) --------------------------------
-  const [selection, setSelection] = useState<{ code: string; date: string }>();
-  const selectedDate = selection?.code === code && snapshots.some(s => s.holdings_as_of_date === selection.date)
-    ? selection.date : latestDate;
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('date');
+  const selectedDate = requested && snapshots.some(s => s.holdings_as_of_date === requested)
+    ? requested : latestDate;
+  const unknownDate = !!requested && !!latestDate && selectedDate !== requested;
 
   const holdingsQ = useQuery({
     queryKey: ['etf-holdings', code, selectedDate],
@@ -94,17 +95,8 @@ export default function EtfHoldingsHistoryPage() {
     retry: 1,
   });
 
-  // Holdings deduped by normalised code (bare + suffixed rows collapse).
-  const mergedHoldings = useMemo(
-    () => mergeHoldings(holdingsQ.data?.holdings ?? []),
-    [holdingsQ.data],
-  );
-
   // -- View mode (snapshot vs diff) ----------------------------------------
   const [view, setView] = useState<ViewMode>('snapshot');
-
-  // Compare consecutive reports, independent of the selected detail table.
-  const totalWeightLatest = snapshots[0]?.total_weight ?? null;
 
   // -- Handlers ------------------------------------------------------------
   const handleRefresh = async () => {
@@ -128,58 +120,33 @@ export default function EtfHoldingsHistoryPage() {
   const snapshotColumns: ColumnsType<ETFHoldingItem> = useMemo(
     () => [
       {
-        title: '#',
-        key: 'idx',
-        width: 48,
-        render: (_v, _r, idx) => <span className="tabular-nums">{idx + 1}</span>,
-      },
-      {
-        title: '代码',
+        title: '证券 / 代码',
         dataIndex: 'holding_code',
         key: 'holding_code',
-        width: 220,
-        render: (v: string) => (
-          <Space size={4}>
-            {/* No `name` prop — the adjacent 名称 column already shows it.
-                2026-08-25：整行点击收敛为仅代码 chip 可点（跳标的详情），
-                行本身不再整体可点，数字列不再被误带走。 */}
-            {isNavigableCode(v) ? (
-              <span
-                className="instrument-code-tag--clickable"
-                {...clickableProps(
-                  () => navigate(`/instruments/${v}`),
-                  { role: 'link' },
-                )}
-              >
-                <InstrumentCodeTag code={v} />
-              </span>
-            ) : (
-              <>
-                <InstrumentCodeTag code={v} />
-                <Tooltip title="代码缺少市场后缀，暂不支持跳转标的详情">
-                  <ThemeTag variant="neutral">未标准化</ThemeTag>
-                </Tooltip>
-              </>
-            )}
-          </Space>
-        ),
-      },
-      {
-        title: '名称',
-        dataIndex: 'holding_name',
-        key: 'holding_name',
-        ellipsis: true,
-        render: (v: string | null) => v ?? <span className="ad-text-tertiary">{NULL_PLACEHOLDER}</span>,
+        render: (code: string, row) => {
+          const label = (
+            <span className="ehh-security">
+              {row.holding_name && <span>{row.holding_name}</span>}
+              <span className="tabular-nums">{code}</span>
+            </span>
+          );
+          return isNavigableCode(code)
+            ? <Link to={'/instruments/' + encodeURIComponent(code)}>{label}</Link>
+            : label;
+        },
       },
       {
         title: '权重',
         dataIndex: 'weight',
         key: 'weight',
-        width: 110,
+        width: 88,
         align: 'right',
         render: (v: number | null) => (
           <span className="tabular-nums ad-text-primary">{fmtWeight(v)}</span>
         ),
+      },
+      {
+        title: '来源', dataIndex: 'source', width: 114, render: holdingSource,
       },
       {
         title: '股数',
@@ -202,7 +169,7 @@ export default function EtfHoldingsHistoryPage() {
         ),
       },
     ],
-    [navigate],
+    [],
   );
 
   // ------------------------------------------------------------------------
@@ -260,16 +227,15 @@ export default function EtfHoldingsHistoryPage() {
       {/* KPI Row — comparison cards only render with ≥2 disclosure periods. */}
       <EtfHoldingsKpiRow
         snapshots={snapshots}
-        latestTotalWeight={totalWeightLatest}
         loading={snapshotsQ.isLoading}
       />
 
       {/* Sparkline — cumulative top-10 weight trend */}
       <Panel
-        title="已披露持仓权重合计 · 仅含权重完整期"
+        title="披露权重合计 · 最近连续同源记录"
         extra={
           <span className="ad-text-small ad-text-tertiary">
-            {snapshots.filter((s) => typeof s.total_weight === 'number').length} 个披露期
+            {comparableRun(snapshots).length} 个披露期
           </span>
         }
         className="ad-mb-5"
@@ -316,7 +282,11 @@ export default function EtfHoldingsHistoryPage() {
                       <li key={s.holdings_as_of_date}>
                         <button
                           type="button"
-                          onClick={() => setSelection({ code, date: s.holdings_as_of_date })}
+                          onClick={() => {
+                            const next = new URLSearchParams(params);
+                            next.set('date', s.holdings_as_of_date);
+                            setParams(next, { replace: true });
+                          }}
                           aria-pressed={isActive}
                           className={`ehh-timeline-btn${isActive ? ' ehh-timeline-btn--active' : ''}`}
                         >
@@ -324,11 +294,11 @@ export default function EtfHoldingsHistoryPage() {
                             <span className="tabular-nums">{s.holdings_as_of_date}</span>
                             <Tag>{s.holding_count}</Tag>
                           </div>
-                          {s.total_weight !== null && s.total_weight !== undefined && (
+                          {usableSnapshot(s) ? (
                             <div className="ad-text-small ad-text-tertiary ehh-timeline-btn__weight">
                               合计 {fmtWeight(s.total_weight)}
                             </div>
-                          )}
+                          ) : <div className="ad-text-small ehh-timeline-btn__weight">仅供核对</div>}
                         </button>
                       </li>
                     );
@@ -349,14 +319,8 @@ export default function EtfHoldingsHistoryPage() {
                   '持仓明细'
                 )
               }
-              extra={
-                holdingsQ.data?.holdings_as_of_date ? (
-                  <span className="ad-text-small ad-text-tertiary">
-                    数据截至 {holdingsQ.data.holdings_as_of_date}
-                  </span>
-                ) : undefined
-              }
             >
+              {unknownDate && <p role="status">未收录指定报告期，现展示最新一期。</p>}
               {holdingsQ.isLoading ? (
                 <LoadingBlock size="md" label="加载持仓中…" />
               ) : holdingsQ.isError || snapshotsQ.isError ? (
@@ -367,14 +331,15 @@ export default function EtfHoldingsHistoryPage() {
                   description="可能是新披露期或数据未拉取"
                 />
               ) : (
-                <div className="ad-table-scroll">
+                <div>
+                  <HoldingEvidence data={holdingsQ.data} />
                   <Table
                     size="small"
-                    rowKey="holding_code"
+                    rowKey="rowId"
                     columns={snapshotColumns}
-                    dataSource={mergedHoldings}
+                    dataSource={holdingsQ.data.holdings.map((row, rowId) => ({ ...row, rowId }))}
                     pagination={false}
-                    scroll={{ x: 800 }}
+                    scroll={{ x: 602 }}
                   />
                 </div>
               )}
