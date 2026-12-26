@@ -3,7 +3,7 @@
 Uses the openai Python SDK with custom base_url pointing to MiniMax.
 Requires MINIMAX_API_KEY env var (or MINIMAX_CN_API_KEY for China endpoint).
 
-Default model: MiniMax-M3 (可通过 MINIMAX_MODEL env 覆盖)
+Subscription routes are scoped by workflow. MINIMAX_MODEL applies outside subscription mode.
 API docs: https://platform.minimax.io/docs
 """
 
@@ -51,14 +51,33 @@ _NO_KEY_MSG = (
 )
 
 
-def _subscription_model() -> str:
-    """Only the scheduled rating workflow can opt into MiniMax's third-party model."""
-    if trial.request_kind() == "rating" and trial.workflows():
-        selected = os.getenv("MINIMAX_SUBSCRIPTION_RATING_MODEL") or _DEFAULT_MODEL
-        if selected not in {_DEFAULT_MODEL, _RATING_MODEL}:
-            raise trial.TrialPaused("Unknown subscription rating model")
-        return selected
-    return _DEFAULT_MODEL
+_FLASH = "MiniMax-M3.1-Flash"
+_FLAGSHIP = "MiniMax-M4"
+_ADAPTIVE = {_FLASH, _FLAGSHIP}
+_SUBSCRIPTION_ROUTES = {
+    "digest": ("DIGEST", {_DEFAULT_MODEL, _FLASH}),
+    "rating": ("RATING", {_DEFAULT_MODEL, _RATING_MODEL}),
+    "news_summary": ("NEWS_SUMMARY", {_DEFAULT_MODEL, _RATING_MODEL, _FLASH}),
+    "news_translate": ("NEWS_TRANSLATE", {_DEFAULT_MODEL, _RATING_MODEL, _FLASH}),
+    "report_summary": ("REPORT_SUMMARY", {_DEFAULT_MODEL, _FLASH}),
+    "research": ("RESEARCH", {_DEFAULT_MODEL, _FLASH, _FLAGSHIP}),
+    "chat": ("CHAT", {_DEFAULT_MODEL, _FLASH}),
+    "translate": ("TRANSLATE", {_DEFAULT_MODEL, _RATING_MODEL, _FLASH}),
+    "summary": ("SUMMARY", {_DEFAULT_MODEL, _RATING_MODEL, _FLASH}),
+    "article": ("ARTICLE", {_DEFAULT_MODEL, _FLASH}),
+}
+
+
+def subscription_model() -> str:
+    """Only trust server configuration for the currently authorized workflow."""
+    kind = trial.request_kind()
+    if kind not in _SUBSCRIPTION_ROUTES or (kind in trial.WORKFLOWS and not trial.workflows()):
+        return _DEFAULT_MODEL
+    role, allowed = _SUBSCRIPTION_ROUTES[kind]
+    selected = os.getenv(f"MINIMAX_SUBSCRIPTION_{role}_MODEL") or _DEFAULT_MODEL
+    if selected not in allowed:
+        raise trial.TrialPaused("Unknown subscription model for workflow")
+    return selected
 
 
 class MiniMaxProvider(LLMProvider):
@@ -73,7 +92,7 @@ class MiniMaxProvider(LLMProvider):
         api_key = os.getenv("MINIMAX_CN_API_KEY", "") or os.getenv("MINIMAX_API_KEY", "")
         if trial.enabled():
             api_key = os.getenv("MINIMAX_CN_API_KEY", "")
-            model = _subscription_model()
+            model = subscription_model()
         self._available = bool(api_key) and trial.permitted() and not trial.uses_ark()
 
         # Use China endpoint if:
@@ -151,8 +170,8 @@ class MiniMaxProvider(LLMProvider):
         if self._client is None:
             raise RuntimeError("MiniMax unavailable")
         if trial.enabled() and (len(str(messages)) > 24000 or max_tokens > 4096):
-            raise trial.TrialPaused("M3 prompt exceeds context guard")
-        if trial.enabled() and self.model != _subscription_model():
+            raise trial.TrialPaused("Subscription prompt exceeds context guard")
+        if trial.enabled() and self.model != subscription_model():
             raise trial.TrialPaused("Subscription scope changed")
         with trial.reservation() as event:
             return self._generate(messages, max_tokens, temperature, event)
@@ -172,12 +191,24 @@ class MiniMaxProvider(LLMProvider):
             "article",
             *trial.WORKFLOWS,
         }
+        if self.model in _ADAPTIVE:
+            # Thinking cannot be disabled. Keep a bounded allowance separate from
+            # the requested answer and avoid the upstream default of max effort.
+            options = {
+                "max_tokens": max_tokens + 2048,
+                "extra_body": {
+                    "reasoning_effort": "medium" if self.model == _FLAGSHIP else "low",
+                },
+            }
+        else:
+            options = {
+                "max_tokens": max_tokens + 1024 if is_m3 else max_tokens,
+                "extra_body": {"thinking": {"type": "disabled"}} if compact else None,
+            }
+            if self.model != _RATING_MODEL:
+                options["temperature"] = 1.0 if is_m3 else temperature
         response = self._client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            temperature=1.0 if is_m3 else temperature,
-            max_tokens=max_tokens + 1024 if is_m3 else max_tokens,
-            extra_body={"thinking": {"type": "disabled"}} if compact else None,
+            model=self.model, messages=messages, **options
         )
         choice = response.choices[0] if response.choices else None
         usage = response.usage

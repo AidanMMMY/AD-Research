@@ -219,7 +219,10 @@ class DailyDigestService:
             raise ValueError("No failed digest to repair")
         self.db.rollback()
         started = datetime.now(UTC)
+        from app.services.llm.minimax_provider import subscription_model
+
         with trial.workflow("digest"):
+            expected_model = subscription_model()
             if trial.preflight_blocked():
                 raise trial.TrialPaused("MiniMax cooldown")
             ctx = collector.collect(target)
@@ -232,7 +235,7 @@ class DailyDigestService:
             self.db.rollback()  # Release the connection over the seven sequential HTTP calls.
             result = (self.generator or DigestGenerator()).generate(ctx)
         if not (
-            result.llm_model == "MiniMax-M3"
+            result.llm_model == expected_model
             and result.summary_md.strip()
             and result.content_md.strip()
             and [s["key"] for s in result.sections] == [spec.key for spec in SECTIONS]

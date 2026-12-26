@@ -1,3 +1,4 @@
+import os
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,7 +17,9 @@ OTHER = SimpleNamespace(id=74, role="admin")
 def gate(monkeypatch):
     monkeypatch.setenv("M3_TRIAL_USER_ID", str(OWNER.id))
     monkeypatch.delenv("M3_WORKFLOWS_ENABLED", raising=False)
-    monkeypatch.delenv("MINIMAX_SUBSCRIPTION_RATING_MODEL", raising=False)
+    for key in tuple(os.environ):
+        if key.startswith("MINIMAX_SUBSCRIPTION_"):
+            monkeypatch.delenv(key)
     monkeypatch.setenv("LLM_PROVIDER", "glm")
     monkeypatch.setenv("LLM_PROVIDER_CHAIN", "glm")
     monkeypatch.setenv("MINIMAX_CN_API_KEY", "test-only")
@@ -148,7 +151,8 @@ def test_scheduler_rechecks_owner_and_disallows_ark(subscription, monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["fresh", "failed", "429"])
-def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
+@pytest.mark.parametrize("target_model", ["MiniMax-M3", "MiniMax-M3.1-Flash"])
+def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode, target_model):
     from datetime import datetime
     from unittest.mock import Mock
 
@@ -158,6 +162,7 @@ def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
     from app.services.digest.context import PUBLIC_SCOPE, DigestContext
     from app.services.digest.service import DailyDigestService
 
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_DIGEST_MODEL", target_model)
     db = subscription
     day = datetime.now(SHANGHAI).date()
     ctx = DigestContext(
@@ -182,14 +187,18 @@ def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
     calls = []
 
     def create(**kw):
-        assert kw["model"] == "MiniMax-M3"
+        assert kw["model"] == target_model
+        if target_model == "MiniMax-M3.1-Flash":
+            assert kw["extra_body"] == {"reasoning_effort": "low"}
+            assert "temperature" not in kw
+            assert kw["max_tokens"] == (5048 if len(calls) < 6 else 2648)
         calls.append(kw["max_tokens"])
         if mode == "429":
             error = RuntimeError("redacted")
             error.status_code = 429
             raise error
         return SimpleNamespace(
-            model="MiniMax-M3",
+            model=target_model,
             usage=SimpleNamespace(
                 prompt_tokens=5,
                 completion_tokens=8,
@@ -220,7 +229,7 @@ def test_digest_real_chain_at_mock_boundary(subscription, monkeypatch, mode):
         assert len(calls) == 1 and db.query(DailyDigest).one().content_md == "空"
     else:
         row = service.generate(day, repair_failed=old)
-        assert row.summary_md == "摘要" and row.llm_model == "MiniMax-M3"
+        assert row.summary_md == "摘要" and row.llm_model == target_model
         assert row.status == "partial" and len(row.sections_json) == 6
         assert ("prior_failed_run" in row.data_snapshot_json) == old
         assert "prior_failed_run" not in _to_detail(row).data_snapshot_json
@@ -395,3 +404,51 @@ def test_subscription_cached_entity_requires_evidence(subscription):
             pipeline._filter_cached_symbols(result, text)
             assert bool(result.symbols) == bool(result.sentiment) == valid
             assert result.importance == 4
+
+
+@pytest.mark.parametrize("candidate", ["MiniMax-M4-Highspeed", "DeepSeek-Flash", "unknown"])
+def test_digest_unapproved_model_never_calls_provider(subscription, monkeypatch, candidate):
+    from app.services.llm.minimax_provider import MiniMaxProvider
+
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_DIGEST_MODEL", candidate)
+    with trial.workflow("digest"), pytest.raises(trial.TrialPaused, match="Unknown"):
+        MiniMaxProvider()
+    assert trial.report()["5h"]["attempts"] == 0
+
+
+@pytest.mark.parametrize("fault", ["wrong_model", "length", "empty", "no_usage"])
+def test_digest_flash_invalid_response_not_published(subscription, monkeypatch, fault):
+    from datetime import datetime
+
+    from app.models.digest import DailyDigest
+    from app.services.digest.collector import SHANGHAI, DigestDataCollector
+    from app.services.digest.context import DigestContext
+    from app.services.digest.service import DailyDigestService
+
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_DIGEST_MODEL", "MiniMax-M3.1-Flash")
+    day = datetime.now(SHANGHAI).date()
+    ctx = DigestContext(day, *DigestDataCollector.compute_window(day), macro={"items": [1]})
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs["model"])
+        return SimpleNamespace(
+            model="MiniMax-M3" if fault == "wrong_model" else kwargs["model"],
+            usage=None if fault == "no_usage" else SimpleNamespace(prompt_tokens=8, completion_tokens=2),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="length" if fault == "length" else "stop",
+                    message=SimpleNamespace(content="<think>hidden</think>" if fault == "empty" else "正文"),
+                )
+            ],
+        )
+
+    monkeypatch.setattr(
+        "app.services.llm.minimax_provider.OpenAI",
+        lambda **_: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+    )
+    service = DailyDigestService(subscription, collector=SimpleNamespace(collect=lambda d: ctx))
+    with pytest.raises(trial.TrialPaused):
+        service.generate(day)
+    assert calls == ["MiniMax-M3.1-Flash"]
+    assert subscription.query(DailyDigest).count() == 0
