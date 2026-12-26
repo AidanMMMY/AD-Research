@@ -22,7 +22,6 @@ from app.models.research import SentimentData
 from app.models.user import User
 from app.services.chat_service import ChatGenerationError, ChatService
 from app.services.llm import trial
-from app.services.news.evidence import trusted_sentiment
 from app.services.research_service import ResearchService
 from app.services.sentiment_service import SentimentFetchError, SentimentService
 from app.services.user_activity import record
@@ -127,6 +126,7 @@ class SentimentDataAggregateItem(BaseModel):
     bear: int
     neutral: int
     sparkline: list[float]
+    daily_scores: list[tuple[str, float | None, int]]
     name: str | None = None
     name_zh: str | None = None
     latest_title: str | None = None
@@ -385,7 +385,7 @@ def sentiment_data_aggregate(
     days: int = Query(7, ge=1, le=30),
     market: str | None = Query(
         None,
-        description="Filter by market bucket: a_share | us | crypto | all. Defaults to all.",
+        description="Filter by market bucket: cn_a (alias a_share) | us | crypto | all. Defaults to all.",
     ),
     limit: int = Query(100, ge=1, le=500),
     min_articles: int = Query(1, ge=1),
@@ -398,16 +398,16 @@ def sentiment_data_aggregate(
     a 14-day sparkline, and the latest title.  This is the backing endpoint
     for the SentimentOverview "按标的聚合" view.
     """
-    cutoff = datetime.utcnow() - timedelta(days=days)
+    as_of = datetime.now(UTC)
     rows = (
-        db.query(SentimentData)
-            .filter(trusted_sentiment())
-        .filter(SentimentData.published_at >= cutoff)
+        SentimentService(db).scored_window(days, as_of=as_of)
         .filter(SentimentData.instrument_code.isnot(None))
         .all()
     )
 
     market_filter = (market or "all").lower()
+    if market_filter == "cn_a":
+        market_filter = "a_share"
     if market_filter != "all":
         rows = [
             r for r in rows
@@ -433,7 +433,12 @@ def sentiment_data_aggregate(
     etf_by_code = {e.code: e for e in etf_rows}
 
     # Sparkline window: last 14 days, ascending, missing days padded with 0.
-    spark_end = datetime.utcnow().date()
+    # Keep the legacy UTC array for native clients. Web receives dated
+    # Beijing observations including partial boundary days and explicit gaps.
+    spark_end = as_of.date()
+    local_offset = timedelta(hours=8)
+    last_day = (as_of + local_offset - timedelta(microseconds=1)).date()
+    first_day = (as_of + local_offset - timedelta(days=days)).date()
     spark_start = spark_end - timedelta(days=13)
 
     items: list[SentimentDataAggregateItem] = []
@@ -442,7 +447,7 @@ def sentiment_data_aggregate(
             float(r.sentiment_score) for r in records
             if r.sentiment_score is not None
         ]
-        avg_score = sum(scores) / len(scores) if scores else 0.0
+        avg_score = sum(scores) / len(scores)
 
         if avg_score > 0.2:
             label = "positive"
@@ -457,12 +462,21 @@ def sentiment_data_aggregate(
 
         # Daily averages for the sparkline.
         daily: dict[Any, list[float]] = defaultdict(list)
+        local_daily: dict[Any, list[float]] = defaultdict(list)
         for r in records:
             if r.published_at is None or r.sentiment_score is None:
                 continue
-            day = r.published_at.date() if isinstance(r.published_at, datetime) else r.published_at
+            local_daily[(r.published_at + local_offset).date()].append(float(r.sentiment_score))
+            day = r.published_at.date()
             if spark_start <= day <= spark_end:
                 daily[day].append(float(r.sentiment_score))
+
+        daily_scores = []
+        for d in range((last_day - first_day).days + 1):
+            day = first_day + timedelta(days=d)
+            vals = local_daily.get(day, [])
+            avg = round(sum(vals) / len(vals), 4) if vals else None
+            daily_scores.append((day.isoformat(), avg, len(vals)))
 
         sparkline = []
         for d in range(14):
@@ -483,6 +497,7 @@ def sentiment_data_aggregate(
                 bear=bear,
                 neutral=neutral,
                 sparkline=sparkline,
+                daily_scores=daily_scores,
                 name=etf.name if etf else None,
                 name_zh=etf.name_zh if etf else None,
                 latest_title=latest.title,

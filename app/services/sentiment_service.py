@@ -9,7 +9,7 @@ GDELT: completely free, unlimited, pre-computed "tone" scores.
 
 import json
 import logging
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from typing import Any
 
@@ -178,60 +178,28 @@ class SentimentService:
     # Aggregate Sentiment
     # ------------------------------------------------------------------
 
+    def scored_window(self, lookback_days: int, *, as_of: datetime):
+        """Only use scores already available at the cutoff, by original publication."""
+        if as_of.utcoffset() is None:
+            raise ValueError("sentiment cutoff must be timezone-aware")
+        end = as_of.astimezone(UTC).replace(tzinfo=None)
+        return self.db.query(SentimentData).filter(
+            trusted_sentiment(),
+            SentimentData.sentiment_score.between(-1, 1),
+            SentimentData.published_at >= end - timedelta(days=lookback_days),
+            SentimentData.published_at < end,
+            SentimentData.ingested_at < end,
+        )
+
     def get_aggregate_sentiment(
-        self, instrument_code: str, lookback_days: int = 7
+        self, instrument_code: str, lookback_days: int = 7, *, as_of: datetime | None = None
     ) -> dict[str, Any] | None:
-        """Compute aggregate sentiment for an instrument."""
-        since = datetime.now() - timedelta(days=lookback_days)
-
-        records = (
-            self.db.query(SentimentData)
-            .filter(trusted_sentiment())
-            .filter(SentimentData.instrument_code == instrument_code)
-            .filter(SentimentData.ingested_at >= since)
-            .all()
-        )
-
-        if not records:
-            return None
-
-        scores = [float(r.sentiment_score) for r in records if r.sentiment_score is not None]
-        if not scores:
-            return None
-
-        avg_score = sum(scores) / len(scores)
-        positive = sum(1 for s in scores if s > 0.1)
-        negative = sum(1 for s in scores if s < -0.1)
-        neutral = len(scores) - positive - negative
-
-        if avg_score > 0.15:
-            label = "positive"
-        elif avg_score < -0.15:
-            label = "negative"
-        else:
-            label = "neutral"
-
-        instrument = (
-            self.db.query(ETFInfo)
-            .filter(ETFInfo.code == instrument_code)
-            .first()
-        )
-
-        return {
-            "instrument_code": instrument_code,
-            "name": instrument.name if instrument else None,
-            "name_zh": instrument.name_zh if instrument else None,
-            "avg_score": round(avg_score, 4),
-            "label": label,
-            "positive_count": positive,
-            "negative_count": negative,
-            "neutral_count": neutral,
-            "total_articles": len(scores),
-            "period_days": lookback_days,
-        }
+        """Use the same clock and inclusion rules as the daily report."""
+        rows = self.get_market_sentiment([instrument_code], lookback_days, as_of=as_of)
+        return rows[0] if rows else None
 
     def get_market_sentiment(
-        self, instrument_codes: list[str], lookback_days: int = 7
+        self, instrument_codes: list[str], lookback_days: int = 7, *, as_of: datetime | None = None
     ) -> list[dict[str, Any]]:
         """Get aggregate sentiment for multiple instruments.
 
@@ -244,16 +212,9 @@ class SentimentService:
         if not instrument_codes:
             return []
 
-        since = datetime.now() - timedelta(days=lookback_days)
-
-        # 1) Batch all sentiment rows for the requested codes in one query.
         sentiment_rows = (
-            self.db.query(SentimentData)
-            .filter(trusted_sentiment())
-            .filter(
-                SentimentData.instrument_code.in_(instrument_codes),
-                SentimentData.ingested_at >= since,
-            )
+            self.scored_window(lookback_days, as_of=as_of or datetime.now(UTC))
+            .filter(SentimentData.instrument_code.in_(instrument_codes))
             .all()
         )
         by_code: dict[str, list[SentimentData]] = {}
@@ -327,11 +288,12 @@ class SentimentService:
 
     @staticmethod
     def _parse_datetime(value: Any) -> datetime | None:
-        if not value:
+        if not value or isinstance(value, bool):
             return None
         try:
             if isinstance(value, int | float):
-                return datetime.fromtimestamp(value)
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except (ValueError, TypeError):
+                return datetime.fromtimestamp(value, UTC).replace(tzinfo=None)
+            stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return stamp.astimezone(UTC).replace(tzinfo=None) if stamp.tzinfo else stamp
+        except (ValueError, TypeError, OSError, OverflowError):
             return None

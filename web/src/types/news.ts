@@ -387,6 +387,8 @@ export interface SentimentAggregateItem {
   neutral: number;
   /** Daily average scores over the requested window (oldest -> newest). */
   sparkline: number[];
+  /** Local trading research clock (Beijing), missing observations remain null. */
+  daily_scores?: [day: string, average: number | null, count: number][];
   /** Title of the most recent record. */
   latest_title?: string | null;
   /** ``news_article.id`` of the most recent record, when available. */

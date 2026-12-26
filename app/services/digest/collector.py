@@ -525,17 +525,20 @@ class DigestDataCollector:
     def _collect_sentiment(self, ctx: DigestContext) -> None:
         from app.services.sentiment_service import SentimentService
 
-        codes = (ctx.watchlist or {}).get("codes") or []
+        codes = list(dict.fromkeys((ctx.watchlist or {}).get("codes") or []))
         if not codes:
             ctx.sentiment = []
             ctx.facts["sentiment"] = "（无标的，跳过情绪聚合）"
             return
         data = SentimentService(self.db).get_market_sentiment(
-            codes, lookback_days=3
+            codes, lookback_days=3, as_of=ctx.window_end
         )
         ctx.sentiment = data
 
-        lines = []
+        lines = [
+            f"跟踪样本 {len(codes)} 个标的中 {len(data)} 个有评分，"
+            "按截止前 72 小时内发布、截止前已入库的评分统计。"
+        ]
         for s in data:
             lines.append(
                 f"{s.get('name_zh') or s.get('name') or s.get('instrument_code')}"
@@ -544,7 +547,7 @@ class DigestDataCollector:
                 f"（正 {s.get('positive_count')}/负 {s.get('negative_count')}"
                 f"/中 {s.get('neutral_count')}，近 {s.get('period_days')} 日）"
             )
-        ctx.facts["sentiment"] = "\n".join(lines) if lines else "（窗口内无情绪数据）"
+        ctx.facts["sentiment"] = "\n".join(lines)
 
     # ------------------------------------------------------------------
     # 8. 卖方研报

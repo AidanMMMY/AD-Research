@@ -45,6 +45,7 @@ import Panel from '@/components/Panel';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
 import EmptyState from '@/components/EmptyState';
 import Sparkline from '@/components/Sparkline';
+import DailySentiment from './DailySentiment';
 import InstrumentCodeTag from '@/components/InstrumentCodeTag';
 import HelpPopover from '@/components/HelpPopover';
 import LoadingBlock from '@/components/LoadingBlock';
@@ -226,7 +227,7 @@ function heatmapColor(
 }
 
 /** Compute pie-slice percentage paths for bull/bear/neutral breakdown. */
-function PieBreakdown({ row }: { row: SymbolAggregate }) {
+function PieBreakdown({ row }: { row: Pick<SymbolAggregate, 'bull' | 'bear' | 'neutral'> }) {
   const total = row.bull + row.bear + row.neutral;
   if (total === 0) {
     return <span className="ad-text-small ad-text-tertiary">—</span>;
@@ -254,6 +255,8 @@ function PieBreakdown({ row }: { row: SymbolAggregate }) {
       <svg width={size} height={size}>
         {slices.map((s) => {
           if (s.value === 0) return null;
+          // SVG arcs with coincident endpoints are invisible.
+          if (s.value === total) return <circle key={s.label} cx={cx} cy={cy} r={r} fill={s.color} />;
           const start = (acc / total) * 2 * Math.PI;
           acc += s.value;
           const end = (acc / total) * 2 * Math.PI;
@@ -334,57 +337,6 @@ function labelToVariant(label: SentimentLabel | null | undefined): ThemeTagVaria
   return 'neutral';
 }
 
-/** Mini pie for bull/bear/neutral on a SentimentAggregateItem row. */
-function AggPieBreakdown({ row }: { row: SentimentAggregateItem }) {
-  const total = row.bull + row.bear + row.neutral;
-  if (total === 0) {
-    return <span className="ad-text-small ad-text-tertiary">—</span>;
-  }
-  const slices = [
-    { label: '多', value: row.bull, color: POLL_SLICE_COLORS.positive },
-    { label: '空', value: row.bear, color: POLL_SLICE_COLORS.negative },
-    { label: '中', value: row.neutral, color: POLL_SLICE_COLORS.neutral },
-  ];
-  const size = 56;
-  const r = 22;
-  const cx = size / 2;
-  const cy = size / 2;
-  let acc = 0;
-  return (
-    <Tooltip
-      title={
-        <div className="ad-tooltip-list">
-          <div>多 {(row.bull / total * 100).toFixed(0)}%</div>
-          <div>空 {(row.bear / total * 100).toFixed(0)}%</div>
-          <div>中 {(row.neutral / total * 100).toFixed(0)}%</div>
-        </div>
-      }
-    >
-      <svg width={size} height={size}>
-        {slices.map((s) => {
-          if (s.value === 0) return null;
-          const start = (acc / total) * 2 * Math.PI;
-          acc += s.value;
-          const end = (acc / total) * 2 * Math.PI;
-          const x1 = cx + r * Math.sin(start);
-          const y1 = cy - r * Math.cos(start);
-          const x2 = cx + r * Math.sin(end);
-          const y2 = cy - r * Math.cos(end);
-          const large = end - start > Math.PI ? 1 : 0;
-          return (
-            <path
-              key={s.label}
-              d={`M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
-              fill={s.color}
-            />
-          );
-        })}
-        <circle cx={cx} cy={cy} r={r * 0.45} fill="var(--card-bg)" />
-      </svg>
-    </Tooltip>
-  );
-}
-
 interface SentimentAggregateTableProps {
   data: SentimentAggregateItem[];
   loading: boolean;
@@ -445,7 +397,7 @@ function SentimentAggregateTable({
       sorter: (a, b) => a.avg_score - b.avg_score,
     },
     {
-      title: '文章数',
+      title: '评分数',
       dataIndex: 'count',
       key: 'count',
       align: 'right',
@@ -457,7 +409,7 @@ function SentimentAggregateTable({
       align: 'center',
       render: (_, row) => (
         <div className="ad-sentiment-breakdown">
-          <AggPieBreakdown row={row} />
+          <PieBreakdown row={row} />
           <span className="ad-sentiment-breakdown-text">
             多 {Math.round(row.bull)} / 空 {Math.round(row.bear)} / 中 {Math.round(row.neutral)}
           </span>
@@ -465,17 +417,10 @@ function SentimentAggregateTable({
       ),
     },
     {
-      title: '14日趋势',
+      title: '每日均分',
       key: 'sparkline',
       className: 'ad-sentiment-sparkline-col',
-      render: (_, row) => (
-        <Sparkline
-          data={row.sparkline}
-          width={120}
-          height={36}
-          style={{ width: '100%', minWidth: 80 }}
-        />
-      ),
+      render: (_, row) => <DailySentiment points={row.daily_scores} />,
     },
     {
       title: '最新资讯',
@@ -523,7 +468,7 @@ function SentimentAggregateTable({
       ...columns[2], title:'均分', render:(_,row) =>
         <span className="tabular-nums">{row.avg_score.toFixed(2)}<br/><small>{SENTIMENT_LABELS[row.label]}</small></span>,
     },
-    {...columns[3], title:'篇数'},
+    {...columns[3], title:'评分数'},
   ];
 
   return (
@@ -546,7 +491,7 @@ function SentimentAggregateTable({
         />
       ) : (
         <>
-        <p className="market-note">近 {days} 天 · {data.length} 个标的。14 日小图的零点可能包含缺样日。{small && '展开查看构成与最新资讯。'}</p>
+        <p className="market-note">近 {days} 天 · {data.length} 个标的。按发布时间滚动统计，以北京时间分日，首尾可能不足一天。空白表示无样本，中线上的点表示均分为零。{small && '展开查看构成与最新资讯。'}</p>
         <Table
           dataSource={data}
           columns={small ? compact : columns}
@@ -556,7 +501,7 @@ function SentimentAggregateTable({
           expandable={small ? {columnWidth:32, expandedRowRender:row => <>
             <div className="market-tools">
               <span>多 {row.bull} · 空 {row.bear} · 中 {row.neutral}</span>
-              <Sparkline data={row.sparkline} width={110} height={30} />
+              <DailySentiment points={row.daily_scores} />
             </div>
             <div>{row.latest_id ? <Link state={{fromList:'/sentiment'}} to={'/news/'+row.latest_id}>{row.latest_title}</Link>
               : row.latest_url ? <a target="_blank" rel="noopener noreferrer" href={row.latest_url}>{row.latest_title}</a> : row.latest_title}</div>
