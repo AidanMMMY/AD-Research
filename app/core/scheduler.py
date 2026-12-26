@@ -1369,9 +1369,9 @@ def run_etf_metadata_enrichment():
 def run_etf_holdings():
     """Run the A-share ETF top-10 holdings pipeline (daily 07:00 Asia/Shanghai).
 
-    Fetches the latest quarterly holdings for every active A-share ETF from
-    Akshare (primary) and falls back to Tushare. Existing snapshots are
-    replaced per (etf_code, holdings_as_of_date) for idempotency.
+    Eastmoney F10 leads, followed by one Tushare period pull and
+    targeted filing / Akshare fallbacks. Conflicting snapshots are
+    withheld; retries never delete historical holdings.
     """
     with redis_lock("etf_holdings", expire_seconds=7200) as acquired:
         if not acquired:

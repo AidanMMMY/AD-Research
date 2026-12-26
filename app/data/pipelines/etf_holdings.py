@@ -116,8 +116,15 @@ class ETFHoldingsPipeline(ETLPipeline):
             if self._undated_etfs:
                 status = "partial"
                 result.warnings.append("Withheld ETFs without a reliable reporting period")
+            if self._basket_conflicts:
+                status = "partial"
+                result.warnings.append("Withheld conflicting disclosure baskets")
             if not records:
-                status = "failed" if self._rejected_snapshots or self._undated_etfs else "skipped"
+                # An empty poll or a deterministic quality hold cannot be
+                # repaired by immediately fetching the entire universe again.
+                result.defer_retry = "next_scheduled_window"
+                rejected = self._rejected_snapshots or self._undated_etfs or self._basket_conflicts
+                status = "failed" if rejected else "skipped"
                 if status == "failed":
                     result.error = "No valid snapshots after quality checks"
             if status != "success":
@@ -126,11 +133,13 @@ class ETFHoldingsPipeline(ETLPipeline):
                     "missing_input_weights": self._missing_weights,
                     "rejected_snapshots": self._rejected_snapshots,
                     "invalid_weight_rows": self._invalid_weights,
+                    "basket_conflicts": self._basket_conflicts,
                     "withheld_etfs_date": self._undated_etfs,
                     "invalid_date_rows": self._invalid_dates,
                     "reason": (
                         "invalid_snapshot_date" if self._undated_etfs
                         else "invalid_weight" if self._rejected_snapshots
+                        else "basket_conflict" if self._basket_conflicts
                         else "missing_weights" if self._missing_weights
                         else "no_holdings_rows"
                     ),
@@ -206,11 +215,19 @@ class ETFHoldingsPipeline(ETLPipeline):
         # with retries it is far more reliable from the ECS host and
         # covers the overwhelming majority of equity ETFs.
         eastmoney_frames = self._fetch_eastmoney(etf_codes)
-        for _etf_code, df in eastmoney_frames.items():
-            if df is None or df.empty:
+        active = set(etf_codes)
+        primary_dates: dict[str, date | None] = {}
+        for fund, df in eastmoney_frames.items():
+            if (
+                fund not in active or df is None or df.empty or "etf_code" not in df
+                or not df["etf_code"].eq(fund).all()
+            ):
                 continue
-            all_frames.append(_stamp(df, eastmoney_f10_provider.SOURCE))
-        eastmoney_covered = set(eastmoney_frames.keys())
+            snapshot = _stamp(df, eastmoney_f10_provider.SOURCE)
+            all_frames.append(snapshot)
+            dates = set(snapshot["snapshot_date"].map(_report_date))
+            primary_dates[fund] = dates.pop() if len(dates) == 1 else None
+        eastmoney_covered = set(primary_dates)
         pending_codes = [c for c in etf_codes if c not in eastmoney_covered]
         logger.info(
             "[ETFHoldingsPipeline] Eastmoney F10: %d/%d ETFs covered, "
@@ -220,40 +237,48 @@ class ETFHoldingsPipeline(ETLPipeline):
 
         # --- Phase 2: one bulk Tushare call (paginated) for the remainder ---
         bulk_mapping: dict[str, pd.DataFrame] = {}
-        bulk_missing: list[str] = []
         bulk_error: str | None = None
         if pending_codes:
             try:
                 if tushare_provider is None:
                     tushare_provider = TushareProvider()
-                bulk_mapping, bulk_missing = tushare_provider.fetch_etf_holdings_batch(
-                    ts_codes=pending_codes,
+                # One existing market pull only. Also keep newer quarters for
+                # funds with a stale primary report, never merge the same day.
+                period = tushare_provider._latest_disclosed_period()
+                target = date.fromisoformat(period)
+                stale = [c for c, prior in primary_dates.items() if prior and prior < target]
+                requested = pending_codes + stale
+                response, _ = tushare_provider.fetch_etf_holdings_batch(
+                    ts_codes=requested, period=period,
                 )
+                for fund in requested:
+                    frame = response.get(fund)
+                    if (
+                        frame is None or frame.empty or "etf_code" not in frame
+                        or not frame["etf_code"].eq(fund).all()
+                    ):
+                        continue
+                    snapshot = _stamp(frame, "tushare")
+                    if fund in primary_dates and not (
+                        snapshot["snapshot_date"].map(_report_date).eq(target).all()
+                    ):
+                        continue
+                    bulk_mapping[fund] = snapshot
             except Exception as exc:
                 bulk_error = str(exc)
                 logger.warning(
                     "[ETFHoldingsPipeline] Tushare bulk pull failed: %s", exc,
                 )
 
-        for _etf_code, df in bulk_mapping.items():
-            if df is None or df.empty:
-                continue
-            all_frames.append(_stamp(df, "tushare"))
-
-        if bulk_error is not None and not bulk_mapping:
-            logger.info(
-                "[ETFHoldingsPipeline] Bulk pull returned 0 rows (%s); "
-                "falling back to per-ETF Akshare for %d ETFs.",
-                bulk_error, len(pending_codes),
-            )
-            fallback_targets = pending_codes
-        else:
-            logger.info(
-                "[ETFHoldingsPipeline] Tushare bulk pull: %d/%d remaining ETFs "
-                "covered, %d missing → Akshare fallback",
-                len(bulk_mapping), len(pending_codes), len(bulk_missing),
-            )
-            fallback_targets = bulk_missing
+        all_frames.extend(bulk_mapping.values())
+        fallback_targets = [c for c in pending_codes if c not in bulk_mapping]
+        logger.info(
+            "[ETFHoldingsPipeline] Bulk pull filled %d missing funds, %d newer periods, "
+            "%d still missing.",
+            len(pending_codes) - len(fallback_targets),
+            len(eastmoney_covered.intersection(bulk_mapping)),
+            len(fallback_targets),
+        )
 
         # --- Phase 3: cninfo 季报 / 中报 PDF (mid-priority) ---
         # Trips the cninfo ``fulltextSearch`` + ``pdfplumber`` pipeline
@@ -444,6 +469,55 @@ class ETFHoldingsPipeline(ETLPipeline):
                 exc,
             )
 
+    def _guard_baskets(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Allow exact retries and same-source additions, preserving old evidence."""
+        df = df.drop_duplicates()
+        keys = ["etf_code", "snapshot_date"]
+        blocked = {}
+        incoming = {}
+        for key, basket in df.groupby(keys, sort=False):
+            sources = set(basket["source"].fillna("").str.strip())
+            codes = basket["holding_code"].str.strip().str.upper()
+            if len(sources) != 1 or "" in sources:
+                blocked[key] = "unclear_source"
+            elif basket["_raw_holding_code"].isna().any() or codes.isin(("", "-", "--", "NAN")).any():
+                blocked[key] = "missing_code"
+            elif codes.duplicated().any():
+                blocked[key] = "duplicate_code"
+            elif len(basket) > 10:
+                blocked[key] = "over_ten"
+            else:
+                weights = dict(zip(basket["holding_code"], basket["weight"], strict=True))
+                incoming[key] = (next(iter(sources)), weights)
+
+        if incoming:
+            rows = self.db.query(
+                ETFHolding.etf_code, ETFHolding.snapshot_date, ETFHolding.holding_code,
+                ETFHolding.source, ETFHolding.holdings_as_of_date, ETFHolding.weight,
+            ).filter(ETFHolding.snapshot_date.in_({day for _, day in incoming}))
+            for fund, day, code, source, reported, prior_weight in rows:
+                key = (fund, day)
+                if key not in incoming:
+                    continue
+                provider, members = incoming[key]
+                if reported != day or source != provider:
+                    blocked[key] = "existing_origin"
+                elif code not in members:
+                    blocked.setdefault(key, "existing_members")
+                elif pd.isna(members[code]) and prior_weight is not None:
+                    # Mirror the upsert's COALESCE when checking the eventual total.
+                    members[code] = float(prior_weight)
+            for key, (_, weights) in incoming.items():
+                known = [w for w in weights.values() if pd.notna(w)]
+                if any(not 0 <= w <= 1 for w in known) or sum(known) > 1.005 + 1e-10:
+                    blocked.setdefault(key, "excess_weight")
+
+        self._basket_conflicts = dict(Counter(blocked.values()))
+        if not blocked:
+            return df
+        logger.warning("ETF basket conflicts by reason: %s", self._basket_conflicts)
+        return df.loc[~pd.MultiIndex.from_frame(df[keys]).isin(blocked)].copy()
+
     def load(self, df: pd.DataFrame) -> int:
         """Upsert holdings keyed on ``(etf_code, snapshot_date, holding_code)``.
 
@@ -478,6 +552,7 @@ class ETFHoldingsPipeline(ETLPipeline):
         self._undated_etfs = 0
         self._invalid_dates = {}
         self._invalid_weights = {}
+        self._basket_conflicts = {}
         if df is None or df.empty:
             return 0
 
@@ -499,11 +574,8 @@ class ETFHoldingsPipeline(ETLPipeline):
             r"\.(SZ|SH|BJ|US|HK)$", "", regex=True
         )
 
-        # FK guard: ``etf_holding.etf_code`` references ``etf_info.code``.
-        # The Tushare bulk pull returns the whole market for the period —
-        # including OTC ``.OF`` funds outside the requested whitelist —
-        # so rows whose etf_code is not in etf_info must be dropped here
-        # instead of letting one bad key fail the entire upsert batch.
+        # Keep the FK check independent of the provider whitelist. A fund
+        # may have disappeared since extraction or arrived via another source.
         valid_codes = {row.code for row in self.db.query(ETFInfo.code).all()}
         total_rows = len(df)
         df = df[df["etf_code"].astype(str).isin(valid_codes)]
@@ -560,25 +632,12 @@ class ETFHoldingsPipeline(ETLPipeline):
                 return 0
         df["weight"] = weights
 
-        # 2026-07-26 (cont'd): after normalisation the same stock may
-        # appear twice within a single extract batch (Eastmoney entry
-        # + Tushare entry for the same base code). Keep the row with
-        # the higher weight; when weights are equal, prefer the source
-        # that carries a name (Eastmoney → tushare → akshare → cninfo).
-        SOURCE_PRIORITY = {"eastmoney_f10": 0, "tushare": 1, "akshare": 2, "cninfo": 3}
-        df = df.sort_values(
-            by=["weight", "source"],
-            ascending=[False, True],
-            key=lambda col: (
-                col.fillna(-1)
-                if col.name == "weight"
-                else col.astype(str).map(SOURCE_PRIORITY).fillna(99)
-            ),
-        )
-        df = df.drop_duplicates(
-            subset=["etf_code", "snapshot_date", "holding_code"],
-            keep="first",
-        )
+        # An upsert cannot retract earlier members. Never assemble a
+        # snapshot by selecting the largest weight across providers, or
+        # splice a changed roster into the previously published basket.
+        df = self._guard_baskets(df)
+        if df.empty:
+            return 0
 
         self._missing_weights = int(df["weight"].isna().sum())
 

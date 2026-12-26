@@ -1056,6 +1056,9 @@ class TushareProvider(DataProvider):
             ``missing`` is the list of requested ``ts_codes`` (when
             provided) that did not appear in the response.
         """
+        requested = set(ts_codes) if ts_codes is not None else None
+        if requested is not None and not requested:
+            return {}, []
         if period is None:
             period = self._latest_disclosed_period()
 
@@ -1068,6 +1071,11 @@ class TushareProvider(DataProvider):
         normalized = self._normalize_fund_portfolio(raw, ts_code=None, limit=limit)
         if normalized.empty:
             return ({}, list(ts_codes) if ts_codes else [])
+
+        # The endpoint is market-wide. Restrict output after normalization:
+        # filtering earlier would change the legacy batch-level unit heuristic.
+        if requested is not None:
+            normalized = normalized.loc[normalized["etf_code"].isin(requested)]
 
         # Group by etf_code (= ts_code) for the per-ETF mapping.
         mapping: dict[str, pd.DataFrame] = {

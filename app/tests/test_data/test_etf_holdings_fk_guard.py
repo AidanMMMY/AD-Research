@@ -181,3 +181,95 @@ def test_empty_load_is_not_success(pipeline, monkeypatch):
     result = pipe.run()
     assert not result.success and pipe._log.status == "skipped"
     assert pipe._log.extra_data["reason"] == "no_holdings_rows"
+
+
+@pytest.mark.parametrize(
+    ("mutation", "reason"),
+    [("overlap", "unclear_source"), ("alias", "duplicate_code"), ("large", "over_ten")],
+)
+def test_conflicting_rosters_are_not_resolved_by_largest_weight(pipeline, monkeypatch, mutation, reason):
+    pipe, captured = pipeline
+    count = 11 if mutation == "large" else 2
+    df = _holdings_df(["510300.SH"] * count)
+    df.loc[1, "weight"] = 0.2
+    if mutation == "overlap":
+        df.loc[1, "source"] = "eastmoney_f10"
+    elif mutation == "alias":
+        df.loc[1, "holding_code"] = "600519.SH"
+    else:
+        df["holding_code"] = [str(600001 + i) for i in range(count)]
+    monkeypatch.setattr(pipe, "extract", lambda: df)
+    result = pipe.run()
+    assert result.quality == "failed" and captured == []
+    assert pipe._log.extra_data["basket_conflicts"] == {reason: 1}
+    assert pipe._log.extra_data["reason"] == "basket_conflict"
+
+
+@pytest.mark.parametrize(
+    ("provider", "code", "reason"),
+    [("eastmoney_f10", "600519", "existing_origin"), ("tushare", "600888", "existing_members")],
+)
+def test_existing_period_is_never_spliced_with_replacement_basket(pipeline, provider, code, reason):
+    from app.models.etf import ETFHolding
+
+    pipe, captured = pipeline
+    day = date(2026, 6, 30)
+    pipe.db.add(ETFHolding(
+        etf_code="510300.SH", holding_code=code, weight=.02, source=provider,
+        snapshot_date=day, holdings_as_of_date=day,
+    ))
+    pipe.db.commit()
+    df = _holdings_df(["510300.SH"] * 2)
+    df.loc[1, "snapshot_date"] = date(2026, 3, 31)
+    assert pipe.load(df) == 1
+    assert pipe._basket_conflicts == {reason: 1}
+    assert captured[0].rows[0]["snapshot_date"] == date(2026, 3, 31)
+    assert float(pipe.db.query(ETFHolding).one().weight) == .02
+
+
+def test_exact_repeats_are_idempotent(pipeline):
+    pipe, captured = pipeline
+    df = _holdings_df(["510300.SH"] * 2)
+    assert pipe.load(df) == 1
+    assert pipe._basket_conflicts == {}
+    assert len(captured[0].rows) == 1
+
+
+@pytest.mark.parametrize("reason", ["empty", "duplicate_code", "excess_weight", "missing_code"])
+def test_deterministic_holds_do_not_retry_the_market(pipeline, monkeypatch, reason):
+    pipe, captured = pipeline
+    frame = _holdings_df(["510300.SH", "510300.SH"])
+    frame["weight"] = [0.7, 0.4]
+    if reason == "excess_weight":
+        frame.loc[1, "holding_code"] = "600888"
+    if reason == "missing_code":
+        frame.loc[1, "holding_code"] = None
+    calls = []
+
+    def extract():
+        calls.append(1)
+        return pd.DataFrame() if reason == "empty" else frame
+
+    monkeypatch.setattr(pipe, "extract", extract)
+    monkeypatch.setattr("app.data.pipelines.base.time.sleep", lambda _: pytest.fail("retry"))
+    result = pipe.run_with_retry(max_attempts=2)
+    assert calls == [1] and not captured and result.defer_retry
+    if reason != "empty":
+        assert pipe._basket_conflicts == {reason: 1}
+
+
+def test_retained_weight_counts_towards_final_total(pipeline):
+    from app.models.etf import ETFHolding
+
+    pipe, captured = pipeline
+    day = date(2026, 6, 30)
+    pipe.db.add(ETFHolding(
+        etf_code="510300.SH", holding_code="600519", weight=.8, source="tushare",
+        snapshot_date=day, holdings_as_of_date=day,
+    ))
+    pipe.db.commit()
+    frame = _holdings_df(["510300.SH", "510300.SH"])
+    frame.loc[1, "holding_code"] = "600777"
+    frame["weight"] = [None, .3]
+    assert pipe.load(frame) == 0
+    assert not captured and pipe._basket_conflicts == {"excess_weight": 1}
