@@ -16,8 +16,10 @@ keep working unchanged.
 """
 
 import logging
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy import case, func
@@ -50,6 +52,34 @@ _EASTMONEY_WORKERS = 8
 _CNINFO_WORKERS = 3
 
 
+def _report_date(value) -> date | None:
+    """Reject ambiguous timestamps. Keep an explicit civil report date as supplied."""
+    if pd.isna(value):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        raw = str(value).strip()
+        if len(raw) in (8, 10) and "W" not in raw:
+            return date.fromisoformat(raw)
+    except ValueError:
+        pass
+    return None
+
+
+def _stamp(df: pd.DataFrame, source: str) -> pd.DataFrame:
+    """A missing reporting period must never acquire today's collection date."""
+    df = df.copy()
+    df["source"] = source
+    if "snapshot_date" not in df:
+        df["snapshot_date"] = df.get("holdings_as_of_date")
+    elif "holdings_as_of_date" in df:
+        df["snapshot_date"] = df["snapshot_date"].fillna(df["holdings_as_of_date"])
+    return df
+
+
 class ETFHoldingsPipeline(ETLPipeline):
     """Collect top-10 A-share ETF holdings: Eastmoney F10 → Tushare (bulk) → cninfo PDF → Akshare."""
 
@@ -75,21 +105,36 @@ class ETFHoldingsPipeline(ETLPipeline):
 
             records = self.load(raw_df)
             result.records = records
-            result.success = bool(records) or not self._rejected_snapshots
+            result.success = bool(records)
             status = "success"
             if self._missing_weights:
-                result.quality = status = "partial"
+                status = "partial"
                 result.warnings.append("Incoming weights missing")
-                self._log.extra_data = {"missing_input_weights": self._missing_weights}
             if self._rejected_snapshots:
-                status = "partial" if records else "failed"
+                status = "partial"
+                result.warnings.append("Withheld ETF snapshots with invalid weights")
+            if self._undated_etfs:
+                status = "partial"
+                result.warnings.append("Withheld ETFs without a reliable reporting period")
+            if not records:
+                status = "failed" if self._rejected_snapshots or self._undated_etfs else "skipped"
+                if status == "failed":
+                    result.error = "No valid snapshots after quality checks"
+            if status != "success":
                 result.quality = status
-                result.warnings.append("Invalid weight: withheld entire ETF snapshot")
-                self._log.extra_data = {"missing_input_weights": self._missing_weights,
-                                        "rejected_snapshots": self._rejected_snapshots,
-                                        "reason": "invalid_weight"}
-                if not records:
-                    result.error = "No valid snapshots after weight checks"
+                self._log.extra_data = {
+                    "missing_input_weights": self._missing_weights,
+                    "rejected_snapshots": self._rejected_snapshots,
+                    "invalid_weight_rows": self._invalid_weights,
+                    "withheld_etfs_date": self._undated_etfs,
+                    "invalid_date_rows": self._invalid_dates,
+                    "reason": (
+                        "invalid_snapshot_date" if self._undated_etfs
+                        else "invalid_weight" if self._rejected_snapshots
+                        else "missing_weights" if self._missing_weights
+                        else "no_holdings_rows"
+                    ),
+                }
             self._update_log(status=status, records=records, error=result.error)
         except Exception as exc:
             error_msg = str(exc)
@@ -154,17 +199,6 @@ class ETFHoldingsPipeline(ETLPipeline):
         all_frames: list[pd.DataFrame] = []
         akshare_provider = self.provider
         tushare_provider: TushareProvider | None = None
-        today = pd.Timestamp.utcnow().normalize().date()
-
-        def _stamp(df: pd.DataFrame, source: str) -> pd.DataFrame:
-            """Attach ``source`` and a ``snapshot_date`` mirrored from
-            ``holdings_as_of_date`` (falling back to today)."""
-            df = df.copy()
-            df["source"] = source
-            if "snapshot_date" not in df.columns:
-                df["snapshot_date"] = df.get("holdings_as_of_date")
-            df["snapshot_date"] = df["snapshot_date"].fillna(today)
-            return df
 
         # --- Phase 1: Eastmoney fund F10 (primary source) ---
         # Per-ETF quarterly disclosures fetched in a small thread pool.
@@ -369,7 +403,6 @@ class ETFHoldingsPipeline(ETLPipeline):
         if not failed_codes:
             return
         try:
-            from datetime import datetime
             now = datetime.now(UTC)
             # Try to bump retry_count where the row already exists;
             # otherwise insert a fresh row. Done in two statements
@@ -442,6 +475,9 @@ class ETFHoldingsPipeline(ETLPipeline):
         """
         self._rejected_snapshots = 0
         self._missing_weights = 0
+        self._undated_etfs = 0
+        self._invalid_dates = {}
+        self._invalid_weights = {}
         if df is None or df.empty:
             return 0
 
@@ -455,7 +491,9 @@ class ETFHoldingsPipeline(ETLPipeline):
         # that Eastmoney codes do not have. Stripping it makes the
         # upsert identity consistent across sources and prevents the
         # same real-world stock from becoming two rows.
-        df = df.copy()
+        df = df.reset_index(drop=True).copy()
+        if "source" not in df:
+            df["source"] = None
         df["_raw_holding_code"] = df["holding_code"]
         df["holding_code"] = df["holding_code"].astype(str).str.replace(
             r"\.(SZ|SH|BJ|US|HK)$", "", regex=True
@@ -479,6 +517,26 @@ class ETFHoldingsPipeline(ETLPipeline):
         if df.empty:
             return 0
 
+        # A row without a reliable period cannot be assigned to a basket.
+        # Hold this ETF for this pull only, leaving every earlier snapshot intact.
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        stamp = df["snapshot_date"].map(_report_date)
+        source = df["source"].where(
+            df["source"].isin(("eastmoney_f10", "tushare", "akshare", "cninfo")), "other"
+        )
+        bad_dates = stamp.map(lambda d: d is None or pd.isna(d) or d > today)
+        if "holdings_as_of_date" in df:
+            reported = df["holdings_as_of_date"]
+            bad_dates |= reported.notna() & (reported.map(_report_date) != stamp)
+        if bad_dates.any():
+            bad_codes = df.loc[bad_dates, "etf_code"].unique()
+            self._undated_etfs = len(bad_codes)
+            self._invalid_dates = dict(Counter(source[bad_dates]))
+            df = df.loc[~df["etf_code"].isin(bad_codes)].copy()
+            if df.empty:
+                return 0
+        df["snapshot_date"] = stamp.loc[df.index]
+
         # Weight is a fraction. Reject ambiguous units before sorting/dedup.
         # Keep the prior snapshot intact, never publish a partial basket or
         # let one corrupt weight abort inserts for unrelated ETFs.
@@ -487,7 +545,12 @@ class ETFHoldingsPipeline(ETLPipeline):
         weights = pd.to_numeric(df["weight"], errors="coerce")
         invalid = df["weight"].notna() & ~weights.between(0, 1).fillna(False)
         if invalid.any():
-            keys = [df["etf_code"], pd.to_datetime(df["snapshot_date"]).dt.date]
+            reasons = Counter()
+            for provider, value in zip(source.loc[df.index][invalid], weights[invalid], strict=True):
+                kind = "non_numeric" if pd.isna(value) else "negative" if value < 0 else "above_one"
+                reasons[f"{provider}.{kind}"] += 1
+            self._invalid_weights = dict(reasons)
+            keys = [df["etf_code"], df["snapshot_date"]]
             discard = invalid.groupby(keys, dropna=False).transform("any")
             self._rejected_snapshots = int(invalid.groupby(keys, dropna=False).any().sum())
             logger.warning("ETF snapshots withheld for invalid weight: %d", self._rejected_snapshots)
@@ -524,13 +587,6 @@ class ETFHoldingsPipeline(ETLPipeline):
         records: list[dict] = []
         for _, row in df.iterrows():
             snapshot = row["snapshot_date"]
-            if hasattr(snapshot, "date"):
-                snapshot = snapshot.date()
-            elif isinstance(snapshot, str):
-                # Defensive parse — providers should already return
-                # date objects but tolerate ISO strings.
-                snapshot = pd.to_datetime(snapshot).date()
-
             source_val = row.get("source")
             records.append(
                 {

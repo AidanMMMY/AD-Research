@@ -127,3 +127,57 @@ def test_only_invalid_basket_never_published(pipeline):
     assert pipe.load(df) == 0
     assert pipe._rejected_snapshots == 1
     assert captured == []
+
+
+@pytest.mark.parametrize("bad", [None, pd.NaT, "12/01/2025", "2025-02-29", "2999-12-31"])
+def test_unknown_period_never_becomes_collection_date(pipeline, bad):
+    from app.data.pipelines.etf_holdings import _stamp
+
+    pipe, captured = pipeline
+    raw = _holdings_df(["510300.SH"]).drop(columns=["snapshot_date"])
+    raw["holdings_as_of_date"] = bad
+    assert pipe.load(_stamp(raw, "cninfo")) == 0
+    assert pipe._invalid_dates == {"cninfo": 1}
+    assert pipe._undated_etfs == 1
+    assert captured == []
+
+
+def test_conflicting_date_holds_only_affected_etf(pipeline, monkeypatch):
+    pipe, captured = pipeline
+    pipe.db.add(ETFInfo(code="510500.SH", name="中证500ETF"))
+    pipe.db.commit()
+    df = _holdings_df(["510300.SH", "510300.SH", "510500.SH"])
+    df["holdings_as_of_date"] = ["2025-12-31", None, "20260630"]
+    df.index = [1, 1, 1]
+    monkeypatch.setattr(pipe, "extract", lambda: df)
+    result = pipe.run()
+    assert result.quality == "partial" and result.records == 1
+    assert [r["etf_code"] for r in captured[0].rows] == ["510500.SH"]
+    assert pipe._log.extra_data["withheld_etfs_date"] == 1
+    assert pipe._log.extra_data["invalid_date_rows"] == {"tushare": 1}
+
+
+def test_weight_issues_report_source_and_reason_without_raw_data(pipeline, monkeypatch):
+    pipe, captured = pipeline
+    df = _holdings_df(["510300.SH"] * 3)
+    df["weight"] = [-0.1, 1.2, "private-value"]
+    df["source"] = ["eastmoney_f10", "tushare", "private-source"]
+    monkeypatch.setattr(pipe, "extract", lambda: df)
+    result = pipe.run()
+    assert result.quality == "failed" and not result.success and captured == []
+    metadata = pipe._log.extra_data
+    assert metadata["rejected_snapshots"] == 1
+    assert metadata["invalid_weight_rows"] == {
+        "eastmoney_f10.negative": 1,
+        "tushare.above_one": 1,
+        "other.non_numeric": 1,
+    }
+    assert "private" not in str(metadata)
+
+
+def test_empty_load_is_not_success(pipeline, monkeypatch):
+    pipe, _ = pipeline
+    monkeypatch.setattr(pipe, "extract", pd.DataFrame)
+    result = pipe.run()
+    assert not result.success and pipe._log.status == "skipped"
+    assert pipe._log.extra_data["reason"] == "no_holdings_rows"
