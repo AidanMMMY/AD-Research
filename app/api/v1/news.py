@@ -354,6 +354,14 @@ def list_news(
     }
 
 
+@router.get("/market-events")
+def get_market_events(db: Session = Depends(get_db)) -> dict:
+    """Most recent high-importance macro events visible at this instant."""
+    from app.services.news.market_events import market_events
+
+    return market_events(db)
+
+
 @router.get("/briefing")
 def get_briefing(db: Session = Depends(get_db), limit: int = Query(16, ge=1, le=100)) -> dict:
     """Latest 24 hours, with distinct model, title rule and chronological labels."""

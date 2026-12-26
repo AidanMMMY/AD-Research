@@ -54,7 +54,17 @@ export interface BriefingArticle {
  * intentionally only types the request/response shape; if the backend
  * changes, update the shared `types/news.ts` instead of this file.
  */
+export interface MarketEventFeed {
+  from_date:string;
+  as_of:string;
+  items:Array<{
+    id:number;source:string;market:string;title:string;title_zh?:string|null;
+    importance:number;published_at:string;event_category:string;body:string|null;
+  }>;
+}
+
 export const newsApi = {
+  marketEvents: (signal:AbortSignal) => client.get<MarketEventFeed>('/news/market-events', {signal,timeout:6500}),
   briefing: (limit = 16) => client.get<{ items: BriefingArticle[] }>('/news/briefing', { params: { limit } }),
   /** Paginated article list with filtering. */
   list(params: NewsListParams = {}): Promise<{ data: NewsListResponse }> {

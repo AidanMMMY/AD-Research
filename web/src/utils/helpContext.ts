@@ -334,6 +334,7 @@ export function buildGlobalMarketsContext(
     name: string;
     latest: number | null;
     changePct: number | null;
+    changeBp?: number | null;
     unit: string;
     asOf: string | null;
     region: string;
@@ -354,7 +355,9 @@ export function buildGlobalMarketsContext(
       code: it.code,
       name: it.name,
       latest: it.latest,
-      change_pct: it.changePct == null ? null : Number(it.changePct.toFixed(2)),
+      ...(cat === 'rate'
+        ? { change_bp: it.changeBp == null ? null : Number((it.changeBp * 100).toFixed(2)) }
+        : { change_pct: it.changePct == null ? null : Number(it.changePct.toFixed(4)) }),
       unit: it.unit,
       as_of: it.asOf,
       region: it.region,

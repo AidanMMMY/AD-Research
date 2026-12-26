@@ -41,7 +41,8 @@
 |---|---|---|
 |2026-12-26|[1b97a9f 改密与会话](https://github.com/AidanMMMY/AD-Research/actions/runs/51950619579) · [ad6d023 顶部导航与画布](https://github.com/AidanMMMY/AD-Research/actions/runs/51951962192)|暂停维护的客户端及全部机型未验证|
 |2026-12-26|[60a15de 原件保护与证据](https://github.com/AidanMMMY/AD-Research/actions/runs/51953653306) · [按期统计](../../scripts/filing_coverage.py) · [只读清单](../../scripts/filing_inventory.py)|未批量重提或异地迁移，历史记录不自动合格|
-|2026-12-26|[F1/F2 试点](pilot.md) · [本文件提交历史](https://github.com/AidanMMMY/AD-Research/commits/main/docs/product/README.md)|正式发布须再核对 Actions、健康版本、部署容器与页面。仓库内的预检不代替发布验收|
+|2026-12-26|[eefd377 同业试点](https://github.com/AidanMMMY/AD-Research/actions/runs/51955510089) · [验收口径](pilot.md)|三份合并报表 30 项原值在生产只读核验一致。199 份前端构建匹配。未覆盖其他行业|
+|2026-12-26|[全球行情](../../web/src/pages/GlobalMarkets/index.tsx) · [政策与地缘事件](../../app/services/news/market_events.py)|发布前审查覆盖屏幕底部、日期和来源、七日窗口、空态与超时。独立事件供查阅，不据此断言行情因果|
 
 ## 维护约定
 

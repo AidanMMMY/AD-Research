@@ -1,33 +1,16 @@
 import { useMarketQuery } from '@/hooks/useMarketQuery';
 import { numericOrder } from '@/utils/market';
-/**
- * Global Markets page — covers overseas indices, US Treasury yields,
- * USD index, COMEX commodities and VIX.
- *
- * Data sources (Phase 5d, 2026-07-07):
- *  - FRED (region=us | global): US yields, DXY, USDJPY, Brent, WTI, SP500, Nasdaq, Dow.
- *  - yfinance (region=global, source=yfinance): Hang Seng, Nikkei 225,
- *    DAX, FTSE 100, CAC 40, ASX 200, KOSPI, TWSE, NIFTY 50, SENSEX.
- *  - akshare (region=global, source=akshare): 上证综指, 深证成指, 沪深300.
- *
- * Backed by `/macro/recent-series`, which serves any code
- * stored in the macro_indicator table, so the same React Query
- * pipeline powers FRED + yfinance + akshare rows.
- *
- * See docs/dev-notes/20260704-global-markets-roadmap.md.
- */
-
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo } from 'react';
+import axios from 'axios';
+import { SOURCE_LABELS } from '@/components/NewsCard';
+import { formatDateTime } from '@/utils/datetime';
 import './styles.css';
 import '../market-lens.css';
 import QuoteMove from '@/components/QuoteMove';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useChartMotion } from '@/hooks/useChartMotion';
-import { Table, Tag, Tooltip, Typography } from 'antd';
-import { ArrowUpOutlined, ArrowDownOutlined, MinusOutlined } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
@@ -35,53 +18,19 @@ import EmptyState from '@/components/EmptyState';
 import ErrorState from '@/components/ErrorState';
 import LoadingBlock from '@/components/LoadingBlock';
 import Sparkline from '@/components/Sparkline';
-import ReturnTagPct from '@/components/ReturnTagPct';
 import LastUpdated from '@/components/LastUpdated';
 import HelpTrigger from '@/components/HelpTrigger';
-import ThemeTag from '@/components/ThemeTag';
 import { newsApi } from '@/api/news';
-import type { NewsArticle } from '@/types/news';
 import { useAIHelp } from '@/hooks/useAIHelp';
 import {
   buildGlobalMarketsContext,
   type NewsArticleSummary,
 } from '@/utils/helpContext';
 import { getQuickQuestions } from '@/utils/helpPrompts';
-import { clickableProps } from '@/utils/a11y';
 import {
   macroApi,
 } from '@/api/macro';
 
-/**
- * GlobalMarkets keeps two page-local deltas on top of the shared
- * `.adx-motion` layer (see useChartMotion):
- *  - a bouncier overshoot spring (applied via the `--adx-spring` inline var
- *    on the wrapper below), and
- *  - a slightly deeper press (scale 0.98 + bg tint) on buttons and the
- *    news-events list rows.
- */
-const GM_MOTION_OVERRIDES = `
-.gm-motion .ant-btn:active,
-.gm-motion .ad-news-events-list__item:active {
-  transform: scale(0.98);
-  background-color: var(--bg-active);
-}
-@media (prefers-reduced-motion: reduce) {
-  .gm-motion .ant-btn:active,
-  .gm-motion .ad-news-events-list__item:active {
-    transform: none;
-  }
-}
-`;
-
-/** Overshoot spring override for this page (bouncier than the default). */
-const GM_MOTION_STYLE = {
-  ['--adx-spring']: 'cubic-bezier(0.5, 1.6, 0.3, 1)',
-} as CSSProperties;
-
-const { Text } = Typography;
-
-/** Internal logical category key -> friendly Chinese display label. */
 const CATEGORY_LABELS: Record<string, string> = {
   rate: '美债利率',
   fx: '外汇',
@@ -91,31 +40,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 const CATEGORY_ORDER = ['index', 'rate', 'fx', 'commodity', 'vol'];
 
-/** Codes we want to surface on the Global Markets page (in display order).
- *
- *  Coverage by source:
- *  - FRED (`source=fred`): us_dgs*, us_t10y*, global_dxy, global_usdjpy,
- *    global_brent, global_wti, global_sp500, global_nasdaq, global_dow,
- *    us_vix, usd_eur, usd_cny.
- *  - yfinance (`source=yfinance`): global_hsi, global_n225,
- *    global_dax, global_ftse, global_cac, global_asx, global_kospi,
- *    global_twse, global_nifty, global_sensex.
- *  - akshare (`source=akshare`): global_shcomp, global_szse,
- *    global_csi300.
- *
- *  Codes are pulled from both regions (``us`` + ``global``) — see
- *  the batched recent-series endpoint below.
- *
- *  FRED coverage note (2026-07-07):
- *  - ✅ Have free series: DXY, USDJPY, USDEUR, USDCNY, UST yields,
- *    WTI/Brent, SP500/Nasdaq/Dow, VIX.
- *  - ❌ No free FRED series for: DAX, FTSE, CAC, NIFTY, SENSEX, KOSPI,
- *    TWSE, SHCOMP, SZE, ASX, Nikkei, Hang Seng. Gold (GOLDAMGBD228NLBM)
- *    was discontinued with no direct replacement.
- *    As of 2026-07-07, the yfinance + akshare pipeline now covers
- *    the international index gap (see
- *    ``app/services/macro/global_indices_fetcher.py``).
- */
+// Display order only. Source and dates come from the selected series.
 const PRIMARY_CODES: string[] = [
   // ── Rates (UST curve + policy) ──
   'us_dgs30',
@@ -172,33 +97,14 @@ interface RowVm {
   changeBp: number | null;
   source: string;
   asOf: string | null;
+  baseDate: string | null;
   sparkline: number[];
 }
 
-/** Render a basis-point delta with rise/fall semantics (rate series). */
-function BpTag({ value }: { value: number }) {
-  const bp = value * 100; // pp → bp
-  const cls = bp > 0 ? 'return-tag--rise' : bp < 0 ? 'return-tag--fall' : 'return-tag--flat';
-  return (
-    <span className={`return-tag tabular-nums ${cls}`}>
-      {bp > 0 ? (
-        <ArrowUpOutlined className="return-tag__arrow" aria-label="up" />
-      ) : bp < 0 ? (
-        <ArrowDownOutlined className="return-tag__arrow" aria-label="down" />
-      ) : (
-        <MinusOutlined className="return-tag__arrow" aria-label="flat" />
-      )}
-      {`${bp > 0 ? '+' : ''}${bp.toFixed(1)}bp`}
-    </span>
-  );
-}
-
-function formatValue(value: number | null, unit: string): string {
-  if (value == null || Number.isNaN(value)) return '—';
-  if (unit === '%') return `${value.toFixed(2)}%`;
-  if (Math.abs(value) >= 1000)
-    return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  return value.toFixed(2);
+function formatValue(value: number | null, unit: string, code:string): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const precision=code==='usd_cny' || code==='usd_eur' ? 4 : 2;
+  return value.toLocaleString('zh-CN',{minimumFractionDigits:precision,maximumFractionDigits:precision})+(unit==='%'?'%':'');
 }
 
 /**
@@ -231,166 +137,40 @@ function inferCategoryKey(code: string): string {
   return 'index';
 }
 
-/**
- * Single category table (no surrounding section/panel chrome).
- *
- * 2026-07-29 桌面去卡片化：原 ``CategoryBlock``（SectionHeading + Panel
- * 双重标题）拆成纯表格，由外层合并后的 Panel 统一承载标题 —
- * 见下方 ``GlobalMarkets`` 的「主要指数」整表 Panel 与
- * 「利率/外汇/商品/波动」2×2 合并 Panel。
- *
- * ``compact`` 变体（合并 Panel 内的小类目）省略「数据日期 / 区域」两列并
- * 收窄列宽，让两张表能并排落在桌面半栅格里； freshness 由页头
- * LastUpdated 与指数整表的日期列覆盖。移动端两种变体渲染完全一致
- * （日期/区域两列按 isMobile 直接从 columns 剔除）。
- */
-function CategoryTable({ rows, isMobile, compact = false, span }: { span: number; rows: RowVm[]; isMobile: boolean; compact?: boolean }): JSX.Element {
-  // 行点击 → /global/:code 指数详情页（2026-08-01 Batch C/D）
-  const navigate = useNavigate();
-  if (isMobile) {
-    return <div className="quote-list">
-      <div className="quote-line quote-legend">
-        <span>指标 · 观测日</span><span className="quote-chart">近30期</span><span>最新值</span><span>{span === 1 ? '较上期' : '近 5 期'}</span>
-      </div>
-      {rows.map(row => {
-        const rate = inferCategoryKey(row.code) === 'rate';
-        return <Link key={row.code} className="quote-line" state={{fromList: '/global'}} to={'/global/' + row.code}>
-          <span className="quote-name">{row.name}<small>{row.asOf || '缺少观测'} {row.source}</small></span>
-          <span className="quote-chart">{row.sparkline.length >= 2 && <Sparkline data={row.sparkline} width="100%" height={22} />}</span>
-          <span>{formatValue(row.latest, row.unit)}{row.unit && row.unit !== '%' && <small>{row.unit}</small>}</span>
-          <QuoteMove value={rate ? row.changeBp : row.changePct} rate={rate} />
-        </Link>;
-      })}
-    </div>;
-  }
-  const columns: ColumnsType<RowVm> = [
-    {
-      title: '指标',
-      dataIndex: 'name',
-      key: 'name',
-      width: isMobile ? 120 : compact ? undefined : 220,
-      render: (n: string, row) => (
-        <div>
-          <Text strong>{n}</Text>
-          <div>
-            <Text type="secondary" className="ad-text-xs">
-              {row.source || row.code} · {row.unit || '—'}{(compact || isMobile) && ' · ' + (row.asOf || '日期缺失')}
-            </Text>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: '最新值',
-      dataIndex: 'latest',
-      key: 'latest',
-      width: isMobile ? 80 : compact ? 110 : 140,
-      align: 'right',
-      render: (v: number | null, row) => (
-        <Text strong className="tabular-nums">
-          {formatValue(v, row.unit)}
-        </Text>
-      ),
-    },
-    {
-      title: span === 1 ? '较上期' : '近 5 期',
-      dataIndex: 'changePct',
-      key: 'changePct',
-      width: isMobile ? 70 : compact ? 100 : 110,
-      align: 'right',
-      render: (_: number | null, row: RowVm) => {
-        // Rate / yield-spread series: percent change is meaningless (it
-        // explodes when the base crosses zero) — show basis points instead.
-        if (inferCategoryKey(row.code) === 'rate') {
-          return row.changeBp == null ? (
-            <Text type="secondary">—</Text>
-          ) : (
-            <BpTag value={row.changeBp} />
-          );
-        }
-        return row.changePct == null ? (
-          <Text type="secondary">—</Text>
-        ) : (
-          <ReturnTagPct value={row.changePct} />
-        );
-      },
-    },
-    {
-      title: '近30期',
-      dataIndex: 'sparkline',
-      key: 'sparkline',
-      width: isMobile ? 80 : compact ? 110 : 160,
-      render: (s: number[]) =>
-        s.length >= 2 ? (
-          <Sparkline
-            data={s}
-            width={isMobile ? 70 : compact ? 100 : 140}
-            height={isMobile ? 20 : 26}
-          />
-        ) : (
-          <Text type="secondary">—</Text>
-        ),
-    },
-    // 移动端 P0（2026-08-03）：原 `ad-hidden-mobile` 死类（全项目无定义）
-    // 导致「数据日期/区域」两列在移动端仍占位渲染；改为按 isMobile 直接从
-    // columns 数组剔除，移动端不再出现 0 宽幽灵列。
-    ...(!compact && !isMobile
-      ? ([
-          {
-            title: '数据日期',
-            dataIndex: 'asOf',
-            key: 'asOf',
-            width: 130,
-            render: (p: string | null) =>
-              p ? <Text type="secondary">{p}</Text> : <Text type="secondary">未采集</Text>,
-          },
-          {
-            title: '区域',
-            dataIndex: 'region',
-            key: 'region',
-            width: 90,
-            render: (r: string) =>
-              r === 'global' ? <ThemeTag variant="neutral">全球</ThemeTag> : <ThemeTag variant="accent">美国</ThemeTag>,
-          },
-        ] as ColumnsType<RowVm>)
-      : []),
-  ];
-  return (
-    <div className="ad-table-scroll">
-      <Table<RowVm>
-        rowKey="code"
-        size="small"
-        dataSource={rows}
-        columns={columns}
-        pagination={false}
-        showHeader
-        scroll={{ x: 'max-content' }}
-        onRow={(row) => ({
-          ...clickableProps(() => navigate(`/global/${encodeURIComponent(row.code)}`, {state: {fromList: '/global'}}), {role: 'link'}),
-          style: { cursor: 'pointer' },
-        })}
-      />
-    </div>
-  );
+function QuoteHeader({span}:{span:number}) {
+  return <div className="gm-line gm-legend">
+    <span>指标</span><span className="gm-date">观测日</span>
+    <span className="gm-base">{span===1?'上期值':'5 期前'}</span><span>最新值</span>
+    <span>{span === 1 ? '较上期' : '较 5 期前'}</span><span className="gm-chart">近 30 期</span>
+  </div>;
 }
 
-// ---------------------------------------------------------------------------
-// Recent-week political / macro event stream (K12, 2026-07-04).
-//
-// Reuses the new ``event_category`` filter from the News API to surface
-// geopolitics / central_bank / election / trade_war / sanction items in
-// the last 7 days at importance >= 4. Each row links into the News
-// detail page. Stays self-contained so K11 can drop the rest of the
-// page without losing the widget.
-// ---------------------------------------------------------------------------
-
-const POLITICAL_CATEGORIES = [
-  'geopolitics',
-  'central_bank',
-  'election',
-  'trade_war',
-  'sanction',
-];
+function QuoteRows({rows,span}:{rows:RowVm[];span:number}) {
+  return <>{rows.map(row=>{
+    const rate = inferCategoryKey(row.code)==='rate';
+    const units=row.unit && row.unit!=='%' ? row.unit : '';
+    const count=row.sparkline.length;
+    const date=row.asOf || '缺少观测';
+    const source = row.source || '来源待核';
+    const move = rate ? row.changeBp : row.changePct;
+    const period = span===1?'较上期':'较 5 期前';
+    return <Link key={row.code} className="gm-line gm-quote" state={{fromList:'/global'}}
+      to={'/global/'+encodeURIComponent(row.code)}>
+      <span className="gm-name"><strong>{row.name}</strong>
+        <small><span className="gm-inline-date">{date} · </span>{source}{units && ' · '+units}</small>
+      </span>
+      <span className="gm-date">{date}</span>
+      <span className="gm-base" title={row.baseDate || undefined}>{formatValue(row.previous,row.unit,row.code)}</span>
+      <strong className="gm-value">{formatValue(row.latest,row.unit,row.code)}</strong>
+      <span className="gm-delta" title={row.baseDate ? period+' · '+row.baseDate : '缺少比较期'}>
+        <span className="gm-reader">{period}</span><QuoteMove value={move} rate={rate} precise/>
+      </span>
+      <span className="gm-chart" role="img" aria-label={count>=2?row.name+'最近 '+count+' 期走势':'观测不足'} title={count>=2?'最近 '+count+' 个观测，按时间从左到右':'缺少连续观测'}>
+        {count>=2 ? <Sparkline data={row.sparkline} width="100%" height={24} color="var(--text-secondary)" /> : '—'}
+      </span>
+    </Link>;
+  })}</>;
+}
 
 const POLITICAL_CATEGORY_LABEL: Record<string, string> = {
   geopolitics: '地缘',
@@ -400,144 +180,58 @@ const POLITICAL_CATEGORY_LABEL: Record<string, string> = {
   sanction: '制裁',
 };
 
-/**
- * Category -> weak-variant tag class (dim background + coloured text,
- * defined in styles.css). Replaces the former antd preset colours
- * (volcano / geekblue / …) which rendered as saturated solid tags.
- */
-const POLITICAL_CATEGORY_TAG_CLASS: Record<string, string> = {
-  geopolitics: 'gm-event-tag--geopolitics',
-  central_bank: 'gm-event-tag--central-bank',
-  election: 'gm-event-tag--election',
-  trade_war: 'gm-event-tag--trade-war',
-  sanction: 'gm-event-tag--sanction',
-};
-
-/**
- * Shared hook: load the most recent political / macro news items
- * (geopolitics / central_bank / election / trade_war / sanction) in
- * the last 7 days with importance >= 4.  Lives at module scope so both
- * the on-page widget and the AI Help button consume the same cache
- * entry (and we only hit /news once per minute).
- */
+const eventFilters = Object.keys(POLITICAL_CATEGORY_LABEL).join(',');
+const newsLink = '/news?important=1&event_category='+eventFilters;
 function useRecentPoliticalEvents() {
-  // Lazy useState (not useMemo) so the impure Date.now() runs once at
-  // mount instead of during render — satisfies the react-hooks compiler.
-  const [since] = useState(
-    () => new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-  );
   return useQuery({
-    queryKey: ['global-markets-recent-political', since.slice(0, 13)],
-    queryFn: () =>
-      newsApi
-        .list({
-          event_category: POLITICAL_CATEGORIES,
-          importance_min: 4,
-          from_date: since,
-          page: 1,
-          page_size: 4,
-        })
-        .then((r) => r.data),
+    queryKey: ['global-markets','market-events'],
+    queryFn: async ({signal}) => (await newsApi.marketEvents(signal)).data,
     staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    retry: false,
+    refetchOnWindowFocus: true,
   });
 }
 
-/**
- * Compact "recent week political events" panel. Renders nothing while
- * loading (so the rest of the page is not blocked), then either a
- * 4-row clickable list or an empty-state message.  The query lives in
- * ``useRecentPoliticalEvents`` so the AI Help button can reuse the
- * same cache entry.
- */
-function RecentWeekEvents(): JSX.Element | null {
-  const navigate = useNavigate();
-  const { data, isLoading, isError, refetch } = useRecentPoliticalEvents();
-
-  if (isLoading) {
-    return (
-      <Panel title="最近一周重大政治 / 地缘事件" padding="md">
-        <LoadingBlock size="md" />
-      </Panel>
-    );
-  }
-  if (isError) {
-    return (
-      <Panel title="最近一周重大政治 / 地缘事件" padding="md">
-        <ErrorState title="事件流加载失败" onRetry={() => refetch()} />
-      </Panel>
-    );
-  }
-  const items: NewsArticle[] = data?.items ?? [];
-  if (items.length === 0) {
-    return (
-      <Panel title="最近一周重大政治 / 地缘事件" padding="md">
-        <EmptyState
-          title="暂无近一周内重大政治事件"
-          description="一旦 LLM 抽取到 importance>=4 的地缘 / 央行 / 选举 / 贸易战 / 制裁事件，会在这里显示。"
-        />
-      </Panel>
-    );
-  }
-
-  return (
-    <Panel title="最近一周重大政治 / 地缘事件" padding="md">
-      <ul className="ad-news-events-list">
-        {items.map((a) => (
-          <li
-            key={a.id}
-            className="ad-news-events-list__item"
-            {...clickableProps(() => navigate(`/news/${a.id}`, {state: {fromList: '/global'}}), { role: 'link' })}
-          >
-            <div className="ad-news-events-list__meta">
-              {POLITICAL_CATEGORY_TAG_CLASS[a.event_category ?? ''] ? (
-                <Tag
-                  className={`gm-event-tag ${POLITICAL_CATEGORY_TAG_CLASS[a.event_category ?? '']} ad-mr-1`}
-                >
-                  {POLITICAL_CATEGORY_LABEL[a.event_category ?? ''] ?? a.event_category}
-                </Tag>
-              ) : (
-                <ThemeTag variant="neutral" className="ad-mr-1">
-                  {POLITICAL_CATEGORY_LABEL[a.event_category ?? ''] ?? a.event_category}
-                </ThemeTag>
-              )}
-              <Tooltip title={a.published_at}>
-                <span className="ad-text-small ad-text-tertiary ad-news-events-list__time">
-                  {new Date(a.published_at).toLocaleString('zh-CN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    month: '2-digit',
-                    day: '2-digit',
-                  })}
-                </span>
-              </Tooltip>
-              {a.source && (
-                <span className="ad-text-small ad-text-tertiary global-markets__event-source">
-                  {a.source}
-                </span>
-              )}
-            </div>
-            <div className="ad-news-events-list__title">{a.title}</div>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
+function RecentWeekEvents({feed}: {feed: ReturnType<typeof useRecentPoliticalEvents>}) {
+  const {data,error,isFetching,isError,refetch}=feed;
+  const timedOut=axios.isAxiosError(error) && ['ECONNABORTED','ETIMEDOUT'].includes(error.code || '');
+  return <section className="gm-unit gm-events" aria-labelledby="gm-events-title">
+    <div className="gm-heading">
+      <h2 id="gm-events-title">政策与地缘事件</h2>
+      <Link to={newsLink}>更多相关资讯 →</Link>
+    </div>
+    <div className="gm-range">
+      <span>近 7 天 · 重要度 ≥ 4 · 北京时间</span>
+      {data && <time dateTime={data.as_of}>截至 {formatDateTime(data.as_of,'MM-DD HH:mm')}</time>}
+    </div>
+    {isFetching && !data && <p role="status">正在读取已收录事件…</p>}
+    {isError && <p role="alert">{timedOut?'事件请求超时':'事件加载失败'}{data?'，保留上次结果。':'。'}
+      <button type="button" disabled={isFetching} onClick={()=>void refetch()}>重试</button></p>}
+    {feed.isPaused && <p role="status">网络离线，恢复连接后更新。</p>}
+    {data && !data.items.length && !isError && <p>近 7 天尚未收录符合条件的已评级事件。</p>}
+    {!!data?.items.length && <ul>{data.items.map(a=><li key={a.id}>
+      <Link to={'/news/'+a.id} state={{fromList:'/global'}}>
+        <time dateTime={a.published_at} title={formatDateTime(a.published_at)}>{formatDateTime(a.published_at,'MM-DD HH:mm')}</time>
+        <span className="gm-story">
+          <strong>{a.title_zh?.trim() || a.title}</strong>
+          <small>{POLITICAL_CATEGORY_LABEL[a.event_category] || a.event_category} · {SOURCE_LABELS[a.source]?.label || a.source || '来源待核'}</small>
+        </span>
+      </Link>
+    </li>)}</ul>}
+  </section>;
 }
 
 export default function GlobalMarkets() {
-  // Injects the shared `.adx-motion` stylesheet (Apple-pattern press/hover).
   useChartMotion();
   const isMobile = useIsMobile();
-  // AI Help wiring (M22-1): pass the current indicator rows plus the
-  // most recent 5 political / macro news items into the help drawer
-  // so the LLM has both market context and event context.
   const { open: openAIHelp } = useAIHelp();
-  const { data: recentPoliticalData } = useRecentPoliticalEvents();
-
+  const events=useRecentPoliticalEvents();
+  const recentPoliticalData=events.data;
   const { params, choice, update } = useMarketQuery();
   const sector = choice('sector', ['all', ...CATEGORY_ORDER], 'all');
   const span = params.get('span') === '5' ? 5 : 1;
+  const expanded=params.get('indices')==='all';
+  const limit=isMobile?8:14;
   const order = params.get('order') === 'move';
   const direction = choice('move', ['up', 'down', 'all'] as const, 'all');
   const history = useQuery({
@@ -567,12 +261,13 @@ export default function GlobalMarkets() {
           latest: value,
           previous: prev,
           changePct:
-            value != null && prev != null && prev !== 0
+            inferCategoryKey(code) !== 'rate' && value != null && prev != null && prev !== 0
               ? ((value - prev) / prev) * 100
               : null,
           changeBp:
             value != null && prev != null ? value - prev : null,
           asOf: lastPeriod,
+          baseDate: past[past.length-span]?.period ?? null,
           source: latest?.source ?? '',
           sparkline: lastN,
         };
@@ -599,10 +294,7 @@ export default function GlobalMarkets() {
     (r) => r.latest != null || (r.sparkline && r.sparkline.length > 0),
   );
 
-  // 桌面去卡片化（2026-07-29）：16 行的「主要指数」独占一个整表 Panel；
-  // 利率/外汇/商品/波动四个小类目（合计 12 行）合并进一个 Panel，桌面
-  // 2×2 栅格、移动端纵向堆叠，类目层级改用排版（小字 label）表达。
-  const visible = grouped.filter(g => sector === 'all' || sector === g.key).map(g => ({
+  const visible = (hasAnyData ? grouped : []).filter(g => sector === 'all' || sector === g.key).map(g => ({
     ...g, rows: g.rows.filter(row => {
       const delta = g.key === 'rate' ? row.changeBp : row.changePct;
       return direction === 'all' || (delta != null && (direction === 'up' ? delta > 0 : delta < 0));
@@ -623,17 +315,13 @@ export default function GlobalMarkets() {
   const missing = PRIMARY_CODES.filter(c => seriesByCode && !seriesByCode[c]?.points?.length).length;
 
   const handleOpenHelp = () => {
-    // Build the indicator rows summary for the LLM context. Flatten
-    // the grouped table into one row per code with its category so
-    // the prompt can mention e.g. "VIX 32.1 (+18%)" without having to
-    // re-walk the Table structure.
     const flatRows = rows.map((r) => ({
       ...r,
       category: inferCategoryKey(r.code),
     }));
     const recentEvents: NewsArticleSummary[] = (recentPoliticalData?.items ?? [])
       .slice(0, 5)
-      .map((a: NewsArticle) => ({
+      .map((a) => ({
         title: a.title,
         published_at: a.published_at,
         event_category: a.event_category ?? null,
@@ -645,7 +333,7 @@ export default function GlobalMarkets() {
     openAIHelp({
       pageType: 'global_markets',
       pageTitle: '全球市场速览',
-      contextData: buildGlobalMarketsContext(flatRows, recentEvents),
+      contextData: buildGlobalMarketsContext(flatRows, recentEvents, 168, 4) + '\n变动基期：' + span + ' 个观测期前，收益率与利差按基点计。',
       quickQuestions: getQuickQuestions('global_markets'),
       initialQuestion:
         '请基于当前页面指标和最近一周政治 / 地缘事件，帮我快速解读全球资本市场当前的状态，以及可能的传导路径。',
@@ -653,13 +341,12 @@ export default function GlobalMarkets() {
   };
 
   return (
-    <div className="adx-motion gm-motion" style={GM_MOTION_STYLE}>
-      <style>{GM_MOTION_OVERRIDES}</style>
+    <div className="adx-motion gm-motion">
       <PageShell maxWidth="wide" className="quote-page">
         <PageHeader
           eyebrow="MARKETS  /  跨市场观察"
         title="全球速览"
-        description="指数、利率、外汇与商品按各自最新观测日展示。利率变化以基点计。"
+        description="灰线展示最近最多 30 期走势。涨跌按所选区间计算，利率及利差变动以基点（bp）计。"
         extra={
           <>
             <HelpTrigger tooltip="AI 解读全球市场 + 最近地缘事件" onClick={handleOpenHelp} />
@@ -679,7 +366,7 @@ export default function GlobalMarkets() {
             const delta = row.changePct;
             return <Link key={row.code} className={delta == null ? '' : delta > 0 ? 'advance' : delta < 0 ? 'decline' : ''}
               state={{fromList: '/global'}} to={'/global/' + row.code} title={row.name + ' · ' + (row.asOf ?? '暂无日期')}>
-              <b>{row.name}</b><strong>{delta == null ? '—' : (delta > 0 ? '+' : '') + delta.toFixed(2) + '%'}</strong>
+              <b>{row.name}</b><strong>{delta == null ? '—' : (delta > 0 ? '+' : '') + delta.toFixed(Math.abs(delta)>0 && Math.abs(delta)<0.005 ? 4 : 2) + '%'}</strong>
               <small>{row.asOf || '缺少观测'}</small></Link>;
           })}</div>}
         </section>
@@ -689,7 +376,7 @@ export default function GlobalMarkets() {
           <button aria-pressed={order} onClick={() => update({order: order ? null : 'move'})}>按变动幅度</button>
           <div className="lens-switch" aria-label="按变动方向筛选">{([['all','全部方向'],['up','上涨'],['down','下跌']] as const).map(([key,label]) =>
             <button key={key} aria-pressed={direction === key} onClick={() => update({move:key === 'all' ? null : key})}>{label}</button>)}</div>
-          <button disabled={history.isFetching} onClick={() => void handleRetry()}>刷新数据</button>
+          <button disabled={history.isFetching} onClick={() => {void handleRetry(); if (!events.isFetching) void events.refetch();}}>刷新数据</button>
         </div>
         {isError && <p role="alert">刷新失败，正在显示上次成功的观测。</p>}
         {missing > 0 && <p role="status">{missing} 项缺少历史序列，未计入涨跌。</p>}
@@ -728,36 +415,30 @@ export default function GlobalMarkets() {
         </section>
       )}
 
-      {hasAnyData && isMobile && visible.map(group => <section key={group.key} className="quote-group">
-        <h2>{group.label}</h2>
-        <CategoryTable span={span} rows={group.rows} isMobile />
-      </section>)}
-      {hasAnyData && !isMobile && (
-        <div className="gm-board">
-          {indexGroup && (
-            <Panel title={indexGroup.label}>
-              <CategoryTable span={span} rows={indexGroup.rows} isMobile={isMobile} />
-            </Panel>
-          )}
-
-          {compactGroups.length > 0 && (
-            <Panel
-              title={compactGroups.map((g) => g.label).join(' · ')}
-              className="gm-merged"
-            >
-              <div className="gm-merged__grid">
-                {compactGroups.map((g) => (
-                  <div key={g.key} className="gm-merged__cell">
-                    <div className="gm-merged__label">{g.label}</div>
-                    <CategoryTable span={span} rows={g.rows} isMobile={isMobile} compact />
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          )}
-        </div>
-      )}
-      <section className="ad-section"><RecentWeekEvents /></section>
+      <div className={'gm-board'+(indexGroup && compactGroups.length ? ' gm-complete' : '')}>
+        {indexGroup && <section className="gm-unit gm-indices" aria-labelledby="gm-index-title">
+          <div className="gm-heading">
+            <h2 id="gm-index-title">{indexGroup.label} <small>{indexGroup.rows.length}</small></h2>
+            {indexGroup.rows.length>limit && <button type="button" aria-controls="gm-index-rows" aria-expanded={expanded}
+              onClick={()=>update({indices:expanded?null:'all'})}>{expanded?'收起':'展开全部 '+indexGroup.rows.length+' 项'}</button>}
+          </div>
+          <QuoteHeader span={span}/>
+          <div id="gm-index-rows" className={!expanded && indexGroup.rows.length>limit?'gm-scroll':undefined}
+            aria-label="指数行情" role="region" tabIndex={!expanded && indexGroup.rows.length>limit ? 0 : undefined}
+            key={[order,direction,span,sector,expanded].join('-')}>
+            <QuoteRows rows={indexGroup.rows} span={span}/>
+          </div>
+        </section>}
+        {!!compactGroups.length && <section className="gm-unit gm-macro" aria-labelledby="gm-macro-title">
+          <div className="gm-heading"><h2 id="gm-macro-title">跨市场指标 <small>{compactGroups.reduce((n,g)=>n+g.rows.length,0)}</small></h2></div>
+          <QuoteHeader span={span}/>
+          {compactGroups.map(g=><div key={g.key} className="gm-group">
+            <h3>{g.label}</h3>
+            <QuoteRows rows={g.rows} span={span}/>
+          </div>)}
+        </section>}
+        <RecentWeekEvents feed={events}/>
+      </div>
     </PageShell>
     </div>
   );

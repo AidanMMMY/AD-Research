@@ -1,113 +1,181 @@
-/* ============================================================
-   GlobalMarkets — page-specific style overrides
-   Inherits CSS variables from theme.css.
-   Core component classes (PageShell, PageHeader, Panel,
-   SectionHeading, FilterToolbar, EmptyState, etc.) are
-   defined in global.css and shared across the app.
-   ============================================================ */
-
-/* ── Category section spacing ── */
-
-.global-markets__section {
-  margin-bottom: var(--space-6);
-}
-
-/* ── 行点击跳转详情页（2026-08-01）：hover hairline 行高亮 ──
-   与全站表格 hover 惯例一致（antd-overrides.css 的 --bg-hover 规则），
-   此处在本页作用域内再声明一次，保证行可点击的视觉 affordance 明确。 */
-.gm-motion .ant-table-tbody > tr:hover > td {
-  background: var(--bg-hover);
-}
-
-/* ── Event source label (right-aligned in the meta row) ── */
-
-.global-markets__event-source {
-  margin-left: auto;
-  white-space: nowrap;
-}
-
-/* ── Political / macro event category tags ──
-   Weak variant: dim background + coloured text, aligned with the News
-   filter chips. `!important` matches the News chip overrides so the
-   rules win over antd's injected Tag styles. */
-.gm-event-tag--geopolitics {
-  background: var(--category-geopolitics-dim) !important;
-  border-color: var(--category-geopolitics-border) !important;
-  color: var(--category-geopolitics-text) !important;
-}
-
-.gm-event-tag--central-bank {
-  background: var(--category-central-bank-dim) !important;
-  border-color: var(--category-central-bank-border) !important;
-  color: var(--category-central-bank-text) !important;
-}
-
-.gm-event-tag--election {
-  background: var(--category-election-dim) !important;
-  border-color: var(--category-election-border) !important;
-  color: var(--category-election-text) !important;
-}
-
-.gm-event-tag--trade-war {
-  background: var(--category-trade-war-dim) !important;
-  border-color: var(--category-trade-war-border) !important;
-  color: var(--category-trade-war-text) !important;
-}
-
-.gm-event-tag--sanction {
-  background: var(--category-sanction-dim) !important;
-  border-color: var(--category-sanction-border) !important;
-  color: var(--category-sanction-text) !important;
-}
-
-/* ── 2026-07-29 桌面去卡片化：类目合并 Panel ──
-   原 5 个 SectionHeading+Panel 堆叠 → 1 个「主要指数」整表 Panel +
-   1 个利率/外汇/商品/波动合并 Panel。类目层级用排版（小字 label）
-   代替容器，桌面 2×2 栅格、移动端纵向堆叠。 */
-
-.gm-merged__label {
-  font-size: var(--text-label-size);
-  font-weight: 500;
-  color: var(--text-tertiary);
-  letter-spacing: 0.12em;
-  margin-bottom: var(--space-2);
-}
-
-.gm-merged__cell {
-  min-width: 0;
-}
-
 .gm-motion .quote-page { container: quotes / inline-size; }
-.gm-board, .gm-merged__grid {
+.gm-board {
   display: grid;
-  gap: var(--space-6);
   align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
-.gm-board { grid-template-columns: minmax(0, 1fr); }
-.gm-board > * { min-width: 0; }
-.gm-merged__grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 512px), 1fr)); }
-@container quotes (width >= 1540px) {
-  .gm-board:has(> .gm-merged:not(:only-child)) {
-    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+.gm-unit {
+  container: series / inline-size;
+  min-width: 0;
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  padding-inline: 16px;
+}
+.gm-heading, .gm-range {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.gm-heading { min-height: 48px; }
+.gm-heading h2 { font-weight: 630; font-size: 16px; line-height: 1.4; margin: 0; }
+.gm-heading small { color: var(--text-secondary); margin-left: 4px; font-size: 13px; font-weight: 450; }
+.gm-heading a, .gm-board button {
+  border: 0;
+  background: none;
+  padding: 8px 0;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.gm-board :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gm-scroll { overflow-y: auto; scrollbar-gutter: stable; max-height: 784px; scrollbar-width: thin; }
+.gm-indices:has(.gm-scroll) .gm-legend { scrollbar-gutter: stable; overflow: hidden; scrollbar-width: thin; }
+.gm-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21% 18% 21%;
+  align-items: center;
+  gap: 10px;
+  text-align: right;
+  padding-inline: 6px;
+  box-sizing: border-box;
+}
+.gm-line > :first-child { text-align: left; }
+.gm-line .gm-chart { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.gm-date, .gm-base { display: none; }
+.gm-legend, .gm-group h3 {
+  font-size: 12px;
+  margin: 0;
+  line-height: 28px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.gm-legend { background: var(--bg-hover); border-radius: 5px; }
+.gm-group h3 { padding-inline: 6px; font-size: 13px; color: var(--text-primary); font-weight: 600; border-block-end: 1px solid var(--border-default); }
+.gm-board a.gm-quote {
+  font-size: 14px;
+  color: var(--text-primary);
+  min-height: 56px;
+  padding-block: 5px;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.gm-quote + .gm-quote, .gm-events li + li { border-top: 1px solid var(--border-default); }
+.gm-board a.gm-quote:hover, .gm-events li a:hover { background: var(--bg-hover); }
+.gm-name { overflow-wrap: anywhere; }
+.gm-name strong { font-weight: 550; }
+.gm-name small { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 1px; }
+.gm-line .gm-date, .gm-line .gm-base { font-size: 13px; color: var(--text-secondary); }
+.gm-value, .gm-delta { white-space: nowrap; font-weight: 600; }
+.gm-board .quote-move { font-size: 14px; color: var(--text-secondary); background: transparent; padding: 0; }
+.gm-board .quote-move[data-trend="up"] { color: var(--color-rise); }
+.gm-board .quote-move[data-trend="down"] { color: var(--color-fall); }
+.gm-reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.gm-range { color: var(--text-secondary); font-size: 12px; padding-bottom: 6px; }
+.gm-events p { font-size: 14px; margin: 10px 0 16px; color: var(--text-secondary); }
+.gm-events p button { margin-inline-start: 8px; }
+.gm-events ul { padding: 0; list-style: none; margin: 0; }
+.gm-events li a {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 12px;
+  text-decoration: none;
+  color: var(--text-primary);
+  padding-block: 9px;
+}
+.gm-events li time, .gm-story small { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+.gm-story strong {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.gm-story small { display: block; overflow-wrap: anywhere; }
+@container series (width >= 520px) {
+  .gm-line { grid-template-columns: minmax(0, 1fr) 85px 17% 14% 17%; }
+  .gm-inline-date { display: none; }
+  .gm-date { display: block; }
+}
+@container series (width >= 828px) {
+  .gm-line { grid-template-columns: minmax(0, 1fr) 105px 14% 14% 12% 18%; }
+  .gm-base { display: block; }
+  .gm-quote .gm-value { font-size: 16px; }
+}
+@container series (width >= 470px) {
+  .gm-macro a.gm-quote { padding-block: 3px; }
+  .gm-macro a.gm-quote { min-height: 42px; }
+}
+@container series (width >= 750px) {
+  .gm-macro .gm-name small { display: inline; margin-left: 8px; }
+  .gm-macro a.gm-quote { min-height: 37px; }
+  .gm-events ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+  .gm-events li { border-top: 1px solid var(--border-default); }
+  .gm-events li a { grid-template-columns: 1fr; gap: 3px; }
+  .gm-story { display: contents; }
+  .gm-events .gm-story strong { grid-row: 2; }
+  .gm-events li time, .gm-events .gm-story small { grid-area: 1 / 1; }
+  .gm-events .gm-story small { padding-left: 98px; }
+}
+@container series (width < 470px) {
+  .gm-line { padding-inline: 0; gap: 4px; grid-template-columns: minmax(0, 1fr) 23% 19% 15%; }
+  .gm-line .quote-move, .gm-line .gm-value { font-size: 13px; }
+  .gm-name strong { font-size: 13px; }
+  .gm-name small, .gm-legend { font-size: 12px; }
+  .gm-events li a { grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
+}
+@container quotes (width >= 1080px) {
+  .gm-board:not(:has(> :only-child)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gm-complete { grid-template-rows: max-content 1fr; }
+  .gm-complete .gm-indices { grid-row: span 2; }
+  .gm-complete .gm-events { grid-column: 2; }
+  .gm-complete .gm-indices:has(.gm-scroll) {
+    contain: size;
+    display: grid;
+    grid-template-rows: 48px 28px minmax(0, 1fr);
+    align-self: stretch;
+    min-height: 540px;
+    max-height: 1080px;
+  }
+  .gm-complete .gm-scroll { container: indices / size; max-height: none; }
+  .gm-complete .gm-scroll a.gm-quote {
+    min-height: max(52px, calc(100cqh / var(--visible-quotes, 9)));
   }
 }
 @container quotes (width >= 2120px) {
-  .gm-board:has(> .gm-merged:not(:only-child)) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  }
   .quote-page .lens-heat { grid-template-columns: repeat(16, minmax(0, 1fr)); }
 }
+@media (width <= 767px) {
+  .gm-unit { border: 0; border-radius: 0; background: transparent; padding-inline: 0; }
+  .gm-scroll { max-height: 448px; }
+  .gm-heading button, .gm-heading a { min-height: 44px; display: inline-flex; align-items: center; }
+}
 
-@media (min-width: 1024px) {
-  /* 事件流桌面双列：4 条事件两行摆完；末行保留 dashed hairline，
-     与上方行保持一致的 ledger 观感。 */
-  .gm-motion .ad-news-events-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: var(--space-6);
-  }
-
-  .gm-motion .ad-news-events-list__item:last-child {
-    border-bottom: 1px dashed var(--border-default);
-  }
+/* Show whole rows at the natural height of the macro and events column. */
+@container indices (height >= 580px) {
+  .gm-scroll a { --visible-quotes: 10; }
+}
+@container indices (height >= 640px) {
+  .gm-scroll a { --visible-quotes: 11; }
+}
+@container indices (height >= 700px) {
+  .gm-scroll a { --visible-quotes: 12; }
+}
+@container indices (height >= 760px) {
+  .gm-scroll a { --visible-quotes: 13; }
+}
+@container indices (height >= 820px) {
+  .gm-scroll a { --visible-quotes: 14; }
+}
+@container indices (height >= 900px) {
+  .gm-scroll a { --visible-quotes: 15; }
 }
