@@ -136,7 +136,7 @@ DATA_API_GET_ROUTES = frozenset(
         "/fund-flow/individual/{ts_code}",
         "/fund-flow/market",
         "/fund-flow/sector",
-        "/fund-flow/sector/{sector_name}",
+        "/fund-flow/sector/{sector_name:path}",
         "/fund-flow/signals",
         "/fund-flow/signals/{ts_code}",
         "/futures/contracts",

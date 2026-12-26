@@ -88,7 +88,7 @@ def list_individual_history(
 ) -> IndividualFundFlowListResponse:
     """单只股票近 N 日资金流历史。"""
     end = as_of or date.today()
-    start = end - timedelta(days=days)
+    start = end - timedelta(days=days - 1)
     return svc.list_individual(
         db,
         page=1,

@@ -19,14 +19,16 @@ def test_rotation_excludes_source_switches_and_new_industries():
 
 def test_historical_trend_uses_requested_date_and_excludes_future(db_session):
     anchor = date(2024, 3, 11)
-    for days in [-15, -1, 0, 1]:
+    for days in [-15, -7, -6, -1, 0, 1]:
         db_session.add(IndividualFundFlow(
             ts_code="600000.SH", trade_date=anchor + timedelta(days=days),
             main_net_inflow=100, source="test",
         ))
     db_session.flush()
     data = list_individual_history("600000.SH", 7, db_session, as_of=anchor)
-    assert [str(r["trade_date"]) for r in data["items"]] == ["2024-03-11", "2024-03-10"]
+    assert [str(r["trade_date"]) for r in data["items"]] == [
+        "2024-03-11", "2024-03-10", "2024-03-05"
+    ]
 
 
 def test_sector_history_has_valid_schema_and_respects_type_and_anchor(db_session):

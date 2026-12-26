@@ -164,6 +164,25 @@ def test_admin_usage_endpoint_aggregates(env, monkeypatch):
         app.dependency_overrides.pop(deps_module.require_admin, None)
 
 
+def test_sector_history_preserves_exact_name_and_read_authorization(env):
+    from datetime import date
+
+    from app.models.fund_flow import SectorFundFlow
+
+    client, session = env
+    _seed_service_user(session)
+    for name in ("芯片", "芯片/封测"):
+        session.add(SectorFundFlow(
+            sector_name=name, sector_type="行业", trade_date=date(2026, 12, 25),
+        ))
+    session.commit()
+    url = "/api/v1/fund-flow/sector/芯片%2F封测?as_of=2026-12-25&days=1"
+    assert client.get(url).status_code == 401
+    response = client.get(url, headers={"X-API-Key": GOOD_KEY})
+    assert response.status_code == 200
+    assert [row["sector_name"] for row in response.json()["items"]] == ["芯片/封测"]
+
+
 def test_contract_only_includes_existing_protected_get_routes():
     from app.api.deps import DATA_API_GET_ROUTES, get_current_user
     from app.config import get_settings
