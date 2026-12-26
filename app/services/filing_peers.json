@@ -1,0 +1,155 @@
+[
+  {
+    "announcement": "1225259544",
+    "symbol": "600779.SH",
+    "name": "水井坊",
+    "date": "2026-04-30",
+    "sha256": "e4e0e9a8fa33924cd7318aa1bbd181305490d4932af9a2cd0a8c94f4f4098cb8",
+    "size": 2022193,
+    "pages": 192,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "header": 78,
+        "page": 78,
+        "current": "3037761624.63",
+        "prior": "5216763719.24"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "header": 78,
+        "page": 79,
+        "current": "405888019.70",
+        "prior": "1341028977.40"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "header": 82,
+        "page": 82,
+        "current": "-624309026.73",
+        "prior": "743618792.21"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "header": 74,
+        "page": 74,
+        "current": "3910880414.22",
+        "prior": "3215562401.14"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "header": 82,
+        "page": 83,
+        "current": "264619234.92",
+        "prior": "508662666.36"
+      }
+    }
+  },
+  {
+    "announcement": "1225245218",
+    "symbol": "603369.SH",
+    "name": "今世缘",
+    "date": "2026-04-29",
+    "sha256": "837871f1ce9300beec0e3de41a72ba5439f53acf8193ae7927e5901baf24db5f",
+    "size": 1288307,
+    "pages": 166,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "header": 60,
+        "page": 60,
+        "current": "10180698281.27",
+        "prior": "11544389358.58"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "header": 60,
+        "page": 61,
+        "current": "2603690665.79",
+        "prior": "3411925268.61"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "header": 63,
+        "page": 63,
+        "current": "1508158610.16",
+        "prior": "2866715490.03"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "header": 55,
+        "page": 56,
+        "current": "6983360751.84",
+        "prior": "5568637099.30"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "header": 63,
+        "page": 63,
+        "current": "1831700785.62",
+        "prior": "1816594983.57"
+      }
+    }
+  },
+  {
+    "announcement": "1225145285",
+    "symbol": "603589.SH",
+    "name": "口子窖",
+    "date": "2026-04-23",
+    "sha256": "9b1d7688b2467ea3b890cee8385f1dadf3a3a8b13d7d45644b297bf51d10d407",
+    "size": 1310917,
+    "pages": 218,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "header": 77,
+        "page": 77,
+        "current": "3990595921.88",
+        "prior": "6014705362.71"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "header": 77,
+        "page": 78,
+        "current": "673327111.62",
+        "prior": "1655274754.95"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "header": 80,
+        "page": 81,
+        "current": "-216175036.25",
+        "prior": "1459249272.06"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "header": 72,
+        "page": 73,
+        "current": "6455188433.52",
+        "prior": "5853711277.14"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "header": 80,
+        "page": 81,
+        "current": "190327643.88",
+        "prior": "407346639.50"
+      }
+    }
+  }
+]

@@ -1,10 +1,12 @@
 """Cninfo periodic report API endpoints.
 
-Six endpoints (matching the listing-events style):
+Authenticated endpoints:
 
     GET    /cninfo-reports                       — paginated list
     GET    /cninfo-reports/coverage              — coverage summary
     GET    /cninfo-reports/changes               — compare two fiscal periods
+    GET    /cninfo-reports/peers                 — audited annual comparison
+    GET    /cninfo-reports/{id}/evidence         — indexed search
     GET    /cninfo-reports/{id}                  — single report + preview
     GET    /cninfo-reports/{id}/download         — admin-only PDF download
     POST   /cninfo-reports/refresh               — admin-only manual refresh
@@ -95,6 +97,14 @@ def get_filing_changes(
         return compare_filings(db, ts_code, adjunct_type, previous_id, current_id, topic, keyword)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/peers")
+def filing_peers(db: Session = Depends(get_db)):
+    """Frozen annual sample. No model, upstream calls or writes."""
+    from app.services.filing_peers import peer_snapshot
+
+    return peer_snapshot(db)
 
 
 @router.get("/{report_id}", response_model=CninfoReportDetail)

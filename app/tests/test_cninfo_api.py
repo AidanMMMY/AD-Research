@@ -486,3 +486,88 @@ def test_read_evidence_text_only(client, db_session):
     hit = client.get(url + "/evidence", params={"q": "跨页证据"}).json()[0]
     assert hit["page"] is None and "跨页证据" in hit["excerpt"]
     assert client.get(url + "/evidence", params={"q": " "}).status_code == 422
+
+
+def test_peers_pin_source_and_mask_conflicts(client, db_session, tmp_path, monkeypatch):
+    import hashlib
+    from datetime import UTC
+
+    from app.services import filing_peers as peers
+
+    p = tmp_path / "fixture.pdf"
+    p.write_bytes(b"%PDF-1.7\nfixture\n%%EOF")
+    sample = peers.SAMPLES[0]
+    monkeypatch.setattr(peers, "_DEFAULT_PDF_DIR", tmp_path)
+    monkeypatch.setitem(sample, "sha256", hashlib.sha256(p.read_bytes()).hexdigest())
+    monkeypatch.setitem(sample, "size", p.stat().st_size)
+    params = {
+        "ts_code": sample["symbol"],
+        "stock_code": sample["symbol"][:6],
+        "announcement_time": datetime(2026, 4, 30, tzinfo=UTC),
+        "file_path": str(p),
+        "announcement_title": "水井坊2025年年度报告",
+        "adjunct_url": "javascript:alert(0)",
+    }
+    row = _seed_report(db_session, announcement_id=sample["announcement"], **params)
+
+    def first():
+        response = client.get("/api/v1/cninfo-reports/peers")
+        assert response.status_code == 200
+        items = response.json()["companies"]
+        assert "cells" not in items[1]
+        return items[0]
+
+    entry = first()
+    assert entry["cells"]["sales"]["growth"] == "-41.77"
+    assert entry["cells"]["operating"]["page"] == 82
+    assert entry["margin"] == "-20.55"
+    assert entry["url"] is None and "file_path" not in entry
+    assert peers._ratio(1, 0) is None and peers._ratio(1, -1) is None
+    p.write_bytes(b"%PDF-1.7\nrevised\n%%EOF")
+    assert "cells" not in first()
+    p.write_bytes(b"%PDF-1.7\nfixture\n%%EOF")
+    row.fiscal_year = 2024
+    db_session.commit()
+    assert "cells" not in first()
+    row.fiscal_year = 2025
+    db_session.commit()
+    revision = _seed_report(
+        db_session,
+        **{
+            **params,
+            "announcement_title": "水井坊2025年年度报告（修订版）",
+            "announcement_time": datetime(2026, 12, 28, tzinfo=UTC),
+        },
+    )
+    assert first()["report_id"] == row.id
+    revision.announcement_time = datetime(2026, 12, 25, tzinfo=UTC)
+    db_session.commit()
+    assert "多个版本" in first()["issue"]
+
+
+def test_reviewed_cell_rule_requires_header_scope_dates_unit_and_unique_row():
+    from scripts.verify_peer_filings import extract
+
+    header = "合并利润表2025年1—12月单位：元币种：人民币项目附注2025年度2024年度"
+    body = "其中：营业收入\n七、61\n1,234.00\n-1,111.00\n"
+
+    def cell(h, b):
+        return extract(h, b, "合并利润表", "其中：营业收入", False)
+
+    assert cell(header, body) == ["1234.00", "-1111.00"]
+    for old, new in [
+        ("单位：元", "单位：万元"),
+        ("合并", "母公司"),
+        ("人民币", "美元"),
+        ("2024", "2023"),
+    ]:
+        with pytest.raises(ValueError):
+            cell(header.replace(old, new), body)
+    for invalid in (
+        body + body,
+        "母公司利润表\n" + body,
+        body.replace("营业收入", "营业总收入"),
+        body.split("-")[0],
+    ):
+        with pytest.raises(ValueError):
+            cell(header, invalid)

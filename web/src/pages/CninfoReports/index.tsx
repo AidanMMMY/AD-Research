@@ -1,3 +1,4 @@
+import PeerComparison from './PeerComparison';
 import Evidence from './Evidence';
 import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import QueryFailure from '@/components/QueryFailure';
@@ -352,6 +353,7 @@ export default function CninfoReportsPage() {
         </Panel>
       ) : null}
 
+      <PeerComparison openReport={handleOpenDetail} />
       <ResearchLinks symbol={search} omit="定期报告" />
       <FilterToolbar total={data ? total : undefined} className="cninfo-reports__filters">
         <Input
