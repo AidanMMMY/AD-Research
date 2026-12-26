@@ -34,6 +34,10 @@
   background: var(--accent-dim);
   color: var(--color-info);
 }
+.sec-filings-refresh-banner--partial {
+  color: var(--color-warning);
+  background: var(--color-warning-dim);
+}
 .sec-filings-refresh-banner--success {
   background: var(--color-success-dim);
   color: var(--color-success);
@@ -50,24 +54,36 @@
 
 /* ---- Mobile (≤767px): table → hairline row-list (direction A) ---- */
 @media (max-width: 767px) {
-  /* Status chips + filter controls become single-row horizontal
-     scrollers so they stop eating the first screen. */
-  .sec-filings__chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+  .sec-filings__chips.ad-flex {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-1);
   }
-  .sec-filings__chips::-webkit-scrollbar {
-    display: none;
+  .sec-filings__chips .ad-status-chip {
+    justify-content: center;
+    flex-direction: column;
+    padding: var(--space-1);
+    gap: 2px;
   }
-  .sec-filings__chips > * {
-    flex: 0 0 auto;
+  .sec-filings__chips .ad-detail-tag {
+    margin: 0;
+    background: transparent;
+    border-color: transparent;
+    color: inherit;
+    line-height: 1.4;
+  }
+  .sec-filings__chips .tabular-nums {
+    font-size: var(--text-body-size);
+    font-weight: 600;
   }
 
   .sec-filings__toolbar .sec-filings__filter-row { width: 100%; }
   .sec-filings__toolbar .sec-filings__filter-row .ant-col { flex: 1 1 45%; max-width: none; }
 
+  a.sec-filings-mrow {
+    color: var(--text-primary);
+    text-decoration: none;
+  }
   .sec-filings-mrow:active {
     background: var(--bg-active);
   }

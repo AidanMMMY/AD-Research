@@ -316,3 +316,35 @@ def test_unauthenticated_request_rejected():
     with TestClient(app) as c:
         resp = c.get("/api/v1/sec-filings")
         assert resp.status_code in (401, 403)
+
+
+def test_extraction_filter_counts_beyond_current_page(client, db_session):
+    records = [
+        _filing_row(accession=f"0000320193-26-{i:06d}", extraction_status="pending")
+        for i in range(1, 25)
+    ]
+    records[0].update(extraction_status="success", extracted_metrics=[{"concept": "Assets", "value": 4}])
+    records[1].update(extraction_status="success", extracted_metrics=[])
+    records[2].update(extraction_status="failed")
+    records.append(_filing_row(ticker="OTHER", accession="0000320193-26-000070"))
+    _seed_filings(db_session, records)
+    url = "/api/v1/sec-filings?ticker=AAPL.US&page_size=2"
+    result = client.get(url + "&extraction_status=success").json()
+    assert result["status_counts"] == {"pending": 22, "success": 1, "failed": 1, "all": 24}
+    assert result["total"] == 1
+    assert result["items"][0]["filing_url"].endswith("/320193/0000320193-26-000001-index.html")
+    pending = client.get(url + "&extraction_status=pending&page=11").json()
+    assert pending["total"] == 22
+    assert pending["items"][-1]["accession_number"] == "0000320193-26-000002"
+    assert pending["items"][-1]["extraction_status"] == "pending"
+    assert client.get(url + "&extraction_status=bad").status_code == 422
+
+
+def test_manual_sec_jobs_do_not_compete_with_weekly_collection(admin_client, db_session):
+    from contextlib import nullcontext
+
+    _seed_filings(db_session, [_filing_row(accession="0000320193-26-000100")])
+    with patch("app.api.v1.sec_filings.redis_lock", side_effect=lambda *a, **kw: nullcontext(False)) as lock:
+        for suffix in ("refresh", "sync/AAPL", "1/extract-metrics"):
+            assert admin_client.post("/api/v1/sec-filings/" + suffix).status_code == 409
+            assert lock.call_args.args[0] == "sec_edgar_daily"

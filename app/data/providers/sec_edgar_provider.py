@@ -32,6 +32,7 @@ should hit the raw ``fetch_submissions`` payload.
 
 import json
 import logging
+import math
 import os
 import time
 from datetime import date
@@ -101,6 +102,14 @@ def _resolve_user_agent() -> str:
     )
 
 
+class SecAccessPaused(RuntimeError):
+    """An access refusal must end the batch, including other issuers."""
+
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__(f"SEC HTTP {status}")
+
+
 class SecEdgarProvider:
     """HTTP client for the public SEC EDGAR data API."""
 
@@ -166,6 +175,8 @@ class SecEdgarProvider:
         self._throttle_index()
         try:
             resp = self._session.get(url, timeout=_REQUEST_TIMEOUT_SECONDS)
+            if resp.status_code in (401, 403, 429):
+                raise SecAccessPaused(resp.status_code)
             resp.raise_for_status()
         except requests.RequestException as exc:
             logger.warning("SEC ticker index fetch failed: %s", exc)
@@ -257,6 +268,8 @@ class SecEdgarProvider:
                         val = entry.get("val")
                         if type(val) not in (int,float) or not entry.get("accn"):
                             continue
+                        if isinstance(val, float) and not math.isfinite(val):
+                            continue
                         out.append({
                             "ticker":ticker_label or "", "entity_name":entity, "concept":concept,
                             "value":val,"period_end":entry.get("end"),"period_start":entry.get("start"),
@@ -298,15 +311,9 @@ class SecEdgarProvider:
                 time.sleep(2 * (attempt + 1))
                 continue
 
-            if resp.status_code == 429:
-                # Be a good citizen — sleep generously and retry once.
-                retry_after = float(resp.headers.get("Retry-After", 10))
-                logger.warning(
-                    "SEC 429 rate-limited; sleeping %.1fs (attempt %d/%d)",
-                    retry_after, attempt + 1, _MAX_RETRIES,
-                )
-                time.sleep(max(retry_after, 10))
-                continue
+            if resp.status_code in (401, 403, 429):
+                # Leave remaining work for another scheduled window. No retry loop.
+                raise SecAccessPaused(resp.status_code)
 
             if 500 <= resp.status_code < 600:
                 last_error = RuntimeError(f"SEC HTTP {resp.status_code}")
@@ -316,15 +323,8 @@ class SecEdgarProvider:
             try:
                 resp.raise_for_status()
             except requests.HTTPError as exc:
-                # Most often: 403 because the User-Agent is wrong.  We
-                # log the URL + UA so ops can debug.
-                logger.error(
-                    "SEC HTTP %s for %s (User-Agent=%r)",
-                    resp.status_code, url, self.user_agent,
-                )
-                raise RuntimeError(
-                    f"SEC HTTP {resp.status_code}: {resp.text[:200]}"
-                ) from exc
+                # Neither issuer payloads nor the contact address belong in diagnostics.
+                raise RuntimeError(f"SEC HTTP {resp.status_code}") from exc
 
             try:
                 return resp.json()

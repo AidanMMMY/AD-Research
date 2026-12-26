@@ -12,7 +12,7 @@ Exposes:
 
 import logging
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -20,6 +20,7 @@ from app.api.deps import get_current_user, get_db, require_admin
 from app.core.database import SessionLocal
 from app.core.redis_client import redis_lock
 from app.data.pipelines.sec_edgar import SecEdgarPipeline
+from app.data.providers.sec_edgar_provider import SecAccessPaused
 from app.schemas.auth import UserResponse
 from app.schemas.sec_filing import (
     SecFilingCoverageResponse,
@@ -51,6 +52,7 @@ def list_sec_filings(
     start_date: date | None = None,
     end_date: date | None = None,
     q: str | None = None,
+    extraction_status: Literal["pending", "success", "failed"] | None = None,
     sort_by: str = Query("filing_date"),
     sort_dir: str = Query("desc"),
     service: SecFilingService = Depends(_service),
@@ -65,6 +67,7 @@ def list_sec_filings(
         start_date=start_date,
         end_date=end_date,
         q=q,
+        extraction_status=extraction_status,
         sort_by=sort_by,
         sort_dir=sort_dir,
     )
@@ -113,7 +116,13 @@ def extract_metrics_for_filing(
     detail = service.get_filing(filing_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Filing not found")
-    ok = service.extract_metrics_for_filing(detail["accession_number"])
+    with redis_lock("sec_edgar_daily", expire_seconds=300) as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail="SEC 采集进行中")
+        try:
+            ok = service.extract_metrics_for_filing(detail["accession_number"])
+        except SecAccessPaused as exc:
+            raise HTTPException(status_code=503, detail="SEC 暂停访问，请稍后再试") from exc
     return {"status": "ok" if ok else "failed", "filing_id": filing_id}
 
 
@@ -124,13 +133,20 @@ def sync_ticker(
     service: SecFilingService = Depends(_service),
 ) -> dict[str, Any]:
     """Pull SEC submissions for ``ticker`` and upsert (admin only)."""
-    with redis_lock("sec_edgar_ticker_sync", expire_seconds=300) as acquired:
+    with redis_lock("sec_edgar_daily", expire_seconds=300) as acquired:
         if not acquired:
             raise HTTPException(
                 status_code=409,
                 detail="SEC ticker sync already in progress",
             )
-        written = service.sync_filings_for_ticker(ticker)
+        try:
+            written = service.sync_filings_for_ticker(ticker)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="当前 SEC 目录未收录该代码") from exc
+        except SecAccessPaused as exc:
+            raise HTTPException(status_code=503, detail="SEC 暂停访问，请稍后再试") from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=502, detail="未取得可核实的 SEC 申报目录") from exc
     return {"status": "ok", "ticker": ticker.upper(), "written": written}
 
 
@@ -144,7 +160,7 @@ def refresh_sec_filings(
     Pulls submissions for ``batch_size`` tickers from the cached SEC
     directory and attempts XBRL extraction for any pending rows.
     """
-    with redis_lock("sec_edgar_refresh", expire_seconds=3600) as acquired:
+    with redis_lock("sec_edgar_daily", expire_seconds=7200) as acquired:
         if not acquired:
             raise HTTPException(
                 status_code=409,
@@ -160,7 +176,7 @@ def refresh_sec_filings(
                     detail=f"SEC refresh failed: {result.error}",
                 )
             return {
-                "status": "ok",
+                "status": "partial" if result.warnings else "ok",
                 "records": str(result.records),
                 "warnings": result.warnings,
             }

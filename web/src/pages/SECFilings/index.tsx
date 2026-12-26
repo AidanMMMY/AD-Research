@@ -1,11 +1,12 @@
 import { ResearchLinks, Retry, safeSymbol } from '@/components/workflow/ResearchTools';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useAuthStore } from '@/stores/auth';
 import {
   Table, Input, Select, Button, Space, Tag, Row, Col, message, Spin, Pagination,
 } from 'antd';
 import { ReloadOutlined, SearchOutlined, FileTextOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import LoadingBlock from '@/components/LoadingBlock';
@@ -25,7 +26,6 @@ import {
 import type { SecFiling } from '@/api/secFilings';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { clickableRow, clickableProps } from '@/utils/a11y';
 import './styles.css';
 
 const FORM_TYPES = ['10-K', '10-Q', '20-F', '20-F/A', '10-K/A', '10-Q/A'];
@@ -44,14 +44,28 @@ const STATUS_LABELS: Record<string, string> = {
 
 export default function SECFilingsPage() {
   const isMobile = useIsMobile();
-  const navigate = useNavigate();
-  const [query] = useSearchParams();
-  const [ticker, setTicker] = useState<string | undefined>(()=>safeSymbol(query.get('symbol'))||undefined);
-  const [formType, setFormType] = useState<string | undefined>();
-  const [searchText, setSearchText] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'success' | 'failed'>('all');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin');
+  const [query, setQuery] = useSearchParams();
+  const ticker = query.get('symbol')?.toUpperCase().slice(0, 32) || undefined;
+  const formType = FORM_TYPES.find(form => form === query.get('form'));
+  const searchText = query.get('q') ?? '';
+  const statusFilter = (['pending', 'success', 'failed'] as const)
+    .find(value => query.get('status') === value);
+  const page = /^[1-9]\d{0,5}$/.test(query.get('page') ?? '') ? Number(query.get('page')) : 1;
+  const pageSize = [10, 20, 50, 100].find(size => size === Number(query.get('size'))) ?? 20;
+  const update = (patch: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(query);
+    next.delete('page');
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setQuery(next, { replace: true });
+  };
+  const paginate = (nextPage: number, size: number) => update({
+    size: size === 20 ? undefined : String(size),
+    page: size !== pageSize || nextPage === 1 ? undefined : String(nextPage),
+  });
   const debouncedTicker = useDebounce(ticker, 300);
   const debouncedSearchText = useDebounce(searchText, 300);
 
@@ -59,11 +73,12 @@ export default function SECFilingsPage() {
     () => ({
       page,
       page_size: pageSize,
-      ticker: debouncedTicker,
+      ticker: debouncedTicker?.trim(),
+      extraction_status: statusFilter,
       form_type: formType,
-      q: debouncedSearchText || undefined,
+      q: debouncedSearchText.trim() || undefined,
     }),
-    [page, pageSize, debouncedTicker, formType, debouncedSearchText],
+    [page, pageSize, debouncedTicker, formType, debouncedSearchText, statusFilter],
   );
 
   const { data, isLoading, isError, refetch, dataUpdatedAt } = useSecFilingList(params);
@@ -74,82 +89,45 @@ export default function SECFilingsPage() {
   const handleRefresh = async () => {
     try {
       const res = await refreshMutation.mutateAsync(50);
-      message.success(`SEC EDGAR 刷新完成: 写入 ${res.records} 条`);
+      if (res.warnings.length) message.warning('刷新部分完成，请核对下方提示');
+      else message.success(`刷新完成，新增及提取共 ${res.records} 项`);
     } catch (err) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      message.error(`刷新失败: ${detail ?? '未知错误'}`);
+      message.error(`刷新失败，${detail ?? '未知错误'}`);
     }
   };
 
   const handleSync = async () => {
     if (!ticker) {
-      message.warning('请先填写 Ticker');
+      message.warning('请先填写证券代码');
       return;
     }
     try {
       const res = await syncMutation.mutateAsync(ticker);
-      message.success(`已同步 ${res.ticker}: 新增 ${res.written} 条`);
-      refetch();
+      message.success(`已同步 ${res.ticker}，新增 ${res.written} 条`);
     } catch (err) {
       const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      message.error(`同步失败: ${detail ?? '未知错误'}`);
+      message.error(`同步失败，${detail ?? '未知错误'}`);
     }
   };
 
-  const handleReset = () => {
-    setTicker(undefined);
-    setFormType(undefined);
-    setSearchText('');
-    setStatusFilter('all');
-    setPage(1);
-  };
-
-  // Counts per extraction status across the *currently filtered* page payload.
-  // Used by the status chip row so the user can see at a glance how many rows
-  // of each kind exist in the current result set.
-  const statusCounts = useMemo(() => {
-    const counts: Record<'all' | 'pending' | 'success' | 'failed', number> = {
-      all: 0,
-      pending: 0,
-      success: 0,
-      failed: 0,
-    };
-    const items = data?.items ?? [];
-    counts.all = items.length;
-    for (const item of items) {
-      const key = (item.extraction_status ?? '') as 'pending' | 'success' | 'failed';
-      if (key in counts) counts[key] += 1;
-    }
-    return counts;
-  }, [data?.items]);
-
-  // Client-side apply of the status filter; the server doesn't expose a
-  // status filter param for /sec-filings, so we narrow the result list here.
-  const visibleItems = useMemo(() => {
-    const items = data?.items ?? [];
-    if (statusFilter === 'all') return items;
-    return items.filter((it) => it.extraction_status === statusFilter);
-  }, [data?.items, statusFilter]);
+  const handleReset = () => update({
+    symbol: undefined, q: undefined, form: undefined, status: undefined, size: undefined,
+  });
+  const statusCounts = data?.status_counts;
+  const visibleItems = data?.items ?? [];
 
   const columns: ColumnsType<SecFiling> = [
     {
       title: '代码',
       dataIndex: 'ticker',
       key: 'ticker',
-      width: 160,
+      width: 106,
       fixed: 'left',
-      render: (v: string, row: SecFiling) => (
-        /* 点代码 = 跳标的详情（平台统一语义）；原 <Tag color="blue"> 包裹
-           是纯展示却有链接观感，已去掉。 */
-        <span
-          className="instrument-code-tag--clickable"
-          {...clickableProps(
-            () => navigate(`/instruments/${encodeURIComponent(v)}`),
-            { role: 'link' },
-          )}
-        >
-          <InstrumentCodeTag code={v} name={row.company_name ?? undefined} />
-        </span>
+      render: (v: string) => (
+        <Link className="instrument-code-tag--clickable" to={`/instruments/${encodeURIComponent(v)}`}>
+          <InstrumentCodeTag code={v} />
+        </Link>
       ),
     },
     {
@@ -187,7 +165,7 @@ export default function SECFilingsPage() {
       ),
     },
     {
-      title: '备案号',
+      title: '申报编号 · SEC 原件',
       dataIndex: 'accession_number',
       key: 'accession_number',
       width: 220,
@@ -214,30 +192,31 @@ export default function SECFilingsPage() {
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="SEC 公告"
-        description="SEC EDGAR 跟踪名单 · 10-K 年报、10-Q 季报与 20-F 外国发行人年报。仅覆盖已收录的申报主体，每周六北京时间 14:00 分批更新。"
+        description="跟踪名单内的年报、季报与修订版 · 每周六 14:00 北京时间分批更新"
         extra={
           <Space>
             <LastUpdated at={dataUpdatedAt} />
-            <Button
+            {isAdmin && <Button
               type="primary"
               icon={<ReloadOutlined />}
               loading={refreshMutation.isPending}
+              disabled={syncMutation.isPending}
               onClick={handleRefresh}
             >
               分批刷新
-            </Button>
+            </Button>}
           </Space>
         }
       />
 
       <ResponsiveGrid cols={4} gap="md">
         <StatCard
-          title="总公告数"
+          title="全库公告"
           value={coverage?.total_filings ?? '—'}
           icon={<FileTextOutlined />}
         />
         <StatCard
-          title="覆盖 Ticker"
+          title="覆盖代码"
           value={coverage?.tracked_tickers ?? '—'}
         />
         <div className="sec-filings-kpi-success">
@@ -258,7 +237,7 @@ export default function SECFilingsPage() {
           mutation. Avoids the case where the button spinner is the
           only signal and the user can't see progress while scrolled
           into the list. */}
-      {refreshInFlight && (
+      {isAdmin && refreshInFlight && (
         <div
           className="sec-filings-refresh-banner sec-filings-refresh-banner--active"
           role="status"
@@ -268,14 +247,14 @@ export default function SECFilingsPage() {
           <span>正在从 SEC EDGAR 分批刷新…</span>
         </div>
       )}
-      {!refreshInFlight && lastRefreshResult && (
+      {isAdmin && !refreshInFlight && lastRefreshResult && (
         <div
-          className="sec-filings-refresh-banner sec-filings-refresh-banner--success"
+          className={`sec-filings-refresh-banner sec-filings-refresh-banner--${lastRefreshResult.warnings.length ? 'partial' : 'success'}`}
           role="status"
           aria-live="polite"
         >
           <span>
-            上次刷新完成 · 写入 {lastRefreshResult.records} 条
+            {lastRefreshResult.warnings.length ? '部分完成' : '刷新完成'} · 新增及提取共 {lastRefreshResult.records} 项
             {lastRefreshResult.warnings && lastRefreshResult.warnings.length > 0
               ? ` · ${lastRefreshResult.warnings.length} 个告警`
               : ''}
@@ -283,25 +262,25 @@ export default function SECFilingsPage() {
         </div>
       )}
 
-      <ResearchLinks symbol={ticker} omit="查 SEC" />
-      <Panel variant="default" title="公告列表 · 提取状态只筛选当前页" className="ad-mt-5">
+      <ResearchLinks symbol={safeSymbol(ticker)} omit="查 SEC" />
+      <Panel variant="default" title="公告列表 · 按筛选范围统计" className="ad-mt-5">
         <div className="ad-mb-3 ad-flex ad-flex-wrap ad-gap-2 sec-filings__chips">
           {(['all', 'pending', 'success', 'failed'] as const).map((key) => {
             const label =
               key === 'all' ? '全部' : key === 'pending' ? '待提取' : key === 'success' ? '已提取' : '失败';
-            const active = statusFilter === key;
+            const active = (statusFilter ?? 'all') === key;
             return (
               <button
                 key={key}
                 type="button"
-                onClick={() => setStatusFilter(key)}
+                onClick={() => update({status: key === 'all' ? undefined : key})}
                 className={`ad-status-chip ${active ? 'ad-status-chip--active' : ''}`}
                 aria-pressed={active}
               >
                 <Tag color={STATUS_COLORS[key] ?? 'default'} className="ad-detail-tag">
                   {label}
                 </Tag>
-                <span className="tabular-nums">{statusCounts[key]}</span>
+                <span className="tabular-nums">{statusCounts?.[key] ?? '—'}</span>
               </button>
             );
           })}
@@ -313,32 +292,33 @@ export default function SECFilingsPage() {
           extra={
             <Space>
               <Button onClick={handleReset}>重置</Button>
-              <Button
+              {isAdmin && <Button
                 type="primary"
                 icon={<ReloadOutlined />}
+                disabled={!safeSymbol(ticker) || refreshInFlight}
                 onClick={handleSync}
                 loading={syncMutation.isPending}
               >
-                同步当前 Ticker
-              </Button>
+                同步当前代码
+              </Button>}
             </Space>
           }
         >
           <Row gutter={[12, 8]} className="sec-filings__filter-row">
             <Col xs={24} sm={12} md={8} lg={6}>
               <Input
-                placeholder="Ticker (如 AAPL)"
+                placeholder="代码，如 AAPL"
                 value={ticker ?? ''}
-                onChange={(e) => {setPage(1);setTicker(e.target.value.toUpperCase() || undefined);}}
+                onChange={(e) => {update({symbol: e.target.value.toUpperCase()});}}
                 className="ad-w-full"
                 allowClear
               />
             </Col>
             <Col xs={24} sm={12} md={8} lg={6}>
               <Select
-                placeholder="Form 类型"
+                placeholder="表单类型"
                 value={formType}
-                onChange={(v) => {setPage(1);setFormType(v);}}
+                onChange={(v) => {update({form: v});}}
                 allowClear
                 className="ad-w-full"
                 options={FORM_TYPES.map((f) => ({ value: f, label: f }))}
@@ -346,9 +326,9 @@ export default function SECFilingsPage() {
             </Col>
             <Col xs={24} sm={12} md={8} lg={6}>
               <Input
-                placeholder="搜索公司名 / Ticker"
+                placeholder="搜索公司名或代码"
                 value={searchText}
-                onChange={(e) => {setPage(1);setSearchText(e.target.value);}}
+                onChange={(e) => {update({q: e.target.value});}}
                 className="ad-w-full"
                 prefix={<SearchOutlined />}
                 allowClear
@@ -363,61 +343,43 @@ export default function SECFilingsPage() {
           <EmptyState
             icon={<FileTextOutlined />}
             title="暂无 SEC 公告"
-            description="尝试调整筛选条件或同步 Ticker"
+            description={page > 1 && data?.total ? (
+              <Button type="link" onClick={() => update({})}>回到第一页</Button>
+            ) : '请调整提取状态、表单或代码筛选。目录仅覆盖已收录的申报主体。'}
           />
         ) : isMobile ? (
-          /* Mobile: hairline row-list; row click opens the filing on
-             SEC EDGAR (same target as the desktop 备案号 link). */
           <>
             <div className="row-list">
-              {visibleItems.map((row) => {
-                const filingUrl = row.filing_url ?? null;
-                return (
-                <div
-                  key={row.id}
-                  /* filing_url 可空：无链接时降级为纯展示行，
-                     不挂 clickableRow / role，避免「点了没反应」。 */
-                  className={
-                    filingUrl
-                      ? 'hairline-row hairline-row--clickable sec-filings-mrow'
-                      : 'hairline-row sec-filings-mrow'
-                  }
-                  {...(filingUrl
-                    ? clickableRow(
-                        () => {
-                          window.open(filingUrl, '_blank', 'noopener,noreferrer');
-                        },
-                        { role: 'link' },
-                      )
-                    : {})}
-                >
-                  <div className="sec-filings-mrow__main">
-                    <div className="sec-filings-mrow__title">
-                      {row.company_name ?? row.ticker}
+              {visibleItems.map(row => {
+                const content = (
+                  <>
+                    <div className="sec-filings-mrow__main">
+                      <div className="sec-filings-mrow__title">{row.company_name ?? row.ticker}</div>
+                      <div className="sec-filings-mrow__meta">
+                        <span>{row.ticker}</span><Tag>{row.form_type}</Tag>
+                        <span className="tabular-nums">申报 {row.filing_date}</span>
+                      </div>
+                      <div className="sec-filings-mrow__meta">
+                        <span className="tabular-nums">报告期 {row.report_period ?? '未提供'}</span>
+                        {row.filing_url && <span>SEC 原件 ↗</span>}
+                      </div>
                     </div>
-                    <div className="sec-filings-mrow__meta">
-                      <span className="tabular-nums">{row.ticker}</span>
-                      <Tag>{row.form_type}</Tag>
-                      <span className="tabular-nums">{row.filing_date}</span>
-                    </div>
-                  </div>
-                  <div className="sec-filings-mrow__side">
                     <Tag color={STATUS_COLORS[row.extraction_status] ?? 'default'}>
                       {STATUS_LABELS[row.extraction_status] ?? row.extraction_status}
                     </Tag>
-                  </div>
-                </div>
+                  </>
                 );
+                return row.filing_url ? (
+                  <a key={row.id} className="hairline-row hairline-row--clickable sec-filings-mrow"
+                    href={row.filing_url} target="_blank" rel="noopener noreferrer">{content}</a>
+                ) : <div key={row.id} className="hairline-row sec-filings-mrow">{content}</div>;
               })}
             </div>
             <Pagination
               current={page}
               pageSize={pageSize}
               total={data.total}
-              onChange={(p, ps) => {
-                setPage(p);
-                setPageSize(ps);
-              }}
+              onChange={paginate}
               size="small"
               showSizeChanger={false}
               className="sec-filings__pagination"
@@ -436,10 +398,7 @@ export default function SECFilingsPage() {
                 pageSize,
                 total: data.total,
                 showSizeChanger: true,
-                onChange: (p, ps) => {
-                  setPage(p);
-                  setPageSize(ps);
-                },
+                onChange: paginate,
               }}
             />
           </div>

@@ -19,7 +19,7 @@ export function ResearchLinks({symbol, omit, separate=false}: {symbol?:string|nu
     ['行情', '/instruments/'+id],
     ...( /^\d{6}(\.(SZ|SH|BJ))?$/.test(code) ?
       [['定期报告','/cninfo-reports?symbol='+id],['变化对比','/filing-changes?symbol='+id],['券商研报','/research-reports?symbol='+id]]
-      : /^[A-Z][A-Z.-]{0,9}$/.test(code) && !/\.(HK|JP|US|SH|SZ|BJ)$/.test(code) ? [['查 SEC','/sec-filings?symbol='+id]] : []),
+      : /^[A-Z][A-Z.-]{0,9}$/.test(code) && !/\.(HK|JP|SH|SZ|BJ)$/.test(code) ? [['查 SEC','/sec-filings?symbol='+id]] : []),
     ['情景分析','/scenarios?symbol='+id],['笔记','/research?symbol='+id],
     ['跟踪判断','/research-desk?symbol='+id],['提问草稿','/chat?symbol='+id],
   ];

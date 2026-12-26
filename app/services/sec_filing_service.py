@@ -19,15 +19,18 @@ Public methods
 """
 
 import logging
+import math
+import re
+from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, case, cast, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from app.data.providers.sec_edgar_provider import SecEdgarProvider
+from app.data.providers.sec_edgar_provider import SecAccessPaused, SecEdgarProvider
 from app.models.sec_filing import SecFiling
 
 logger = logging.getLogger(__name__)
@@ -48,109 +51,100 @@ class SecFilingService:
     ) -> None:
         self.db = db
         self.provider = provider or SecEdgarProvider()
+        self.sync_counts: Counter[str] = Counter()
 
     # ------------------------------------------------------------------
     # Write path
     # ------------------------------------------------------------------
 
     def sync_filings_for_ticker(self, ticker: str) -> int:
-        """Fetch the submissions feed for ``ticker`` and upsert each filing.
+        """Synchronize one issuer. A missing mapping is not an empty disclosure list."""
+        ticker = ticker.upper().strip().removesuffix(".US")
+        mapping = self.provider.load_ticker_to_cik_map()
+        if not mapping:
+            raise RuntimeError("empty SEC directory")
+        if ticker not in mapping:
+            raise KeyError("unknown ticker")
+        return self._sync_issuer(ticker, mapping[ticker])
 
-        Returns the number of newly written rows (conflicts counted as 0).
-        """
-        ticker = ticker.upper().strip()
-        if not ticker:
-            return 0
-
-        # Resolve CIK — try cache first, fall back to a single network round-trip.
-        ticker_map = self.provider.load_ticker_to_cik_map()
-        cik = ticker_map.get(ticker)
-        if not cik:
-            logger.warning("SEC sync: ticker %s not found in directory", ticker)
-            return 0
-
-        try:
-            payload = self.provider.fetch_submissions(cik)
-        except Exception as exc:
-            logger.warning("SEC sync: fetch_submissions(%s) failed: %s", cik, exc)
-            return 0
-
+    def _sync_issuer(self, ticker: str, cik: str) -> int:
+        payload = self.provider.fetch_submissions(cik)
+        if not isinstance(payload, dict) or not isinstance(
+            (payload.get("filings") or {}).get("recent"), dict
+        ):
+            raise ValueError("invalid submissions")
+        if payload.get("cik") is not None and str(payload["cik"]).zfill(10) != str(cik).zfill(10):
+            raise ValueError("issuer mismatch")
+        forms = payload["filings"]["recent"].get("form")
+        if not isinstance(forms, list):
+            raise ValueError("missing form list")
         records = self._parse_recent_filings(payload, cik=cik, ticker=ticker)
-        if not records:
-            return 0
+        if len(records) != sum(form in _TARGET_FORMS for form in forms):
+            raise ValueError("incomplete submissions")
         return self._upsert_records(records)
 
     def sync_all_sp500(self, batch_size: int = 50) -> int:
-        """Walk the cached SEC ticker directory and upsert filings.
-
-        Iterates the full ticker map (~thousands) but caps each call at
-        ``batch_size`` tickers so an interactive admin-triggered run
-        finishes within a sane window.  The caller (scheduler) can
-        invoke this repeatedly across days for natural load balancing.
-        """
+        """Weekly rotation over the cached directory, not an index membership claim."""
+        self.sync_counts.clear()
         ticker_map = self.provider.load_ticker_to_cik_map()
         if not ticker_map:
-            logger.warning("SEC sync_all_sp500: empty ticker map")
-            return 0
-
-        written = 0
-        keys=sorted(ticker_map)
-        size=min(len(keys),max(1,int(batch_size)))
-        start=(date.today().toordinal()//7 * size)%len(keys)
-        for ticker in (keys[start:]+keys[:start])[:size]:
-            try:
-                written += self.sync_filings_for_ticker(ticker)
-            except Exception as exc:
-                # A single ticker failure must NOT block the batch.
-                logger.warning("SEC sync: %s failed: %s", ticker, exc)
+            raise RuntimeError("empty SEC directory")
+        keys = sorted(ticker_map)
+        size = min(len(keys), max(1, int(batch_size)))
+        start = (date.today().toordinal() // 7 * size) % len(keys)
+        seen = set()
+        for ticker in (keys[start:] + keys[:start])[:size]:
+            cik = ticker_map[ticker]
+            if cik in seen:
+                self.sync_counts["aliases"] += 1
                 continue
-        logger.info("SEC sync_all_sp500 batch wrote %d rows", written)
-        return written
+            seen.add(cik)
+            self.sync_counts["requested"] += 1
+            try:
+                self.sync_counts["new"] += self._sync_issuer(ticker, cik)
+                self.sync_counts["read"] += 1
+            except SecAccessPaused:
+                raise
+            except Exception as exc:
+                self.db.rollback()
+                self.sync_counts["failed"] += 1
+                logger.warning("SEC submissions failed: %s", type(exc).__name__)
+        return self.sync_counts["new"]
 
     def extract_metrics_for_filing(self, accession_number: str) -> bool:
-        """Pull XBRL metrics for one filing and persist them.
-
-        Returns True if extraction succeeded (metrics stored,
-        ``extraction_status`` flipped to ``success``).  Returns False
-        if the filing was not found or the upstream XBRL call failed.
-        """
         if not accession_number:
             return False
-
-        stmt = select(SecFiling).where(SecFiling.accession_number == accession_number)
-        filing = self.db.execute(stmt).scalar_one_or_none()
+        filing = self.db.scalar(select(SecFiling).where(SecFiling.accession_number == accession_number))
         if filing is None:
-            logger.warning(
-                "SEC extract_metrics: accession %s not found", accession_number,
-            )
             return False
-
         try:
             facts = self.provider.fetch_company_facts(filing.cik)
-        except Exception as exc:
-            logger.warning(
-                "SEC extract_metrics: companyfacts(%s) failed: %s", filing.cik, exc,
-            )
-            self._mark_extraction_failed(filing, error=str(exc))
-            return False
-
-        try:
             metrics = self.provider.extract_metrics(facts, tickers=[filing.ticker])
+        except SecAccessPaused:
+            raise
         except Exception as exc:
-            logger.warning(
-                "SEC extract_metrics: parse failed for %s: %s", accession_number, exc,
-            )
-            self._mark_extraction_failed(filing, error=str(exc))
+            logger.warning("SEC Companyfacts unavailable: %s", type(exc).__name__)
             return False
+        return self.save_verified_metrics(filing, facts.get("cik"), metrics)
 
-        metrics = [m for m in metrics if (
-            filing.report_period and m.get("period_end")==filing.report_period.isoformat()
-            and m.get("accession")==accession_number and m.get("form")==filing.form_type
-            and m.get("filed")==filing.filing_date.isoformat() and m.get("unit")
-            and type(m.get("value")) in (float,int)
-        )]
-        if not metrics or str(facts.get("cik","")).zfill(10)!=str(filing.cik).zfill(10):
-            self._mark_extraction_failed(filing,error="no_verified_facts")
+    def save_verified_metrics(self, filing: SecFiling, issuer: Any, observations: list) -> bool:
+        """Cross-check each period and accession independently, even within one issuer."""
+        if not issuer or str(issuer).zfill(10) != str(filing.cik).zfill(10):
+            return False
+        metrics = [
+            {**m, "ticker": filing.ticker}
+            for m in observations
+            if filing.report_period
+            and m.get("period_end") == filing.report_period.isoformat()
+            and m.get("accession") == filing.accession_number
+            and m.get("form") == filing.form_type
+            and m.get("filed") == filing.filing_date.isoformat()
+            and re.fullmatch(r"[A-Z]{3}", m.get("unit") or "")
+            and type(m.get("value")) in (float, int)
+            and math.isfinite(m["value"])
+        ]
+        if not metrics:
+            self._mark_extraction_failed(filing, error="no_verified_facts")
             return False
         filing.extracted_metrics = metrics
         filing.extraction_status = "success"
@@ -174,6 +168,7 @@ class SecFilingService:
         q: str | None = None,
         sort_by: str = "filing_date",
         sort_dir: str = "desc",
+        extraction_status: str | None = None,
     ) -> dict[str, Any]:
         """Return a paginated, filtered list of SEC filings."""
         if page < 1:
@@ -187,42 +182,44 @@ class SecFilingService:
         sort_dir_norm = sort_dir.lower() if sort_dir.lower() in ("asc", "desc") else "desc"
 
         stmt = select(SecFiling)
-        count_stmt = select(func.count(SecFiling.id))
+
 
         if ticker:
-            stmt = stmt.where(SecFiling.ticker == ticker.upper())
-            count_stmt = count_stmt.where(SecFiling.ticker == ticker.upper())
+            stmt = stmt.where(SecFiling.ticker == ticker.strip().upper().removesuffix(".US"))
         if cik:
             stmt = stmt.where(SecFiling.cik == cik)
-            count_stmt = count_stmt.where(SecFiling.cik == cik)
         if form_type:
             stmt = stmt.where(SecFiling.form_type == form_type)
-            count_stmt = count_stmt.where(SecFiling.form_type == form_type)
         if start_date:
             stmt = stmt.where(SecFiling.filing_date >= start_date)
-            count_stmt = count_stmt.where(SecFiling.filing_date >= start_date)
         if end_date:
             stmt = stmt.where(SecFiling.filing_date <= end_date)
-            count_stmt = count_stmt.where(SecFiling.filing_date <= end_date)
         if q:
             pattern = f"%{q}%"
             stmt = stmt.where(
                 (SecFiling.company_name.ilike(pattern)) | (SecFiling.ticker.ilike(pattern))
             )
-            count_stmt = count_stmt.where(
-                (SecFiling.company_name.ilike(pattern)) | (SecFiling.ticker.ilike(pattern))
-            )
 
+        effective = case((empty_success(), "pending"), else_=SecFiling.extraction_status)
+        counts = {"success": 0, "pending": 0, "failed": 0}
+        counts.update(dict(self.db.execute(
+            stmt.with_only_columns(effective, func.count(SecFiling.id)).group_by(effective)
+        ).all()))
+        counts["all"] = sum(counts.values())
+        if extraction_status:
+            stmt = stmt.where(effective == extraction_status)
         sort_col = getattr(SecFiling, sort_by)
-        stmt = stmt.order_by(sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc())
-
-        total = self.db.execute(count_stmt).scalar() or 0
+        stmt = stmt.order_by(
+            sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc(), SecFiling.id.desc()
+        )
+        total = counts.get(extraction_status or "all", 0)
         rows = self.db.execute(
             stmt.offset((page - 1) * page_size).limit(page_size)
         ).scalars().all()
 
         return {
             "items": [_to_out(row) for row in rows],
+            "status_counts": counts,
             "total": int(total),
             "page": page,
             "page_size": page_size,
@@ -326,7 +323,6 @@ class SecFilingService:
             if not accession or not filing_date_raw:
                 continue
 
-            accession_clean = str(accession).replace("-", "")
             primary_doc = primary_documents[i] if i < len(primary_documents) else None
             report_date_raw = report_dates[i] if i < len(report_dates) else None
 
@@ -335,10 +331,9 @@ class SecFilingService:
             if filing_date is None:
                 continue
 
-            filing_url = (
-                f"https://www.sec.gov/cgi-bin/browse-edgar"
-                f"?action=getcompany&CIK={cik}&type={form}&dateb=&owner=include&count=40"
-            )
+            filing_url = filing_index(cik, str(accession))
+            if not filing_url:
+                continue
 
             records.append(
                 {
@@ -355,8 +350,6 @@ class SecFilingService:
                     "source": "sec_edgar",
                 }
             )
-            # accession_clean is unused today but kept for debugging hooks.
-            del accession_clean
 
         return records
 
@@ -369,44 +362,34 @@ class SecFilingService:
         if not records:
             return 0
 
-        dialect = self.db.bind.dialect.name if self.db.bind is not None else ""
-        if dialect.startswith("postgres"):
-            stmt = pg_insert(SecFiling).values(records)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["accession_number"],
-                set_={
-                    "cik": stmt.excluded.cik,
-                    "ticker": stmt.excluded.ticker,
-                    "company_name": stmt.excluded.company_name,
-                    "form_type": stmt.excluded.form_type,
-                    "filing_date": stmt.excluded.filing_date,
-                    "report_period": stmt.excluded.report_period,
-                    "primary_document": stmt.excluded.primary_document,
-                    "filing_url": stmt.excluded.filing_url,
-                },
-            )
-        else:
-            stmt = sqlite_insert(SecFiling).values(records)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["accession_number"],
-                set_={
-                    "cik": stmt.excluded.cik,
-                    "ticker": stmt.excluded.ticker,
-                    "company_name": stmt.excluded.company_name,
-                    "form_type": stmt.excluded.form_type,
-                    "filing_date": stmt.excluded.filing_date,
-                    "report_period": stmt.excluded.report_period,
-                    "primary_document": stmt.excluded.primary_document,
-                    "filing_url": stmt.excluded.filing_url,
-                },
-            )
-
-        # PostgreSQL reports updates even when all metadata is unchanged.
-        known=set(self.db.scalars(select(SecFiling.accession_number).where(
-            SecFiling.accession_number.in_([row["accession_number"] for row in records]))))
-        self.db.execute(stmt)
+        unique = {}
+        for row in records:
+            if unique.setdefault(row["accession_number"], row) != row:
+                raise ValueError("conflicting submission")
+        dialect = self.db.get_bind().dialect.name
+        insert = pg_insert if dialect == "postgresql" else sqlite_insert
+        # A reused accession cannot silently move evidence between entities, share
+        # classes, forms or periods. Exact repeats are read-only, not new filings.
+        current = self.db.execute(select(
+            SecFiling.accession_number, SecFiling.cik, SecFiling.form_type,
+            SecFiling.filing_date, SecFiling.report_period,
+        ).where(SecFiling.accession_number.in_(list(unique))))
+        for existing in current:
+            item = unique[existing.accession_number]
+            if (
+                existing.cik != item["cik"]
+                or existing.form_type != item["form_type"]
+                or existing.filing_date != item["filing_date"]
+                or (existing.report_period and item.get("report_period")
+                    and existing.report_period != item["report_period"])
+            ):
+                raise ValueError("submission identity changed")
+        stmt = insert(SecFiling).values(list(unique.values())).on_conflict_do_nothing(
+            index_elements=["accession_number"]
+        ).returning(SecFiling.id)
+        added = len(self.db.scalars(stmt).all())
         self.db.commit()
-        return len({row["accession_number"] for row in records}-known)
+        return added
 
     def _mark_extraction_failed(self, filing: SecFiling, *, error: str) -> None:
         if filing.extraction_status=="success" and filing.extracted_metrics:
@@ -422,6 +405,15 @@ class SecFilingService:
 # ---------------------------------------------------------------------------
 # Serialisers
 # ---------------------------------------------------------------------------
+
+
+def filing_index(cik: str, accession: str) -> str | None:
+    # The submitter prefix can be a filing agent, not the reporting entity.
+    if not re.fullmatch(r"[0-9]{1,10}", str(cik)) or not int(cik):
+        return None
+    if not re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession or ""):
+        return None
+    return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}-index.html"
 
 
 def empty_success():
@@ -441,7 +433,7 @@ def _to_out(filing: SecFiling) -> dict[str, Any]:
         "report_period": filing.report_period.isoformat() if filing.report_period else None,
         "accession_number": filing.accession_number,
         "primary_document": filing.primary_document,
-        "filing_url": filing.filing_url,
+        "filing_url": filing_index(filing.cik, filing.accession_number),
         "extraction_status": ("pending" if filing.extraction_status=="success" and not filing.extracted_metrics else filing.extraction_status),
         "source": filing.source,
         "extracted_at": filing.extracted_at.isoformat() if filing.extracted_at else None,

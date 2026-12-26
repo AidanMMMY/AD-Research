@@ -24,7 +24,7 @@ export interface SecFiling {
 }
 
 export interface SecFilingDetail extends SecFiling {
-  extracted_metrics?: Record<string, unknown> | null;
+  extracted_metrics?: Record<string, unknown>[] | Record<string, unknown> | null;
   xbrl_file_path?: string | null;
 }
 
@@ -37,12 +37,14 @@ export interface SecFilingListParams {
   start_date?: string;
   end_date?: string;
   q?: string;
+  extraction_status?: 'pending' | 'success' | 'failed';
   sort_by?: string;
   sort_dir?: 'asc' | 'desc';
 }
 
 export interface SecFilingListResponse {
   items: SecFiling[];
+  status_counts?: Record<string, number>;
   total: number;
   page: number;
   page_size: number;
@@ -77,6 +79,7 @@ function buildQueryString(params: SecFilingListParams | undefined): string {
   append('start_date', params.start_date);
   append('end_date', params.end_date);
   append('q', params.q);
+  append('extraction_status', params.extraction_status);
   append('sort_by', params.sort_by);
   append('sort_dir', params.sort_dir);
   return parts.length === 0 ? '' : `?${parts.join('&')}`;
@@ -97,7 +100,7 @@ export const secFilingsApi = {
     ),
   syncTicker: (ticker: string) =>
     client.post<{ status: string; ticker: string; written: number }>(
-      `/sec-filings/sync/${ticker}`,
+      `/sec-filings/sync/${encodeURIComponent(ticker.trim().replace(/\.US$/i, ""))}`,
     ),
   extractMetrics: (id: number) =>
     client.post<{ status: string; filing_id: number }>(`/sec-filings/${id}/extract-metrics`),

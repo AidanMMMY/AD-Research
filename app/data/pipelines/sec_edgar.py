@@ -1,6 +1,6 @@
 """SEC EDGAR ingestion pipeline.
 
-Refreshes the ``sec_filings`` table for the S&P 500 universe by walking
+Refreshes the ``sec_filings`` table for a tracked issuer sample by walking
 the cached SEC ticker directory and upserting every 10-K / 10-Q / 20-F
 (no 8-K — see ``sec_edgar_provider``) into the table.  After the bulk
 ingest, attempts XBRL extraction for any rows still in
@@ -17,12 +17,13 @@ sub-task isolated under its own try/except guard.
 """
 
 import logging
+from collections import Counter
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.data.pipelines.base import ETLPipeline, ETLResult
-from app.data.providers.sec_edgar_provider import SecEdgarProvider
+from app.data.providers.sec_edgar_provider import SecAccessPaused, SecEdgarProvider
 from app.models.sec_filing import SecFiling
 from app.services.sec_filing_service import SecFilingService, empty_success
 
@@ -34,7 +35,7 @@ class SecEdgarPipeline(ETLPipeline):
 
     Sub-tasks (each independently guarded):
       1. ``sync_filings``  — pull submissions for the next batch of
-         S&P 500 tickers and upsert new filings.
+         tracked tickers and upsert new filings.
       2. ``extract_metrics`` — attempt XBRL extraction for pending rows.
     """
 
@@ -47,49 +48,54 @@ class SecEdgarPipeline(ETLPipeline):
         super().__init__(provider=provider, db=db)
         self.service = SecFilingService(db=db, provider=provider)
         self.batch_size = max(1, int(batch_size))
+        self.extraction: Counter[str] = Counter()
 
     def run(self) -> ETLResult:
         """Run the two SEC sub-tasks independently."""
         result = ETLResult()
         self._create_log()
 
-        sync_written = 0
-        extract_done = 0
-        warnings: list[str] = []
-
-        try:
+        self.extraction.clear()
+        paused = False
+        for stage, fn in (
+            ("submissions", lambda: self.service.sync_all_sp500(batch_size=self.batch_size)),
+            ("companyfacts", lambda: self._extract_pending(limit=20)),
+        ):
             try:
-                sync_written = self.service.sync_all_sp500(batch_size=self.batch_size)
-                logger.info("SecEdgarPipeline: ingested %d filings", sync_written)
+                fn()
+            except SecAccessPaused as exc:
+                self.db.rollback()
+                result.warnings.append(f"{stage}: SEC HTTP {exc.status}")
+                paused = True
+                break
             except Exception as exc:
-                msg = f"sync_filings failed: {exc}"
-                logger.exception("SecEdgarPipeline %s", msg)
-                warnings.append(msg)
+                self.db.rollback()
+                result.warnings.append(f"{stage}: {type(exc).__name__}")
 
-            try:
-                extract_done = self._extract_pending(limit=20)
-                logger.info("SecEdgarPipeline: extracted metrics for %d filings", extract_done)
-            except Exception as exc:
-                msg = f"extract_metrics failed: {exc}"
-                logger.exception("SecEdgarPipeline %s", msg)
-                warnings.append(msg)
-
-            result.records = sync_written + extract_done
-            result.warnings.extend(warnings)
-            # Treat partial success as success: at least one sub-task ran.
-            result.success = (sync_written + extract_done) > 0 or not warnings
-            self._update_log(
-                status="success" if result.success else "partial",
-                records=result.records,
-                error=None if result.success else "; ".join(warnings),
-            )
-        except Exception as exc:
-            error_msg = str(exc)
-            result.success = False
-            result.error = error_msg
-            self._update_log(status="failed", error=error_msg)
-            logger.exception("SecEdgarPipeline crashed: %s", exc)
-
+        sync = self.service.sync_counts
+        facts = self.extraction
+        for name, count in (
+            ("submissions_failed", sync["failed"]),
+            ("facts_deferred", facts["deferred"]),
+            ("facts_unverified", facts["unverified"]),
+        ):
+            if count:
+                result.warnings.append(f"{name}: {count}")
+        result.records = sync["new"] + facts["verified"]
+        if result.warnings:
+            result.quality = "partial" if sync["read"] or facts["verified"] else "failed"
+            result.defer_retry = "next_scheduled_window"
+        else:
+            result.quality = "success" if result.records else "skipped"
+        result.success = result.quality != "failed"
+        reason = "; ".join(result.warnings) or None
+        if not result.success:
+            result.error = reason
+        self._log.extra_data = {
+            "submissions": dict(sync), "companyfacts": dict(facts),
+            "access_paused": paused, "quality": result.quality,
+        }
+        self._update_log(status=result.quality, records=result.records, error=reason)
         return result
 
     # The base class declares extract()/load() as abstract — we override
@@ -109,21 +115,61 @@ class SecEdgarPipeline(ETLPipeline):
 
         Prioritize fresh releases and keep an allocation for older gaps.
         """
-        stmt = select(SecFiling).where((SecFiling.extraction_status == "pending") | empty_success())
-        fresh=max(1,limit-limit//5)
-        rows=list(self.db.scalars(stmt.order_by(SecFiling.filing_date.desc(),SecFiling.id.desc()).limit(fresh)))
-        if len(rows)<limit:
-            rows.extend(self.db.scalars(stmt.where(SecFiling.id.notin_([r.id for r in rows]))
-                .order_by(SecFiling.filing_date,SecFiling.id).limit(limit-len(rows))))
-        done = 0
+        if limit <= 0:
+            return 0
+        stmt = select(SecFiling.id, SecFiling.cik).where(
+            (SecFiling.extraction_status == "pending") | empty_success()
+        )
+        fresh = max(1, limit - limit // 5)
+        rows = list(self.db.execute(
+            stmt.order_by(SecFiling.filing_date.desc(), SecFiling.id.desc()).limit(fresh)
+        ))
+        if len(rows) < limit:
+            rows.extend(self.db.execute(
+                stmt.where(SecFiling.id.notin_([r.id for r in rows]))
+                .order_by(SecFiling.filing_date, SecFiling.id).limit(limit - len(rows))
+            ))
+        groups: dict[str, list[int]] = {}
         for row in rows:
+            groups.setdefault(row.cik, []).append(row.id)
+        self.db.rollback()  # No connection held during issuer HTTP calls.
+        counts = self.extraction
+        counts["selected"] = len(rows)
+        for cik, ids in groups.items():
+            counts["requested"] += 1
             try:
-                if self.service.extract_metrics_for_filing(row.accession_number):
-                    done += 1
+                observations = self._issuer_facts(cik)
+            except SecAccessPaused:
+                raise
             except Exception as exc:
-                logger.warning(
-                    "SecEdgarPipeline.extract_pending %s failed: %s",
-                    row.accession_number, exc,
-                )
+                logger.warning("Companyfacts unavailable: %s", type(exc).__name__)
+                counts["deferred"] += len(ids)
                 continue
-        return done
+            for filing_id in ids:
+                try:
+                    filing = self.db.get(SecFiling, filing_id)
+                    if filing is None or filing.cik != cik or (
+                        filing.extraction_status != "pending" and not (
+                            filing.extraction_status == "success" and not filing.extracted_metrics
+                        )
+                    ):
+                        counts["changed"] += 1
+                        continue
+                    saved = self.service.save_verified_metrics(filing, cik, observations)
+                    counts["verified" if saved else "unverified"] += 1
+                except Exception as exc:
+                    counts["deferred"] += 1
+                    logger.warning("SEC filing deferred: %s", type(exc).__name__)
+                finally:
+                    # Individual successful writes have already committed.
+                    self.db.rollback()
+        return counts["verified"]
+
+    def _issuer_facts(self, cik: str) -> list:
+        """Retain only one issuer's parsed observations, never a batch of raw JSON."""
+        facts = self.provider.fetch_company_facts(cik)
+        if not facts.get("cik") or str(facts["cik"]).zfill(10) != str(cik).zfill(10):
+            raise ValueError("issuer mismatch")
+        if not isinstance(facts.get("facts"), dict):
+            raise ValueError("invalid Companyfacts")
+        return self.provider.extract_metrics(facts)

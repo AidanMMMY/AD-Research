@@ -57,6 +57,7 @@ class SecFilingListResponse(BaseModel):
     """Paginated SEC filing list response."""
 
     items: list[SecFilingOut]
+    status_counts: dict[str, int]
     total: int
     page: int
     page_size: int
@@ -73,6 +74,7 @@ class SecFilingListParams(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     q: str | None = None
+    extraction_status: str | None = None
     sort_by: str = "filing_date"
     sort_dir: str = "desc"
 
