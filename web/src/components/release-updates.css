@@ -1,0 +1,92 @@
+.release-updates { flex: none; font-size: 13px; line-height: 1.55; }
+.release-updates button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  border: 0;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  white-space: nowrap;
+}
+
+.release-updates__trigger::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentcolor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.release-updates__trigger[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+.release-updates__dot { width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
+.release-updates :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.release-updates button:is(:hover, [aria-expanded="true"]) { color: var(--accent); }
+.app-layout__header:has(.release-updates__trigger[aria-expanded="true"]) { overflow: visible; }
+
+.release-updates__panel {
+  position: absolute;
+  inset: 100% 0 auto;
+  max-height: calc(100dvh - 128px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--card-bg, var(--bg-base));
+  border-block: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  padding: 4px var(--space-page) 20px;
+  color: var(--text-primary);
+  text-align: left;
+  white-space: normal;
+}
+
+.release-updates__heading,
+.release-updates__items { max-width: 1440px; margin-inline: auto; }
+.release-updates__heading { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.release-updates__heading time { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.release-updates__heading button { margin-inline-start: auto; }
+.release-updates__items { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.release-updates__items a { display: flex; flex-direction: column; gap: 6px; padding-inline: 22px; text-decoration: none; color: inherit; }
+.release-updates__items a:first-child { padding-inline-start: 0; }
+.release-updates__items a + a { border-inline-start: 1px solid var(--border-default); }
+.release-updates__items strong { font-size: 16px; font-weight: 600; }
+.release-updates__items span { color: var(--text-secondary); font-size: 14px; }
+.release-updates__items b { color: var(--accent); font-weight: 500; margin-top: auto; padding-top: 4px; }
+.release-updates__items a:hover b { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (width <= 1199px) {
+  .release-updates__items { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 20px; }
+  .release-updates__items a:nth-child(odd) { padding-inline-start: 0; border-inline-start: 0; }
+  .release-updates__prefix { display: none; }
+}
+
+@media (width <= 767px) {
+  .release-updates__trigger::after { display: none; }
+  .release-updates .release-updates__trigger { justify-content: center; width: 42px; gap: 3px; padding: 0; }
+  .release-updates__panel { padding: 0 16px 10px; }
+  .release-updates__heading { margin-bottom: 0; }
+  .release-updates__items { grid-template-columns: 1fr; gap: 0; }
+  .release-updates__items a,
+  .release-updates__items a + a { padding: 12px 0; border-inline-start: 0; border-top: 1px solid var(--border-default); gap: 3px; }
+  .release-updates__items b { padding-top: 0; }
+}
+
+@media (width <= 365px) {
+  .app-layout__main--mobile .app-layout__header .app-layout__header-controls > button,
+  .app-layout__main--mobile .app-layout__header .app-layout__header-left .app-layout__icon-btn { width: 34px; min-width: 34px; }
+  .app-layout__main--mobile .app-layout__header .workspace-brand { font-size: 13px; }
+}
+
+@media (366px <= width <= 420px) {
+  .app-layout__main--mobile .app-layout__header { padding-inline: 6px; gap: 2px; }
+  .app-layout__main--mobile .app-layout__header .app-layout__header-controls > button { width: 40px; padding: 0; justify-content: center; }
+}
+
+@media (width <= 344px) {
+  .app-layout__main--mobile .app-layout__header { padding-inline: 3px; }
+  .app-layout__main--mobile .app-layout__header .app-layout__header-controls { gap: 0; }
+  .app-layout__main--mobile .release-updates .release-updates__trigger { width: 37px; font-size: 12px; }
+}

@@ -17,7 +17,30 @@ WORLD_FEEDS = (
         "macro",
     ),
     ("mongabay", "Mongabay", "https://news.mongabay.com/feed/", "en", "macro"),
+    ("orf_news", "ORF · Nachrichten", "https://rss.orf.at/news.xml", "de", "macro"),
+    ("orf_science", "ORF · Science", "https://rss.orf.at/science.xml", "de", "macro"),
+    (
+        "service_public_fr",
+        "www.service-public.gouv.fr",
+        "https://www.service-public.gouv.fr/abonnements/rss/actu-actualites-particuliers.rss",
+        "fr",
+        "macro",
+    ),
+    (
+        "elpais_internacional",
+        "El País · Internacional",
+        "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada",
+        "es",
+        "macro",
+    ),
+    ("chequeado", "Chequeado", "https://chequeado.com/feed/", "es", "macro"),
 )
+# Feed distributors and article hosts can differ. Never follow arbitrary redirects.
+ARTICLE_HOSTS = {
+    "orf_news": "orf.at",
+    "orf_science": "science.orf.at",
+    "elpais_internacional": "elpais.com",
+}
 LINK_ONLY_SOURCES = frozenset(f"global_{feed[0]}" for feed in WORLD_FEEDS)
 
 

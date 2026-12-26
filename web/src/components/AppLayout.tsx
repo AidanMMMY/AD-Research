@@ -1,3 +1,4 @@
+import ReleaseUpdates from './ReleaseUpdates';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { useNavigate, useLocation, Link, Outlet } from 'react-router-dom';
 import { Dropdown, Drawer, Segmented, Switch, Tooltip, message } from 'antd';
@@ -717,6 +718,7 @@ export default function AppLayout() {
           </div>
 
           <div className="app-layout__header-controls">
+            {user && <ReleaseUpdates key={user.id} accountId={user.id} />}
             {isMobile && location.pathname !== '/chat' && (
               <button type="button" className="app-layout__icon-btn" aria-label="打开 AI 助手对话"
                 aria-haspopup="dialog" onClick={openAISheet}>

@@ -27,6 +27,13 @@ def test_explicit_opt_in(monkeypatch):
     assert [f.slug for f in batch.feeds] == baseline + ["mongabay"]
 
 
+def article_host(req):
+    return {
+        "https://rss.orf.at/news.xml": "orf.at",
+        "https://rss.orf.at/science.xml": "science.orf.at",
+    }.get(str(req.url), "elpais.com" if req.url.host == "feeds.elpais.com" else req.url.host)
+
+
 def rss(host):
     now = datetime.now(UTC)
     items = []
@@ -54,7 +61,7 @@ async def test_bounded_discovery_and_credit(opted_in):
     def handler(req):
         seen.append(str(req.url))
         assert req.headers["User-Agent"].startswith("AlloyResearch/")
-        return httpx.Response(200, text=rss(req.url.host))
+        return httpx.Response(200, text=rss(article_host(req)))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         rows = await GlobalRssBatchCrawler("l", delay_seconds=0, client=client).fetch_recent()
@@ -100,11 +107,11 @@ async def test_link_only_through_persistence_and_pending_queues(opted_in, db_ses
     monkeypatch.setattr(scheduler_translate_news, "auto_translate_for_ids", unexpected)
     monkeypatch.setattr(scheduler_sentiment, "get_redis_client", unexpected)
     monkeypatch.setattr(ContentFetcher, "_fetch_html", unexpected)
-    transport = httpx.MockTransport(lambda req: httpx.Response(200, text=rss(req.url.host)))
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text=rss(article_host(req))))
     async with httpx.AsyncClient(transport=transport) as client:
         rows = await GlobalRssBatchCrawler("l", delay_seconds=0, client=client).fetch_recent()
     rows[0].body = "should still be discarded"
-    assert scheduler_jobs._write_to_db(rows) == 6
+    assert scheduler_jobs._write_to_db(rows) == len(WORLD_FEEDS) * 3
     monkeypatch.delenv("NEWS_WORLD_RSS_SOURCES")
     assert scheduler_jobs._write_to_db(rows) == 0
     assert full.run_fetch_full_content()["processed"] == 0
@@ -112,7 +119,7 @@ async def test_link_only_through_persistence_and_pending_queues(opted_in, db_ses
     assert scheduler_sentiment._claim_articles(db_session, 10, None) == []
     assert scheduler_sentiment._claim_articles(db_session, 10, list(LINK_ONLY_SOURCES)) == []
     saved = db_session.query(NewsArticle).order_by(NewsArticle.id).all()
-    assert len(saved) == 6
+    assert len(saved) == len(WORLD_FEEDS) * 3
     for item in saved:
         assert item.author == "Reporter" and item.category == "Policy" and item.url
         assert item.body is item.summary is item.full_content is None
@@ -122,3 +129,26 @@ async def test_link_only_through_persistence_and_pending_queues(opted_in, db_ses
         assert translator.auto_translate(item.id)["reason"] == "link_only"
         with pytest.raises(ValueError, match="仅提供原文链接"):
             translator.translate(item.id, force=True)
+
+
+def test_new_feeds_fit_hourly_job_without_reassigning_existing_feeds():
+    assert set(GLOBAL_RSS_BATCHES) == set("abcdefghijkl")
+    assert GLOBAL_RSS_BATCHES["l"][-len(WORLD_FEEDS):] == list(WORLD_FEEDS)
+    assert len(WORLD_FEEDS) == 7
+
+
+async def test_public_service_midnight_stamp_isolated(monkeypatch, opted_in):
+    monkeypatch.setenv("NEWS_WORLD_RSS_SOURCES", "global_service_public_fr,global_orf_news")
+
+    def older(req):
+        names = [15 * 60, 25 * 60]
+        now = datetime.now(UTC)
+        return httpx.Response(200, text="<rss><channel>" + "".join(
+            f"<item><title>Item {i}</title><link>https://{article_host(req)}/{i}</link>"
+            f"<pubDate>{format_datetime(now - timedelta(minutes=i))}</pubDate></item>"
+            for i in names
+        ) + "</channel></rss>")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(older)) as client:
+        rows = await GlobalRssBatchCrawler("l", delay_seconds=0, client=client).fetch_recent()
+    assert [(a.source, a.title) for a in rows] == [("global_service_public_fr", "Item 900")]

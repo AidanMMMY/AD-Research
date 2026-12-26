@@ -93,6 +93,11 @@ export function EventCategoryTag({ value }: { value: string | null }) {
 
 export const SOURCE_LABELS: Record<string, { emoji: string; label: string }> = {
   global_agencia_brasil: { emoji: '🌐', label: 'Agência Brasil' },
+  global_orf_news: { emoji: '🌐', label: 'ORF · Nachrichten' },
+  global_orf_science: { emoji: '🌐', label: 'ORF · Science' },
+  global_service_public_fr: { emoji: '🌐', label: 'www.service-public.gouv.fr' },
+  global_elpais_internacional: { emoji: '🌐', label: 'El País · Internacional' },
+  global_chequeado: { emoji: '🌐', label: 'Chequeado' },
   global_mongabay: { emoji: '🌐', label: 'Mongabay' },
   gind_publicnotice: { emoji: '📰', label: 'Public Notice' },
   zhm_rthk_finance: { emoji: '📰', label: '香港电台财经' },

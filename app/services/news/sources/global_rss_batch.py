@@ -13,7 +13,7 @@ The original feeds in :data:`GLOBAL_RSS_FEEDS` were verified at table time
 (curl → HTTP 200, valid RSS/Atom, ≥1 item, average body >200 chars over
 the first 10 items, newest item within 30 days). Feeds that ship only
 headlines (common for Japanese media) were rejected — the ingest
-pipeline needs a real body for the Chinese translation pass. The two
+pipeline needs a real body for the Chinese translation pass. The
 opt-in discovery feeds are separate: retain links and metadata only.
 
 Design notes
@@ -50,7 +50,12 @@ import httpx
 
 from app.services.news.crawler.types import RawArticle
 from app.services.news.sources.rss_common import parse_rss_items
-from app.services.news.world_feeds import LINK_ONLY_SOURCES, WORLD_FEEDS, feed_enabled
+from app.services.news.world_feeds import (
+    ARTICLE_HOSTS,
+    LINK_ONLY_SOURCES,
+    WORLD_FEEDS,
+    feed_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -235,12 +240,14 @@ async def _world_links(client: httpx.AsyncClient, feed: _Feed, limit: int) -> li
         max_items=50,
     )
     now = datetime.now(UTC)
-    host = urlsplit(feed.url).netloc
+    host = ARTICLE_HOSTS.get(feed.slug, urlsplit(feed.url).netloc)
+    # The French public-service feed can carry a Paris-midnight publication stamp.
+    window = timedelta(hours=24) if feed.slug == "service_public_fr" else timedelta(minutes=90)
     links: dict[str, RawArticle] = {}
     for article in sorted(articles, key=lambda a: a.published_at, reverse=True):
         if len(links) >= min(3, limit):
             break
-        if not now - timedelta(minutes=90) <= article.published_at <= now:
+        if not now - window <= article.published_at <= now:
             continue
         if not article.url.startswith(f"https://{host}/") or len(article.url) > 1000:
             continue
