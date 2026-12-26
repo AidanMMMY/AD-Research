@@ -34,10 +34,11 @@ export function ReviewTrail({review}:{review?:Review}) {
 
 export default function OpportunityRadar({period}:{period:Period}) {
   const [params,setParams]=useSearchParams();
+  const original=params.get('original')==='1';
   const cutoff=params.get('cutoff') || undefined;
   const q=useQuery({
-    queryKey:['digest','radar',period,cutoff || 'latest'],
-    queryFn:async ()=>(await getRadar(period,cutoff)).data,
+    queryKey:['digest','radar',period,cutoff || 'latest',original],
+    queryFn:async ()=>(await getRadar(period,cutoff,original)).data,
     staleTime:DIGEST_STALE_TIME, retry:1,
   });
   const r=q.data?.edition;
@@ -49,7 +50,7 @@ export default function OpportunityRadar({period}:{period:Period}) {
       <strong>{title}</strong>
       {q.data && q.data.dates.length>0 && <select aria-label="切换期次" value={r?.cutoff || ''} onChange={e=>{
         const next=new URLSearchParams(params);
-        next.set('cutoff',e.target.value);
+        next.delete('original'); next.set('cutoff',e.target.value);
         setParams(next);
       }}>
         {!r && <option value="" disabled>选择期次</option>}
@@ -60,6 +61,7 @@ export default function OpportunityRadar({period}:{period:Period}) {
       <p role="alert">本期读取失败。 <button onClick={()=>void q.refetch()}>重新读取</button></p> :
       !r ? <p role="status">{cutoff?'未找到该期存档。':'尚未生成首期，稍后再来看看。'} 浏览不会触发生成。</p> :
       <>
+        {q.data?.revised && <div className="digest-correction">{r.correction||'以下为被修订的原版，仅供复核。'} <Link to={'/digest?view=radar&period='+period+'&cutoff='+r.cutoff+(original?'':'&original=1')}>{original?'回修订版':'核对原版与争议项'} →</Link></div>}
         <header className="digest-hero">
           <div>
             <div className="digest-hero__meta">{r.archive?'事后重建':'本期快照'} · {r.start} 至 {r.cutoff} 00:00 前 · 北京时间</div>

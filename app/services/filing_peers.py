@@ -20,6 +20,9 @@ CUTOFF = datetime(2026, 12, 26, 21, 29, tzinfo=CN)
 SAMPLES = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
 
 
+AUTO = json.loads(Path(__file__).with_name("auto_peers.json").read_text())
+
+
 def _verified(row, sample):
     state, path = physical(row, _DEFAULT_PDF_DIR)
     if state != "online":
@@ -89,7 +92,9 @@ def compare_company(db, sample):
     cells = {}
     for key, cell in sample["cells"].items():
         now, prior = Decimal(cell["current"]), Decimal(cell["prior"])
-        cells[key] = dict(**cell, growth=_ratio(now - prior, prior))
+        scale = sample.get("unit_multiplier",1)
+        cells[key] = {**cell, "current": str(now*scale), "prior":str(prior*scale),
+                      "growth":_ratio(now-prior,prior)}
     url = _source_url(row.adjunct_url or "")
     if url and not url.lower().endswith("/" + row.announcement_id + ".pdf"):
         url = None
@@ -105,12 +110,13 @@ def compare_company(db, sample):
     }
 
 
-def peer_snapshot(db):
+def peer_snapshot(db, cohort="liquor"):
+    samples=AUTO if cohort=="auto" else SAMPLES
     return {
         "as_of": CUTOFF.isoformat(),
         "year": 2025,
         "scope": "合并",
         "currency": "CNY",
         "unit": "元",
-        "companies": [compare_company(db, s) for s in SAMPLES],
+        "companies": [compare_company(db, s) for s in samples],
     }

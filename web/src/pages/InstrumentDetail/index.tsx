@@ -328,7 +328,8 @@ export default function InstrumentDetail() {
     instrument.category,
     instrument.sector,
     instrument.industry,
-    instrument.exchange,
+    instrument.venue_as_of ? instrument.exchange+' · 名录 '+instrument.venue_as_of :
+      instrument.exchange || (instrument.market==='US' ? '交易所待核' : null),
     instrument.fund_manager,
     instrument.instrument_type !== 'STOCK' && instrument.fund_size ? `规模 ${formatFundSize(instrument.fund_size, instrument.market)}` : null,
     instrument.instrument_type !== 'ETF' && instrument.market_cap ? `市值 ${formatMarketCap(instrument.market_cap, instrument.market)}` : null,
@@ -338,6 +339,9 @@ export default function InstrumentDetail() {
     <PageShell maxWidth="wide" className="instrument-detail">
       <div className="symbol-nav">
         {backButton}
+        {instrument.venue_as_of && <a href="https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs" target="_blank" rel="noreferrer">交易所目录说明 ↗</a>}
+        {['601633.SH','002594.SZ'].includes(instrument.code) &&
+          <Link to={'/cninfo-reports?peers=auto-2025&metric=sales&issuer='+instrument.code}>年报与海外销售 →</Link>}
         <Link to={'/comparison?codes=' + encodeURIComponent(instrument.code)}>收益对比</Link>
         <Link to={'/scenarios?symbol=' + encodeURIComponent(instrument.code)}>情景推演</Link>
       </div>

@@ -9,6 +9,7 @@ class ETFInfoBase(BaseModel):
     name: str
     name_zh: str | None = None
     exchange: str | None = None
+    venue_as_of: str | None = None
     market: str | None = None
     category: str | None = None
     sub_category: str | None = None

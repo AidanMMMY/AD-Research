@@ -147,6 +147,7 @@ export interface Review {
   checks?: { key: string; status: string; quote: string; finding: string; reason: string }[];
 }
 export interface PeriodicRadar {
+  revised?:boolean;
   current: string;
   dates: string[];
   created_at: string | null;
@@ -154,6 +155,7 @@ export interface PeriodicRadar {
     period: Period;
     review?: Review;
     archive?: boolean;
+    correction?:string;
     days: number;
     calendar_days: number;
     buckets: string[];
@@ -175,6 +177,6 @@ export interface PeriodicRadar {
   } | null;
 }
 
-export function getRadar(period: Period, cutoff?: string) {
-  return client.get<PeriodicRadar>(BASE + '/radar/' + period, { params: { cutoff } });
+export function getRadar(period: Period, cutoff?: string, original=false) {
+  return client.get<PeriodicRadar>(BASE + '/radar/' + period, { params: { cutoff,original } });
 }

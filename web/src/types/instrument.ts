@@ -9,6 +9,7 @@ export interface InstrumentInfo {
   name_zh?: string | null;
   market: string;
   exchange?: string;
+  venue_as_of?: string;
   category?: string;
   sub_category?: string;
   manager?: string;

@@ -40,6 +40,7 @@ class CninfoReportBase(BaseModel):
 
 
 class CninfoReportOut(CninfoReportBase):
+    registered_year: int | None = None
     """Standard response schema with id and extraction metadata."""
 
     model_config = ConfigDict(from_attributes=True)

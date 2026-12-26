@@ -44,7 +44,7 @@ class SecFilingOut(SecFilingBase):
 class SecFilingDetail(SecFilingOut):
     """Detail view including the raw XBRL-extracted metrics payload."""
 
-    extracted_metrics: dict[str, Any] | None = None
+    extracted_metrics: list[dict[str, Any]] | dict[str, Any] | None = None
     xbrl_file_path: str | None = None
 
 

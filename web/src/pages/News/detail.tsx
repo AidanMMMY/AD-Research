@@ -158,7 +158,7 @@ function Story({item}: {item: NewsArticle}) {
   const topicLink = '/news?event_category=' + encodeURIComponent(item.event_category || '');
   const error = translation.error as {response?:{status?:number}} | null;
   const disabled = fetchBody.isPending || translation.isPending;
-  const canTranslate = item.language?.toLowerCase() === 'en' && text.original && (!text.translation || text.stale);
+  const canTranslate = !item.link_only && !/^(zh|cn)(-|$)/i.test(item.language || '') && text.original && (!text.translation || text.stale);
   return <div className="press-grid">
     <article>
       <div className="press-kicker">
@@ -168,6 +168,12 @@ function Story({item}: {item: NewsArticle}) {
       <h1>{item.title_zh || item.title}</h1>
       {item.title_zh && item.title !== item.title_zh && <p className="story-original">原文标题：{item.title}</p>}
       <ArticleMeta item={item}/>
+      <details className="news-origin"><summary>核对来源与时间</summary>
+        <p>{SOURCE_LABELS[item.source]?.label || item.source} · 北京时间发布 {formatDateTime(item.published_at,'YYYY-MM-DD HH:mm','未知')} · 收录 {formatDateTime(item.fetched_at,'YYYY-MM-DD HH:mm','未知')}</p>
+        <p>原题与译文可能更新，当前没有原站的完整修订记录。摘要中的数字请回原文核实。</p>
+        {item.duplicate_of && <Link to={'/news/'+item.duplicate_of} state={{fromList:'/news/'+id}}>查看系统匹配的较早报道 →</Link>}
+        {originalUrl(item.url) && <a href={item.url} target="_blank" rel="noreferrer"> 查原始出处 ↗</a>}
+      </details>
       <ArticleReading key={item.translation_generated_at || (item.translated_zh ? 'translated' : 'original')} item={item}
         pending={translation.isPending} actions={<>
           {!text.stored && originalUrl(item.url) && <Button size="small" disabled={disabled} loading={fetchBody.isPending}

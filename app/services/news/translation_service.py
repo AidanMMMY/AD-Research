@@ -327,7 +327,11 @@ class NewsTranslationService:
         # can patch the factory without paying the OpenAI SDK import cost).
         from app.services.llm import get_llm_provider
 
-        provider = get_llm_provider()
+        if trial.workflows() and trial.request_kind()=="translate":
+            from app.services.llm.minimax_provider import MiniMaxProvider
+            provider=MiniMaxProvider(translation_language=article.language)
+        else:
+            provider = get_llm_provider()
         if not provider.is_available:
             provider_name = type(provider).__name__
             raise RuntimeError(

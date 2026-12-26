@@ -32,7 +32,7 @@ ENTITY_EXTRACTION_PROMPT = """你是一个金融文本分析专家。请从以�
         {{"symbol": "AAPL", "market": "us", "confidence": 0.95}},
         {{"symbol": "600519.SH", "market": "cn_a", "confidence": 0.98}}
     ],
-    "event_category": "earnings|m&a|product|macro|regulation|guidance|analyst|legal|rumor|geopolitics|central_bank|election|trade_war|sanction|other",
+    "event_category": "earnings|m&a|product|macro|regulation|guidance|analyst|legal|rumor|geopolitics|central_bank|election|trade_war|sanction|labor|disaster|health|supply|discovery|social|culture|consumer|other",
     "importance": 1-5,
     "reasoning": "简短说明为什么这个 importance 评级"
 }}

@@ -213,7 +213,9 @@ def _snapshot(db: Session, cutoff: date, period: str = "week") -> dict:
                     }
                 )
 
-    previous = db.get(OpportunityEdition, (period, first_date))
+    from app.services.digest.revisions import current_edition
+
+    previous = current_edition(db,period,first_date)
     prior = previous.payload["counts"] if previous else {}
     buckets = []
     day = first_date
@@ -330,6 +332,7 @@ def _snapshot(db: Session, cutoff: date, period: str = "week") -> dict:
         "days": len(days),
         "calendar_days": (cutoff - first_date).days,
         "headline": headline,
+        "focus":focus if focus and len(regions[focus])>1 else (featured[0]["region"] if featured else None),
         "summary": summary,
         "version": 1,
         "start": first_date.isoformat(),

@@ -256,6 +256,13 @@ async def _world_links(client: httpx.AsyncClient, feed: _Feed, limit: int) -> li
             continue
         if not article.url.startswith(f"https://{host}/") or len(article.url) > 1000:
             continue
+        if feed.slug.startswith("medium_"):
+            # Multiple topic feeds can point to one article with different tracking parameters.
+            url = urlsplit(article.url)
+            if not url.path.strip("/") or not article.author:
+                continue
+            article.url = url._replace(query="", fragment="").geturl()
+            article.source_id = article.url
         if len(article.source_id or "") > 500 or len(article.title) > 1000:
             continue
         article.body = article.body_html = None

@@ -147,74 +147,16 @@ class NewsNormalizer:
 
         Caller is responsible for ``db.commit()``.
         """
+        if (raw.source or "").startswith("global_"):
+            # A collision across feeds must not undo earlier rows in this batch.
+            try:
+                with self.db.begin_nested():
+                    return self._normalize(raw)
+            except Exception as exc:
+                logger.warning("global feed row skipped: %s %s", raw.source, type(exc).__name__)
+                return None
         try:
-            if not raw.title or not raw.url:
-                logger.debug("normalize: skip empty raw url=%s", raw.url)
-                return None
-
-            # 1) Dedup on (source, source_id).
-            source_id = raw.source_id or raw.url
-            existing = self.db.execute(
-                select(NewsArticle.id).where(
-                    NewsArticle.source == raw.source,
-                    NewsArticle.source_id == source_id,
-                )
-            ).first()
-            if existing is not None:
-                return None
-
-            # 2) Build the article row.
-            link_only = raw.source in LINK_ONLY_SOURCES
-            full_body = None if link_only else raw.body or _strip_html_to_text(raw.body_html)
-            language = raw.language or "zh"
-            # 繁→简转换（2026-08-01）：台湾/香港中文源（zhb_/zhx_/部分
-            # wechat_）正文是繁体；入库时统一转简体，避免读路径/前端
-            # 逐条转换。仅对中文文章且检出繁体特征时生效，已是简体的
-            # 文本原样通过。截断在转换之后做，避免把转换后的字符切半。
-            converted = convert_article_text_fields(
-                {"title": raw.title, "body": full_body},
-                language=language,
-            )
-            title = (converted["title"] or raw.title)[:1000]
-            full_body = converted["body"]
-            article = NewsArticle(
-                source=raw.source,
-                source_id=source_id,
-                url=raw.url[:1000],  # column is String(1000) in current schema
-                url_hash=_hash_text(raw.url) or "",
-                title=title,  # column is String(1000)
-                summary=full_body,
-                # The ``body`` column is the persisted intro/full body for
-                # crawlers that hand us the whole article up-front (RSS,
-                # cninfo disclosures, Reddit selftext, …). We seed
-                # ``full_content`` from the same source so a user who
-                # clicks "load full text" sees an instant render rather
-                # than waiting for the lazy Jina Reader fetch.
-                body=full_body,
-                full_content=full_body if _looks_full_article(full_body, source=raw.source) else None,
-                content_hash=_simhash_text(full_body),
-                author=raw.author,
-                language=language,
-                market=raw.market or "cn_a",
-                published_at=_clamp_future_published_at(raw.published_at, source=raw.source),
-                # ``category`` doubles as a free-form tag for source-specific
-                # taxonomy (e.g. cninfo's filing category).
-                category=_derive_category(raw),
-                engagement=_safe_json({
-                    **(raw.engagement or {}),
-                    "extra": raw.extra or {},
-                }),
-            )
-            self.db.add(article)
-            # Flush so the article.id is available for the symbol rows
-            # below. We do NOT commit — caller batches.
-            self.db.flush()
-
-            # 3) Symbol extraction.
-            if not link_only:
-                self._attach_symbols(article, raw)
-
-            return article
+            return self._normalize(raw)
         except SQLAlchemyError as exc:
             logger.warning("normalize: SQL error for url=%s: %s", raw.url, exc)
             self.db.rollback()
@@ -224,6 +166,80 @@ class NewsNormalizer:
             with contextlib.suppress(Exception):
                 self.db.rollback()
             return None
+
+    def _normalize(self, raw: RawArticle) -> NewsArticle | None:
+        if not raw.title or not raw.url:
+            logger.debug("normalize: skip empty raw url=%s", raw.url)
+            return None
+
+        # 1) Dedup on (source, source_id).
+        source_id = raw.source_id or raw.url
+        existing = self.db.execute(
+            select(NewsArticle.id).where(
+                NewsArticle.source == raw.source,
+                NewsArticle.source_id == source_id,
+            )
+        ).first()
+        if existing is not None:
+            return None
+
+        if (raw.source or "").startswith("global_") and self.db.scalar(
+            select(NewsArticle.id).where(NewsArticle.url_hash == _hash_text(raw.url))
+        ) is not None:
+            return None
+
+        # 2) Build the article row.
+        link_only = raw.source in LINK_ONLY_SOURCES
+        full_body = None if link_only else raw.body or _strip_html_to_text(raw.body_html)
+        language = raw.language or "zh"
+        # 繁→简转换（2026-08-01）：台湾/香港中文源（zhb_/zhx_/部分
+        # wechat_）正文是繁体；入库时统一转简体，避免读路径/前端
+        # 逐条转换。仅对中文文章且检出繁体特征时生效，已是简体的
+        # 文本原样通过。截断在转换之后做，避免把转换后的字符切半。
+        converted = convert_article_text_fields(
+            {"title": raw.title, "body": full_body},
+            language=language,
+        )
+        title = (converted["title"] or raw.title)[:1000]
+        full_body = converted["body"]
+        article = NewsArticle(
+            source=raw.source,
+            source_id=source_id,
+            url=raw.url[:1000],  # column is String(1000) in current schema
+            url_hash=_hash_text(raw.url) or "",
+            title=title,  # column is String(1000)
+            summary=full_body,
+            # The ``body`` column is the persisted intro/full body for
+            # crawlers that hand us the whole article up-front (RSS,
+            # cninfo disclosures, Reddit selftext, …). We seed
+            # ``full_content`` from the same source so a user who
+            # clicks "load full text" sees an instant render rather
+            # than waiting for the lazy Jina Reader fetch.
+            body=full_body,
+            full_content=full_body if _looks_full_article(full_body, source=raw.source) else None,
+            content_hash=_simhash_text(full_body),
+            author=raw.author,
+            language=language,
+            market=raw.market or "cn_a",
+            published_at=_clamp_future_published_at(raw.published_at, source=raw.source),
+            # ``category`` doubles as a free-form tag for source-specific
+            # taxonomy (e.g. cninfo's filing category).
+            category=_derive_category(raw),
+            engagement=_safe_json({
+                **(raw.engagement or {}),
+                "extra": raw.extra or {},
+            }),
+        )
+        self.db.add(article)
+        # Flush so the article.id is available for the symbol rows
+        # below. We do NOT commit — caller batches.
+        self.db.flush()
+
+        # 3) Symbol extraction.
+        if not link_only:
+            self._attach_symbols(article, raw)
+
+        return article
 
     # ------------------------------------------------------------------
     # Internals

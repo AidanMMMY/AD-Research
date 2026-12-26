@@ -48,7 +48,17 @@ def _call(kind, system, data, models):
         return json.loads(raw)
 
 
-def verify(rows):
+def verify(rows, *, specialist=False):
+    extract, check = _EXTRACT, _CHECK
+    if specialist:
+        extract += (
+            "每项是独立研究札记。只引用本期一条原题的连续片段，不含时间、来源或上期文字。"
+            "基于题目谨慎写出本期暂时观察、限制及待验证指标。有上期观察则说明材料有何变化，不能直接沿用旧观点。"
+        )
+        check += (
+            "本次审查的是首轮 finding 是否得到本期原题支持。待核栏只列研究问题和反证条件。"
+            "若结论超出标题、沿用未证旧判断、编造数值或无依据断言因果，必须扣留。"
+        )
     if os.getenv("REPORT_DUAL_REVIEW") != "1":
         return {"status": "off"}
     if not rows:
@@ -71,7 +81,7 @@ def verify(rows):
             batches[-1].append(row)
         for batch in batches:
             raw = {key: facts for key, facts, _ in batch}
-            first = _call(_STEPS[0], _EXTRACT, raw, models)
+            first = _call(_STEPS[0], extract, raw, models)
             if not isinstance(first, dict) or first.keys() != raw.keys():
                 raise ValueError("incomplete extraction")
             for key, fact in raw.items():
@@ -87,7 +97,7 @@ def verify(rows):
                     raise ValueError("invalid extraction")
             second = _call(
                 _STEPS[1],
-                _CHECK,
+                check,
                 {
                     k: {"原料": facts, "独立核对": first[k], "待核": draft}
                     for k, facts, draft in batch
@@ -171,11 +181,15 @@ def review_radar(payload):
                 "仅核对新材料是否回应上期问题，未证实就保留待核。" + previous["question"],
             )
         )
-    if rows:
+    if payload["topics"]:
         rows.append(
             (
                 "OVERVIEW",
-                "\n".join(row[1] for row in rows),
+                "\n".join(
+                    rows[i][1]
+                    for i, t in enumerate(payload["topics"])
+                    if not payload.get("focus") or t["region"] == payload["focus"]
+                ),
                 payload["headline"] + " " + payload["summary"],
             )
         )

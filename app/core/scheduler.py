@@ -159,6 +159,7 @@ _ETL_JOB_LOCK_MAP: dict[str, str | list[str]] = {
     "us_stock_enrichment": "us_stock_enrichment",
     "crypto_daily_etl": "crypto_daily_pipeline",
     "weekly_pool_reports": "weekly_pool_reports",
+    "research_notebooks": "research_notebooks",
     "weekly_opportunity_radar": "weekly_opportunity_radar",
     "monthly_opportunity_radar": "monthly_opportunity_radar",
     "quarterly_opportunity_radar": "quarterly_opportunity_radar",
@@ -1170,6 +1171,17 @@ def _run_opportunity_radar(period, *, archive=False):
     return result
 
 
+@record_etl("research_notebooks", source="news_article")
+def run_research_notebooks():
+    from app.services.digest.specialists import publish
+
+    with redis_lock("research_notebooks", expire_seconds=1800) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "lock_busy", "written": 0}
+        with SessionLocal() as db:
+            return publish(db)
+
+
 @record_etl("weekly_opportunity_radar", source="news_article")
 def run_weekly_opportunity_radar():
     return _run_opportunity_radar("week")
@@ -2131,6 +2143,12 @@ def init_scheduler():
         replace_existing=True, max_instances=1,
     )
     scheduler.add_job(
+        run_research_notebooks,
+        trigger=CronTrigger(day_of_week="sun", hour=9, minute=55, timezone="Asia/Shanghai"),
+        id="research_notebooks", name="跨领域研究手记",
+        replace_existing=True, max_instances=1,
+    )
+    scheduler.add_job(
         run_weekly_opportunity_radar,
         trigger=CronTrigger(day_of_week="sun", hour=7, minute=45, timezone="Asia/Shanghai"),
         id="weekly_opportunity_radar",
@@ -2871,6 +2889,12 @@ def init_scheduler():
         # ko/es publications + English central-bank / think-tank /
         # engineering blogs + Chinese industry press, generated in
         # ``scheduler_jobs.GLOBAL_RSS_BATCH_JOBS``, all hourly.
+        scheduler.add_job(
+            _news_jobs.run_news_discovery,
+            trigger=CronTrigger(minute="4,14,24,34,44,54", timezone="Asia/Shanghai"),
+            id="news_discovery_10m", name="全球观察 · 分组订阅原题",
+            replace_existing=True, max_instances=1, coalesce=True,
+        )
         for job_id, label, batch in _news_jobs.GLOBAL_RSS_BATCH_JOBS:
             fn = getattr(_news_jobs, f"run_global_rss_{batch}_crawl")
             scheduler.add_job(
@@ -2996,12 +3020,14 @@ def init_scheduler():
     # rows newest-first. The ingest-time pass in ``_write_to_db`` handles
     # fresh articles inline; this job is the safety net.
     try:
-        from app.services.news.scheduler_jobs import run_translate_pending_job
+        from app.services.news.batch_translation import enabled as batch_translation_enabled
+        from app.services.news.scheduler_jobs import run_multilingual_translation, run_translate_pending_job
 
+        multilingual = batch_translation_enabled()
         scheduler.add_job(
-            run_translate_pending_job,
-            trigger=IntervalTrigger(minutes=10),
-            id="news_translate_10m",
+            run_multilingual_translation if multilingual else run_translate_pending_job,
+            trigger=CronTrigger(second=37) if multilingual else IntervalTrigger(minutes=10),
+            id="news_translate_multilingual_1m" if multilingual else "news_translate_10m",
             name="资讯自动翻译",
             replace_existing=True,
             max_instances=1,

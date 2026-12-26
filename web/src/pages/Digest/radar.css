@@ -52,3 +52,19 @@
   .radar-strip,.radar-story { gap: 10px; }
 }
 .opportunity .digest-nav > strong { display: block; }
+
+.edition-switch { overflow-x: auto; }
+.field-index { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-block: 8px 24px; }
+.field-entry { scroll-margin-top: 84px; overflow-wrap: anywhere; }
+.field-clusters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(300px,100%),1fr));
+  gap: 12px 20px;
+  margin-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+.field-clusters small { display: block; color: var(--text-secondary); }
+@media (width <= 520px) {
+  .edition-switch { display: grid; width: 100%; grid-template-columns: repeat(5,minmax(0,1fr)); }
+  .edition-switch a { padding-inline: 0; text-align: center; }
+}

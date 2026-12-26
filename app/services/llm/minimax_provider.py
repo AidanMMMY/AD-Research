@@ -70,12 +70,15 @@ _SUBSCRIPTION_ROUTES = {
 }
 
 
-def subscription_model() -> str:
+def subscription_model(translation_language: str | None = None) -> str:
     """Only trust server configuration for the currently authorized workflow."""
     kind = trial.request_kind()
     if kind not in _SUBSCRIPTION_ROUTES or (kind in trial.WORKFLOWS and not trial.workflows()):
         return _DEFAULT_MODEL
     role, allowed = _SUBSCRIPTION_ROUTES[kind]
+    if (kind in ("news_translate","translate") and translation_language
+            and translation_language.lower().split("-")[0]=="ko" and trial.workflows()):
+        role="NEWS_TRANSLATE_KO"
     selected = os.getenv(f"MINIMAX_SUBSCRIPTION_{role}_MODEL") or _DEFAULT_MODEL
     if selected not in allowed:
         raise trial.TrialPaused("Unknown subscription model for workflow")
@@ -89,12 +92,13 @@ class MiniMaxProvider(LLMProvider):
     Supports both global (api.minimax.io) and China (api.minimax.cn) endpoints.
     """
 
-    def __init__(self, model: str | None = None) -> None:
+    def __init__(self, model: str | None = None, *, translation_language: str | None = None) -> None:
+        self._translation_language = translation_language
         # Prioritize China endpoint key, then global key
         api_key = os.getenv("MINIMAX_CN_API_KEY", "") or os.getenv("MINIMAX_API_KEY", "")
         if trial.enabled():
             api_key = os.getenv("MINIMAX_CN_API_KEY", "")
-            model = subscription_model()
+            model = subscription_model(translation_language)
         self._available = bool(api_key) and trial.permitted() and not trial.uses_ark()
 
         # Use China endpoint if:
@@ -173,7 +177,7 @@ class MiniMaxProvider(LLMProvider):
             raise RuntimeError("MiniMax unavailable")
         if trial.enabled() and (len(str(messages)) > 24000 or max_tokens > 4096):
             raise trial.TrialPaused("Subscription prompt exceeds context guard")
-        if trial.enabled() and self.model != subscription_model():
+        if trial.enabled() and self.model != subscription_model(self._translation_language):
             raise trial.TrialPaused("Subscription scope changed")
         with trial.reservation() as event:
             return self._generate(messages, max_tokens, temperature, event)

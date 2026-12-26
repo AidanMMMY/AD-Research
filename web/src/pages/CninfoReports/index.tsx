@@ -267,12 +267,12 @@ export default function CninfoReportsPage() {
       ),
     },
     {
-      title: '登记财年',
+      title: '报告财年',
       dataIndex: 'fiscal_year',
       width: 80,
-      render: (v: number | null) =>
+      render: (v: number | null, row: CninfoReport) =>
         v !== null && v !== undefined ? (
-          <span className="tabular-nums">{v}</span>
+          <span className="tabular-nums">{v}{row.registered_year!=null && row.registered_year!==v && <small> · 原登记 {row.registered_year}</small>}</span>
         ) : (
           '-'
         ),
@@ -378,7 +378,7 @@ export default function CninfoReportsPage() {
           options={ADJUNCT_OPTIONS}
         />
         <Select
-          placeholder="登记财年"
+          placeholder="报告财年"
           allowClear
           value={fiscalYear}
           onChange={(v) => {
@@ -439,7 +439,7 @@ export default function CninfoReportsPage() {
                       <Tag color={ADJUNCT_COLOR[r.adjunct_type] ?? 'default'}>
                         {ADJUNCT_LABEL[r.adjunct_type] ?? r.adjunct_type}
                       </Tag>
-                      {r.fiscal_year != null && <span className="tabular-nums">{r.fiscal_year}</span>}
+                      {r.fiscal_year != null && <span className="tabular-nums">{r.fiscal_year}{r.registered_year!=null && r.registered_year!==r.fiscal_year && " · 原登记 "+r.registered_year}</span>}
                       <span>{sourceName(r.source)}</span>
                     </div>
                   </div>

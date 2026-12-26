@@ -21,6 +21,7 @@ export interface CninfoReport {
   adjunct_type: CninfoAdjunctType | string;
   is_periodic: boolean;
   fiscal_year: number | null;
+  registered_year?: number | null;
   fiscal_quarter: number | null;
   extraction_status: string;
   extracted_at: string | null;

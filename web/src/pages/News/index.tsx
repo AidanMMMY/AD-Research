@@ -1,3 +1,6 @@
+import { EVENT_CATEGORY_LABELS } from '@/components/NewsCard';
+import Discovery from './Discovery';
+import { Replay, RelatedHeadlines, groupHeadlines } from './replay';
 import { languageOptions, sourceLanguage } from '@/utils/newsLanguage';
 import './styles.css';
 import { normalizeSentimentScore, SENTIMENT_COLORS, SENTIMENT_LABELS } from '@/utils/sentiment';
@@ -51,7 +54,25 @@ const WORLD_VIEWS = [
   { value: 'international', label: '国际栏目' },
   { value: 'sea', label: '东南亚媒体' },
   { value: 'sea_trade', label: '涉华经贸' },
+  { value: 'africa', label: '非洲' },
+  { value: 'mena', label: '中东' },
+  { value: 'asia', label: '亚洲' },
+  { value: 'pacific', label: '大洋洲' },
+  { value: 'americas', label: '美洲' },
+  { value: 'europe', label: '欧洲' },
+  { value: 'open', label: '不设主题' },
+  { value: 'life', label: '生活与兴趣' },
+  { value: 'industry', label: '产业与物流' },
+  { value: 'science', label: '科学与气候' },
+  { value: 'consumer', label: '消费零售' },
+  { value: 'culture', label: '文化与生活' },
+  { value: 'society', label: '社会与环境' },
+  { value: 'aesthetics', label: '医美' },
+  { value: 'pets', label: '宠物' },
+  { value: 'aging', label: '养老' },
+  { value: 'opinion', label: '作者观点' },
 ] as const;
+const fieldViews: readonly string[] = WORLD_VIEWS.slice(4).map(d=>d.value);
 type FeedView = NewsMarket | 'all' | typeof WORLD_VIEWS[number]['value'];
 const isWorldView = (value: FeedView) => WORLD_VIEWS.some(view => view.value === value);
 
@@ -203,6 +224,12 @@ export default function NewsFeed() {
   });
   const handleSetMarket = (next: FeedView) => {
     setMarket(next);
+    if (isWorldView(next) || isWorldView(market)) setSource(undefined);
+    if (fieldViews.includes(next)) {
+      setActiveSymbol(undefined);
+      setWatchlistMode(false);
+      setImportantOnly(false);
+    }
     if (isWorldView(next) || market === 'global' || isWorldView(market)) setEventCategories([]);
   };
   const debouncedSearchInput = useDebounce(searchInput, 300);
@@ -248,7 +275,7 @@ export default function NewsFeed() {
   // Avoid an unbounded archive scan for newly added languages and sparse desks.
   // Show the effective scope and allow any explicit dates to override it.
   const recentOnly = !dateRange?.[0] && !dateRange?.[1] && (
-    market === 'sea_trade' || market === 'sea' || market === 'international' ||
+    fieldViews.includes(market) || market === 'sea_trade' || market === 'sea' || market === 'international' ||
     (language && !['zh', 'en', 'ja', 'ko'].includes(language))
   );
   const since = recentOnly ? dayjs().subtract(6, 'day').format('YYYY-MM-DD') : undefined;
@@ -337,7 +364,7 @@ export default function NewsFeed() {
     return () => obs.disconnect();
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
-  const articles = useMemo(() => {
+  const loaded = useMemo(() => {
     const seen = new Set<number>();
     return (data?.pages ?? [])
       .flatMap((p) => p?.items ?? [])
@@ -349,6 +376,7 @@ export default function NewsFeed() {
       });
   }, [data]);
 
+  const {articles, groups} = useMemo(()=>groupHeadlines(loaded),[loaded]);
   // Count only de-duplicated articles already on screen, never all-time source stats.
   const sourcesInView = useMemo(() => {
     const counters = new Map<string, { count: number; rated: number }>();
@@ -545,6 +573,11 @@ export default function NewsFeed() {
             </Tag.CheckableTag>
           );
         })}
+        <Select mode="multiple" aria-label="更多事件类型" placeholder="更多事件类型" allowClear
+          style={{minWidth:155,maxWidth:'100%'}} maxTagCount={2} popupMatchSelectWidth={205}
+          value={eventCategories.filter(v=>!POLITICAL_CATEGORIES.some(c=>c.value===v))}
+          onChange={(more:string[])=>setEventCategories([...eventCategories.filter(v=>POLITICAL_CATEGORIES.some(c=>c.value===v)),...more])}
+          options={Object.entries(EVENT_CATEGORY_LABELS).filter(([k])=>!POLITICAL_CATEGORIES.some(c=>c.value===k)).map(([value,label])=>({value,label}))}/>
         {eventCategories.length > 0 && (
           <Tag.CheckableTag
             checked={false}
@@ -565,21 +598,26 @@ export default function NewsFeed() {
           <h1>资讯</h1>
           <Input allowClear prefix={<SearchOutlined />} placeholder="搜索标题、摘要或原文" aria-label="搜索资讯"
             value={searchInput} maxLength={200} onChange={e => setSearchInput(e.target.value)} />
-          <Button aria-pressed={watchlistMode} type={watchlistMode ? 'primary' : 'default'} onClick={() => {
+          <Button disabled={fieldViews.includes(market)} aria-pressed={watchlistMode} type={watchlistMode ? 'primary' : 'default'} onClick={() => {
             setWatchlistMode(!watchlistMode);setActiveSymbol(undefined);
           }}>我的自选</Button>
-          <Button aria-pressed={importantOnly} type={importantOnly ? 'primary' : 'default'} onClick={() => setImportantOnly(!importantOnly)}>重要度 ≥ 4</Button>
+          <Button disabled={fieldViews.includes(market)} aria-pressed={importantOnly} type={importantOnly ? 'primary' : 'default'} onClick={() => setImportantOnly(!importantOnly)}>重要度 ≥ 4</Button>
           {isMobile && <FilterSheetButton activeCount={activeFilterCount} onReset={handleResetFilters}>
-            {filterControls}{politicalChips}
+            {filterControls}{!fieldViews.includes(market) && politicalChips}
           </FilterSheetButton>}
         </div>
-        {!isMobile && <><div className="wire-filters">{filterControls}</div>{politicalChips}</>}
+        {!isMobile && <><div className="wire-filters">{filterControls}</div>{!fieldViews.includes(market) && politicalChips}</>}
         {isWorldView(market) && <section className="wire-desks" aria-label="全球观察范围">
-          <div className="wire-focus" role="group" aria-label="报道视角">
-            {WORLD_VIEWS.map(view => <button key={view.value} type="button"
-              aria-pressed={market === view.value} onClick={() => setMarket(view.value)}>{view.label}</button>)}
-          </div>
+          {([['视角',[WORLD_VIEWS[10],...WORLD_VIEWS.slice(0,4)]],['地区',WORLD_VIEWS.slice(4,10)],['专题',WORLD_VIEWS.slice(11)]] as const)
+            .map(([group,views])=><div className="wire-focus" role="group" aria-label={group==='视角'?'报道视角':group} key={group}>
+              <small>{group}</small>
+              {views.map(view=><button key={view.value} type="button" aria-pressed={market===view.value}
+                onClick={()=>handleSetMarket(view.value)}>{view.label}</button>)}
+            </div>)}
+          {market==='open' && <span>不按题材、评分或标的筛选。按来源轮流展示截至所选结束时间前 24 小时的最近 15,000 条，组内按时间排序。</span>}
+          {fieldViews.includes(market) && market!=='open' && <Discovery market={market} choose={setSource}/>}
           <Link to="/digest?view=radar">商业机会雷达 →</Link>
+          {fieldViews.includes(market) && market!=='open' && <span>{market === 'opinion' ? 'Medium 主题订阅 · 作者个人观点，可能需要会员阅读。' : '按来源栏目筛选 · 仅收录原题和链接，未补录往期内容。'} <Link to="/digest?view=experts">查看跨领域跟踪 →</Link></span>}
           {market === 'international' && <span>按国际栏目选取，同一媒体的多语种版本可能同源。</span>}
           {market === 'sea' && <span>按媒体选取，含当地和国际报道。可按原文语言继续筛选。</span>}
           {market === 'sea_trade' && <span>原题提及中国、经贸活动和东南亚地区，或当地财经原题指明对华进出口方向。主体及项目阶段待核。</span>}
@@ -608,6 +646,7 @@ export default function NewsFeed() {
           {activeFilterCount > 0 && <Button type="link" size="small" onClick={handleResetFilters}>重置筛选</Button>}
           <Link to={'/sentiment' + (activeSymbol ? '?tab=instrument&code=' + encodeURIComponent(activeSymbol) : '')}>情绪样本 →</Link>
         </div>
+        <Replay source={source} query={debouncedSearchInput} />
       </header>
       <div className={hotSymbols.length ? 'wire-layout' : 'wire-layout wire-single'}>
         {/* Feed */}
@@ -640,19 +679,20 @@ export default function NewsFeed() {
                   <article className="wire-item" data-expanded={open} id={'headline-' + a.id}>
                     <div className="wire-time">
                       <time dateTime={a.published_at}>{formatDateTime(a.published_at,'HH:mm','—')}</time>
-                      <span data-important={(a.importance ?? 0) >= 4}>{a.importance ? '重要度 '+a.importance : '未评级'}</span>
+                      <span data-important={(a.importance ?? 0) >= 4}>{a.link_only ? '线索' : a.importance ? '重要度 '+a.importance : '未评级'}</span>
                     </div>
                     <div>
                       <button type="button" className="wire-head" {...reader.trigger(a.id)}
                         onKeyDown={e=>{if (open && e.key === 'Escape') reader.toggle(a.id);}}
                         onClick={() => reader.toggle(a.id)}>
-                        <span>{a.title_zh || a.title}</span><span aria-hidden="true" className="wire-chevron" />
+                        <span dir="auto">{a.title_zh || a.title}</span><span aria-hidden="true" className="wire-chevron" />
                       </button>
                       {market === 'sea_trade' && a.title_zh && a.title_zh !== a.title && <p><small>原题</small> {a.title}</p>}
+                      <RelatedHeadlines item={a} others={groups.get(a.id)} />
                       {a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
                       <div className="wire-meta">
                         <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
-                        {a.link_only ? '原文索引' : !isWorldView(market) && MARKET_BADGE[a.market]?.label}
+                        {a.source.startsWith('global_medium_') ? <span>作者观点 · {a.author || '未署名'}</span> : a.link_only ? '行业与媒体原文索引' : !isWorldView(market) && MARKET_BADGE[a.market]?.label}
                         <span title="原文语言，按来源标注">{sourceLanguage(a.language)}</span>
                         {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
                         {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}

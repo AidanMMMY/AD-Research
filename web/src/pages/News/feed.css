@@ -147,3 +147,42 @@
   .wire-focus button { padding-inline: 2px; min-height: 42px; }
   .wire-desks nav { gap: 6px 12px; }
 }
+.news-origin {
+  width: 100%; font-size: 13px; line-height: 1.7; color: var(--text-secondary);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.news-origin summary { cursor: pointer; padding-block: 5px; }
+.news-origin p { margin-block: 6px; }
+.news-origin form { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.news-origin :is(input,button) {
+  padding: 6px 10px; background: var(--card-bg); color: var(--text-primary);
+  border: 1px solid var(--border-default); border-radius: 6px;
+}
+
+.wire-catalog { flex-basis: 100%; }
+.wire-catalog summary { cursor: pointer; color: var(--text-primary); }
+.wire-catalog > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr));
+  gap: 0 18px;
+}
+.wire-catalog button {
+  text-align: start;
+  padding: 10px 0;
+  background: none;
+  color: inherit;
+  border: 0;
+  border-top: 1px solid var(--border-default);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.wire-catalog b { color: var(--text-primary); }
+.wire-catalog button:hover b { text-decoration: underline; }
+.wire-catalog span { display: block; }
+.wire-meta span { overflow-wrap: anywhere; }
+.wire-desks .wire-focus { flex-basis: 100%; }
+.wire-desks .wire-focus > small { min-width: 4em; font-size: 13px; }
+@container feed (max-width: 480px) {
+  .wire-desks .wire-focus > small { display: none; }
+  .wire-desks .wire-focus { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}

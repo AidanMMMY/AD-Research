@@ -1,0 +1,378 @@
+﻿轮次,公开地址,一次读取结果,新增订阅代号
+more,https://www.freightwaves.com/feed,"50 50 Sat, 26 Dec 2026 18:37:53 +0000 www.freightwaves.com",freightwaves
+more,https://www.shippingandfreightresource.com/feed/,"5 5 Mon, 21 Dec 2026 02:30:38 +0000 www.shippingandfreightresource.com",shippingfreight
+more,https://www.smartcitiesdive.com/feeds/news/,"10 10 Wed, 23 Dec 2026 10:58:00 -0500 www.smartcitiesdive.com",smartcities
+more,https://www.packaging-gateway.com/feed/,"10 10 Thu, 24 Dec 2026 03:45:16 +0000 www.packaging-gateway.com",packaging_gateway
+more,https://www.foodbusinessnews.net/rss,403,
+more,https://www.bevnet.com/feed/,403,
+more,https://www.fashionunited.com/rss,301,
+more,https://fashionista.com/.rss/full/,308,
+more,https://skift.com/feed/,"10 10 Sat, 26 Dec 2026 09:00:00 +0000 skift.com",skift
+more,https://www.travelweekly.com/rss/news,403,
+more,https://www.hotelnewsresource.com/rss.xml,404,
+more,https://www.musicbusinessworldwide.com/feed/,"10 10 Wed, 23 Dec 2026 09:49:31 +0000 www.musicbusinessworldwide.com",musicbiz
+more,https://www.gamesindustry.biz/feed,403,
+more,https://www.gamedeveloper.com/rss.xml,403,
+more,https://www.animeherald.com/feed/,301,
+more,https://www.dezeen.com/feed/,"50 50 Sat, 26 Dec 2026 18:00:00 +0000 www.dezeen.com",dezeen
+more,https://www.archdaily.com/feed,301,
+more,https://www.k12dive.com/feeds/news/,"10 10 Wed, 23 Dec 2026 14:00:00 -0500 www.k12dive.com",k12dive
+more,https://www.highereddive.com/feeds/news/,"10 10 Tue, 22 Dec 2026 16:31:44 -0500 www.highereddive.com",highered
+more,https://www.edutopia.org/rss.xml,ParseError,
+more,https://www.sciencenews.org/feed,"20 20 Thu, 24 Dec 2026 16:00:00 +0000 www.sciencenews.org",scinews
+more,https://www.quantamagazine.org/feed/,"5 5 Wed, 23 Dec 2026 15:18:59 +0000 www.quantamagazine.org",quanta_mag
+more,https://eos.org/feed,"15 15 Wed, 23 Dec 2026 15:35:46 +0000 eos.org",eos_science
+more,https://www.pv-magazine.com/feed/,"10 10 Fri, 25 Dec 2026 08:30:00 +0000 www.pv-magazine.com",pv_mag
+more,https://www.offshorewind.biz/feed/,429,
+more,https://spacenews.com/feed/,403,
+more,https://www.railwaygazette.com/rss,403,
+more,https://www.railway-technology.com/feed/,"10 10 Thu, 12 Nov 2026 12:59:32 +0000 www.railway-technology.com",
+more,https://www.agriland.ie/feed/,403,
+more,https://www.farmersjournal.ie/rss/,404,
+more,https://www.thefishsite.com/feed,301,
+more,https://www.labornotes.org/rss.xml,"25 25 Thu, 17 Dec 2026 20:04:16 +0000 www.labornotes.org",labor_notes
+more,https://www.publicbooks.org/feed/,403,
+more,https://www.niemanlab.org/feed/,"30 30 Fri, 18 Dec 2026 15:33:52 +0000 www.niemanlab.org",nieman
+more,https://kr-asia.com/feed,404,
+more,https://www.eco-business.com/feeds/news/,"20 20 Thu, 24 Dec 2026 04:15:00 +0000 www.eco-business.com",ecobusiness
+more,https://www.southeastasiaglobe.com/feed/,403,
+more,https://www.chinadialogue.net/en/feed/,301,
+more,https://chinadialogueocean.net/en/feed/,403,
+more,https://www.thethirdpole.net/en/feed/,403,
+more,https://www.sixthtone.com/rss.xml,404,
+more,https://www.thenewhumanitarian.org/rss.xml,403,
+more,https://www.africanews.com/feed/rss,"0 50 Sat, 26 Dec 2026 16:13:45 +0000 www.africanews.com",
+more,https://techcabal.com/feed/,"10 10 Sat, 26 Dec 2026 09:58:40 +0000 techcabal.com",techcabal
+more,https://mexiconewsdaily.com/feed/,"10 10 Sat, 26 Dec 2026 20:00:43 +0000 mexiconewsdaily.com",mexicodaily
+more,https://dialogue.earth/en/feed/,"10 10 Wed, 23 Dec 2026 18:31:41 +0000 dialogue.earth",dialogueearth
+more,https://www.lowyinstitute.org/the-interpreter/rss.xml,"50 50 Fri, 18 Dec 2026 13:00:00 +1100 www.lowyinstitute.org",lowy_interp
+more,https://thewire.in/rss,ParseError,
+more,https://www.wired.com/feed/category/science/latest/rss,"20 20 Sat, 26 Dec 2026 10:30:00 +0000 www.wired.com",wired_science
+global,https://africanarguments.org/feed/,parsed 10 4 2026-12-23,africa_arg
+global,https://www.africanbusiness.com/feed,parsed 0 0 -,
+global,https://www.theafricareport.com/feed/,403,
+global,https://www.afrik21.africa/en/feed/,ConnectTimeout,
+global,https://www.afro.who.int/rss.xml,parsed 10 4 2026-12-24,africa_who
+global,https://african.business/feed/,301,
+global,https://www.theeastafrican.co.ke/tea/rss,403,
+global,https://techweez.com/feed/,301,
+global,https://www.capitalfm.co.ke/business/feed/,301,
+global,https://nairametrics.com/feed/,parsed 20 20 2026-12-26,nairametrics
+global,https://guardian.ng/feed/,403,
+global,https://www.premiumtimesng.com/feed/,parsed 0 0 -,
+global,https://www.dailymaverick.co.za/feed/,403,
+global,https://mybroadband.co.za/news/feed,403,
+global,https://mg.co.za/feed/,404,
+global,https://www.myjoyonline.com/feed/,parsed 50 50 2026-12-26,joyonline
+global,https://addisstandard.com/feed/,403,
+global,https://www.independent.co.ug/feed/,parsed 10 10 2026-12-17,ug_independent
+global,https://www.hespress.com/feed,403,
+global,https://en.hespress.com/feed,403,
+global,https://aps.sn/feed/,parsed 10 10 2026-12-26,aps_senegal
+global,https://egyptianstreets.com/feed/,parsed 9 9 2026-12-26,egyptstreets
+global,https://www.dailynewsegypt.com/feed/,301,
+global,https://www.aljazeera.net/aljazeerarss/arabi,302,
+global,https://www.middleeasteye.net/rss,ReadTimeout,
+global,https://www.arabnews.com/rss.xml,403,
+global,https://www.alquds.co.uk/feed/,parsed 10 10 2026-12-26,alquds
+global,https://gulfbusiness.com/feed/,parsed 20 20 2026-12-26,gulfbusiness
+global,https://saudigazette.com.sa/rssFeed/74,parsed 50 50 2026-12-26,saudigazette
+global,https://www.trthaber.com/sondakika.rss,parsed 50 50 2026-12-26,trt_news
+global,https://www.dailysabah.com/rssFeed/business,403,
+global,https://scroll.in/feed,308,
+global,https://www.livemint.com/rss/economy,403,
+global,https://indianexpress.com/section/business/feed/,403,
+global,https://www.thehindu.com/business/Industry/feeder/default.rss,parsed 50 50 2026-12-26,hindu_industry
+global,https://www.orfonline.org/feed/,403,
+global,https://www.brecorder.com/feeds/latest-news,parsed 30 30 2026-12-26,brecorder
+global,https://kathmandupost.com/rss,parsed 0 0 -,
+global,https://fulcrum.sg/feed/,parsed 10 10 2026-12-25,fulcrum
+global,https://www.aseanbriefing.com/news/feed/,parsed 0 0 -,
+global,https://asean.org/feed/,parsed 10 10 2026-12-22,asean_org
+global,https://www.bharian.com.my/feed,parsed 50 21 2026-12-26,bharian
+global,https://www.freemalaysiatoday.com/feed/,301,
+global,https://tuoitre.vn/rss/kinh-doanh.rss,parsed 0 0 -,
+global,https://thanhnien.vn/rss/kinh-te.rss,parsed 50 50 2026-12-26,thanhnien_biz
+global,https://www.vietnam-briefing.com/news/feed/,parsed 0 0 -,
+global,https://news.detik.com/rss,parsed 50 50 2026-12-26,detik_news
+global,https://www.cnnindonesia.com/ekonomi/rss,parsed 50 50 2026-12-26,cnnid_biz
+global,https://en.antaranews.com/rss/business.xml,404,
+global,https://www.rappler.com/feed/,parsed 10 10 2026-12-26,rappler
+global,https://business.inquirer.net/feed,403,
+global,https://www.thairath.co.th/rss/business,403,
+global,https://www.prachachat.net/feed,parsed 30 30 2026-12-14,prachachat
+global,https://www.bangkokpost.com/rss/data/business.xml,451,
+global,https://cambodianess.com/feed,404,
+global,https://www.khmertimeskh.com/feed/,403,
+global,https://laotiantimes.com/feed/,parsed 13 13 2026-12-26,laotiantimes
+global,https://www.irrawaddy.com/feed,parsed 10 10 2026-12-26,irrawaddy
+global,https://www3.nhk.or.jp/rss/news/cat5.xml,parsed 50 0 -,
+global,https://www.nippon.com/ja/rss.xml,404,
+global,https://www.japantimes.co.jp/feed/business/,404,
+global,https://en.yna.co.kr/RSS/economy.xml,404,
+global,https://www.yna.co.kr/rss/economy.xml,parsed 50 50 2026-12-26,yna_kr_biz
+global,https://feeds.feedburner.com/rsscna/finance,parsed 20 0 -,
+global,https://www.chinanews.com.cn/rss/society.xml,parsed 30 30 2026-12-26,cns_society
+global,https://www.chinanews.com.cn/rss/culture.xml,parsed 30 30 2026-12-26,cns_culture
+global,https://www.chinanews.com.cn/rss/world.xml,parsed 30 30 2026-12-26,cns_world
+global,https://rss.people.com.cn/rss/world.xml,ConnectTimeout,
+global,https://rss.people.com.cn/rss/finance.xml,ConnectTimeout,
+global,https://www.huxiu.com/rss/0.xml,301,
+global,https://news.rthk.hk/rthk/ch/rss/c_expressnews_cinternational.xml,301,
+global,https://hongkongfp.com/feed/,403,
+global,https://www.abc.net.au/news/feed/51892/rss.xml,parsed 25 25 2026-12-26,abc_au
+global,https://www.rnz.co.nz/rss/business.xml,parsed 17 17 2026-12-26,rnz_biz
+global,https://www.rnz.co.nz/rss/pacific.xml,parsed 17 17 2026-12-25,rnz_pacific
+global,https://americasquarterly.org/feed/,403,
+global,https://www.americaeconomia.com/rss.xml,404,
+global,https://www.ipsnoticias.net/feed/,301,
+global,https://www.poder360.com.br/feed/,parsed 10 10 2026-12-26,poder360
+global,https://www.infomoney.com.br/feed/,parsed 10 10 2026-12-26,infomoney
+global,https://www.cnnbrasil.com.br/feed/,302,
+global,https://g1.globo.com/rss/g1/economia/,parsed 50 50 2026-12-26,g1_biz
+global,https://agenciabrasil.ebc.com.br/rss/economia/feed.xml,parsed 10 10 2026-12-25,brasil_biz
+global,https://www.eleconomista.com.mx/rss/economia.xml,403,
+global,https://animalpolitico.com/feed/,530,
+global,https://www.lanacion.com.ar/arc/outboundfeeds/rss/categoria/economia/,404,
+global,https://www.clarin.com/rss/economia/,403,
+global,https://www.biobiochile.cl/lista/categorias/economia/feed,404,
+global,https://www.elmostrador.cl/feed/,404,
+global,https://www.elespectador.com/arc/outboundfeeds/rss/category/economia/,404,
+global,https://elcomercio.pe/arc/outboundfeeds/rss/category/economia/,404,
+global,https://globalvoices.org/-/world/caribbean/feed/,parsed 15 2 2026-12-24,voices_caribbean
+global,https://www.euractiv.com/feed/,301,
+global,https://euobserver.com/rss.xml,410,
+global,https://www.ansa.it/sito/notizie/economia/economia_rss.xml,parsed 9 9 2026-12-26,ansa_econ
+global,https://www.ansa.it/sito/notizie/mondo/mondo_rss.xml,parsed 24 24 2026-12-26,ansa_mondo
+global,https://www.ilpost.it/feed/,403,
+global,https://www.lemonde.fr/economie/rss_full.xml,parsed 20 20 2026-12-26,lemonde_econ
+global,https://www.france24.com/fr/afrique/rss,parsed 30 30 2026-12-26,f24_africa
+global,https://www.rfi.fr/fr/afrique/rss,parsed 24 24 2026-12-26,rfi_africa
+global,https://www.tagesschau.de/wirtschaft/index~rss2.xml,parsed 25 25 2026-12-26,tagesschau_biz
+global,https://www.spiegel.de/ausland/index.rss,parsed 20 20 2026-12-26,spiegel_ausland
+global,https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/economia/portada,parsed 38 0 -,
+global,https://notesfrompoland.com/feed/,parsed 12 12 2026-12-23,polandnotes
+global,https://kyivindependent.com/rss/,404,
+global,https://eurasianet.org/feed,404,
+global,https://timesca.com/feed/,parsed 10 10 2026-12-26,timesca
+global,https://oc-media.org/rss/,parsed 15 15 2026-12-25,ocmedia
+global,https://www.cbc.ca/webfeed/rss/rss-business,ReadTimeout,
+global,https://www.marketplace.org/feed/,202,
+global,https://www.ipsnews.net/feed/,parsed 35 32 2026-12-26,ips_global
+global,https://www.thenewhumanitarian.org/rss/all,403,
+global,https://www.opendemocracy.net/en/rss.xml,404,
+global,https://www.bellingcat.com/feed/,parsed 10 1 2026-12-16,bellingcat
+global,https://www.weforum.org/stories/feed/,403,
+ideas,https://www.thisiscolossal.com/feed/,parsed 10 10 2026-12-23,open_thisiscolossal
+ideas,https://hyperallergic.com/feed/,404,
+ideas,https://www.openculture.com/feed,parsed 15 14 2026-12-25,open_openculture
+ideas,https://www.artforum.com/feed/,parsed 12 12 2026-12-23,open_artforum
+ideas,https://www.artsy.net/rss,403,
+ideas,https://www.thehistoryblog.com/feed/,403,
+ideas,https://www.metmuseum.org/rss/blogs,429,
+ideas,https://www.laphamsquarterly.org/rss.xml,403,
+ideas,https://lithub.com/feed/,parsed 10 10 2026-12-26,open_lithub
+ideas,https://themillions.com/feed,parsed 10 1 2026-12-21,open_themillions
+ideas,https://www.theparisreview.org/blog/feed/,parsed 10 4 2026-12-18,open_theparisreview
+ideas,https://www.poetryfoundation.org/rss/poem-of-the-day,404,
+ideas,https://granta.com/feed/,403,
+ideas,https://www.worldliteraturetoday.org/rss.xml,301,
+ideas,https://publicdomainreview.org/rss.xml,parsed 50 0 -,
+ideas,https://aeon.co/feed.rss,parsed 20 13 2026-12-24,open_aeon
+ideas,https://nautil.us/feed/,308,
+ideas,https://daily.jstor.org/feed/,parsed 10 9 2026-12-24,open_daily
+ideas,https://www.atlasobscura.com/feeds/latest,parsed 27 20 2026-12-24,open_atlasobscura
+ideas,https://www.lrb.co.uk/feeds/rss,parsed 0 0 -,
+ideas,https://www.poetryinternational.com/feed/,301,
+ideas,https://www.americantheatre.org/feed/,parsed 50 7 2026-12-21,open_americantheatre
+ideas,https://www.broadwayworld.com/rss.cfm,301,
+ideas,https://www.operawire.com/feed/,301,
+ideas,https://www.classical-music.com/feed/,301,
+ideas,https://pitchfork.com/feed/feed-news/rss,parsed 30 30 2026-12-24,open_pitchfork
+ideas,https://www.stereogum.com/feed/,308,
+ideas,https://www.rollingstone.com/music/feed/,parsed 10 10 2026-12-26,open_rollingstone
+ideas,https://www.residentadvisor.net/xml/news.xml,301,
+ideas,https://www.nme.com/feed,403,
+ideas,https://consequence.net/feed/,403,
+ideas,https://www.thelineofbestfit.com/rss,404,
+ideas,https://www.indiewire.com/feed/,parsed 12 12 2026-12-26,open_indiewire
+ideas,https://www.hollywoodreporter.com/feed/,parsed 10 10 2026-12-26,open_hollywoodreporter
+ideas,https://deadline.com/feed/,parsed 12 12 2026-12-26,open_deadline
+ideas,https://filmquarterly.org/feed/,403,
+ideas,https://www.cartoonbrew.com/feed,parsed 20 20 2026-12-23,open_cartoonbrew
+ideas,https://www.animationmagazine.net/feed/,403,
+ideas,https://www.animenewsnetwork.com/all/rss.xml,403,
+ideas,https://www.tor.com/feed/,403,
+ideas,https://reactormag.com/feed/,parsed 30 30 2026-12-22,open_reactormag
+ideas,https://www.comicsbeat.com/feed/,parsed 12 12 2026-12-25,open_comicsbeat
+ideas,https://www.polygon.com/rss/index.xml,RemoteProtocolError,
+ideas,https://www.rockpapershotgun.com/feed,403,
+ideas,https://kotaku.com/rss,403,
+ideas,https://www.pcgamer.com/rss/,ValueError,
+ideas,https://www.nintendolife.com/feeds/latest,parsed 25 25 2026-12-26,open_nintendolife
+ideas,https://www.boardgamequest.com/feed/,403,
+ideas,https://www.dicebreaker.com/feed,403,
+ideas,https://boardgamegeek.com/rss/blog/1,parsed 24 11 2026-12-26,open_boardgamegeek
+ideas,https://www.outsideonline.com/feed/,302,
+ideas,https://www.adventure-journal.com/feed/,parsed 10 0 -,
+ideas,https://www.climbing.com/feed/,302,
+ideas,https://www.theringer.com/rss/index.xml,308,
+ideas,https://www.espn.com/espn/rss/news,403,
+ideas,https://www.runnersworld.com/rss/all.xml/,parsed 50 46 2026-12-26,open_runnersworld
+ideas,https://www.cyclingnews.com/feeds/all/,301,
+ideas,https://bikepacking.com/feed/,parsed 50 40 2026-12-25,open_bikepacking
+ideas,https://www.surfer.com/.rss/full/,308,
+ideas,https://www.roadandtrack.com/rss/all.xml/,parsed 50 50 2026-12-24,open_roadandtrack
+ideas,https://www.hagerty.com/media/feed/,ValueError,
+ideas,https://www.hodinkee.com/articles/rss,parsed 0 0 -,
+ideas,https://wornandwound.com/feed/,parsed 10 10 2026-12-26,open_wornandwound
+ideas,https://www.fragrantica.com/news/rss.php,404,
+ideas,https://www.beautyindependent.com/feed/,403,
+ideas,https://www.theindustry.fashion/feed/,parsed 20 20 2026-12-24,open_theindustry
+ideas,https://www.businessoffashion.com/rss,403,
+ideas,https://www.highsnobiety.com/rss,301,
+ideas,https://hypebeast.com/feed,202,
+ideas,https://www.sneakerfreaker.com/feed/,301,
+ideas,https://sneakernews.com/feed/,403,
+ideas,https://www.design-milk.com/feed/,301,
+ideas,https://www.yankodesign.com/feed/,parsed 16 16 2026-12-26,open_yankodesign
+ideas,https://www.itsnicethat.com/rss,404,
+ideas,https://www.creativebloq.com/feeds/all,301,
+ideas,https://www.core77.com/rss,404,
+ideas,https://www.archpaper.com/feed/,403,
+ideas,https://worldlandscapearchitect.com/feed/,parsed 10 10 2026-12-24,open_worldlandscapearchitect
+ideas,https://www.architecturaldigest.com/feed/rss,parsed 30 30 2026-12-24,open_architecturaldigest
+ideas,https://www.dwell.com/feed,403,
+ideas,https://www.remodelista.com/feed/,ReadTimeout,
+ideas,https://www.gardenista.com/feed/,ReadTimeout,
+ideas,https://www.gardeningknowhow.com/feed,301,
+ideas,https://savvygardening.com/feed/,parsed 10 2 2026-12-22,open_savvygardening
+ideas,https://www.birdguides.com/rss/,403,
+ideas,https://www.allaboutbirds.org/news/feed/,403,
+ideas,https://www.naturepl.com/blog/feed/,403,
+ideas,https://www.petmd.com/rss.xml,404,
+ideas,https://www.dogster.com/feed/,301,
+ideas,https://www.catster.com/feed/,301,
+ideas,https://www.horseandhound.co.uk/feed,parsed 50 50 2026-12-26,open_horseandhound
+ideas,https://www.seriouseats.com/rss,403,
+ideas,https://www.eater.com/rss/index.xml,parsed 10 10 2026-12-23,open_eater
+ideas,https://www.bonappetit.com/feed/rss,parsed 30 30 2026-12-26,open_bonappetit
+ideas,https://www.thekitchn.com/main.rss,parsed 20 20 2026-12-26,open_thekitchn
+ideas,https://smittenkitchen.com/feed/,403,
+ideas,https://www.justonecookbook.com/feed/,403,
+ideas,https://www.maangchi.com/feed,403,
+ideas,https://thewoksoflife.com/feed/,parsed 10 4 2026-12-23,open_thewoksoflife
+ideas,https://www.budgetbytes.com/feed/,403,
+ideas,https://www.saveur.com/feed/,parsed 11 5 2026-12-24,open_saveur
+ideas,https://www.tasteatlas.com/rss,404,
+ideas,https://sprudge.com/feed/,301,
+ideas,https://www.worldteanews.com/rss.xml,parsed 10 0 -,
+ideas,https://www.wineenthusiast.com/feed/,parsed 10 10 2026-12-25,open_wineenthusiast
+ideas,https://www.decanter.com/feed,301,
+ideas,https://www.craftbeer.com/feed,parsed 30 0 -,
+ideas,https://punchdrink.com/feed/,parsed 10 6 2026-12-22,open_punchdrink
+ideas,https://www.bakeryandsnacks.com/arc/outboundfeeds/rss/,parsed 20 9 2026-12-23,open_bakeryandsnacks
+ideas,https://www.dairyreporter.com/arc/outboundfeeds/rss/,parsed 20 4 2026-12-23,open_dairyreporter
+ideas,https://www.agdaily.com/feed/,ReadTimeout,
+ideas,https://modernfarmer.com/feed/,parsed 10 8 2026-12-25,open_modernfarmer
+ideas,https://civileats.com/feed/,403,
+ideas,https://foodtank.com/news/feed/,404,
+ideas,https://www.greenqueen.com.hk/feed/,403,
+ideas,https://www.seafoodsource.com/rss,404,
+ideas,https://www.aquaculturenorthamerica.com/feed/,ConnectTimeout,
+ideas,https://www.afar.com/feed,202,
+ideas,https://thepointsguy.com/feed/,308,
+ideas,https://onemileatatime.com/feed/,parsed 25 25 2026-12-26,open_onemileatatime
+ideas,https://simpleflying.com/feed/,RemoteProtocolError,
+ideas,https://www.aviationtoday.com/feed/,302,
+ideas,https://aviationweek.com/rss.xml,403,
+ideas,https://www.cruiseindustrynews.com/rss.html,301,
+ideas,https://www.railjournal.com/feed/,parsed 10 10 2026-12-23,open_railjournal
+ideas,https://www.theurbanist.org/feed/,301,
+ideas,https://www.planetizen.com/rss.xml,403,
+ideas,https://nextcity.org/feed,403,
+ideas,https://www.smartcitiesworld.net/rss.xml,404,
+ideas,https://www.brookings.edu/feed/,302,
+ideas,https://www.noemamag.com/feed/,301,
+ideas,https://www.dissentmagazine.org/feed/,301,
+ideas,https://jacobin.com/feed/,parsed 20 20 2026-12-26,open_jacobin
+ideas,https://prospect.org/api/rss/content.rss,403,
+ideas,https://www.socialeurope.eu/feed,parsed 10 10 2026-12-23,open_socialeurope
+ideas,https://www.thenation.com/feed/,parsed 0 0 -,
+ideas,https://www.motherjones.com/feed/,parsed 10 10 2026-12-26,open_motherjones
+ideas,https://www.openmindmag.org/feed/,404,
+ideas,https://www.sapiens.org/feed/,parsed 10 0 -,
+ideas,https://www.apa.org/news/psycport/rss.xml,404,
+ideas,https://www.psypost.org/feed/,parsed 20 20 2026-12-26,open_psypost
+ideas,https://www.psychologytoday.com/us/front/feed,502,
+ideas,https://greatergood.berkeley.edu/feeds/all,404,
+ideas,https://www.scientificamerican.com/platform/syndication/rss/,parsed 50 50 2026-12-26,open_scientificamerican
+ideas,https://www.sciencealert.com/feed,403,
+ideas,https://phys.org/rss-feed/,parsed 30 30 2026-12-26,open_phys
+ideas,https://www.eurekalert.org/rss.xml,403,
+ideas,https://www.nature.com/nature.rss,503,
+ideas,https://www.sciencedaily.com/rss/all.xml,parsed 50 50 2026-12-26,open_sciencedaily
+ideas,https://www.nasa.gov/feed/,parsed 10 4 2026-12-23,open_nasa
+ideas,https://www.esa.int/rssfeed/Our_Activities/Space_Science,301,
+ideas,https://skyandtelescope.org/feed/,403,
+ideas,https://www.universetoday.com/feed/,301,
+ideas,https://www.schneier.com/feed/atom/,403,
+ideas,https://www.eff.org/rss/updates.xml,parsed 50 18 2026-12-26,open_eff
+ideas,https://www.accessnow.org/feed/,parsed 15 3 2026-12-15,open_accessnow
+ideas,https://knowyourmeme.com/news.rss,403,
+ideas,https://boingboing.net/feed,parsed 30 30 2026-12-25,open_boingboing
+ideas,https://www.metafilter.com/index.rss,403,
+ideas,https://www.theonion.com/feed/,301,
+ideas,https://www.positive.news/feed/,403,
+ideas,https://reasonstobecheerful.world/feed/,parsed 10 7 2026-12-23,open_reasonstobecheerful
+ideas,https://www.goodnewsnetwork.org/feed/,parsed 50 50 2026-12-26,open_goodnewsnetwork
+ideas,https://www.the74million.org/feed/,parsed 25 25 2026-12-26,open_the74million
+ideas,https://hechingerreport.org/feed/,403,
+ideas,https://www.fatherly.com/rss,parsed 50 0 -,
+ideas,https://www.scarymommy.com/rss,parsed 50 50 2026-12-26,open_scarymommy
+ideas,https://www.mother.ly/feed/,403,
+ideas,https://www.edweek.org/index.rss,parsed 12 9 2026-12-24,open_edweek
+ideas,https://kffhealthnews.org/feed/,parsed 10 10 2026-12-24,open_kffhealthnews
+ideas,https://www.healthaffairs.org/do/10.1377/hblog/rss/,403,
+ideas,https://www.medpagetoday.com/rss/headlines.xml,403,
+ideas,https://www.disabilityscoop.com/feed/,parsed 10 8 2026-12-18,open_disabilityscoop
+ideas,https://www.nextavenue.org/feed/,403,
+ideas,https://www.carehome.co.uk/news/rss.cfm,parsed 0 0 -,
+ideas,https://www.seniorliving.org/feed/,404,
+ideas,https://undark.org/feed/,parsed 10 1 2026-12-17,open_undark
+ideas,https://insideclimatenews.org/feed/,403,
+ideas,https://grist.org/feed/,parsed 20 20 2026-12-23,open_grist
+ideas,https://www.nationalparks.org/rss.xml,404,
+ideas,https://www.resilience.org/feed/,parsed 11 11 2026-12-25,open_resilience
+ideas,https://www.desmog.com/feed/,403,
+ideas,https://www.americansecurityproject.org/feed/,parsed 20 0 -,
+ideas,https://www.crisisgroup.org/rss,403,
+ideas,https://thebulletin.org/feed/,403,
+ideas,https://thediplomat.com/feed/,parsed 50 50 2026-12-26,open_thediplomat
+ideas,https://www.worldpoliticsreview.com/feed/,403,
+ideas,https://www.e-ir.info/feed/,301,
+ideas,https://www.hrw.org/news/feed,parsed 0 0 -,
+ideas,https://www.unhcr.org/rss.xml,403,
+ideas,https://www.unicef.org/press-releases/rss.xml,404,
+ideas,https://www.msf.org/rss/all,parsed 10 10 2026-12-24,open_msf
+ideas,https://reliefweb.int/updates/rss.xml,444,
+ideas,https://religionnews.com/feed/,403,
+ideas,https://www.japanesetimes.co.jp/feed/,ConnectError,
+ideas,https://soranews24.com/feed/,parsed 20 20 2026-12-26,open_soranews24
+ideas,https://www.tokyoweekender.com/feed/,403,
+ideas,https://www.koreaboo.com/feed/,parsed 10 10 2026-12-26,open_koreaboo
+ideas,https://www.soompi.com/feed/,301,
+ideas,https://thehoneycombers.com/singapore/feed/,403,
+ideas,https://www.chinaskinny.com/feed/,301,
+ideas,https://jingdaily.com/feed/,308,
+ideas,https://www.chinafile.com/rss.xml,403,
+ideas,https://www.chinalawtranslate.com/feed/,403,
+ideas,https://supchina.com/feed/,404,
+ideas,https://www.chinadevelopmentbrief.org/feed/,parsed 18 2 2026-12-18,open_chinadevelopmentbrief
+ideas,https://sspai.com/feed,parsed 10 10 2026-12-26,open_sspai
+ideas,https://www.geekpark.net/rss,403,
+ideas,https://www.dgtle.com/rss.xml,404,
+ideas,https://www.pingwest.com/feed/,parsed 0 0 -,
+ideas,https://www.qdaily.com/feed.xml,ConnectError,
+ideas,https://www.toodaylab.com/feed,parsed 20 0 -,
+ideas,https://www.zhihu.com/rss,parsed 0 0 -,

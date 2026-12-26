@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.data.providers.sec_edgar_provider import SecEdgarProvider
 from app.models.sec_filing import SecFiling
-from app.services.sec_filing_service import SecFilingService
+from app.services.sec_filing_service import SecFilingService, empty_success
 
 logger = logging.getLogger(__name__)
 
@@ -107,17 +107,14 @@ class SecEdgarPipeline(ETLPipeline):
     def _extract_pending(self, limit: int = 20) -> int:
         """Attempt XBRL extraction for ``limit`` pending filings.
 
-        Picks the oldest pending rows first so a slow backlog drains
-        steadily.  Failures are logged inside ``extract_metrics_for_filing``
-        and do not abort the loop.
+        Prioritize fresh releases and keep an allocation for older gaps.
         """
-        stmt = (
-            select(SecFiling)
-            .where(SecFiling.extraction_status == "pending")
-            .order_by(SecFiling.filing_date.asc())
-            .limit(limit)
-        )
-        rows = self.db.execute(stmt).scalars().all()
+        stmt = select(SecFiling).where((SecFiling.extraction_status == "pending") | empty_success())
+        fresh=max(1,limit-limit//5)
+        rows=list(self.db.scalars(stmt.order_by(SecFiling.filing_date.desc(),SecFiling.id.desc()).limit(fresh)))
+        if len(rows)<limit:
+            rows.extend(self.db.scalars(stmt.where(SecFiling.id.notin_([r.id for r in rows]))
+                .order_by(SecFiling.filing_date,SecFiling.id).limit(limit-len(rows))))
         done = 0
         for row in rows:
             try:

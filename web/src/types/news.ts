@@ -44,6 +44,7 @@ export interface NewsEngagement {
 
 /** A single news article surfaced by the news collector. */
 export interface NewsArticle {
+  duplicate_of?: number | null;
   link_only?: boolean;
   can_translate?: boolean;
   id: number;

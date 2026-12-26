@@ -662,6 +662,17 @@ for _job_id, _label, _batch in WECHAT3_BATCH_JOBS:
 # app/services/news/sources/global_rss_batch.py for the selection rule.
 
 
+@_record_etl("news_discovery_10m", fail_soft=True)
+def run_news_discovery():
+    from app.core.redis_client import redis_lock
+    from app.services.news.discovery import run_slot
+
+    with redis_lock("news_discovery_10m", expire_seconds=570) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "lock_busy", "written": 0}
+        return _run_async(run_slot(_write_to_db))
+
+
 def _global_rss_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one global-RSS batch."""
 
@@ -1509,6 +1520,17 @@ for _job_id, _label, _minutes, _path in INDEPENDENT_RSS_JOBS:
 
 
 # ── Translation drain (added 2026-07-26) ──
+
+@_record_etl("news_translate_multilingual_1m", fail_soft=True)
+def run_multilingual_translation():
+    from app.services.llm import trial
+    from app.services.news.batch_translation import run_batch
+
+    with trial.scheduled("news_translate") as ready:
+        if not ready:
+            return {"skipped": True, "skip_reason": trial.deferral_reason(), "written": 0}
+        return run_batch()
+
 
 @_record_etl("news_translate_10m", fail_soft=True)
 def run_translate_pending_job() -> dict[str, int]:

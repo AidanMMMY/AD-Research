@@ -22,7 +22,7 @@ import logging
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -94,8 +94,10 @@ class SecFilingService:
             return 0
 
         written = 0
-        # Stable ordering → idempotent batch selection per run.
-        for ticker in sorted(ticker_map.keys())[: max(1, int(batch_size))]:
+        keys=sorted(ticker_map)
+        size=min(len(keys),max(1,int(batch_size)))
+        start=(date.today().toordinal()//7 * size)%len(keys)
+        for ticker in (keys[start:]+keys[:start])[:size]:
             try:
                 written += self.sync_filings_for_ticker(ticker)
             except Exception as exc:
@@ -141,6 +143,15 @@ class SecFilingService:
             self._mark_extraction_failed(filing, error=str(exc))
             return False
 
+        metrics = [m for m in metrics if (
+            filing.report_period and m.get("period_end")==filing.report_period.isoformat()
+            and m.get("accession")==accession_number and m.get("form")==filing.form_type
+            and m.get("filed")==filing.filing_date.isoformat() and m.get("unit")
+            and type(m.get("value")) in (float,int)
+        )]
+        if not metrics or str(facts.get("cik","")).zfill(10)!=str(filing.cik).zfill(10):
+            self._mark_extraction_failed(filing,error="no_verified_facts")
+            return False
         filing.extracted_metrics = metrics
         filing.extraction_status = "success"
         filing.extracted_at = datetime.now(UTC)
@@ -258,14 +269,15 @@ class SecFilingService:
             ).all()
         )
 
+        empty = self.db.scalar(select(func.count()).select_from(SecFiling).where(empty_success())) or 0
         return {
             "total_filings": int(total),
             "tracked_tickers": int(tracked),
             "by_form_type": by_form,
             "latest_filing_date": latest,
-            "extractions_completed": int(status_counts.get("success", 0)),
+            "extractions_completed": int(status_counts.get("success", 0))-empty,
             "extractions_failed": int(status_counts.get("failed", 0)),
-            "extractions_pending": int(status_counts.get("pending", 0)),
+            "extractions_pending": int(status_counts.get("pending", 0))+empty,
         }
 
     # ------------------------------------------------------------------
@@ -389,11 +401,16 @@ class SecFilingService:
                 },
             )
 
+        # PostgreSQL reports updates even when all metadata is unchanged.
+        known=set(self.db.scalars(select(SecFiling.accession_number).where(
+            SecFiling.accession_number.in_([row["accession_number"] for row in records]))))
         self.db.execute(stmt)
         self.db.commit()
-        return len(records)
+        return len({row["accession_number"] for row in records}-known)
 
     def _mark_extraction_failed(self, filing: SecFiling, *, error: str) -> None:
+        if filing.extraction_status=="success" and filing.extracted_metrics:
+            return
         filing.extraction_status = "failed"
         filing.extracted_at = datetime.now(UTC)
         # Stash the error inside extracted_metrics so the UI can surface it
@@ -405,6 +422,12 @@ class SecFilingService:
 # ---------------------------------------------------------------------------
 # Serialisers
 # ---------------------------------------------------------------------------
+
+
+def empty_success():
+    return (SecFiling.extraction_status=="success") & (
+        func.coalesce(cast(SecFiling.extracted_metrics,String),"null").in_(("[]","null","{}"))
+    )
 
 
 def _to_out(filing: SecFiling) -> dict[str, Any]:
@@ -419,7 +442,7 @@ def _to_out(filing: SecFiling) -> dict[str, Any]:
         "accession_number": filing.accession_number,
         "primary_document": filing.primary_document,
         "filing_url": filing.filing_url,
-        "extraction_status": filing.extraction_status,
+        "extraction_status": ("pending" if filing.extraction_status=="success" and not filing.extracted_metrics else filing.extraction_status),
         "source": filing.source,
         "extracted_at": filing.extracted_at.isoformat() if filing.extracted_at else None,
         "created_at": filing.created_at.isoformat() if filing.created_at else None,

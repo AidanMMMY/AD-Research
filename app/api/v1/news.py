@@ -45,6 +45,7 @@ from app.services.news.evidence import trusted_link
 from app.services.news.observations import SOURCE_TO_JOB as _SOURCE_TO_JOB
 from app.services.news.translation_service import NewsTranslationService
 from app.services.news.world_feeds import (
+    FIELD_DESKS,
     INTERNATIONAL_DESKS,
     LINK_ONLY_SOURCES,
     MIXED_DESKS,
@@ -104,8 +105,8 @@ _WORLD_TOPICS = (
 
 
 # These are original-source tags. Never infer language from translated text.
-LanguageFilter = Literal["zh", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "it", "vi", "id", "th", "ms", "fil", "tl", "km", "my", "lo", "other", "unknown"]
-_LANGUAGE_CODES = ("zh", "cn", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "it", "vi", "id", "th", "ms", "fil", "tl", "km", "my", "lo")
+LanguageFilter = Literal["zh", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "tr", "it", "vi", "id", "th", "ms", "fil", "tl", "km", "my", "lo", "other", "unknown"]
+_LANGUAGE_CODES = ("zh", "cn", "en", "ja", "ko", "fr", "es", "de", "pt", "ru", "ar", "tr", "it", "vi", "id", "th", "ms", "fil", "tl", "km", "my", "lo")
 _UNKNOWN_CODES = ("", "und", "unknown", "unk", "none", "null", "zxx", "auto")
 
 
@@ -129,7 +130,18 @@ def _filter_language(stmt, language: LanguageFilter | None):
     return stmt.where(primary == language)
 
 
+def _event_filter(cats):
+    selected = NewsArticle.event_category.in_([c for c in cats if c!="unclassified"])
+    if "unclassified" in cats:
+        return or_(selected,NewsArticle.event_category.is_(None),NewsArticle.event_category=="")
+    return selected
+
+
 def _filter_market(stmt, market: str | None):
+    if market=="open":
+        return stmt
+    if market in FIELD_DESKS:
+        return stmt.where(NewsArticle.source.in_(FIELD_DESKS[market]))
     if market == "international":
         return stmt.where(NewsArticle.source.in_(_WORLD_DESKS))
     if market in ("sea", "sea_trade"):
@@ -236,6 +248,7 @@ def _article_to_dict(
         "category": article.category,
         "published_at": _iso_utc(article.published_at),
         "fetched_at": _iso_utc(article.fetched_at),
+        "duplicate_of":article.duplicate_of,
         "engagement": article.engagement or {},
         "sentiment_score": article.sentiment_score,
         "sentiment_label": article.sentiment_label,
@@ -395,12 +408,23 @@ def list_news(
         # strings are dropped so a frontend bug does not kill results.
         cats = [c for c in event_category if c]
         if cats:
-            stmt = stmt.where(NewsArticle.event_category.in_(cats))
-            count_stmt = count_stmt.where(NewsArticle.event_category.in_(cats))
+            stmt = stmt.where(_event_filter(cats))
+            count_stmt = count_stmt.where(_event_filter(cats))
 
     # The compact discovery feed uses one extra observation for infinite scroll.
     # Avoid counting the whole archive for each scroll or scanning large texts twice.
-    preview = lookahead and compact and (language is not None or market in ("world", "international", "sea", "sea_trade") or bool(q and q.strip()))
+    preview = lookahead and compact and (language is not None or market in ("world", "international", "sea", "sea_trade",*FIELD_DESKS) or bool(q and q.strip()))
+    if market=="open":
+        # Limit the sampling frame before windowing. Only IDs enter the sort.
+        end=to_dt or datetime.now(UTC).replace(tzinfo=None)
+        picks=(stmt.with_only_columns(NewsArticle.id, NewsArticle.source, NewsArticle.published_at)
+            .where(NewsArticle.published_at.between(end-timedelta(hours=24),end))
+            .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc()).limit(15000).subquery())
+        ranked=select(picks.c.id, func.row_number().over(partition_by=picks.c.source,
+            order_by=(picks.c.published_at.desc(),picks.c.id.desc())).label("turn")).subquery()
+        stmt=select(NewsArticle).join(ranked,ranked.c.id==NewsArticle.id).order_by(ranked.c.turn)
+        count_stmt=select(func.count()).select_from(ranked)
+        preview=compact and lookahead
     if compact:
         stmt = stmt.options(defer(NewsArticle.body), defer(NewsArticle.summary),
                             defer(NewsArticle.translated_zh), defer(NewsArticle.full_content))
@@ -426,6 +450,35 @@ def list_news(
         "total": int(total),
         "total_pages": (int(total) + page_size - 1) // page_size if total else 0,
     }
+
+
+@router.get("/discovery")
+def discovery_catalog():
+    from app.services.news.discovery import catalog
+
+    return {"feeds": catalog()}
+
+
+@router.get("/replay")
+def replay_headlines(
+    at: datetime, source: str | None=Query(None,max_length=50),
+    q: str | None=Query(None,max_length=80), db:Session=Depends(get_db)
+):
+    """Reconstruct the last day without later text, labels, ratings or rankings."""
+    if at.tzinfo is None or at>datetime.now(UTC) or at.year<2000:
+        raise HTTPException(422, "请选择有效的历史时点（含时区）")
+    end=at.astimezone(UTC).replace(tzinfo=None)
+    n=NewsArticle
+    stmt=select(n.id,n.title,n.published_at,n.fetched_at,n.source).where(
+        n.published_at>=end-timedelta(days=1),n.published_at<end,n.fetched_at<end)
+    if source:
+        stmt=stmt.where(n.source==source)
+    if q and q.strip():
+        stmt=stmt.where(func.lower(n.title).contains(q.strip().lower(),autoescape=True))
+    rows=db.execute(stmt.order_by(n.published_at.desc(),n.id.desc()).limit(31)).all()
+    return {"truncated":len(rows)>30, "items":[
+        {"id":r.id,"source":r.source,"title":r.title,"published":_iso_utc(r.published_at),
+        "received":_iso_utc(r.fetched_at)} for r in rows[:30]]}
 
 
 @router.get("/market-events")
@@ -531,8 +584,8 @@ def list_watchlist_news(
     if event_category:
         cats = [c for c in event_category if c]
         if cats:
-            stmt = stmt.where(NewsArticle.event_category.in_(cats))
-            count_stmt = count_stmt.where(NewsArticle.event_category.in_(cats))
+            stmt = stmt.where(_event_filter(cats))
+            count_stmt = count_stmt.where(_event_filter(cats))
 
     additional = list(_search_clauses(q))
     if importance_min is not None:
@@ -571,7 +624,7 @@ def list_watchlist_news(
     if event_category:
         cats = [c for c in event_category if c]
         if cats:
-            covered_q = covered_q.where(NewsArticle.event_category.in_(cats))
+            covered_q = covered_q.where(_event_filter(cats))
     for condition in additional:
         covered_q = covered_q.where(condition)
     covered_set = {sym for (sym,) in db.execute(covered_q.distinct()).all()}
@@ -716,6 +769,7 @@ _WORKER_KEYWORDS: tuple[str, ...] = (
     "aicn_",
     "aius_",
     "summarize",
+    "news_discovery_",
     "news_translate_",
     "news_sec_edgar_",
     "news_yahoo_",
@@ -734,6 +788,7 @@ _WORKER_META: dict[str, dict[str, str]] = {
     "news_cointelegraph_5m": {"label": "Cointelegraph RSS", "schedule": "每 5 分钟"},
     "news_xueqiu_5m": {"label": "雪球 散户讨论", "schedule": "每 5 分钟"},
     "news_full_content_10m": {"label": "资讯全文抓取", "schedule": "每 10 分钟"},
+    "news_translate_multilingual_1m": {"label": "多语标题与正文翻译", "schedule": "每分钟 · 批量"},
     "news_translate_10m": {"label": "资讯自动翻译", "schedule": "每 10 分钟"},
     "news_summarize_10m": {"label": "资讯AI摘要", "schedule": "每 10 分钟"},
     "sentiment_batch_30s": {"label": "情绪批量处理", "schedule": "每 30 秒"},
@@ -810,6 +865,7 @@ _WORKER_META: dict[str, dict[str, str]] = {
     "news_indie_m_60m": {"label": "独立源 M 组 (11 源)", "schedule": "每 60 分钟"},
     "news_indie_n_60m": {"label": "独立源 N 组 (1 源)", "schedule": "每 60 分钟"},
     # Global multi-language RSS batches (2026-07-28, 125 sources)
+    "news_discovery_10m": {"label": "全球观察 · 原题轮询", "schedule": "每 10 分钟一组，每源约 1 小时"},
     "news_global_rss_a_60m": {"label": "全球多语 RSS A 组 (11 源)", "schedule": "每 60 分钟"},
     "news_global_rss_b_60m": {"label": "全球多语 RSS B 组 (11 源)", "schedule": "每 60 分钟"},
     "news_global_rss_c_60m": {"label": "全球多语 RSS C 组 (11 源)", "schedule": "每 60 分钟"},
@@ -1354,8 +1410,8 @@ def event_signals(
     if category:
         cats = [c for c in category if c]
         if cats:
-            stmt = stmt.where(NewsArticle.event_category.in_(cats))
-            count_stmt = count_stmt.where(NewsArticle.event_category.in_(cats))
+            stmt = stmt.where(_event_filter(cats))
+            count_stmt = count_stmt.where(_event_filter(cats))
 
     rows = db.execute(
         stmt.order_by(NewsArticle.published_at.desc()).limit(limit)

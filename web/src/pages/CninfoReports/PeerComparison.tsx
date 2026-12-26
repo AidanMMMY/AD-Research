@@ -8,7 +8,8 @@ const labels = {sales:'营业收入',profit:'归母净利润',operating:'经营�
 type Field = keyof typeof labels;
 type Amount = Exclude<Field,'margin'>;
 type Fact = {current:string;prior:string;growth:string|null;table:string;label:string;header:number;page:number};
-type Issuer = {name:string;symbol:string;issue?:string;cells?:Record<Amount,Fact>;date?:string;url?:string;
+type Issuer = {unit_multiplier?:number; hk?:string[]; identity_page?:number;
+  operations?:{announcement:string;label:string;volume:number;total:number;scope:string;annual:number}; name:string;symbol:string;issue?:string;cells?:Record<Amount,Fact>;date?:string;url?:string;
   source?:string;report_id?:number;announcement?:string;sha256?:string;title?:string;margin?:string|null};
 type Snapshot = {as_of:string;companies:Issuer[]};
 const fields = Object.keys(labels) as Field[];
@@ -17,7 +18,8 @@ const pct = (v?:string|null) => v==null?'—':(Number(v)>0?'+':'')+v+'%';
 
 export default function PeerComparison({openReport}:{openReport:(id:number)=>void}) {
   const [params,setParams]=useSearchParams();
-  const expanded=params.get('peers')==='liquor-2025';
+  const auto=params.get('peers')==='auto-2025';
+  const expanded=auto || params.get('peers')==='liquor-2025';
   const fieldParam=params.get('metric') as Field;
   const selected=fields.includes(fieldParam)?{company:params.get('issuer'),field:fieldParam}:undefined;
   function select(company:string, field?:Field){
@@ -27,8 +29,8 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
     setParams(next,{replace:true,preventScrollReset:true});
   }
   const query=useQuery({
-    queryKey:['cninfo-reports','peers','liquor-2025'],
-    queryFn:async()=> (await client.get<Snapshot>('/cninfo-reports/peers')).data,
+    queryKey:['cninfo-reports','peers',auto?'auto-2025':'liquor-2025'],
+    queryFn:async()=> (await client.get<Snapshot>('/cninfo-reports/peers'+(auto?'?cohort=auto':''))).data,
     enabled:expanded,staleTime:300000,retry:false,
   });
   const data=query.data;
@@ -40,9 +42,14 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
   }
   return <section className="peer-sheet" aria-label="同业对照">
     <button type="button" className="peer-trigger" onClick={toggle} aria-expanded={expanded} aria-controls="peer-content">
-      <strong>同业对照</strong><span>白酒 · 2025 年报 · 3 家样本</span><b>{expanded?'收起 −':'展开 ＋'}</b>
+      <strong>同业对照</strong><span>{auto?'汽车 · 2025 年报 · 2 家样本':'白酒 · 2025 年报 · 3 家样本'}</span><b>{expanded?'收起 −':'展开 ＋'}</b>
     </button>
     <div id="peer-content" hidden={!expanded}>
+      <nav className="peer-links" aria-label="切换同业样本">
+        {['liquor-2025','auto-2025'].map((key,i)=><button type="button" key={key} aria-pressed={i===Number(auto)} onClick={()=>{
+          const next=new URLSearchParams(params); next.set('peers',key); next.delete('issuer'); next.delete('metric'); setParams(next);
+        }}>{i?'汽车与海外销售':'白酒与主营业务'}</button>)}
+      </nav>
       {query.isLoading ? <p role="status">正在核对原件与披露版本…</p> : query.isError ?
         <p role="alert">未能读取同业数据。<button type="button" onClick={()=>void query.refetch()}>重试</button></p> :
         !data?.companies.length ? <p>暂无可核对样本</p> : <>
@@ -85,6 +92,7 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
                 {active.url && <a href={active.url+'#page='+fact.page} target="_blank" rel="noreferrer">来源 PDF · 第 {fact.page} 页 ↗</a>}
               </div>;
             })}
+            {auto && <p>{active.unit_multiplier===1000?'原表单位为千元（见第 123 页），已乘 1,000 折算为元。':'原表单位为元。'} 比较列沿用本期报告列报口径，可能含重述。页码按 PDF 物理顺序。</p>}
             <p>{active.title} · 巨潮公告 {active.announcement} · 原件 SHA-256 前 12 位 {active.sha256?.slice(0,12)}</p>
             <div className="peer-links">
               {active.report_id && <button type="button" onClick={()=>active.report_id && openReport(active.report_id)}>查看站内报告</button>}
@@ -93,9 +101,21 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
             </div>
           </div>}
         </div>
-        <p>金额下方为同比，按本版 2024 年比较列原值计算。基期非正或缺失显示「—」。营业收入不含另列的利息收入。三家公司不能代表行业整体。</p>
-        <PeerBusiness companies={data.companies} issuer={params.get('issuer')}
-          choose={symbol=>select(symbol,selected?.field)} openReport={openReport} />
+        <p>金额下方为同比，按本版 2024 年比较列原值计算。基期非正或缺失显示「—」。营业收入不含另列的利息收入。样本不能代表行业整体。</p>
+        {auto ? <>
+          <h3>同一家公司，两种市场口径</h3>
+          <p>下列 2025 年 12 月产销快报于 2026 年 1 月 5 日披露，未经审计。出口量与海外销售口径不同，不能直接排名，也无法推出马来西亚当地销量。</p>
+          {data.companies.map(c=>c.operations && c.url && <div className="peer-line" key={c.symbol}>
+            <strong>{c.name} · {c.symbol}</strong>
+            <a href={c.url+'#page='+c.identity_page} target="_blank" rel="noreferrer">年报第 {c.identity_page} 页 · 香港柜台 {c.hk?.join(' / ')} ↗</a>
+            <span>12 月{c.operations.scope}销售 {c.operations.total.toLocaleString()} 辆 · {c.operations.label} {c.operations.volume.toLocaleString()} 辆</span>
+            <span>全年{c.operations.scope}销量 {c.operations.annual.toLocaleString()} 辆 · 快报原值，后续修订待对照</span>
+            <a href={'https://static.cninfo.com.cn/finalpage/2026-01-05/'+c.operations.announcement+'#page=1'} target="_blank" rel="noreferrer">核查产销快报第 1 页 ↗</a>
+            <Link to={'/news?q='+encodeURIComponent(c.name)}>查阅相关资讯 →</Link>
+          </div>)}
+          <Link to="/digest?view=radar">跟踪海外经营线索 →</Link>
+        </> : <PeerBusiness companies={data.companies} issuer={params.get('issuer')}
+          choose={symbol=>select(symbol,selected?.field)} openReport={openReport} />}
       </>}
     </div>
   </section>;

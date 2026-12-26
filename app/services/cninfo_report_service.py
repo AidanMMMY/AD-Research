@@ -30,6 +30,7 @@ from app.data.providers.tushare_provider import TushareProvider
 from app.models.cninfo_report import CninfoReport
 from app.models.etf import ETFInfo
 from app.services import filing_evidence as evidence
+from app.services.filing_period import period_year, year_expression
 
 logger = logging.getLogger(__name__)
 
@@ -847,8 +848,9 @@ class CninfoReportService:
             stmt = stmt.where(CninfoReport.ts_code == ts_code)
             count_stmt = count_stmt.where(CninfoReport.ts_code == ts_code)
         if fiscal_year is not None:
-            stmt = stmt.where(CninfoReport.fiscal_year == fiscal_year)
-            count_stmt = count_stmt.where(CninfoReport.fiscal_year == fiscal_year)
+            resolved = year_expression(self.db)
+            stmt = stmt.where(resolved == fiscal_year)
+            count_stmt = count_stmt.where(resolved == fiscal_year)
         if fiscal_quarter is not None:
             stmt = stmt.where(CninfoReport.fiscal_quarter == fiscal_quarter)
             count_stmt = count_stmt.where(CninfoReport.fiscal_quarter == fiscal_quarter)
@@ -920,13 +922,13 @@ class CninfoReportService:
             or 0
         )
 
+        resolved = year_expression(self.db)
         year_rows = self.db.execute(
             select(
-                CninfoReport.fiscal_year,
+                resolved,
                 func.count(CninfoReport.id),
             )
-            .where(CninfoReport.fiscal_year.isnot(None))
-            .group_by(CninfoReport.fiscal_year)
+            .group_by(resolved)
         ).all()
         fiscal_year_breakdown = {int(y): int(c) for y, c in year_rows if y is not None}
 
@@ -1020,7 +1022,8 @@ def _to_out(report: CninfoReport, name_map: dict[str, str | None] | None = None)
         ),
         "adjunct_type": report.adjunct_type,
         "is_periodic": bool(report.is_periodic),
-        "fiscal_year": report.fiscal_year,
+        "registered_year": report.fiscal_year,
+        "fiscal_year": period_year(report.announcement_title, report.adjunct_type, report.fiscal_year),
         "fiscal_quarter": report.fiscal_quarter,
         "extraction_status": report.extraction_status,
         "extracted_at": report.extracted_at.isoformat() if report.extracted_at else None,

@@ -16,6 +16,7 @@ import logging
 import os
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -100,11 +101,11 @@ def get_filing_changes(
 
 
 @router.get("/peers")
-def filing_peers(db: Session = Depends(get_db)):
+def filing_peers(db: Session = Depends(get_db), cohort: Literal["liquor","auto"]="liquor"):
     """Frozen annual sample. No model, upstream calls or writes."""
     from app.services.filing_peers import peer_snapshot
 
-    return peer_snapshot(db)
+    return peer_snapshot(db, cohort)
 
 
 @router.get("/{report_id}", response_model=CninfoReportDetail)

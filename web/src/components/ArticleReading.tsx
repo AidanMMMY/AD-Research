@@ -43,7 +43,7 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
 }) {
   const { original, label, translation, stale } = articleText(item);
   const [preferOriginal, setPreferOriginal] = useState(stale);
-  if (item.link_only) return <p className="story-original">仅收录标题与出处，请到来源网站阅读原文。
+  if (item.link_only) return <p className="story-original">{item.source.startsWith('global_medium_') && <>作者个人观点，部分内容需要会员权限。 </>}仅收录标题与出处，请到来源网站阅读原文。
     {item.source.startsWith('global_voices_') && <> · Global Voices <a target="_blank" rel="noopener noreferrer" href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></>}
     {item.source.startsWith('global_pressenza_') && <> · <a target="_blank" rel="noopener noreferrer" href="https://www.pressenza.com/it/informazioni/">Pressenza 授权说明</a></>}
   </p>;
@@ -63,7 +63,7 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
       {translation && original && <Segmented
         value={translated ? 'zh' : 'original'} onChange={v => setPreferOriginal(v === 'original')}
         options={[{value:'zh', label:'中文译文'}, {value:'original', label: language.toUpperCase() + ' 原文'}]} />}
-      <span>{translated ? '已缓存译文' + (item.translation_generated_at ? ' · ' + formatDateTime(item.translation_generated_at, 'MM-DD HH:mm', '') : '') : label}</span>
+      <span>{translated ? (stale ? '较早译文' : label==='来源摘录'?'摘录译文':label==='已收录正文'?'正文译文':'来源文本译文') + (item.translation_generated_at ? ' · ' + formatDateTime(item.translation_generated_at, 'MM-DD HH:mm', '') : '') : label}</span>
       {actions}
     </div>
     {stale && <small>译文早于最近一次正文更新，可能只覆盖摘录。</small>}

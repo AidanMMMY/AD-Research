@@ -16,6 +16,7 @@ from app.core.cache import cache_get, cache_set
 from app.models.etf import ETFHolding, ETFInfo, StockFundamental
 from app.schemas.etf import ETFFilterParams, ETFInfoResponse, ETFListResponse
 from app.services.instrument_library import attach_bars, ordered, size_expression
+from app.services.venues import venue, venue_filter
 
 
 class ETFService:
@@ -88,11 +89,12 @@ class ETFService:
                 fund_size = float(fundamental.total_mv) * 10_000  # 万元 → 元
                 market_cap = fund_size
 
+        exchange, observed = venue(etf)
         return ETFInfoResponse(
             code=etf.code,
             name=etf.name,
             name_zh=etf.name_zh,
-            exchange=etf.exchange,
+            exchange=exchange, venue_as_of=observed,
             market=etf.market,
             category=etf.category,
             sub_category=etf.sub_category,
@@ -151,7 +153,7 @@ class ETFService:
         if params.board and exclude != "board":
             query = query.filter(ETFInfo.board == params.board)
         if params.exchange and exclude != "exchange":
-            query = query.filter(ETFInfo.exchange == params.exchange)
+            query = query.filter(venue_filter(params.exchange))
         if params.min_fund_size is not None or params.max_fund_size is not None:
             size = size_expression() if params.with_quotes else ETFInfo.fund_size
             if params.min_fund_size is not None and exclude != "min_fund_size":
@@ -166,7 +168,7 @@ class ETFService:
         A-share individual stocks are enriched with latest valuation data
         (market cap, PE, PB) from the stock_fundamental table.
         """
-        cache_key = f"etf:list:{params.model_dump_json()}"
+        cache_key = f"etf:list:venue1:{params.model_dump_json()}"
         cached = cache_get(cache_key)
         if cached is not None:
             return ETFListResponse(**cached)
@@ -240,7 +242,7 @@ class ETFService:
 
     def get_etf(self, code: str) -> ETFInfoResponse | None:
         """Get a single ETF by code, enriched with latest fundamental data."""
-        cache_key = f"etf:detail:{code}"
+        cache_key = f"etf:detail:venue1:{code}"
         cached = cache_get(cache_key)
         if cached is not None:
             return ETFInfoResponse(**cached) if cached else None

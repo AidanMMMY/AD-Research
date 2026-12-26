@@ -1,0 +1,132 @@
+[
+  {
+    "symbol": "002594.SZ",
+    "name": "比亚迪",
+    "announcement": "1225045351",
+    "date": "2026-03-28",
+    "sha256": "710d8b2e08e37ba521f1c4071d2c3e2369d3cadabc21a45073215d9f72138b0b",
+    "pages": 268,
+    "size": 7533972,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "营业收入",
+        "page": 126,
+        "header": 126,
+        "current": "803964958",
+        "prior": "777102455"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司所有者的净利润",
+        "page": 126,
+        "header": 126,
+        "current": "32619022",
+        "prior": "40254346"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "page": 130,
+        "header": 130,
+        "current": "59135544",
+        "prior": "133453873"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "page": 123,
+        "header": 123,
+        "current": "138420580",
+        "prior": "116036237"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "page": 130,
+        "header": 130,
+        "current": "156807853",
+        "prior": "97359768"
+      }
+    },
+    "unit_multiplier": 1000,
+    "hk": [
+      "01211",
+      "81211"
+    ],
+    "identity_page": 9,
+    "operations": {
+      "announcement": "1224917258.pdf",
+      "label": "新能源汽车出口",
+      "volume": 133172,
+      "total": 420398,
+      "scope": "新能源汽车",
+      "annual": 4602436
+    }
+  },
+  {
+    "symbol": "601633.SH",
+    "name": "长城汽车",
+    "announcement": "1225047452",
+    "date": "2026-03-28",
+    "sha256": "5f1ef188878af8d585bd6fb8151146a720fe1a943f04d2090a29905c15457cdb",
+    "pages": 309,
+    "size": 4594479,
+    "cells": {
+      "sales": {
+        "table": "合并利润表",
+        "label": "其中：营业收入",
+        "page": 146,
+        "header": 146,
+        "current": "222824238516.25",
+        "prior": "202193779642.49"
+      },
+      "profit": {
+        "table": "合并利润表",
+        "label": "归属于母公司股东的净利润",
+        "page": 146,
+        "header": 146,
+        "current": "9865280190.16",
+        "prior": "12659777358.87"
+      },
+      "operating": {
+        "table": "合并现金流量表",
+        "label": "经营活动产生的现金流量净额",
+        "page": 148,
+        "header": 148,
+        "current": "40355401297.93",
+        "prior": "27771483801.77"
+      },
+      "stock": {
+        "table": "合并资产负债表",
+        "label": "存货",
+        "page": 142,
+        "header": 142,
+        "current": "26147992041.55",
+        "prior": "25440034524.55"
+      },
+      "investment": {
+        "table": "合并现金流量表",
+        "label": "购建固定资产、无形资产和其他长期资产支付的现金",
+        "page": 148,
+        "header": 148,
+        "current": "11509392097.33",
+        "prior": "11878032326.40"
+      }
+    },
+    "unit_multiplier": 1,
+    "hk": [
+      "02333",
+      "82333"
+    ],
+    "identity_page": 5,
+    "operations": {
+      "announcement": "1224917053.PDF",
+      "label": "海外销售",
+      "volume": 57418,
+      "total": 124020,
+      "scope": "全部汽车",
+      "annual": 1323672
+    }
+  }
+]

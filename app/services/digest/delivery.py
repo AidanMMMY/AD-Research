@@ -77,7 +77,9 @@ def _approved(db, row):
         if meta.get("scope") != PUBLIC_SCOPE or meta.get("edition") != "m3_daily":
             return False
     else:
-        edition = db.get(OpportunityEdition, (row.period, row.cutoff))
+        from app.services.digest.revisions import current_edition
+
+        edition = current_edition(db,row.period,row.cutoff)
         if not edition:
             return False
         meta = edition.payload

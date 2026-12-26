@@ -214,7 +214,7 @@ export default function SECFilingsPage() {
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="SEC 公告"
-        description="由 SEC EDGAR 公开数据自动采集 S&P 500 成分股的 10-K / 10-Q / 20-F 公告及 GAAP 财务指标。每周六 06:00 UTC 自动刷新。"
+        description="SEC EDGAR 跟踪名单 · 10-K 年报、10-Q 季报与 20-F 外国发行人年报。仅覆盖已收录的申报主体，每周六北京时间 14:00 分批更新。"
         extra={
           <Space>
             <LastUpdated at={dataUpdatedAt} />
@@ -224,7 +224,7 @@ export default function SECFilingsPage() {
               loading={refreshMutation.isPending}
               onClick={handleRefresh}
             >
-              全量刷新
+              分批刷新
             </Button>
           </Space>
         }
@@ -242,7 +242,7 @@ export default function SECFilingsPage() {
         />
         <div className="sec-filings-kpi-success">
           <StatCard
-            title="XBRL 已提取"
+            title="含已核对的 XBRL 数值"
             value={coverage?.extractions_completed ?? '—'}
           />
         </div>
@@ -265,7 +265,7 @@ export default function SECFilingsPage() {
           aria-live="polite"
         >
           <Spin size="small" />
-          <span>正在从 SEC EDGAR 全量刷新…</span>
+          <span>正在从 SEC EDGAR 分批刷新…</span>
         </div>
       )}
       {!refreshInFlight && lastRefreshResult && (

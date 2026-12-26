@@ -68,6 +68,9 @@ _TARGET_CONCEPTS = [
     "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "NetIncomeLoss",
+    "Liabilities",
+    "Revenue",
+    "ProfitLoss",
     "Assets",
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
@@ -175,10 +178,14 @@ class SecEdgarProvider:
             return {}
 
         tickers = self._tickers_list_to_map(payload)
+        if not tickers:
+            return {}
         # Persist to disk so subsequent cold starts skip the network.
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("w", encoding="utf-8") as fh:
+            from tempfile import NamedTemporaryFile
+
+            with NamedTemporaryFile(mode="w",dir=path.parent, encoding="utf-8",delete=False) as fh:
                 json.dump(
                     {
                         "tickers": {t: {"cik": c} for t, c in tickers.items()},
@@ -189,6 +196,7 @@ class SecEdgarProvider:
                     ensure_ascii=False,
                     indent=2,
                 )
+            Path(fh.name).replace(path)
         except OSError as exc:  # noqa: BLE001 - cache write is best-effort
             logger.warning("SEC ticker cache write failed: %s", exc)
 
@@ -239,35 +247,23 @@ class SecEdgarProvider:
         ticker_label = (tickers or [None])[0] if tickers else None
 
         out: list[dict[str, Any]] = []
-        for concept in _TARGET_CONCEPTS:
-            units = us_gaap.get(concept) or ifrs.get(concept)
-            if not units:
-                continue
-            usd = units.get("USD") or units.get("USD/shares")
-            if not usd:
-                continue
-            # Each entry in USD is a single (period, value) datapoint
-            # — we want only the most recent FY and the most recent
-            # quarterly for the headline number.
-            for entry in usd:
-                val = entry.get("val")
-                if val is None:
-                    continue
-                out.append(
-                    {
-                        "ticker": ticker_label or "",
-                        "entity_name": entity,
-                        "concept": concept,
-                        "value": val,
-                        "period_end": entry.get("end"),
-                        "period_start": entry.get("start"),
-                        "form": entry.get("form"),
-                        "filed": entry.get("filed"),
-                        "fy": entry.get("fy"),
-                        "fp": entry.get("fp"),
-                        "frame": entry.get("frame"),
-                    }
-                )
+        for namespace, root in (("us-gaap",us_gaap),("ifrs-full",ifrs)):
+            for concept in _TARGET_CONCEPTS:
+                units = (root.get(concept) or {}).get("units") or {}
+                for unit, observations in units.items():
+                    if len(unit)!=3 or not unit.isalpha() or not unit.isupper():
+                        continue
+                    for entry in observations:
+                        val = entry.get("val")
+                        if type(val) not in (int,float) or not entry.get("accn"):
+                            continue
+                        out.append({
+                            "ticker":ticker_label or "", "entity_name":entity, "concept":concept,
+                            "value":val,"period_end":entry.get("end"),"period_start":entry.get("start"),
+                            "form":entry.get("form"),"filed":entry.get("filed"),"fy":entry.get("fy"),
+                            "fp":entry.get("fp"),"frame":entry.get("frame"),"unit":unit,
+                            "namespace":namespace,"accession":entry["accn"],
+                        })
         return out
 
     # ------------------------------------------------------------------
@@ -372,6 +368,8 @@ class SecEdgarProvider:
     @staticmethod
     def _tickers_list_to_map(payload: Any) -> dict[str, str]:
         """Normalise ``company_tickers.json`` into ``{ticker: cik}``."""
+        if isinstance(payload, dict):
+            payload = list(payload.values())
         if not isinstance(payload, list):
             return {}
         out: dict[str, str] = {}
@@ -380,7 +378,7 @@ class SecEdgarProvider:
                 continue
             ticker = row.get("ticker")
             cik_raw = row.get("cik_str") or row.get("cik")
-            if not ticker or cik_raw is None:
+            if not ticker or not str(cik_raw).isdigit() or not 0<int(cik_raw)<10**10:
                 continue
             out[str(ticker).upper()] = str(cik_raw).zfill(10)
         return out

@@ -1,0 +1,2005 @@
+{
+ "as_of": "2026-12-24",
+ "files": {
+  "nasdaqlisted": "8f44ea58093421218a3e734e6dc01ee1186188303cfdc1fa8355ed17a8751db0",
+  "otherlisted": "3cfbf2ca4f4eec516238d14caa7e8b7713fa5b7deea7df106ba28bc24d82b009"
+ },
+ "stocks": {
+  "A.US": [
+   "NYSE",
+   "Agilent Technologies"
+  ],
+  "AAPL.US": [
+   "NASDAQ",
+   "Apple Inc."
+  ],
+  "ABBV.US": [
+   "NYSE",
+   "AbbVie"
+  ],
+  "ABNB.US": [
+   "NASDAQ",
+   "Airbnb"
+  ],
+  "ABT.US": [
+   "NYSE",
+   "Abbott Laboratories"
+  ],
+  "ACGL.US": [
+   "NASDAQ",
+   "Arch Capital Group"
+  ],
+  "ACN.US": [
+   "NYSE",
+   "Accenture"
+  ],
+  "ADBE.US": [
+   "NASDAQ",
+   "Adobe Inc."
+  ],
+  "ADI.US": [
+   "NASDAQ",
+   "Analog Devices"
+  ],
+  "ADM.US": [
+   "NYSE",
+   "Archer Daniels Midland"
+  ],
+  "ADP.US": [
+   "NASDAQ",
+   "Automatic Data Processing"
+  ],
+  "ADSK.US": [
+   "NASDAQ",
+   "Autodesk"
+  ],
+  "AEE.US": [
+   "NYSE",
+   "Ameren"
+  ],
+  "AEP.US": [
+   "NASDAQ",
+   "American Electric Power"
+  ],
+  "AFL.US": [
+   "NYSE",
+   "Aflac"
+  ],
+  "AIG.US": [
+   "NYSE",
+   "American International Group"
+  ],
+  "AIZ.US": [
+   "NYSE",
+   "Assurant"
+  ],
+  "AJG.US": [
+   "NYSE",
+   "Arthur J. Gallagher & Co."
+  ],
+  "AKAM.US": [
+   "NASDAQ",
+   "Akamai Technologies"
+  ],
+  "ALB.US": [
+   "NYSE",
+   "Albemarle Corporation"
+  ],
+  "ALGN.US": [
+   "NASDAQ",
+   "Align Technology"
+  ],
+  "ALL.US": [
+   "NYSE",
+   "Allstate"
+  ],
+  "ALLE.US": [
+   "NYSE",
+   "Allegion"
+  ],
+  "AMAT.US": [
+   "NASDAQ",
+   "Applied Materials"
+  ],
+  "AMCR.US": [
+   "NYSE",
+   "Amcor"
+  ],
+  "AMD.US": [
+   "NASDAQ",
+   "Advanced Micro Devices"
+  ],
+  "AME.US": [
+   "NYSE",
+   "Ametek"
+  ],
+  "AMGN.US": [
+   "NASDAQ",
+   "Amgen"
+  ],
+  "AMP.US": [
+   "NYSE",
+   "Ameriprise Financial"
+  ],
+  "AMT.US": [
+   "NYSE",
+   "American Tower"
+  ],
+  "AMZN.US": [
+   "NASDAQ",
+   "Amazon"
+  ],
+  "ANET.US": [
+   "NYSE",
+   "Arista Networks"
+  ],
+  "AON.US": [
+   "NYSE",
+   "Aon plc"
+  ],
+  "AOS.US": [
+   "NYSE",
+   "A. O. Smith"
+  ],
+  "APA.US": [
+   "NASDAQ",
+   "APA Corporation"
+  ],
+  "APD.US": [
+   "NYSE",
+   "Air Products"
+  ],
+  "APH.US": [
+   "NYSE",
+   "Amphenol"
+  ],
+  "APO.US": [
+   "NYSE",
+   "Apollo Global Management"
+  ],
+  "APP.US": [
+   "NASDAQ",
+   "AppLovin"
+  ],
+  "APTV.US": [
+   "NYSE",
+   "Aptiv"
+  ],
+  "ARE.US": [
+   "NYSE",
+   "Alexandria Real Estate Equities"
+  ],
+  "ARES.US": [
+   "NYSE",
+   "Ares Management"
+  ],
+  "ATO.US": [
+   "NYSE",
+   "Atmos Energy"
+  ],
+  "AVGO.US": [
+   "NASDAQ",
+   "Broadcom"
+  ],
+  "AVY.US": [
+   "NYSE",
+   "Avery Dennison"
+  ],
+  "AWK.US": [
+   "NYSE",
+   "American Water Works"
+  ],
+  "AXON.US": [
+   "NASDAQ",
+   "Axon Enterprise"
+  ],
+  "AXP.US": [
+   "NYSE",
+   "American Express"
+  ],
+  "AZO.US": [
+   "NYSE",
+   "AutoZone"
+  ],
+  "BA.US": [
+   "NYSE",
+   "Boeing"
+  ],
+  "BAC.US": [
+   "NYSE",
+   "Bank of America"
+  ],
+  "BALL.US": [
+   "NYSE",
+   "Ball Corporation"
+  ],
+  "BAX.US": [
+   "NYSE",
+   "Baxter International"
+  ],
+  "BBY.US": [
+   "NYSE",
+   "Best Buy"
+  ],
+  "BDX.US": [
+   "NYSE",
+   "Becton Dickinson"
+  ],
+  "BE.US": [
+   "NYSE",
+   "Bloom Energy"
+  ],
+  "BEN.US": [
+   "NYSE",
+   "Franklin Resources"
+  ],
+  "BF.B.US": [
+   "NYSE",
+   "Brown–Forman"
+  ],
+  "BG.US": [
+   "NYSE",
+   "Bunge Global"
+  ],
+  "BIIB.US": [
+   "NASDAQ",
+   "Biogen"
+  ],
+  "BKNG.US": [
+   "NASDAQ",
+   "Booking Holdings"
+  ],
+  "BKR.US": [
+   "NASDAQ",
+   "Baker Hughes"
+  ],
+  "BLDR.US": [
+   "NYSE",
+   "Builders FirstSource"
+  ],
+  "BLK.US": [
+   "NYSE",
+   "BlackRock"
+  ],
+  "BMY.US": [
+   "NYSE",
+   "Bristol Myers Squibb"
+  ],
+  "BR.US": [
+   "NYSE",
+   "Broadridge Financial Solutions"
+  ],
+  "BRK.B.US": [
+   "NYSE",
+   "Berkshire Hathaway"
+  ],
+  "BRO.US": [
+   "NYSE",
+   "Brown & Brown"
+  ],
+  "BSX.US": [
+   "NYSE",
+   "Boston Scientific"
+  ],
+  "BX.US": [
+   "NYSE",
+   "Blackstone Inc."
+  ],
+  "BXP.US": [
+   "NYSE",
+   "BXP, Inc."
+  ],
+  "C.US": [
+   "NYSE",
+   "Citigroup"
+  ],
+  "CAG.US": [
+   "NYSE",
+   "Conagra Brands"
+  ],
+  "CAH.US": [
+   "NYSE",
+   "Cardinal Health"
+  ],
+  "CARR.US": [
+   "NYSE",
+   "Carrier Global"
+  ],
+  "CASY.US": [
+   "NASDAQ",
+   "Casey's"
+  ],
+  "CAT.US": [
+   "NYSE",
+   "Caterpillar Inc."
+  ],
+  "CB.US": [
+   "NYSE",
+   "Chubb Limited"
+  ],
+  "CBRE.US": [
+   "NYSE",
+   "CBRE Group"
+  ],
+  "CCI.US": [
+   "NYSE",
+   "Crown Castle"
+  ],
+  "CCL.US": [
+   "NYSE",
+   "Carnival Corporation"
+  ],
+  "CDNS.US": [
+   "NASDAQ",
+   "Cadence Design Systems"
+  ],
+  "CDW.US": [
+   "NASDAQ",
+   "CDW Corporation"
+  ],
+  "CEG.US": [
+   "NASDAQ",
+   "Constellation Energy"
+  ],
+  "CF.US": [
+   "NYSE",
+   "CF Industries"
+  ],
+  "CFG.US": [
+   "NYSE",
+   "Citizens Financial Group"
+  ],
+  "CHD.US": [
+   "NYSE",
+   "Church & Dwight"
+  ],
+  "CHRW.US": [
+   "NASDAQ",
+   "C.H. Robinson"
+  ],
+  "CHTR.US": [
+   "NASDAQ",
+   "Charter Communications"
+  ],
+  "CI.US": [
+   "NYSE",
+   "Cigna"
+  ],
+  "CIEN.US": [
+   "NYSE",
+   "Ciena"
+  ],
+  "CINF.US": [
+   "NASDAQ",
+   "Cincinnati Financial"
+  ],
+  "CL.US": [
+   "NYSE",
+   "Colgate-Palmolive"
+  ],
+  "CLX.US": [
+   "NYSE",
+   "Clorox"
+  ],
+  "CMCSA.US": [
+   "NASDAQ",
+   "Comcast"
+  ],
+  "CME.US": [
+   "NASDAQ",
+   "CME Group"
+  ],
+  "CMG.US": [
+   "NYSE",
+   "Chipotle Mexican Grill"
+  ],
+  "CMI.US": [
+   "NYSE",
+   "Cummins"
+  ],
+  "CMS.US": [
+   "NYSE",
+   "CMS Energy"
+  ],
+  "CNC.US": [
+   "NYSE",
+   "Centene Corporation"
+  ],
+  "CNP.US": [
+   "NYSE",
+   "CenterPoint Energy"
+  ],
+  "COF.US": [
+   "NYSE",
+   "Capital One"
+  ],
+  "COHR.US": [
+   "NYSE",
+   "Coherent Corp."
+  ],
+  "COIN.US": [
+   "NASDAQ",
+   "Coinbase"
+  ],
+  "COO.US": [
+   "NASDAQ",
+   "Cooper Companies (The)"
+  ],
+  "COP.US": [
+   "NYSE",
+   "ConocoPhillips"
+  ],
+  "COR.US": [
+   "NYSE",
+   "Cencora"
+  ],
+  "COST.US": [
+   "NASDAQ",
+   "Costco"
+  ],
+  "CPAY.US": [
+   "NYSE",
+   "Corpay"
+  ],
+  "CPRT.US": [
+   "NASDAQ",
+   "Copart"
+  ],
+  "CPT.US": [
+   "NYSE",
+   "Camden Property Trust"
+  ],
+  "CRH.US": [
+   "NYSE",
+   "CRH plc"
+  ],
+  "CRL.US": [
+   "NYSE",
+   "Charles River Laboratories"
+  ],
+  "CRM.US": [
+   "NYSE",
+   "Salesforce"
+  ],
+  "CRWD.US": [
+   "NASDAQ",
+   "CrowdStrike"
+  ],
+  "CSCO.US": [
+   "NASDAQ",
+   "Cisco"
+  ],
+  "CSGP.US": [
+   "NASDAQ",
+   "CoStar Group"
+  ],
+  "CSX.US": [
+   "NASDAQ",
+   "CSX Corporation"
+  ],
+  "CTAS.US": [
+   "NASDAQ",
+   "Cintas"
+  ],
+  "CTSH.US": [
+   "NASDAQ",
+   "Cognizant"
+  ],
+  "CTVA.US": [
+   "NYSE",
+   "Corteva"
+  ],
+  "CVNA.US": [
+   "NYSE",
+   "Carvana"
+  ],
+  "CVS.US": [
+   "NYSE",
+   "CVS Health"
+  ],
+  "CVX.US": [
+   "NYSE",
+   "Chevron Corporation"
+  ],
+  "D.US": [
+   "NYSE",
+   "Dominion Energy"
+  ],
+  "DAL.US": [
+   "NYSE",
+   "Delta Air Lines"
+  ],
+  "DASH.US": [
+   "NASDAQ",
+   "DoorDash"
+  ],
+  "DD.US": [
+   "NYSE",
+   "DuPont"
+  ],
+  "DDOG.US": [
+   "NASDAQ",
+   "Datadog"
+  ],
+  "DE.US": [
+   "NYSE",
+   "Deere & Company"
+  ],
+  "DECK.US": [
+   "NYSE",
+   "Deckers Brands"
+  ],
+  "DELL.US": [
+   "NYSE",
+   "Dell Technologies"
+  ],
+  "DG.US": [
+   "NYSE",
+   "Dollar General"
+  ],
+  "DGX.US": [
+   "NYSE",
+   "Quest Diagnostics"
+  ],
+  "DHI.US": [
+   "NYSE",
+   "D. R. Horton"
+  ],
+  "DHR.US": [
+   "NYSE",
+   "Danaher Corporation"
+  ],
+  "DIS.US": [
+   "NYSE",
+   "Walt Disney Company (The)"
+  ],
+  "DLR.US": [
+   "NYSE",
+   "Digital Realty"
+  ],
+  "DLTR.US": [
+   "NASDAQ",
+   "Dollar Tree"
+  ],
+  "DOC.US": [
+   "NYSE",
+   "Healthpeak Properties"
+  ],
+  "DOV.US": [
+   "NYSE",
+   "Dover Corporation"
+  ],
+  "DOW.US": [
+   "NYSE",
+   "Dow Inc."
+  ],
+  "DPZ.US": [
+   "NASDAQ",
+   "Domino's"
+  ],
+  "DRI.US": [
+   "NYSE",
+   "Darden Restaurants"
+  ],
+  "DTE.US": [
+   "NYSE",
+   "DTE Energy"
+  ],
+  "DUK.US": [
+   "NYSE",
+   "Duke Energy"
+  ],
+  "DVA.US": [
+   "NYSE",
+   "DaVita"
+  ],
+  "DVN.US": [
+   "NYSE",
+   "Devon Energy"
+  ],
+  "DXCM.US": [
+   "NASDAQ",
+   "Dexcom"
+  ],
+  "EBAY.US": [
+   "NASDAQ",
+   "eBay Inc."
+  ],
+  "ECHO.US": [
+   "NASDAQ",
+   "EchoStar"
+  ],
+  "ECL.US": [
+   "NYSE",
+   "Ecolab"
+  ],
+  "ED.US": [
+   "NYSE",
+   "Consolidated Edison"
+  ],
+  "EFX.US": [
+   "NYSE",
+   "Equifax"
+  ],
+  "EG.US": [
+   "NYSE",
+   "Everest Group"
+  ],
+  "EIX.US": [
+   "NYSE",
+   "Edison International"
+  ],
+  "ELV.US": [
+   "NYSE",
+   "Elevance Health"
+  ],
+  "EME.US": [
+   "NYSE",
+   "Emcor"
+  ],
+  "EMR.US": [
+   "NYSE",
+   "Emerson Electric"
+  ],
+  "EOG.US": [
+   "NYSE",
+   "EOG Resources"
+  ],
+  "EQIX.US": [
+   "NASDAQ",
+   "Equinix"
+  ],
+  "EQT.US": [
+   "NYSE",
+   "EQT Corporation"
+  ],
+  "ERIE.US": [
+   "NASDAQ",
+   "Erie Indemnity"
+  ],
+  "ES.US": [
+   "NYSE",
+   "Eversource Energy"
+  ],
+  "ESS.US": [
+   "NYSE",
+   "Essex Property Trust"
+  ],
+  "ETN.US": [
+   "NYSE",
+   "Eaton Corporation"
+  ],
+  "ETR.US": [
+   "NYSE",
+   "Entergy"
+  ],
+  "EVRG.US": [
+   "NASDAQ",
+   "Evergy"
+  ],
+  "EW.US": [
+   "NYSE",
+   "Edwards Lifesciences"
+  ],
+  "EXC.US": [
+   "NASDAQ",
+   "Exelon"
+  ],
+  "EXE.US": [
+   "NASDAQ",
+   "Expand Energy"
+  ],
+  "EXPD.US": [
+   "NYSE",
+   "Expeditors International"
+  ],
+  "EXPE.US": [
+   "NASDAQ",
+   "Expedia Group"
+  ],
+  "EXR.US": [
+   "NYSE",
+   "Extra Space Storage"
+  ],
+  "F.US": [
+   "NYSE",
+   "Ford Motor Company"
+  ],
+  "FANG.US": [
+   "NASDAQ",
+   "Diamondback Energy"
+  ],
+  "FAST.US": [
+   "NASDAQ",
+   "Fastenal"
+  ],
+  "FCX.US": [
+   "NYSE",
+   "Freeport-McMoRan"
+  ],
+  "FDS.US": [
+   "NYSE",
+   "FactSet"
+  ],
+  "FDX.US": [
+   "NYSE",
+   "FedEx"
+  ],
+  "FDXF.US": [
+   "NYSE",
+   "FedEx Freight"
+  ],
+  "FE.US": [
+   "NYSE",
+   "FirstEnergy"
+  ],
+  "FERG.US": [
+   "NYSE",
+   "Ferguson Enterprises"
+  ],
+  "FFIV.US": [
+   "NASDAQ",
+   "F5, Inc."
+  ],
+  "FICO.US": [
+   "NYSE",
+   "Fair Isaac"
+  ],
+  "FIS.US": [
+   "NYSE",
+   "Fidelity National Information Services"
+  ],
+  "FISV.US": [
+   "NASDAQ",
+   "Fiserv"
+  ],
+  "FITB.US": [
+   "NYSE",
+   "Fifth Third Bancorp"
+  ],
+  "FIX.US": [
+   "NYSE",
+   "Comfort Systems USA"
+  ],
+  "FLEX.US": [
+   "NASDAQ",
+   "Flex Ltd."
+  ],
+  "FOX.US": [
+   "NASDAQ",
+   "Fox Corporation (Class B)"
+  ],
+  "FOXA.US": [
+   "NASDAQ",
+   "Fox Corporation (Class A)"
+  ],
+  "FRT.US": [
+   "NYSE",
+   "Federal Realty Investment Trust"
+  ],
+  "FSLR.US": [
+   "NASDAQ",
+   "First Solar"
+  ],
+  "FTNT.US": [
+   "NASDAQ",
+   "Fortinet"
+  ],
+  "FTV.US": [
+   "NYSE",
+   "Fortive"
+  ],
+  "GD.US": [
+   "NYSE",
+   "General Dynamics"
+  ],
+  "GDDY.US": [
+   "NYSE",
+   "GoDaddy"
+  ],
+  "GE.US": [
+   "NYSE",
+   "GE Aerospace"
+  ],
+  "GEHC.US": [
+   "NASDAQ",
+   "GE HealthCare"
+  ],
+  "GEN.US": [
+   "NASDAQ",
+   "Gen Digital"
+  ],
+  "GEV.US": [
+   "NYSE",
+   "GE Vernova"
+  ],
+  "GILD.US": [
+   "NASDAQ",
+   "Gilead Sciences"
+  ],
+  "GIS.US": [
+   "NYSE",
+   "General Mills"
+  ],
+  "GL.US": [
+   "NYSE",
+   "Globe Life"
+  ],
+  "GLW.US": [
+   "NYSE",
+   "Corning Inc."
+  ],
+  "GM.US": [
+   "NASDAQ",
+   "General Motors"
+  ],
+  "GNRC.US": [
+   "NYSE",
+   "Generac"
+  ],
+  "GOOG.US": [
+   "NASDAQ",
+   "Alphabet Inc. (Class C)"
+  ],
+  "GOOGL.US": [
+   "NASDAQ",
+   "Alphabet Inc. (Class A)"
+  ],
+  "GPC.US": [
+   "NYSE",
+   "Genuine Parts Company"
+  ],
+  "GPN.US": [
+   "NYSE",
+   "Global Payments"
+  ],
+  "GRMN.US": [
+   "NYSE",
+   "Garmin"
+  ],
+  "GS.US": [
+   "NYSE",
+   "Goldman Sachs"
+  ],
+  "GWW.US": [
+   "NYSE",
+   "W. W. Grainger"
+  ],
+  "HAL.US": [
+   "NYSE",
+   "Halliburton"
+  ],
+  "HAS.US": [
+   "NASDAQ",
+   "Hasbro"
+  ],
+  "HBAN.US": [
+   "NASDAQ",
+   "Huntington Bancshares"
+  ],
+  "HCA.US": [
+   "NYSE",
+   "HCA Healthcare"
+  ],
+  "HD.US": [
+   "NYSE",
+   "Home Depot (The)"
+  ],
+  "HIG.US": [
+   "NYSE",
+   "Hartford (The)"
+  ],
+  "HII.US": [
+   "NYSE",
+   "Huntington Ingalls Industries"
+  ],
+  "HLT.US": [
+   "NASDAQ",
+   "Hilton Worldwide"
+  ],
+  "HON.US": [
+   "NASDAQ",
+   "Honeywell Technologies"
+  ],
+  "HONA.US": [
+   "NASDAQ",
+   "Honeywell Aerospace"
+  ],
+  "HOOD.US": [
+   "NASDAQ",
+   "Robinhood Markets"
+  ],
+  "HPE.US": [
+   "NYSE",
+   "Hewlett Packard Enterprise"
+  ],
+  "HPQ.US": [
+   "NYSE",
+   "HP Inc."
+  ],
+  "HRL.US": [
+   "NYSE",
+   "Hormel Foods"
+  ],
+  "HSIC.US": [
+   "NASDAQ",
+   "Henry Schein"
+  ],
+  "HST.US": [
+   "NASDAQ",
+   "Host Hotels & Resorts"
+  ],
+  "HSY.US": [
+   "NYSE",
+   "Hershey Company (The)"
+  ],
+  "HUBB.US": [
+   "NYSE",
+   "Hubbell Incorporated"
+  ],
+  "HUM.US": [
+   "NYSE",
+   "Humana"
+  ],
+  "HWM.US": [
+   "NYSE",
+   "Howmet Aerospace"
+  ],
+  "IBKR.US": [
+   "NASDAQ",
+   "Interactive Brokers"
+  ],
+  "ICE.US": [
+   "NYSE",
+   "Intercontinental Exchange"
+  ],
+  "IDXX.US": [
+   "NASDAQ",
+   "Idexx Laboratories"
+  ],
+  "IEX.US": [
+   "NYSE",
+   "IDEX Corporation"
+  ],
+  "IFF.US": [
+   "NYSE",
+   "International Flavors & Fragrances"
+  ],
+  "ILMN.US": [
+   "NASDAQ",
+   "Illumina, Inc."
+  ],
+  "INCY.US": [
+   "NASDAQ",
+   "Incyte"
+  ],
+  "INTC.US": [
+   "NASDAQ",
+   "Intel"
+  ],
+  "INTU.US": [
+   "NASDAQ",
+   "Intuit"
+  ],
+  "INVH.US": [
+   "NYSE",
+   "Invitation Homes"
+  ],
+  "IP.US": [
+   "NYSE",
+   "International Paper"
+  ],
+  "IQV.US": [
+   "NYSE",
+   "IQVIA"
+  ],
+  "IR.US": [
+   "NYSE",
+   "Ingersoll Rand"
+  ],
+  "IRM.US": [
+   "NYSE",
+   "Iron Mountain"
+  ],
+  "ISRG.US": [
+   "NASDAQ",
+   "Intuitive Surgical"
+  ],
+  "IT.US": [
+   "NYSE",
+   "Gartner"
+  ],
+  "ITW.US": [
+   "NYSE",
+   "Illinois Tool Works"
+  ],
+  "IVZ.US": [
+   "NYSE",
+   "Invesco"
+  ],
+  "J.US": [
+   "NYSE",
+   "Jacobs Solutions"
+  ],
+  "JBHT.US": [
+   "NASDAQ",
+   "J.B. Hunt"
+  ],
+  "JBL.US": [
+   "NYSE",
+   "Jabil"
+  ],
+  "JCI.US": [
+   "NYSE",
+   "Johnson Controls"
+  ],
+  "JKHY.US": [
+   "NASDAQ",
+   "Jack Henry & Associates"
+  ],
+  "JNJ.US": [
+   "NYSE",
+   "Johnson & Johnson"
+  ],
+  "JPM.US": [
+   "NYSE",
+   "JPMorgan Chase"
+  ],
+  "KDP.US": [
+   "NASDAQ",
+   "Keurig Dr Pepper"
+  ],
+  "KEY.US": [
+   "NYSE",
+   "KeyCorp"
+  ],
+  "KEYS.US": [
+   "NYSE",
+   "Keysight Technologies"
+  ],
+  "KHC.US": [
+   "NYSE",
+   "Kraft Heinz"
+  ],
+  "KIM.US": [
+   "NYSE",
+   "Kimco Realty"
+  ],
+  "KKR.US": [
+   "NYSE",
+   "KKR & Co."
+  ],
+  "KLAC.US": [
+   "NASDAQ",
+   "KLA Corporation"
+  ],
+  "KMB.US": [
+   "NASDAQ",
+   "Kimberly-Clark"
+  ],
+  "KMI.US": [
+   "NYSE",
+   "Kinder Morgan"
+  ],
+  "KO.US": [
+   "NYSE",
+   "Coca-Cola Company (The)"
+  ],
+  "KR.US": [
+   "NYSE",
+   "Kroger"
+  ],
+  "L.US": [
+   "NYSE",
+   "Loews Corporation"
+  ],
+  "LDOS.US": [
+   "NYSE",
+   "Leidos"
+  ],
+  "LEN.US": [
+   "NYSE",
+   "Lennar"
+  ],
+  "LH.US": [
+   "NYSE",
+   "Labcorp"
+  ],
+  "LHX.US": [
+   "NYSE",
+   "L3Harris"
+  ],
+  "LII.US": [
+   "NYSE",
+   "Lennox International"
+  ],
+  "LIN.US": [
+   "NASDAQ",
+   "Linde plc"
+  ],
+  "LITE.US": [
+   "NASDAQ",
+   "Lumentum"
+  ],
+  "LMT.US": [
+   "NYSE",
+   "Lockheed Martin"
+  ],
+  "LNG.US": [
+   "NYSE",
+   "Cheniere Energy"
+  ],
+  "LNT.US": [
+   "NASDAQ",
+   "Alliant Energy"
+  ],
+  "LOW.US": [
+   "NYSE",
+   "Lowe's"
+  ],
+  "LRCX.US": [
+   "NASDAQ",
+   "Lam Research"
+  ],
+  "LULU.US": [
+   "NASDAQ",
+   "Lululemon Athletica"
+  ],
+  "LUV.US": [
+   "NYSE",
+   "Southwest Airlines"
+  ],
+  "LVS.US": [
+   "NYSE",
+   "Las Vegas Sands"
+  ],
+  "LYB.US": [
+   "NYSE",
+   "LyondellBasell"
+  ],
+  "LYV.US": [
+   "NYSE",
+   "Live Nation Entertainment"
+  ],
+  "MA.US": [
+   "NYSE",
+   "Mastercard"
+  ],
+  "MAA.US": [
+   "NYSE",
+   "Mid-America Apartment Communities"
+  ],
+  "MAR.US": [
+   "NASDAQ",
+   "Marriott International"
+  ],
+  "MAS.US": [
+   "NYSE",
+   "Masco"
+  ],
+  "MCD.US": [
+   "NYSE",
+   "McDonald's"
+  ],
+  "MCHP.US": [
+   "NASDAQ",
+   "Microchip Technology"
+  ],
+  "MCK.US": [
+   "NYSE",
+   "McKesson"
+  ],
+  "MCO.US": [
+   "NYSE",
+   "Moody's Corporation"
+  ],
+  "MDLZ.US": [
+   "NASDAQ",
+   "Mondelez International"
+  ],
+  "MDT.US": [
+   "NYSE",
+   "Medtronic"
+  ],
+  "MET.US": [
+   "NYSE",
+   "MetLife"
+  ],
+  "META.US": [
+   "NASDAQ",
+   "Meta Platforms"
+  ],
+  "MGM.US": [
+   "NYSE",
+   "MGM Resorts"
+  ],
+  "MKC.US": [
+   "NYSE",
+   "McCormick & Company"
+  ],
+  "MLM.US": [
+   "NYSE",
+   "Martin Marietta Materials"
+  ],
+  "MMM.US": [
+   "NYSE",
+   "3M"
+  ],
+  "MNST.US": [
+   "NASDAQ",
+   "Monster Beverage"
+  ],
+  "MO.US": [
+   "NYSE",
+   "Altria"
+  ],
+  "MOS.US": [
+   "NYSE",
+   "Mosaic Company (The)"
+  ],
+  "MPC.US": [
+   "NYSE",
+   "Marathon Petroleum"
+  ],
+  "MPWR.US": [
+   "NASDAQ",
+   "Monolithic Power Systems"
+  ],
+  "MRK.US": [
+   "NYSE",
+   "Merck & Co."
+  ],
+  "MRNA.US": [
+   "NASDAQ",
+   "Moderna"
+  ],
+  "MRSH.US": [
+   "NYSE",
+   "Marsh McLennan"
+  ],
+  "MRVL.US": [
+   "NASDAQ",
+   "Marvell Technology"
+  ],
+  "MS.US": [
+   "NYSE",
+   "Morgan Stanley"
+  ],
+  "MSCI.US": [
+   "NYSE",
+   "MSCI"
+  ],
+  "MSFT.US": [
+   "NASDAQ",
+   "Microsoft"
+  ],
+  "MSI.US": [
+   "NYSE",
+   "Motorola Solutions"
+  ],
+  "MTB.US": [
+   "NYSE",
+   "M&T Bank"
+  ],
+  "MTD.US": [
+   "NYSE",
+   "Mettler Toledo"
+  ],
+  "MU.US": [
+   "NASDAQ",
+   "Micron Technology"
+  ],
+  "NCLH.US": [
+   "NYSE",
+   "Norwegian Cruise Line Holdings"
+  ],
+  "NDAQ.US": [
+   "NASDAQ",
+   "Nasdaq, Inc."
+  ],
+  "NDSN.US": [
+   "NASDAQ",
+   "Nordson Corporation"
+  ],
+  "NEE.US": [
+   "NYSE",
+   "NextEra Energy"
+  ],
+  "NEM.US": [
+   "NYSE",
+   "Newmont"
+  ],
+  "NFLX.US": [
+   "NASDAQ",
+   "Netflix"
+  ],
+  "NI.US": [
+   "NYSE",
+   "NiSource"
+  ],
+  "NKE.US": [
+   "NYSE",
+   "Nike, Inc."
+  ],
+  "NOC.US": [
+   "NYSE",
+   "Northrop Grumman"
+  ],
+  "NOW.US": [
+   "NYSE",
+   "ServiceNow"
+  ],
+  "NRG.US": [
+   "NYSE",
+   "NRG Energy"
+  ],
+  "NSC.US": [
+   "NYSE",
+   "Norfolk Southern"
+  ],
+  "NTAP.US": [
+   "NASDAQ",
+   "NetApp"
+  ],
+  "NTRS.US": [
+   "NASDAQ",
+   "Northern Trust"
+  ],
+  "NUE.US": [
+   "NYSE",
+   "Nucor"
+  ],
+  "NVDA.US": [
+   "NASDAQ",
+   "Nvidia"
+  ],
+  "NVR.US": [
+   "NYSE",
+   "NVR, Inc."
+  ],
+  "NWS.US": [
+   "NASDAQ",
+   "News Corp (Class B)"
+  ],
+  "NWSA.US": [
+   "NASDAQ",
+   "News Corp (Class A)"
+  ],
+  "NXPI.US": [
+   "NASDAQ",
+   "NXP Semiconductors"
+  ],
+  "O.US": [
+   "NYSE",
+   "Realty Income"
+  ],
+  "ODFL.US": [
+   "NASDAQ",
+   "Old Dominion"
+  ],
+  "OKE.US": [
+   "NYSE",
+   "Oneok"
+  ],
+  "OKTA.US": [
+   "NASDAQ",
+   "Okta, Inc."
+  ],
+  "OMC.US": [
+   "NYSE",
+   "Omnicom Group"
+  ],
+  "ON.US": [
+   "NASDAQ",
+   "ON Semiconductor"
+  ],
+  "ORCL.US": [
+   "NYSE",
+   "Oracle Corporation"
+  ],
+  "ORLY.US": [
+   "NASDAQ",
+   "O'Reilly Automotive"
+  ],
+  "OTIS.US": [
+   "NYSE",
+   "Otis Worldwide"
+  ],
+  "OXY.US": [
+   "NYSE",
+   "Occidental Petroleum"
+  ],
+  "P.US": [
+   "NYSE",
+   "Everpure"
+  ],
+  "PANW.US": [
+   "NASDAQ",
+   "Palo Alto Networks"
+  ],
+  "PAYX.US": [
+   "NASDAQ",
+   "Paychex"
+  ],
+  "PCAR.US": [
+   "NASDAQ",
+   "Paccar"
+  ],
+  "PEG.US": [
+   "NYSE",
+   "Public Service Enterprise Group"
+  ],
+  "PEP.US": [
+   "NASDAQ",
+   "PepsiCo"
+  ],
+  "PFE.US": [
+   "NYSE",
+   "Pfizer"
+  ],
+  "PFG.US": [
+   "NASDAQ",
+   "Principal Financial Group"
+  ],
+  "PG.US": [
+   "NYSE",
+   "Procter & Gamble"
+  ],
+  "PGR.US": [
+   "NYSE",
+   "Progressive Corporation"
+  ],
+  "PH.US": [
+   "NYSE",
+   "Parker Hannifin"
+  ],
+  "PHM.US": [
+   "NYSE",
+   "PulteGroup"
+  ],
+  "PKG.US": [
+   "NYSE",
+   "Packaging Corporation of America"
+  ],
+  "PLD.US": [
+   "NYSE",
+   "Prologis"
+  ],
+  "PLTR.US": [
+   "NASDAQ",
+   "Palantir Technologies"
+  ],
+  "PM.US": [
+   "NYSE",
+   "Philip Morris International"
+  ],
+  "PNC.US": [
+   "NYSE",
+   "PNC Financial Services"
+  ],
+  "PNR.US": [
+   "NYSE",
+   "Pentair"
+  ],
+  "PNW.US": [
+   "NYSE",
+   "Pinnacle West Capital"
+  ],
+  "PODD.US": [
+   "NASDAQ",
+   "Insulet Corporation"
+  ],
+  "PPG.US": [
+   "NYSE",
+   "PPG Industries"
+  ],
+  "PPL.US": [
+   "NYSE",
+   "PPL Corporation"
+  ],
+  "PRU.US": [
+   "NYSE",
+   "Prudential Financial"
+  ],
+  "PSA.US": [
+   "NYSE",
+   "Public Storage"
+  ],
+  "PSX.US": [
+   "NYSE",
+   "Phillips 66"
+  ],
+  "PTC.US": [
+   "NASDAQ",
+   "PTC Inc."
+  ],
+  "PWR.US": [
+   "NYSE",
+   "Quanta Services"
+  ],
+  "PYPL.US": [
+   "NASDAQ",
+   "PayPal"
+  ],
+  "Q.US": [
+   "NYSE",
+   "Qnity Electronics"
+  ],
+  "QCOM.US": [
+   "NASDAQ",
+   "Qualcomm"
+  ],
+  "RCL.US": [
+   "NYSE",
+   "Royal Caribbean Group"
+  ],
+  "RDDT.US": [
+   "NYSE",
+   "Reddit"
+  ],
+  "REG.US": [
+   "NASDAQ",
+   "Regency Centers"
+  ],
+  "REGN.US": [
+   "NASDAQ",
+   "Regeneron Pharmaceuticals"
+  ],
+  "RF.US": [
+   "NYSE",
+   "Regions Financial Corporation"
+  ],
+  "RJF.US": [
+   "NYSE",
+   "Raymond James Financial"
+  ],
+  "RKT.US": [
+   "NYSE",
+   "Rocket Companies"
+  ],
+  "RL.US": [
+   "NYSE",
+   "Ralph Lauren Corporation"
+  ],
+  "RMD.US": [
+   "NYSE",
+   "ResMed"
+  ],
+  "ROIV.US": [
+   "NASDAQ",
+   "Roivant Sciences"
+  ],
+  "ROK.US": [
+   "NYSE",
+   "Rockwell Automation"
+  ],
+  "ROL.US": [
+   "NYSE",
+   "Rollins, Inc."
+  ],
+  "ROP.US": [
+   "NASDAQ",
+   "Roper Technologies"
+  ],
+  "ROST.US": [
+   "NASDAQ",
+   "Ross Stores"
+  ],
+  "RSG.US": [
+   "NYSE",
+   "Republic Services"
+  ],
+  "RTX.US": [
+   "NYSE",
+   "RTX Corporation"
+  ],
+  "RVTY.US": [
+   "NYSE",
+   "Revvity"
+  ],
+  "SBAC.US": [
+   "NASDAQ",
+   "SBA Communications"
+  ],
+  "SBUX.US": [
+   "NASDAQ",
+   "Starbucks"
+  ],
+  "SCHW.US": [
+   "NYSE",
+   "Charles Schwab Corporation"
+  ],
+  "SHW.US": [
+   "NYSE",
+   "Sherwin-Williams"
+  ],
+  "SJM.US": [
+   "NYSE",
+   "J.M. Smucker Company (The)"
+  ],
+  "SKYD.US": [
+   "NYSE",
+   "Skydance"
+  ],
+  "SMCI.US": [
+   "NASDAQ",
+   "Supermicro"
+  ],
+  "SN.US": [
+   "NYSE",
+   "SharkNinja"
+  ],
+  "SNA.US": [
+   "NYSE",
+   "Snap-on"
+  ],
+  "SNDK.US": [
+   "NASDAQ",
+   "Sandisk"
+  ],
+  "SNPS.US": [
+   "NASDAQ",
+   "Synopsys"
+  ],
+  "SO.US": [
+   "NYSE",
+   "Southern Company"
+  ],
+  "SOLV.US": [
+   "NYSE",
+   "Solventum"
+  ],
+  "SPG.US": [
+   "NYSE",
+   "Simon Property Group"
+  ],
+  "SPGI.US": [
+   "NYSE",
+   "S&P Global"
+  ],
+  "SRE.US": [
+   "NYSE",
+   "Sempra"
+  ],
+  "STE.US": [
+   "NYSE",
+   "Steris"
+  ],
+  "STLD.US": [
+   "NASDAQ",
+   "Steel Dynamics"
+  ],
+  "STT.US": [
+   "NYSE",
+   "State Street Corporation"
+  ],
+  "STX.US": [
+   "NASDAQ",
+   "Seagate Technology"
+  ],
+  "STZ.US": [
+   "NYSE",
+   "Constellation Brands"
+  ],
+  "SW.US": [
+   "NYSE",
+   "Smurfit Westrock"
+  ],
+  "SWK.US": [
+   "NYSE",
+   "Stanley Black & Decker"
+  ],
+  "SWKS.US": [
+   "NASDAQ",
+   "Skyworks Solutions"
+  ],
+  "SYF.US": [
+   "NYSE",
+   "Synchrony Financial"
+  ],
+  "SYK.US": [
+   "NYSE",
+   "Stryker Corporation"
+  ],
+  "SYY.US": [
+   "NYSE",
+   "Sysco"
+  ],
+  "T.US": [
+   "NYSE",
+   "AT&T"
+  ],
+  "TAP.US": [
+   "NYSE",
+   "Molson Coors Beverage Company"
+  ],
+  "TDG.US": [
+   "NYSE",
+   "TransDigm Group"
+  ],
+  "TDY.US": [
+   "NYSE",
+   "Teledyne Technologies"
+  ],
+  "TEL.US": [
+   "NYSE",
+   "TE Connectivity"
+  ],
+  "TER.US": [
+   "NASDAQ",
+   "Teradyne"
+  ],
+  "TFC.US": [
+   "NYSE",
+   "Truist Financial"
+  ],
+  "TGT.US": [
+   "NYSE",
+   "Target Corporation"
+  ],
+  "TJX.US": [
+   "NYSE",
+   "TJX Companies"
+  ],
+  "TKO.US": [
+   "NYSE",
+   "TKO Group Holdings"
+  ],
+  "TMO.US": [
+   "NYSE",
+   "Thermo Fisher Scientific"
+  ],
+  "TMUS.US": [
+   "NASDAQ",
+   "T-Mobile US"
+  ],
+  "TPL.US": [
+   "NYSE",
+   "Texas Pacific Land Corporation"
+  ],
+  "TPR.US": [
+   "NYSE",
+   "Tapestry, Inc."
+  ],
+  "TRGP.US": [
+   "NYSE",
+   "Targa Resources"
+  ],
+  "TRMB.US": [
+   "NASDAQ",
+   "Trimble Inc."
+  ],
+  "TROW.US": [
+   "NASDAQ",
+   "T. Rowe Price"
+  ],
+  "TRV.US": [
+   "NYSE",
+   "Travelers Companies (The)"
+  ],
+  "TSCO.US": [
+   "NASDAQ",
+   "Tractor Supply"
+  ],
+  "TSLA.US": [
+   "NASDAQ",
+   "Tesla, Inc."
+  ],
+  "TSN.US": [
+   "NYSE",
+   "Tyson Foods"
+  ],
+  "TT.US": [
+   "NYSE",
+   "Trane Technologies"
+  ],
+  "TTD.US": [
+   "NASDAQ",
+   "Trade Desk (The)"
+  ],
+  "TTWO.US": [
+   "NASDAQ",
+   "Take-Two Interactive"
+  ],
+  "TWLO.US": [
+   "NYSE",
+   "Twilio"
+  ],
+  "TXN.US": [
+   "NASDAQ",
+   "Texas Instruments"
+  ],
+  "TXT.US": [
+   "NYSE",
+   "Textron"
+  ],
+  "TYL.US": [
+   "NYSE",
+   "Tyler Technologies"
+  ],
+  "UAL.US": [
+   "NASDAQ",
+   "United Airlines Holdings"
+  ],
+  "UBER.US": [
+   "NYSE",
+   "Uber"
+  ],
+  "UDR.US": [
+   "NYSE",
+   "UDR, Inc."
+  ],
+  "UHS.US": [
+   "NYSE",
+   "Universal Health Services"
+  ],
+  "ULTA.US": [
+   "NASDAQ",
+   "Ulta Beauty"
+  ],
+  "UNH.US": [
+   "NYSE",
+   "UnitedHealth Group"
+  ],
+  "UNP.US": [
+   "NYSE",
+   "Union Pacific Corporation"
+  ],
+  "UPS.US": [
+   "NYSE",
+   "United Parcel Service"
+  ],
+  "URI.US": [
+   "NYSE",
+   "United Rentals"
+  ],
+  "USB.US": [
+   "NYSE",
+   "U.S. Bancorp"
+  ],
+  "V.US": [
+   "NYSE",
+   "Visa Inc."
+  ],
+  "VEEV.US": [
+   "NYSE",
+   "Veeva Systems"
+  ],
+  "VICI.US": [
+   "NYSE",
+   "Vici Properties"
+  ],
+  "VLO.US": [
+   "NYSE",
+   "Valero Energy"
+  ],
+  "VLTO.US": [
+   "NYSE",
+   "Veralto"
+  ],
+  "VMC.US": [
+   "NYSE",
+   "Vulcan Materials Company"
+  ],
+  "VMRK.US": [
+   "NYSE",
+   "Vivmark Residential"
+  ],
+  "VRSK.US": [
+   "NASDAQ",
+   "Verisk Analytics"
+  ],
+  "VRSN.US": [
+   "NASDAQ",
+   "Verisign"
+  ],
+  "VRT.US": [
+   "NYSE",
+   "Vertiv"
+  ],
+  "VRTX.US": [
+   "NASDAQ",
+   "Vertex Pharmaceuticals"
+  ],
+  "VST.US": [
+   "NYSE",
+   "Vistra Corp."
+  ],
+  "VTR.US": [
+   "NYSE",
+   "Ventas"
+  ],
+  "VTRS.US": [
+   "NASDAQ",
+   "Viatris"
+  ],
+  "VYLR.US": [
+   "NYSE",
+   "Vylor"
+  ],
+  "VZ.US": [
+   "NYSE",
+   "Verizon"
+  ],
+  "WAT.US": [
+   "NYSE",
+   "Waters Corporation"
+  ],
+  "WDAY.US": [
+   "NASDAQ",
+   "Workday, Inc."
+  ],
+  "WDC.US": [
+   "NASDAQ",
+   "Western Digital"
+  ],
+  "WEC.US": [
+   "NYSE",
+   "WEC Energy Group"
+  ],
+  "WELL.US": [
+   "NYSE",
+   "Welltower"
+  ],
+  "WFC.US": [
+   "NYSE",
+   "Wells Fargo"
+  ],
+  "WM.US": [
+   "NYSE",
+   "Waste Management"
+  ],
+  "WMB.US": [
+   "NYSE",
+   "Williams Companies"
+  ],
+  "WMT.US": [
+   "NASDAQ",
+   "Walmart"
+  ],
+  "WRB.US": [
+   "NYSE",
+   "W. R. Berkley Corporation"
+  ],
+  "WSM.US": [
+   "NYSE",
+   "Williams-Sonoma, Inc."
+  ],
+  "WST.US": [
+   "NYSE",
+   "West Pharmaceutical Services"
+  ],
+  "WTW.US": [
+   "NASDAQ",
+   "Willis Towers Watson"
+  ],
+  "WY.US": [
+   "NYSE",
+   "Weyerhaeuser"
+  ],
+  "WYNN.US": [
+   "NASDAQ",
+   "Wynn Resorts"
+  ],
+  "XEL.US": [
+   "NASDAQ",
+   "Xcel Energy"
+  ],
+  "XOM.US": [
+   "NYSE",
+   "ExxonMobil"
+  ],
+  "XYL.US": [
+   "NYSE",
+   "Xylem Inc."
+  ],
+  "XYZ.US": [
+   "NYSE",
+   "Block, Inc."
+  ],
+  "YUM.US": [
+   "NYSE",
+   "Yum! Brands"
+  ]
+ }
+}

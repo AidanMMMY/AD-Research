@@ -231,8 +231,22 @@ def regenerate_digest(
 # 按 id 详情（放最后，避免抢占 /latest、/by-date 等静态段）
 # ------------------------------------------------------------------
 
+@router.get("/notebooks")
+def research_notebooks(db: Session = Depends(get_db)) -> dict:
+    from app.services.digest.radar import latest_cutoff
+
+    issues = db.scalars(
+        select(OpportunityEdition.payload)
+        .where(OpportunityEdition.period == "field",
+               OpportunityEdition.cutoff <= latest_cutoff(datetime.now(SHANGHAI)))
+        .order_by(OpportunityEdition.cutoff.desc())
+        .limit(8)
+    ).all()
+    return {"issues": issues}
+
+
 @router.get("/radar/{period}")
-def periodic_radar(period: Literal["week","month","quarter"], cutoff: date | None = None, db: Session = Depends(get_db)) -> dict:
+def periodic_radar(period: Literal["week","month","quarter"], cutoff: date | None = None, db: Session = Depends(get_db), original:bool=False) -> dict:
     """Read only. Historical views always use the frozen version, never today's news."""
     from app.services.digest.radar import latest_cutoff
 
@@ -243,8 +257,13 @@ def periodic_radar(period: Literal["week","month","quarter"], cutoff: date | Non
         .order_by(OpportunityEdition.cutoff.desc())
     ).all()
     target = cutoff if cutoff is not None else (dates[0] if dates else None)
-    edition = db.get(OpportunityEdition, (period,target)) if target in dates else None
+    from app.services.digest.revisions import current_edition
+    edition = current_edition(db,period,target) if target in dates else None
+    revised = edition is not None and edition.period != period
+    if original and revised:
+        edition=db.get(OpportunityEdition,(period,target))
     return {
+        "revised":revised,
         "dates": dates,
         "current": current,
         "edition": edition.payload if edition else None,

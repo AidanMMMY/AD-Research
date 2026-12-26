@@ -204,8 +204,9 @@ def test_coverage_endpoint(client, db_session):
     body = resp.json()
     assert body["total_filings"] == 2
     assert body["tracked_tickers"] == 2
-    assert body["extractions_completed"] == 1
-    assert body["extractions_pending"] == 1
+    # A success flag without any facts is not usable coverage.
+    assert body["extractions_completed"] == 0
+    assert body["extractions_pending"] == 2
     assert "10-K" in body["by_form_type"]
 
 
@@ -299,8 +300,8 @@ def test_extract_metrics_requires_admin(client, db_session):
 def test_extract_metrics_admin_success(admin_client, db_session):
     _seed_filings(db_session, [_filing_row(accession="0000320193-26-000210")])
     mock_provider = MagicMock()
-    mock_provider.fetch_company_facts.return_value = {"facts": {}}
-    mock_provider.extract_metrics.return_value = [{"concept": "Revenues", "value": 100}]
+    mock_provider.fetch_company_facts.return_value = {"cik":320193, "facts": {}}
+    mock_provider.extract_metrics.return_value = [{"concept":"Revenues","value":100,"unit":"USD","accession":"0000320193-26-000210","period_end":"2026-01-15","filed":"2026-01-15","form":"10-K"}]
 
     with patch("app.api.v1.sec_filings.get_db", return_value=iter([db_session])):
         with patch.object(SecFilingService, "__init__", lambda self, db, provider=None: setattr(self, "db", db) or setattr(self, "provider", mock_provider)):
