@@ -77,3 +77,58 @@ def test_translation_unrated_and_index_only(db_session, monkeypatch):
     assert db_session.get(bt.N, 1).translated_zh == "销售增长"
     assert db_session.get(bt.N, 2).translated_zh is None
     assert db_session.get(bt.N, 3).title_zh is None
+
+
+def test_translation_preserves_numeric_meaning():
+    assert bt.valid("Oil −3.5%, gold +8%", "黄金＋８％，石油-3.5%")
+    assert not bt.valid("Oil -3.5%", "油价3.5%")
+    assert not bt.valid("Oil 3.5%", "油价3.5")
+    assert not bt.valid("Oil -3%, gold +8%", "油价+3%，黄金-8%")
+    assert bt.valid("2026-12-25 sales 1,250", "2026年12月25日销售1250")
+    assert bt.valid("PIB +3,5 %", "生产总值+3,5%")
+    assert not bt.valid("PIB +3,5 %", "生产总值+35%")
+    assert not bt.valid("GDP 3‰", "经济增长3%")
+    assert not bt.valid("Cash flow -$150", "现金流150美元")
+    assert bt.valid("Cash flow -$150", "现金流−150美元")
+
+
+def test_translation_rotates_interior_without_increasing_candidate_budget(db_session):
+    now = datetime(2026, 12, 27, 5, 2)
+    old = now - timedelta(hours=23)
+    middle = now - timedelta(hours=1 + (now.toordinal()*1440 + 302) % 23, minutes=15)
+    for i in range(302):
+        published = now if i < 200 else old
+        if i == 300:
+            published = middle
+        if i == 301:
+            published = now - timedelta(days=2)
+        db_session.add(bt.N(
+            id=i+1, title=f"Title {i}", language="fr", source="wire",
+            source_id=str(i), url_hash=str(i), url="https://example.org",
+            published_at=published, fetched_at=now,
+        ))
+    db_session.flush()
+    results = bt.pending(db_session, now)
+    assert len(results) <= 280
+    assert results[0].id == 301
+    assert 302 not in {r.id for r in results}
+
+
+def test_coverage_counts_stale_text_and_separates_link_only(db_session):
+    from scripts.audit_translation_coverage import audit
+
+    now = datetime(2026, 12, 27, 5, 10)
+    for i, (lang, hours) in enumerate([("fr", 0), ("en", 2), ("zh", 0), ("de", -1), ("fr", 26)]):
+        db_session.add(bt.N(
+            id=i+1, title="Hidden", language=lang, source="wire" if i else next(iter(bt.LINK_ONLY_SOURCES)),
+            source_id=str(i), url_hash=str(i), url="https://example.org", title_zh="译文",
+            full_content="Original", translated_zh="摘录", translation_generated_at=now-timedelta(hours=1),
+            full_content_fetched_at=now, published_at=now-timedelta(hours=hours), fetched_at=now,
+        ))
+    db_session.flush()
+    report = audit(db_session, now)
+    assert report["hours"][1]["articles"] == report["hours"][1]["index_only"] == 1
+    assert report["hours"][24]["articles"] == 2
+    assert report["hours"][24]["text_available"] == report["hours"][24]["text_cached"] == 1
+    assert report["language_24h"]["en"]["text_older_than_full"] == 1
+    assert "Hidden" not in json.dumps(report)
