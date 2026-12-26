@@ -148,7 +148,7 @@ export function useMacroIndicatorDetail(code: string | undefined, range: string)
     queryFn: async () => {
       const res = await macroApi.getIndicatorDetail(code as string, {
         start_date: rangeToStartDate(range),
-        limit: 1500,
+        limit: range === 'ALL' ? 10000 : 1500,
       });
       return res.data;
     },

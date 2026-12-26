@@ -1,12 +1,10 @@
 import { useChartPalette } from '@/hooks/useChartPalette';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMarketQuery } from '@/hooks/useMarketQuery';
 import MarketSummary from '@/components/MarketSummary';
 import './styles.css';
 import {
-  Row,
-  Col,
   Table,
   Segmented,
   Spin,
@@ -124,6 +122,7 @@ export default function Macro() {
   const isMobile = useIsMobile();
   const {params,update,choice,positive} = useMarketQuery();
   const region = choice('region', ['us','eu','cn','global'] as const, 'us');
+  const chart = useRef<HTMLDivElement>(null);
   const selectedCode = params.get('code');
   const setSelectedCode = (code: string | null) => update({code}, !!code && !selectedCode);
   const filter = params.get('q') ?? '';
@@ -134,7 +133,10 @@ export default function Macro() {
   const entered = reducedMotion || !!enteredCode;
   useEffect(() => {
     if (selectedCode) {
-      const frame = window.requestAnimationFrame(() => setEnteredCode(selectedCode));
+      const frame = window.requestAnimationFrame(() => {
+        setEnteredCode(selectedCode);
+        if (selectedCode !== enteredCode) chart.current?.scrollIntoView?.({block: 'nearest'});
+      });
       return () => window.cancelAnimationFrame(frame);
     }
     if (enteredCode) {
@@ -316,7 +318,7 @@ export default function Macro() {
 
   return (
     <div className="adx-motion macro-page">
-      <PageShell maxWidth="wide">
+      <PageShell maxWidth="wide" className="macro-workspace">
         <PageHeader
           eyebrow="宏观指标"
         title={
@@ -416,15 +418,16 @@ export default function Macro() {
         {label:'来源',value:[...new Set(rows.map(r => r.source))].join(' · ') || '—'},
       ]} note="日、月、季频指标发布时间不同。按各自观测期阅读，入库时间仅供核对。"/>}
       <div className="market-tools"><Input value={filter} aria-label="查找宏观指标" placeholder="指标名、代码或来源" allowClear onChange={e => update({q:e.target.value,page:null})}/></div>
-      <Row gutter={[mountedCode ? 16 : 0, 16]}>
+      <div className="macro-views">
         {/* ── Indicator list ── */}
-        <Col xs={24} lg={mountedCode ? 12 : 24}>
+        <div className="macro-list">
           <Panel title="全部指标">
             {/* Keep antd Spin: overlay loading wrapper not covered by LoadingBlock */}
             <Spin spinning={isLoading}>
               <div className="ad-table-scroll ad-table-sticky">
                 <Table<MacroIndicatorItem>
                   rowKey="code"
+                  rowClassName={item => item.code === selectedCode ? 'macro-active' : ''}
                   size="small"
                   dataSource={rows}
                   columns={columns}
@@ -441,14 +444,13 @@ export default function Macro() {
               </div>
             </Spin>
           </Panel>
-        </Col>
+        </div>
 
         {/* ── Chart panel ── */}
         {mountedCode && (
-          <Col
-            xs={24}
-            order={isMobile ? -1 : 0}
-            lg={12}
+          <div
+            ref={chart}
+            className="macro-trend"
             style={{
               transformOrigin: 'top center',
               ...enterProps.transition,
@@ -498,9 +500,9 @@ export default function Macro() {
                 {series && <Link state={{fromList:'/macro'}} to={'/global/' + encodeURIComponent(series.code)}>查看区间与历史明细 →</Link>}
               </Spin>
             </Panel>
-          </Col>
+          </div>
         )}
-      </Row>
+      </div>
       </PageShell>
     </div>
   );

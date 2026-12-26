@@ -127,3 +127,20 @@
     overflow: hidden;
   }
 }
+
+.macro-workspace { container: indicators / inline-size; }
+.macro-views { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.macro-trend { grid-row: 1; min-width: 0; }
+.macro-list { min-width: 0; }
+.macro-list .macro-active > td { background: var(--accent-dim); }
+@container indicators (width >= 1320px) {
+  .macro-views:has(.macro-trend) { grid-template-columns: minmax(840px, 1.35fr) minmax(0, 1fr); }
+  .macro-trend { grid-column: 2; }
+  .macro-views:has(.macro-trend) .macro-list .ant-table-content {
+    max-height: clamp(410px, 56dvh, 640px);
+    overflow-y: auto;
+  }
+  .macro-list .ant-table-thead { position: sticky; top: 0; z-index: 3; }
+}
+
+.macro-trend { scroll-margin: 70px 0 16px; }

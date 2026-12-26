@@ -144,7 +144,7 @@
     grid-template-rows: 48px 28px minmax(0, 1fr);
     align-self: stretch;
     min-height: 540px;
-    max-height: 1080px;
+    max-height: 1220px;
   }
   .gm-complete .gm-scroll { container: indices / size; max-height: none; }
   .gm-complete .gm-scroll a.gm-quote {

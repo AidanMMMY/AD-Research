@@ -47,6 +47,9 @@ export default function Futures() {
     {title:byClose ? '收盘' : <HelpPopover termKey="settle" mode={mode}>结算</HelpPopover>, dataIndex:byClose ? 'close' : 'settle', width:100, align:'right', render:price},
     {title:'昨结', dataIndex:'pre_settle', width:100, align:'right', render:price},
     {title:byClose ? '结算' : '收盘', dataIndex:byClose ? 'settle' : 'close', width:100, align:'right', render:price},
+    {title:'开盘', dataIndex:'open', responsive:['xxl'], width:100, align:'right', render:price},
+    {title:'最高', dataIndex:'high', responsive:['xxl'], width:100, align:'right', render:price},
+    {title:'最低', dataIndex:'low', responsive:['xxl'], width:100, align:'right', render:price},
     {title:'成交量', dataIndex:'volume', width:120, align:'right', render:price},
     {title:'持仓量', dataIndex:'open_interest', width:120, align:'right', render:price},
   ];
@@ -74,7 +77,7 @@ export default function Futures() {
             onChange={v => update({sort:v === 'up' ? null : v})}/>
         </div>
         <Table<Bar> className="futures-market" columns={columns} dataSource={ordered} rowKey="code" size="small"
-          pagination={false} scroll={{x:790}} locale={{emptyText:'当前板块没有匹配的合约'}}/>
+          pagination={false} sticky={{offsetHeader: 0}} scroll={{x:790}} locale={{emptyText:'当前板块没有匹配的合约'}}/>
         <Drawer title={active ? (active.name || '') + ' · ' + active.code : '合约明细'}
           width={436} open={!!params.get('contract')} onClose={() => update({contract:null})}>
           {active ? <>

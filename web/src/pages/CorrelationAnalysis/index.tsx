@@ -2,7 +2,7 @@ import { PairSummary } from '@/components/workflow/Analysis';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useState } from 'react';
 import './styles.css';
-import { Row, Col, Select } from 'antd';
+import { Select } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { analysisApi } from '@/api/analysis';
 import PageShell from '@/components/PageShell';
@@ -51,15 +51,15 @@ export default function CorrelationAnalysis() {
         {/* No FilterToolbar here: the config grid has no toolbar meta, and
             the toolbar's border-bottom would dangle at the panel bottom
             (the heatmap lives in the next Panel). */}
-        <Row gutter={[16, 16]}>
-          <Col xs={24} md={12}>
+        <div className="correlation-controls">
+          <div>
             <InstrumentSelector
               value={selectedCodes}
               onChange={setSelectedCodes}
               maxCount={20}
             />
-          </Col>
-          <Col xs={24} md={6}>
+          </div>
+          <div>
             <div className="correlation-analysis__filter-group">
               <div className="correlation-analysis__filter-label">
                 <HelpPopover termKey="time_range" mode={mode}>窗口期</HelpPopover>
@@ -71,8 +71,8 @@ export default function CorrelationAnalysis() {
                 className="correlation-analysis__filter-select ad-w-full"
               />
             </div>
-          </Col>
-          <Col xs={24} md={6}>
+          </div>
+          <div>
             <div className="correlation-analysis__filter-group">
               <div className="correlation-analysis__filter-label">
                 <HelpPopover termKey="correlation_method" mode={mode}>计算方法</HelpPopover>
@@ -91,8 +91,8 @@ export default function CorrelationAnalysis() {
                 className="correlation-analysis__filter-select ad-w-full"
               />
             </div>
-          </Col>
-        </Row>
+          </div>
+        </div>
       </Panel>
 
       <Panel title="相关性热力图" variant="default">

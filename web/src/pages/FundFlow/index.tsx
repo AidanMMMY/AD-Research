@@ -869,7 +869,7 @@ export default function FundFlowPage() {
 
   return (
     <div className="adx-motion">
-      <PageShell maxWidth="wide">
+      <PageShell maxWidth="wide" className="flow-workspace">
         <PageHeader
           eyebrow="市场脉搏"
           title="资金流监控"
@@ -908,7 +908,7 @@ export default function FundFlowPage() {
           ? `大盘交易日 ${market.trade_date} 有 ${market.excluded_count} 只个股的备用源金额待核，已从分市场样本和相关排名中排除。沪深整体取独立汇总源。`
           : '默认各表取最近交易日。分市场仅统计净流入有值的个股。沪深整体金额和占比取独立汇总源。'}/>
         <div className="market-tools">
-          <Button href="#flow-detail">查看个股、板块与 ETF ↓</Button>
+          <Button href="#flow-detail">查看个股、板块与 ETF</Button>
           <Button onClick={() => navigate('/microstructure?tab=lhb')}>核对龙虎榜</Button>
           <Button onClick={() => navigate('/sector-rotation' + (detailDate ? '?date=' + detailDate : ''))}>对照板块轮动</Button>
         </div>
@@ -970,6 +970,8 @@ export default function FundFlowPage() {
         {/* ─────────────────────────────────────────────────────────
             Section 2 — composite signals Top 20
            ───────────────────────────────────────────────────────── */}
+        <div className="flow-comparison">
+        <section aria-label="资金信号榜">
         <SectionHeading
           eyebrow="综合信号"
           title="资金信号榜"
@@ -1021,7 +1023,7 @@ export default function FundFlowPage() {
             columns={signalColumns}
             dataSource={signalRows}
             loading={signalLoading}
-            scroll={{ x: 1100 }}
+            scroll={{ x: Math.min(1100, signalColumns.reduce((total, col) => total + Number(col.width ?? 130), 58)) }}
             pagination={false}
             onRow={(record) => ({
               ...clickableRow(() => navigate(`/instruments/${record.ts_code}`, {state:{fromList:'/fund-flow'}})),
@@ -1055,7 +1057,8 @@ export default function FundFlowPage() {
           <Pagination {...signalPager}/>
         </Panel>}
 
-        <div id="flow-detail"/>
+        </section>
+        <section id="flow-detail" aria-label="资金流向明细">
         {/* ─────────────────────────────────────────────────────────
             Section 3 — tabbed individual / sector / ETF tables
            ───────────────────────────────────────────────────────── */}
@@ -1293,6 +1296,8 @@ export default function FundFlowPage() {
           />
           <Pagination {...detailPager}/>
         </Panel>
+        </section>
+        </div>
 
         {/* ─────────────────────────────────────────────────────────
             Section 4 — disclosure block

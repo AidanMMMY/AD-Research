@@ -1,3 +1,4 @@
+import { zoomWindow } from './ChartWindow';
 import { adjustOHLC, validBars } from '@/utils/priceBars';
 import { Component, useEffect, useRef, useState } from 'react';
 import { createChart, IChartApi, ISeriesApi, CandlestickData, HistogramData, LineData, Time, ColorType, LineStyle } from 'lightweight-charts';
@@ -139,6 +140,15 @@ export default class KLineChart extends Component<KLineChartProps, {failed:boole
 
 function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, precision = 2 }: KLineChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  const dates = useRef<string[]>([]);
+  const [extent, setExtent] = useState('');
+  function zoom(factor: number) {
+    const scale = chartRef.current?.timeScale();
+    const range = scale?.getVisibleLogicalRange();
+    if (scale && range && dates.current.length > 1) {
+      scale.setVisibleLogicalRange(zoomWindow(range.from, range.to, dates.current.length, factor));
+    }
+  }
   const chartRef = useRef<IChartApi | null>(null);
   const candlestickRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
@@ -187,11 +197,21 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       },
       crosshair: { mode: 1 as any },
       rightPriceScale: { borderColor: c.borderDefault },
-      timeScale: { borderColor: c.borderDefault },
+      timeScale: { borderColor: c.borderDefault, minBarSpacing: 0.01, lockVisibleTimeRangeOnResize: true },
       height: containerHeight,
     });
 
     chartRef.current = chart;
+    const scale = chart.timeScale();
+    const updateExtent = () => {
+      const viewport = scale.getVisibleLogicalRange();
+      const days = dates.current;
+      if (!viewport || !days.length) return;
+      const first = Math.max(0, Math.floor(viewport.from + 0.0001));
+      const last = Math.min(days.length - 1, Math.ceil(viewport.to - 0.0001));
+      setExtent(first > last ? '视窗外' : days[first] + ' 至 ' + days[last] + ' · ' + (last - first + 1) + ' 期');
+    };
+    scale.subscribeVisibleLogicalRangeChange(updateExtent);
 
     const candlestick = chart.addCandlestickSeries({
       priceFormat: { type:'price', precision, minMove: 10 ** -precision },
@@ -255,6 +275,9 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
     return () => {
       ro.disconnect();
       container.removeEventListener('dblclick', handleDoubleClick);
+      scale.unsubscribeVisibleLogicalRangeChange(updateExtent);
+      chartRef.current = null;
+      dates.current = [];
       chart.remove();
     };
   }, [containerHeight, precision, themeTick]);
@@ -265,6 +288,10 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
     const resolvedUpColor = resolveChartColor('--color-rise');
     const resolvedDownColor = resolveChartColor('--color-fall');
     const validData = validBars(data);
+    const previous = dates.current;
+    dates.current = validData.map(item => item.trade_date);
+    const preserve = previous.length === validData.length && previous.every((day,i) => day === dates.current[i]);
+    const range = preserve && chartRef.current?.timeScale().getVisibleLogicalRange();
     // An empty update must clear the prior candle and indicator series.
     if (!validData.length) {
       for (const series of [candlestickRef, volumeRef, ma5Ref, ma10Ref, ma20Ref, ma60Ref,
@@ -362,8 +389,19 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       chartRef.current?.priceScale('macd').applyOptions({ visible: false });
     }
 
-    chartRef.current?.timeScale().fitContent();
+    const scale = chartRef.current?.timeScale();
+    if (range) scale?.setVisibleLogicalRange(range);
+    else scale?.fitContent();
   }, [data, overlays, adjusted, containerHeight, precision, themeTick]);
 
-  return <div ref={chartContainerRef} className="kline-chart" style={{ height: containerHeight }} {...chartA11yProps('K 线图')} />;
+  return <>
+    {data.length > 0 && <div className="chart-lens" role="group" aria-label="K线视窗">
+      <span>可见 {extent}</span>
+      <button type="button" aria-label="缩小时间轴" onClick={() => zoom(1.6)}>−</button>
+      <button type="button" aria-label="放大时间轴" onClick={() => zoom(0.6)}>＋</button>
+      <button type="button" onClick={() => chartRef.current?.timeScale().fitContent()}>适合窗口</button>
+      <small>{isMobile ? '双指缩放 · 拖动平移' : '滚轮缩放 · 拖动平移'}</small>
+    </div>}
+    <div ref={chartContainerRef} className="kline-chart" style={{ height: containerHeight }} {...chartA11yProps('K 线图')} />
+  </>;
 }

@@ -57,7 +57,7 @@ function Valuation({ data, update }: { data: typeof sample; update: (data: typeo
   };
   const result = reverseDcf(inputs);
   const unit = '亿' + data.currency;
-  return <div className="scenario-grid">
+  return <div className="scenario-grid scenario-valuation">
     <Panel title="估值假设" extra={<b>金额单位 · {unit}</b>}>
       <p>仅适用于现金流稳定的非金融企业。请统一币种，本页不换汇。</p>
       <div className="scenario-fields">

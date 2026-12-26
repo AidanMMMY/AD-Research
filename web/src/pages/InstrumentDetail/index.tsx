@@ -1,4 +1,5 @@
-import { closingQuote } from '@/utils/priceBars';
+import { ChartWindow, type Dates } from '@/components/ChartWindow';
+import { adjustOHLC, closingQuote } from '@/utils/priceBars';
 import { useState, useEffect } from 'react';
 import { Link, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import './styles.css';
@@ -40,6 +41,7 @@ const TIME_RANGE_OPTIONS = [
   { label: '60日', value: 60 },
   { label: '120日', value: 120 },
   { label: '250日', value: 250 },
+  { label: '全部', value: 10000 },
 ];
 
 const INDICATOR_OPTIONS = [
@@ -150,7 +152,10 @@ export default function InstrumentDetail() {
      back on error and re-sync with the server result when it arrives. */
   const [optimisticFav, setOptimisticFav] = useState<boolean | null>(null);
   const isFavorite = optimisticFav ?? serverIsFavorite;
-  const [timeRange, setTimeRange] = useState(120);
+  const [shortcut, setShortcut] = useState(120);
+  const [selection, setSelection] = useState<{code?: string; dates?: Dates}>();
+  const dates = selection?.code === code ? selection?.dates : undefined;
+  const timeRange = dates ? 10000 : shortcut;
   const [adjusted, setAdjusted] = useState(true);
 
   /* Tab 状态入 URL query 支持深链（P1-6）；非法值回落默认 market。
@@ -260,6 +265,9 @@ export default function InstrumentDetail() {
      renders (otherwise error #310 fires when the early-return paths give
      way to the success path). */
   const safeHistoryItems = historyData?.items || [];
+  // Adjust against the latest known factor before slicing the historical viewport.
+  const candles = dates ? (adjusted ? adjustOHLC(safeHistoryItems) : safeHistoryItems)
+    .filter(b => b.trade_date >= dates.from && b.trade_date <= dates.to) : safeHistoryItems;
 
   if (instrumentLoading) {
     return (
@@ -299,7 +307,7 @@ export default function InstrumentDetail() {
     open({
       pageType: 'instrument_detail',
       pageTitle: `标的详情 - ${instrument.name || code}`,
-      contextData: buildInstrumentDetailContext(code, instrument, score, indicator, sentiment, timeRange),
+      contextData: buildInstrumentDetailContext(code, instrument, score, indicator, sentiment, candles.length),
       quickQuestions: getQuickQuestions('instrument_detail'),
     });
   };
@@ -415,8 +423,8 @@ export default function InstrumentDetail() {
         <div className="symbol-tools">
           <span><HelpPopover termKey="time_range" mode={mode}>周期</HelpPopover></span>
               <Radio.Group aria-label="行情周期"
-                value={timeRange}
-                onChange={(e) => setTimeRange(e.target.value)}
+                value={dates ? null : shortcut}
+                onChange={(e) => { setSelection(undefined); setShortcut(e.target.value); }}
                 optionType="button"
                 buttonStyle="solid"
                 size="small"
@@ -427,6 +435,7 @@ export default function InstrumentDetail() {
                   </Radio.Button>
                 ))}
               </Radio.Group>
+        <ChartWindow key={code} value={dates} onChange={value => setSelection({code, dates:value})}/>
           <Popover trigger="click" placement="bottomRight" title="图表设置" content={
             <div className="symbol-settings">
               <strong>技术指标</strong>
@@ -477,7 +486,9 @@ export default function InstrumentDetail() {
                 <span>成交量</span>{overlays.rsi && <span data-line="rsi">RSI 14</span>}
                 {overlays.macd && <span data-line="macd">MACD</span>}
               </div>
-              <KLineChart precision={precision} data={safeHistoryItems} overlays={overlays} adjusted={adjusted} />
+              {dates && <span className="chart-coverage">已载入 {safeHistoryItems[0]?.trade_date} 至 {latestBar.trade_date} · {safeHistoryItems.length} 期</span>}
+              {candles.length ? <KLineChart precision={precision} data={candles} overlays={overlays} adjusted={!dates && adjusted} />
+                : <p role="status">所选区间没有交易记录，请重新选择日期。</p>}
             </div>
           ) : (
             <Alert className="detail-chart__empty" message="暂无历史行情数据" type="info" showIcon />

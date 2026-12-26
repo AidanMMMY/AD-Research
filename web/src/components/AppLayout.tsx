@@ -957,9 +957,11 @@ export default function AppLayout() {
             <SectionLinks admin={user?.role === 'admin'} />
             <Outlet />
             {!hideFooter && (
-              <footer className="app-layout__footer">
-                数据来源：Tushare / FRED / 新浪财经 · 更新时点以各数据源为准 · 本平台所有内容仅供参考，不构成投资建议 · © 2026 AlloyResearch
-              </footer>
+              <div className="app-layout__end">
+                <footer className="app-layout__footer">
+                  数据来源：Tushare / FRED / 新浪财经 · 更新时点以各数据源为准 · 本平台所有内容仅供参考，不构成投资建议 · © 2026 AlloyResearch
+                </footer>
+              </div>
             )}
           </div>
         </div>

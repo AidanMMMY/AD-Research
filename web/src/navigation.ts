@@ -101,9 +101,9 @@ export function workspaceProfile(path: string) {
   if (base === '/global' && path === base) return 'markets';
   if (base === '/instruments' && path !== base) return 'detail';
   if (['/chat', '/learning', '/notifications', '/notification-config'].includes(base)) return 'focused';
-  if (['/dashboard','/favorites','/research-desk','/fund-flow','/sector-rotation','/macro',
+  if (['/dashboard','/favorites','/research-desk','/sector-rotation','/macro',
     '/sentiment','/search-trends','/strategy-library','/global'].includes(base)) return 'desk';
-  if (['/instruments','/comparison','/correlation','/holdings-overlap','/screen','/scores',
+  if (['/fund-flow','/instruments','/comparison','/correlation','/holdings-overlap','/screen','/scores',
     '/cninfo-reports','/filing-changes','/sec-filings','/research-reports','/listing-preview',
     '/crypto','/futures','/microstructure','/etl-status','/news/health','/scanner'].includes(base)
     || base.startsWith('/admin/')) return 'table';

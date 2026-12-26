@@ -183,3 +183,13 @@
   .lib-meta span { font-size: 11px; }
   .lib-pager > span { display: none; }
 }
+
+/* Use surplus width for comparisons instead of a single elastic name column. */
+@container listings (width >= 1180px) {
+  .lib-results .lib-category { width: 19%; }
+  .lib-results .lib-chart { width: 13%; }
+  .lib-results :is(.lib-price, .lib-delta) { width: 10%; }
+  .lib-results .lib-size { width: 11%; }
+  .lib-results .lib-date { width: 10%; }
+  .lib-results .lib-actions { width: clamp(92px, 7cqi, 128px); }
+}

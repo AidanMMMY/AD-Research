@@ -197,14 +197,18 @@
   min-height: 100%;
 }
 
+.app-layout__end {
+  margin-top: auto;
+  padding-top: clamp(16px, 1.5vw, 26px);
+}
+
 .app-layout__footer {
   text-align: center;
   padding: 24px 16px 32px;
   font-size: 11px;
   color: var(--text-muted);
   border-top: 1px solid var(--border-default);
-  margin-top: var(--space-9);
-  margin-top: auto;
+
 }
 
 /* 2026-08-03 移动端审计：此处原有一段 @media (max-width:767px) 死代码块已删除。

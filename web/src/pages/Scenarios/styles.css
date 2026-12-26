@@ -143,3 +143,12 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+.scenarios { container: scenarios / inline-size; }
+@container scenarios (width >= 1280px) {
+  .scenario-valuation { grid-template-columns: minmax(400px, 1fr) minmax(285px, .76fr) minmax(410px, 1fr); }
+  .scenario-valuation .scenario-stack { display: contents; }
+  .scenario-valuation > .ad-panel { grid-row: 1 / 3; }
+  .scenario-valuation .scenario-stack > :last-child { grid-column: 3; grid-row: 1 / 3; }
+  .scenario-valuation .scenario-stack > :is(.scenario-hero, .ad-panel:not(:last-child)) { grid-column: 2; }
+}

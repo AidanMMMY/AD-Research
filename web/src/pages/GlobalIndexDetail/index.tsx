@@ -11,7 +11,9 @@ import MarketSummary from '@/components/MarketSummary';
  * Panel 与共享 .kpi-strip/.kpi-cell（列数走 --kpi-cols，本页 5 列）。
  */
 
-import { useMemo } from 'react';
+import { profiles } from './profiles';
+import { ChartWindow, type Dates } from '@/components/ChartWindow';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import './styles.css';
 import { Button, Radio, Tag, Typography } from 'antd';
@@ -93,16 +95,23 @@ function KpiCell({ label, children }: { label: string; children: React.ReactNode
 }
 
 export default function GlobalIndexDetail() {
+  const { code } = useParams();
+  return <IndexView key={code} />;
+}
+
+function IndexView() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
 
   const { state } = useLocation();
   const back = () => state?.fromList === '/global' || state?.fromList === '/macro' ? navigate(-1) : navigate('/global');
+  const [dates, setDates] = useState<Dates>();
+  const [rows, setRows] = useState(60);
   const {choice, update} = useMarketQuery();
   const rangeOptions = OHLC_RANGE_OPTIONS;
-  const effectiveRange = choice('range', rangeOptions.map(v => v.value), '6M');
+  const effectiveRange = dates ? 'ALL' : choice('range', rangeOptions.map(v => v.value), '6M');
   const {data: detail, isLoading, error, refetch} = useMacroIndicatorDetail(code, effectiveRange);
-  const fullCandles = detail?.ohlc?.every(b => b.open != null && b.high != null && b.low != null);
+  const fullCandles = detail?.ohlc?.every(b => b.open != null && b.high != null && b.low != null && b.close != null && b.high >= Math.max(b.open,b.close) && b.low <= Math.min(b.open,b.close));
   const klineData = useMemo(
     () => (detail?.ohlc ? ohlcBarsToOHLCV(detail.ohlc) : []),
     [detail],
@@ -162,7 +171,10 @@ export default function GlobalIndexDetail() {
   }
 
   const { latest, stats, unit, source, category } = detail;
-  const line = detail.has_ohlc ? klineData.map(b => ({period: b.trade_date, value: b.close})) : detail.points ?? [];
+  const info = profiles[detail.code];
+  const limited = !stats.last_period || !stats.first_period || Date.parse(stats.last_period) - Date.parse(stats.first_period) < 364 * 86400000;
+  const candles = dates ? klineData.filter(b => b.trade_date >= dates.from && b.trade_date <= dates.to) : klineData;
+  const line = detail.has_ohlc ? candles.map(b => ({period: b.trade_date, value: b.close})) : detail.points ?? [];
   const start = line[0];
   const end = line[line.length - 1];
   const categoryLabel = CATEGORY_LABELS[category] ?? category;
@@ -183,7 +195,7 @@ export default function GlobalIndexDetail() {
         title={detail.name_zh || detail.code}
         description={
           <span className="gid-meta">
-            <Tag className="gid-meta__code">{detail.code}</Tag>
+            <Tag className="gid-meta__code">{info?.name ?? detail.code}</Tag>
             <Text type="secondary">
               {categoryLabel}
               {unit ? ` · 单位：${unit}` : ''}
@@ -199,6 +211,19 @@ export default function GlobalIndexDetail() {
           ) : undefined
         }
       />
+
+      {info && <details className="index-guide" key={detail.code}>
+        <summary>
+          <strong>指数简介</strong>
+          <span>{info.summary}</span>
+          <span className="guide-action">编制与解读</span>
+        </summary>
+        <div className="guide-body">
+          <div><h2>如何编制</h2><p>{info.method}</p></div>
+          <div><h2>读数提示</h2><p>{info.reading}</p></div>
+          <a href={info.url} target="_blank" rel="noopener noreferrer">{info.publisher} · 官方资料 ↗</a>
+        </div>
+      </details>}
 
       {/* KPI strip：5 列（移动端共享类自动回落 2 列） */}
       <div className="kpi-strip gid-kpi-strip">
@@ -216,9 +241,9 @@ export default function GlobalIndexDetail() {
             <ReturnTagPct value={latest?.change_pct} />
           )}
         </KpiCell>
-        <KpiCell label={detail.has_ohlc ? '52 周最高' : '样本内近一年高'}>{formatMacroValue(stats.high_52w, unit)}</KpiCell>
-        <KpiCell label={detail.has_ohlc ? '52 周最低' : '样本内近一年低'}>{formatMacroValue(stats.low_52w, unit)}</KpiCell>
-        <KpiCell label={detail.has_ohlc ? '数据起始' : '样本起始'}>{stats.first_period ?? '—'}</KpiCell>
+        <KpiCell label={detail.has_ohlc ? (limited ? '样本最高' : '52 周最高') : '样本内近一年高'}>{formatMacroValue(stats.high_52w, unit)}</KpiCell>
+        <KpiCell label={detail.has_ohlc ? (limited ? '样本最低' : '52 周最低') : '样本内近一年低'}>{formatMacroValue(stats.low_52w, unit)}</KpiCell>
+        <KpiCell label={detail.has_ohlc ? '库内起始' : '样本起始'}>{stats.first_period ?? '—'}</KpiCell>
       </div>
 
       <div className="gid-views">
@@ -229,8 +254,12 @@ export default function GlobalIndexDetail() {
           extra={
             <div className="gid-range-scroll">
               <Radio.Group
-                value={effectiveRange}
-                onChange={(e) => update({range: e.target.value === '6M' ? null : e.target.value})}
+                aria-label="快捷区间" value={dates ? null : effectiveRange}
+                onChange={(e) => {
+                  setRows(60);
+                  setDates(undefined);
+                  update({range: e.target.value === '6M' ? null : e.target.value});
+                }}
                 optionType="button"
                 buttonStyle="solid"
                 size="small"
@@ -244,25 +273,33 @@ export default function GlobalIndexDetail() {
             </div>
           }
         >
+          {detail.has_ohlc && <ChartWindow key={detail.code + effectiveRange} value={dates}
+            onChange={value => { setRows(60); setDates(value); }}/>}
+          {detail.has_ohlc && stats.count > 10000 && effectiveRange === 'ALL' &&
+            <p role="status">单次最多载入最近 10,000 期，更早数据未包含在本区间。</p>}
+          {!line.length ? <p role="status">该区间没有交易记录。库内覆盖 {stats.first_period} 至 {stats.last_period}，请修改日期。</p> : <>
           <MarketSummary items={[
             {label:'实际观测', value: line.length + ' 期', hint: start?.period + ' 至 ' + end?.period},
             {label:'期初值', value:formatMacroValue(start?.value, unit)},
             {label:'区间变化', value: !end || line.length < 2 ? '—' : category === 'rate' ? <BpTag value={end.value - start.value}/> :
               start.value > 0 ? <ReturnTagPct value={(end.value / start.value - 1) * 100}/> : '—'},
             {label:'区间低 / 高', value:formatMacroValue(Math.min(...line.map(p => p.value)),unit) + ' / ' + formatMacroValue(Math.max(...line.map(p => p.value)),unit)},
-          ]} note={detail.has_ohlc ? (fullCandles ? '区间统计按各期收盘值计算。' : '开高低字段不完整，仅绘制收盘折线。') : '按实际观测计算，样本内近一年高低受所选区间限制。'} />
+          ]} note={detail.has_ohlc ? (fullCandles ? '区间统计按各期收盘值计算。' : '开高低字段缺失或异常，仅绘制收盘折线。') : '按实际观测计算，样本内近一年高低受所选区间限制。'} />
           {detail.has_ohlc && fullCandles ? (
             <KLineChart
-              data={klineData}
+              data={candles}
               overlays={{ ma5: true, ma20: true }}
               adjusted={false}
             />
           ) : (
             <MacroLineChart points={line} unit={unit} />
           )}
+          </>}
         </Panel>
         <section className="gid-history" aria-labelledby="gid-history-title">
-          <h2 id="gid-history-title">区间内最近 {Math.min(line.length, 12)} 期</h2>
+          <h2 id="gid-history-title">区间观测 · {line.length} 期</h2>
+          <div className="gid-scroll" key={[detail.code, effectiveRange, dates?.from, dates?.to].join('/')} tabIndex={0}
+            role="region" aria-labelledby="gid-history-title">
           <table>
             <thead><tr>
               <th scope="col">数据日期</th>
@@ -270,7 +307,7 @@ export default function GlobalIndexDetail() {
               <th scope="col">较上期</th>
             </tr></thead>
             <tbody>
-              {line.slice(-12).reverse().map(({period, value}, index) => {
+              {line.slice(-rows).reverse().map(({period, value}, index) => {
                 const prior = line[line.length - index - 2]?.value;
                 return (
                   <tr key={period}>
@@ -284,6 +321,10 @@ export default function GlobalIndexDetail() {
               })}
             </tbody>
           </table>
+          {line.length > rows && <Button block type="text" onClick={() => setRows(r => r + 100)}>
+            查看更早 {Math.min(100, line.length - rows)} 期
+          </Button>}
+          </div>
         </section>
       </div>
     </PageShell>

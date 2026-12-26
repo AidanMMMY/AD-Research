@@ -212,7 +212,7 @@ export default function InstrumentList() {
         <small>{classification[1] || item.fund_manager || item.exchange || '—'}</small>
       </td>
       <td className="lib-chart" title="最近最多 30 条日线收盘价">
-        {item.trend && item.trend.length > 1 ? <Sparkline data={item.trend} width={78} height={24} strokeWidth={1.6} /> : '—'}
+        {item.trend && item.trend.length > 1 ? <Sparkline data={item.trend} width="100%" height={24} strokeWidth={1.6} /> : '—'}
       </td>
       <td className="lib-price">{price(item.close)}<small>{item.currency || '—'}</small></td>
       <td className="lib-delta" title={explanation}>

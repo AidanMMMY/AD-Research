@@ -391,11 +391,11 @@ export default function ResearchReports() {
           setSearch(e.target.value);
           setPage(1);
         }}
-        style={{ width: 240 }}
+        aria-label="搜索证券代码"
         className="ad-w-full"
       />
       <Select
-        placeholder="行业"
+        aria-label="行业" placeholder="行业"
         allowClear
         value={industry}
         onChange={(v) => {
@@ -406,7 +406,7 @@ export default function ResearchReports() {
         className="ad-w-full"
       />
       <Select
-        placeholder="机构"
+        aria-label="机构" placeholder="机构"
         allowClear
         value={orgName}
         onChange={(v) => {
@@ -417,7 +417,7 @@ export default function ResearchReports() {
         className="ad-w-full"
       />
       <Select
-        placeholder="评级"
+        aria-label="评级" placeholder="评级"
         allowClear
         value={rating}
         onChange={(v) => {
@@ -428,6 +428,7 @@ export default function ResearchReports() {
         className="ad-w-full"
       />
       <Select
+        aria-label="摘要状态"
         value={hasSummary}
         onChange={(v) => {
           setHasSummary(v);

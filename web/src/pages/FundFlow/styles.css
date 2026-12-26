@@ -348,3 +348,16 @@
 }
 #flow-detail { scroll-margin-top: 94px; }
 .fund-flow__tabs + .ant-pagination { padding: 10px; justify-content: end; }
+
+.flow-workspace { container: flows / inline-size; }
+.flow-comparison > section { min-width: 0; scroll-margin-top: 68px; }
+@container flows (width >= 2040px) {
+  .flow-comparison {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--data-gap, 18px);
+    align-items: start;
+  }
+  .flow-comparison .ant-table-content { max-height: clamp(430px, 66dvh, 900px); overflow-y: auto; }
+  .flow-comparison .ant-table-thead > tr > th { position: sticky; top: 0; z-index: 3; }
+}

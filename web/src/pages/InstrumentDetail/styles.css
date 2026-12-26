@@ -136,7 +136,7 @@
   .evidence-links a { padding: 5px 0; }
 }
 
-.symbol-tools { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; }
+.symbol-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-bottom: 12px; }
 .symbol-tools .ant-btn { margin-left: auto; }
 .symbol-settings { display: grid; gap: 8px; width: min(286px, 80vw); padding: 6px 0; }
 .symbol-settings .ant-checkbox-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
@@ -162,3 +162,14 @@
   .evidence-grid .evidence-links { justify-content: start; gap: 16px; }
   .evidence-grid .evidence-links a { padding-block: 5px; }
 }
+
+.chart-coverage { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.instrument-detail__market-kline { container: quote / inline-size; }
+@container quote (width < 600px) {
+  .instrument-detail .symbol-tools { flex-wrap: wrap; gap: 8px; }
+  .symbol-tools .ant-radio-group { display: flex; width: 100%; flex-wrap: nowrap; }
+  .symbol-tools .ant-radio-button-wrapper { text-align: center; flex: 1; white-space: nowrap; }
+  .symbol-tools > span { display: none; }
+}
+.symbol-tools .chart-window { margin: 0; min-width: 0; }
+.symbol-tools .chart-window:has(form) { order: 3; flex-basis: 100%; }
