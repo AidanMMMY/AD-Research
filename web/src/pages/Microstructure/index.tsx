@@ -175,6 +175,9 @@ export default function MicrostructurePage() {
     }
   };
 
+  const windowLabel = (r: LhbRecord) =>
+    r.disclosure_window === 'daily' ? '单日' : r.disclosure_window === 'multi' ? '多日累计' : '周期待核';
+
   const lhbColumns: ColumnsType<LhbRecord> = [
     { title: '日期', dataIndex: 'trade_date', key: 'trade_date', width: 110 },
     /* 桌面端与移动端一致：整行可点进标的详情（onRow），代码列用统一的
@@ -185,7 +188,7 @@ export default function MicrostructurePage() {
     { title: '榜单买入', dataIndex: 'lhb_buy_amount', align: 'right', width: 110, render: (v:number|null) => formatMoney(v) },
     { title: '榜单卖出', dataIndex: 'lhb_sell_amount', align: 'right', width: 110, render: (v:number|null) => formatMoney(v) },
     { title: '净买额', dataIndex: 'lhb_net_amount', key: 'lhb_net_amount', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => <span style={{ color: getReturnColor(v) }}>{formatMoney(v)}</span> },
-    { title: '原因', dataIndex: 'reason', key: 'reason', render: (v:string) => <span className="capital-reason">{v || '—'}</span> },
+    { title: '原因', dataIndex: 'reason', key: 'reason', render: (v:string,r) => <span className="capital-reason">{windowLabel(r)} · {v || '—'}</span> },
   ];
 
   const hsgtColumns: ColumnsType<HsgtFlow> = [
@@ -263,7 +266,7 @@ export default function MicrostructurePage() {
         </div>
         <div className="mobile-list-item__metrics">
           {mobileMetric(
-            '净买额',
+            windowLabel(r) + '净买额',
             <span className="tabular-nums" style={{ color: getReturnColor(r.lhb_net_amount) }}>
               {formatMoney(r.lhb_net_amount)}
             </span>,
@@ -411,7 +414,7 @@ export default function MicrostructurePage() {
             <div className="capital-meta micro-basis" role="status">
               <b>{activeQuery.total ?? '—'} 条</b>
               {{
-                lhb:(day || '全部历史')+' · 按净买额降序，同一标的可能多次上榜',
+                lhb:(day || '全部历史')+' · 按披露净买额降序 · 同股可多次上榜，跨周期金额不可相加',
                 hsgt:'近 30 天市场汇总，不受个股及日期筛选影响'+(uncheckedCount ? ' · '+uncheckedCount+' 条缺买卖分项，原始零值待核' : ''),
                 margin:(selected || '全部历史')+' · 融资余额为存量，未披露不计为零',
                 releases:(selected || from && '今日起' || '全部历史')+' · 计划解禁数量不代表实际减持量',

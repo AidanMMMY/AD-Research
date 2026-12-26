@@ -3,7 +3,7 @@
 聚合 5 类间接资金信号：
 
 * 融资融券 — ``ak.stock_margin_detail_sse`` (SSE 每日融资余额)
-* 龙虎榜   — ``ak.stock_lhb_detail_em`` (按日，提取机构净买)
+* 龙虎榜   — ``ak.stock_lhb_detail_em`` (按日，提取披露净买)
 * 股东户数 — ``ak.stock_zh_a_gdhs(symbol='最新')`` (最新一期)
 * AH 溢价  — 已禁用 (实时快照无 H 股口径，只会产生占位垃圾行)
 * 大宗交易 — ``ak.stock_dzjy_mrtj(start, end)`` (按日)
@@ -16,9 +16,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
+from math import isfinite
 from typing import Any
 
+import pandas as pd
+
+from app.core.calendar import CalendarCoverageError, is_trading_day, previous_trading_day
+from app.data.lhb import disclosure_window
 from app.data.providers.fund_flow_provider import (
     _code_to_ts_code,
     _coerce_date,
@@ -44,7 +49,7 @@ class MarginChangeRow:
 
 @dataclass
 class LhbNetRow:
-    """龙虎榜机构净买。"""
+    """龙虎榜披露净买。"""
 
     ts_code: str
     trade_date: date
@@ -71,11 +76,11 @@ class AhPremiumRow:
 
 @dataclass
 class BlockTradeRow:
-    """大宗交易净买。"""
+    """大宗交易折溢价方向代理。"""
 
     ts_code: str
     trade_date: date
-    block_trade_net: float | None  # 成交价 × 成交量 = 总额；正值=买方主导
+    block_trade_net: float | None  # signed turnover proxy, not reported net purchases
 
 
 # ---------------------------------------------------------------------------
@@ -98,14 +103,22 @@ class FlowSignalsProvider:
     ) -> list[dict[str, Any]]:
         """SSE 融资余额日变化 (ak.stock_margin_detail_sse)。
 
-        通过查询 target_date 与 (target_date - 1) 两天的融资余额做差分
+        通过查询 target_date 与 前一交易日 两天的融资余额做差分
         得到 ``margin_net_change``。  SZSE 的 ``ak.stock_margin_underlying_info_szse``
         不返回余额数字，不参与。
         """
         import akshare as ak
 
         target = target_date or date.today()
-        prev = target - timedelta(days=5)  # 5 天 buffer 覆盖周末/节假日
+        try:
+            if not is_trading_day(target):
+                return []
+            prev = previous_trading_day(target)
+        except CalendarCoverageError:
+            logger.warning("Skipping margin signal without calendar coverage for %s", target)
+            return []
+        if prev is None:
+            return []
 
         def _fetch_fin_bal(d: date) -> dict[str, float]:
             """return {ts_code: financing_balance}。"""
@@ -122,21 +135,25 @@ class FlowSignalsProvider:
                 return {}
             out: dict[str, float] = {}
             for _, row in df.iterrows():
+                if _coerce_date(str(row.get("信用交易日期"))) != d:
+                    continue
                 ts_code = _code_to_ts_code(row.get("标的证券代码"))
                 bal = _coerce_float(row.get("融资余额"))
-                if ts_code and bal is not None:
+                if ts_code and bal is not None and isfinite(bal):
                     out[ts_code] = bal
             return out
 
         today_map = _fetch_fin_bal(target)
-        prev_map = _fetch_fin_bal(prev)
         if not today_map:
             return []
+        prev_map = _fetch_fin_bal(prev)
 
         out: list[dict[str, Any]] = []
         for ts_code, cur_bal in today_map.items():
             prev_bal = prev_map.get(ts_code)
-            change = cur_bal - prev_bal if prev_bal is not None else None
+            if prev_bal is None:
+                continue
+            change = cur_bal - prev_bal
             out.append({
                 "ts_code": ts_code,
                 "trade_date": target,
@@ -170,7 +187,11 @@ class FlowSignalsProvider:
             ts_code = _code_to_ts_code(row.get("代码"))
             trade_date = _coerce_date(row.get("上榜日"))
             net_buy = _coerce_float(row.get("龙虎榜净买额"))
-            if not (ts_code and trade_date and net_buy is not None):
+            reason = str(row.get("上榜原因", ""))
+            # A multi-session sum is not the amount on the publication date.
+            if disclosure_window(reason) != "daily":
+                continue
+            if not (ts_code and trade_date and net_buy is not None and isfinite(net_buy)):
                 continue
             out.append({
                 "ts_code": ts_code,
@@ -214,11 +235,14 @@ class FlowSignalsProvider:
             hold_notice = _coerce_date(row.get("HOLD_NOTICE_DATE")) or _coerce_date(
                 row.get("公告日期")
             )
-            if not (ts_code and change is not None):
+            if not (ts_code and change is not None and isfinite(change) and hold_notice):
+                continue
+            if pd.isna(hold_notice) or (target_date and hold_notice > target_date):
                 continue
             out.append({
                 "ts_code": ts_code,
-                "trade_date": target_date or hold_notice or date.today(),
+                "trade_date": target_date or hold_notice,
+                "notice_date": hold_notice,
                 "shareholder_count_change": change,
             })
         return out
@@ -266,12 +290,12 @@ class FlowSignalsProvider:
             trade_date = _coerce_date(row.get("交易日期"))
             amount = _coerce_float(row.get("成交总额"))
             premium = _coerce_float(row.get("折溢率"))
-            if not (ts_code and trade_date and amount is not None):
+            if not (ts_code and trade_date and amount is not None and isfinite(amount) and amount > 0):
                 continue
-            # 大宗交易本身没有明确的"买方/卖方"方向；约定：
-            # 折价成交 (premium < 0) 视为卖方主导，net = -amount
-            # 平价或溢价成交视为买方主导，net = +amount
-            net = -abs(amount) if premium is not None and premium < 0 else abs(amount)
+            # Neutral or missing premium supplies no directional evidence.
+            net = None
+            if premium is not None and isfinite(premium) and premium != 0:
+                net = -amount if premium < 0 else amount
             out.append({
                 "ts_code": ts_code,
                 "trade_date": trade_date,

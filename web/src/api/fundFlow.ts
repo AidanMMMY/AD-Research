@@ -79,6 +79,8 @@ export interface FlowSignal {
   block_trade_net: number;
   composite_score: number;
   score_breakdown: Record<string, number>;
+  method_version?: number | null;
+  shareholder_notice_date?: string | null;
 }
 
 // ---------------------------------------------------------------------------

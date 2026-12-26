@@ -24,6 +24,7 @@ export interface LhbRecord {
   buy_seat_count?: number | null;
   sell_seat_count?: number | null;
   reason: string;
+  disclosure_window?: 'daily' | 'multi' | 'unknown';
   source: string;
   created_at?: string | null;
 }
@@ -96,6 +97,7 @@ export interface RestrictedListResponse {
 export interface MicrostructureSummary {
   as_of?: string | null;
   lhb: {
+    daily_securities?: number;
     trade_date?: string | null;
     count?: number;
     top_buyers?: LhbRecord[];

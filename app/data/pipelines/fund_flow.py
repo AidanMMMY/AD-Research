@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -440,14 +441,20 @@ class FundFlowPipeline(ETLPipeline):
         lhb_rows = self._matching_date(
             self._signals_provider.fetch_lhb_net(self.target_date), "lhb"
         )
-        lhb_map: dict[str, float] = {}
+        # Multiple reasons may describe the same disclosure. Never sum them.
+        amounts: dict[str, set[float]] = defaultdict(set)
         for r in lhb_rows:
-            ts = r["ts_code"]
-            lhb_map[ts] = (lhb_map.get(ts) or 0.0) + float(r["lhb_net_buy"] or 0.0)
+            if r.get("lhb_net_buy") is not None:
+                amounts[r["ts_code"]].add(float(r["lhb_net_buy"]))
+        lhb_map = {ts: next(iter(vals)) for ts, vals in amounts.items() if len(vals) == 1}
+        conflicts = len(amounts) - len(lhb_map)
+        if conflicts:
+            self.sub_task_warnings.append(f"lhb: excluded {conflicts} conflicting daily amounts")
 
         # 4) 股东户数
         sh_rows = self._signals_provider.fetch_shareholder_count(self.target_date)
         sh_map = {r["ts_code"]: r["shareholder_count_change"] for r in sh_rows}
+        notices = {r["ts_code"]: r["notice_date"].isoformat() for r in sh_rows if r.get("notice_date")}
 
         # 5) AH 溢价
         ah_rows = self._signals_provider.fetch_ah_premium(self.target_date)
@@ -459,8 +466,9 @@ class FundFlowPipeline(ETLPipeline):
         )
         bt_map: dict[str, float] = {}
         for r in bt_rows:
-            ts = r["ts_code"]
-            bt_map[ts] = (bt_map.get(ts) or 0.0) + float(r["block_trade_net"] or 0.0)
+            if r.get("block_trade_net") is not None:
+                ts = r["ts_code"]
+                bt_map[ts] = bt_map.get(ts, 0.0) + float(r["block_trade_net"])
 
         # 7) 合并：union of all ts_codes that have any signal
         all_codes = set(main_map) | set(margin_map) | set(lhb_map) | set(sh_map) | set(ah_map) | set(bt_map)
@@ -497,7 +505,11 @@ class FundFlowPipeline(ETLPipeline):
                 "ah_premium": ah,
                 "block_trade_net": bt,
                 "composite_score": score,
-                "score_breakdown": breakdown,
+                "score_breakdown": {
+                    **breakdown,
+                    "method_version": 2,
+                    "shareholder_notice_date": notices.get(ts_code),
+                },
             })
 
         return self._upsert_signal(out)

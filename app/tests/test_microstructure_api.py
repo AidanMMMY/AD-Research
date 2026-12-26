@@ -380,3 +380,23 @@ def test_unauthenticated_request_rejected():
     with TestClient(app) as c:
         resp = c.get("/api/v1/microstructure/lhb")
         assert resp.status_code in (401, 403)
+
+
+def test_summary_only_ranks_unique_unambiguous_daily_disclosures(client, db_session):
+    _seed_lhb(db_session, [
+        _lhb_row(reason="当日换手率", lhb_net=80),
+        _lhb_row(reason="日换手率", lhb_net=80),
+        _lhb_row(reason="连续三个交易日累计", lhb_net=310),
+        _lhb_row(ts_code="000002.SZ", reason="日涨幅", lhb_net=60),
+        _lhb_row(ts_code="000002.SZ", reason="日振幅", lhb_net=20),
+        _lhb_row(ts_code="000003.SZ", reason="原因待查", lhb_net=-120),
+        _lhb_row(ts_code="000004.SZ", reason="日收盘价格跌幅", lhb_net=-15),
+    ])
+    summary = client.get("/api/v1/microstructure/summary").json()["lhb"]
+    assert summary["count"] == 7
+    assert summary["daily_securities"] == 2
+    assert [r["lhb_net_amount"] for r in summary["top_buyers"]] == [80]
+    assert [r["lhb_net_amount"] for r in summary["top_sellers"]] == [-15]
+    items = client.get("/api/v1/microstructure/lhb").json()["items"]
+    assert len(items) == 7
+    assert {r["disclosure_window"] for r in items} == {"daily", "multi", "unknown"}

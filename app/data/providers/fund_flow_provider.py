@@ -190,12 +190,13 @@ def _code_to_ts_code(code: Any) -> str | None:
     if not s or not s.isdigit() or len(s) not in (5, 6):
         return None
     s = s.split(".")[0]
-    if s.startswith("6") or s.startswith("5") or s.startswith("9"):
+    # Check the more specific Beijing prefix before Shanghai's 9xxxxx.
+    if s.startswith(("8", "92", "43")):
+        return f"{s}.BJ"
+    if s.startswith(("6", "5", "9")):
         return f"{s}.SH"
     if s.startswith(("0", "30", "1", "2")):
         return f"{s}.SZ"
-    if s.startswith(("8", "92", "43")):
-        return f"{s}.BJ"
     return f"{s}.SH"
 
 

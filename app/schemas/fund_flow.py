@@ -145,6 +145,8 @@ class FlowSignalBase(BaseModel):
     block_trade_net: float | None = None
     composite_score: float | None = None
     score_breakdown: dict[str, Any] | None = None
+    method_version: int | None = None
+    shareholder_notice_date: date | None = None
 
 
 class FlowSignalOut(FlowSignalBase):

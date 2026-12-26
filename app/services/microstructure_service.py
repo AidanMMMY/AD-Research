@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
+from app.data.lhb import disclosure_window
 from app.models.microstructure import (
     HsgtFlow,
     LhbRecord,
@@ -247,29 +248,31 @@ def get_summary(db: Session) -> dict[str, Any]:
             select(func.max(LhbRecord.trade_date))
         ).scalar()
         if lhb_day is not None:
-            lhb_rows = db.execute(
+            # Same security can appear under several reasons and overlapping windows.
+            rows = db.execute(
                 select(LhbRecord)
                 .where(LhbRecord.trade_date == lhb_day)
-                .order_by(LhbRecord.lhb_net_amount.desc())
-                .limit(5)
+                .order_by(LhbRecord.ts_code, LhbRecord.id)
             ).scalars().all()
-            top_buyers = [_lhb_to_dict(r) for r in lhb_rows]
-
-            lhb_rows_sell = db.execute(
-                select(LhbRecord)
-                .where(LhbRecord.trade_date == lhb_day)
-                .order_by(LhbRecord.lhb_net_amount.asc())
-                .limit(5)
-            ).scalars().all()
-            top_sellers = [_lhb_to_dict(r) for r in lhb_rows_sell]
-
-            count = db.execute(
-                select(func.count(LhbRecord.id)).where(LhbRecord.trade_date == lhb_day)
-            ).scalar() or 0
-
+            daily: dict[str, LhbRecord] = {}
+            conflicts: set[str] = set()
+            for row in rows:
+                if row.lhb_net_amount is None or disclosure_window(row.reason) != "daily":
+                    continue
+                first = daily.setdefault(row.ts_code, row)
+                if first.lhb_net_amount != row.lhb_net_amount:
+                    conflicts.add(row.ts_code)
+            ranked = sorted(
+                (row for code, row in daily.items() if code not in conflicts),
+                key=lambda row: row.lhb_net_amount,
+            )
+            top_buyers = [_lhb_to_dict(r) for r in reversed(ranked[-5:]) if r.lhb_net_amount > 0]
+            top_sellers = [_lhb_to_dict(r) for r in ranked[:5] if r.lhb_net_amount < 0]
+            count = len(rows)
             summary["lhb"] = {
                 "trade_date": lhb_day.isoformat() if lhb_day else None,
                 "count": int(count),
+                "daily_securities": len(ranked),
                 "top_buyers": top_buyers,
                 "top_sellers": top_sellers,
             }
@@ -389,6 +392,7 @@ def _lhb_to_dict(r: LhbRecord) -> dict[str, Any]:
         "buy_seat_count": r.buy_seat_count,
         "sell_seat_count": r.sell_seat_count,
         "reason": r.reason,
+        "disclosure_window": disclosure_window(r.reason),
         "source": r.source,
         "created_at": r.created_at.isoformat() if r.created_at else None,
     }

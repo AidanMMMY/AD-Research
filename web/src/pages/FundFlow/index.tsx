@@ -358,10 +358,10 @@ export default function FundFlowPage() {
       render: (v: number | null) => moneyCell(v),
     },
     {
-      title: '股东户数变化',
+      title: '最近披露户数变化',
       dataIndex: 'shareholder_count_change',
       key: 'shareholder_count_change',
-      width: 130,
+      width: 150,
       // Fewer shareholders → more concentrated → bullish. Invert the colour cue.
       render: (v: number | null) =>
         v === null || v === undefined || Number.isNaN(v) ? (
@@ -696,6 +696,9 @@ export default function FundFlowPage() {
       { label: '交叉核对', value: <CapitalLink to={capitalPath('microstructure',quickSignal.trade_date,'lhb',quickSignal.ts_code)}>该股龙虎榜</CapitalLink> },
       { label: '资金趋势', value: <FlowSparklineCell tsCode={quickSignal.ts_code} asOf={quickSignal.trade_date}/> },
     ];
+    if (quickSignal.shareholder_count_change != null) {
+      cells.push({label:'股东户数公告日', value:quickSignal.shareholder_notice_date ?? '历史未记录'});
+    }
     const breakdown = contributions(quickSignal)
       .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
       .slice(0, 4);
@@ -949,11 +952,18 @@ export default function FundFlowPage() {
             <ExportButton
               rows={signalRows as unknown as Record<string, unknown>[]}
               filename={`fundflow-signals-${detailDate ?? dateParam ?? 'latest'}`}
-              headers={['trade_date', 'ts_code', 'name', 'composite_score', 'main_net_inflow', 'margin_net_change', 'lhb_net_buy', 'shareholder_count_change', 'ah_premium', 'block_trade_net']}
+              headers={['trade_date', 'ts_code', 'name', 'composite_score', 'main_net_inflow', 'margin_net_change', 'lhb_net_buy', 'shareholder_count_change', 'ah_premium', 'block_trade_net', 'method_version', 'shareholder_notice_date']}
               successPrefix="已导出综合信号榜"
             />
           </div>
         </div>
+        {!signalLoading && !signalQuery.isError && signalRows.length > 0 && (
+          <div className="capital-meta" role="note">
+            {signalRows.some(row => row.method_version !== 2)
+              ? '含旧口径评分 · 龙虎榜可能合并多日或多条披露，融资基期未核验。请核对明细后使用。'
+              : '单日口径 · 龙虎榜重复金额只计一次，冲突不计分。股东户数沿用最近披露。'}
+          </div>
+        )}
         {signalQuery.isError ? <ErrorState title="资金信号读取失败" onRetry={() => void signalQuery.refetch()}/> : <Panel padding="none">
           {isMobile ? (
             /* 移动端：hairline 行式列表，整行可点进详情 */
@@ -992,6 +1002,8 @@ export default function FundFlowPage() {
                   <FlowSparklineCell tsCode={record.ts_code} asOf={record.trade_date}/>
                   <div className="capital-meta">
                     {record.score_breakdown?.coverage != null && '有效权重 ' + (record.score_breakdown.coverage * 100).toFixed(0) + '%'}
+                    {record.shareholder_count_change != null &&
+                      <span>股东户数公告日 {record.shareholder_notice_date ?? '历史未记录'}</span>}
                     <CapitalLink to={capitalPath('microstructure',record.trade_date,'lhb',record.ts_code)}>核对该股龙虎榜</CapitalLink>
                   </div>
                   <ScoreBreakdown record={record} />
@@ -1255,7 +1267,7 @@ export default function FundFlowPage() {
                         <ExperimentOutlined /> 交易所公开披露
                       </div>
                       <div className="fund-flow__source-desc">
-                        龙虎榜净买额来自披露。大宗交易按折价赋负号，其他赋正号，方向为估算，源单位待核。
+                        新口径融资余额对比前一交易日。大宗成交折价记负、溢价记正，平价或折溢率缺失不计分。方向为估算，源单位待核。
                       </div>
                     </div>
                     <div className="fund-flow__source">

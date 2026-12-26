@@ -9,6 +9,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.data.lhb import DisclosureWindow
+
 # ---------------------------------------------------------------------------
 # 龙虎榜 (LHB)
 # ---------------------------------------------------------------------------
@@ -37,6 +39,7 @@ class LhbRecordBase(BaseModel):
     buy_seat_count: int | None = None
     sell_seat_count: int | None = None
     reason: str
+    disclosure_window: DisclosureWindow = "unknown"
 
 
 class LhbRecordOut(LhbRecordBase):

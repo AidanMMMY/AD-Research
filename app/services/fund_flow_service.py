@@ -340,8 +340,10 @@ def list_signals(
         )
         .exists()
     )
-    stmt = stmt.where(~suspect)
-    count_stmt = select(func.count(FlowSignal.id)).where(~suspect)
+    # Quarantine legacy 920xxx.SH rows without rewriting historical evidence.
+    verified_code = ~FlowSignal.ts_code.like("920___.SH")
+    stmt = stmt.where(~suspect, verified_code)
+    count_stmt = select(func.count(FlowSignal.id)).where(~suspect, verified_code)
 
     if ts_code:
         stmt = stmt.where(FlowSignal.ts_code == ts_code)
@@ -546,6 +548,10 @@ def _etf_to_dict(r: EtfFundFlow) -> dict[str, Any]:
 
 
 def _signal_to_dict(r: FlowSignal) -> dict[str, Any]:
+    # Maintain a numeric-only contribution map for established clients.
+    breakdown = dict(r.score_breakdown or {})
+    method_version = breakdown.pop("method_version", None)
+    notice_date = breakdown.pop("shareholder_notice_date", None)
     return {
         "id": r.id,
         "ts_code": r.ts_code,
@@ -557,5 +563,7 @@ def _signal_to_dict(r: FlowSignal) -> dict[str, Any]:
         "ah_premium": _to_float(r.ah_premium),
         "block_trade_net": _to_float(r.block_trade_net),
         "composite_score": _to_float(r.composite_score),
-        "score_breakdown": r.score_breakdown,
+        "score_breakdown": breakdown if r.score_breakdown is not None else None,
+        "method_version": method_version,
+        "shareholder_notice_date": notice_date,
     }
