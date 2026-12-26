@@ -20,7 +20,7 @@ export default function Reading({ report, title, section }: {
   const content = <>
     {correction && !!values.length && <div className="issue-table">
       <strong>板块近一月回报 · 已勘误</strong>
-      <small>板块轮动数据　{correction.trade_date}</small>
+      <small>板块轮动数据 {correction.trade_date}</small>
       {values.map(([key,v]) => <div key={key}><span>{sectors[key] ?? key}</span><b>{(v * 100).toFixed(2)}%</b></div>)}
     </div>}
     {!!breadth?.length && <div className="issue-table">
@@ -38,7 +38,7 @@ export default function Reading({ report, title, section }: {
     {section?.news.map(n => <a className="issue-link" href={'/news/' + n.id} target="_blank" rel="noopener noreferrer" key={n.id}>
       <small>{n.cited ? '原稿引用' : '同期线索 · ' + n.topics.join('、')}</small>
       <strong>{n.title} ↗</strong>
-      <small>{SOURCE_LABELS[n.source]?.label ?? n.source}　{formatDateTime(n.published_at,'MM-DD HH:mm','时间未知')}</small>
+      <small>{SOURCE_LABELS[n.source]?.label ?? n.source} {formatDateTime(n.published_at,'MM-DD HH:mm','时间未知')}</small>
     </a>)}
     {!!section?.unavailable && <small>{section.unavailable} 条引用缺少可核实的同期资料</small>}
   </>;

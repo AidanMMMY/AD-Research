@@ -95,3 +95,10 @@
 
 #digest-start { scroll-margin-top: 80px; }
 .digest-page :is(.digest-toc__item,.issue-link) { text-decoration: none; }
+
+/* AppLayout scrolls the viewport. An intermediate overflow:auto traps sticky. */
+.app-layout__content:has(.digest-page) { overflow: visible; }
+@container issue (width < 560px) {
+  .digest-nav > strong { display: none; }
+  .digest-nav > .ant-btn-link { padding-inline: 2px; margin-left: auto; }
+}

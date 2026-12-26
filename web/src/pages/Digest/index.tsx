@@ -273,7 +273,7 @@ export default function Digest() {
               {statusMeta && (
                 <ThemeTag variant={statusMeta.variant}>{statusMeta.label}</ThemeTag>
               )}
-              <span>研究简报　/　北京时间 06:30 定时</span>
+              <span>研究简报 / 北京时间 06:30 定时</span>
             </div>
             <h1 className="digest-hero__title">{report.title}</h1>
             {!allFailed && report.summary_md && (

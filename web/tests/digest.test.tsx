@@ -293,3 +293,23 @@ it('勘误在页首和相关章节可见，不改动存档原文', async () => {
   expect(view.getByText(/本节保留原稿/)).toBeTruthy();
   expect(view.getByText('-0.04%').tagName).toBe('STRONG');
 });
+
+it('同期线索标明关联依据，保持文章日期和章节', async () => {
+  mocked.getLatest.mockResolvedValue({data:REPORT} as never);
+  mocked.getReading.mockResolvedValueOnce({data:{id:REPORT.id,report_date:REPORT.report_date,
+    sections:[{news:[{id:321,title:'当期公开资料',source:'cls',topics:['逆回购'],cited:false,
+      published_at:'2026-08-01T21:00:00Z'}],codes:[],unavailable:0}]}} as never);
+  const view = renderWithProviders(<Digest />);
+  const links = await view.findAllByText(/当期公开资料/);
+  expect(links[0].closest('a')?.getAttribute('href')).toBe('/news/321');
+  expect(links[0].closest('section')?.id).toBe('digest-sec-0');
+  expect(view.getAllByText('同期线索 · 逆回购').length).toBeGreaterThan(0);
+});
+
+it('延伸阅读失败不影响阅读正文', async () => {
+  mocked.getLatest.mockResolvedValue({data:REPORT} as never);
+  mocked.getReading.mockRejectedValueOnce(new Error('offline'));
+  const view = renderWithProviders(<Digest />);
+  expect(await view.findByText(/延伸阅读暂未加载/)).toBeTruthy();
+  expect(view.getByText('美股三大指数齐涨。')).toBeTruthy();
+});
