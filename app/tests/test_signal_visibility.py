@@ -86,3 +86,61 @@ def test_manual_paper_order_validates_signal_before_quote(
     sig_id = db.query(Signal).filter_by(etf_code=link).one().id if link else 999
     with pytest.raises(PaperTradingError, match="Signal unavailable"):
         svc.place_order(1, code, side, Decimal(1), signal_id=sig_id)
+
+
+def test_only_pending_orders_in_the_selected_paper_account_can_change(mixed_signals):
+    from app.models.trading import PaperTradeOrder
+
+    db = mixed_signals
+    svc = PaperTradingService(db)
+    pending, filled = [
+        PaperTradeOrder(
+            account_id=2, instrument_code="P2", order_type="BUY", quantity=1, status=status
+        )
+        for status in ("pending", "filled")
+    ]
+    db.add_all([pending, filled])
+    db.flush()
+    assert not svc.cancel_order(pending.id, account_id=1)
+    assert pending.status == "pending"
+    assert not svc.cancel_order(filled.id, account_id=2)
+    assert filled.status == "filled"
+    assert svc.cancel_order(pending.id, account_id=2)
+    assert pending.status == "cancelled"
+    assert not svc.cancel_order(pending.id, account_id=2)
+
+
+def test_zero_owner_is_not_an_unscoped_read(mixed_signals):
+    svc = PaperTradingService(mixed_signals)
+    assert svc.get_account(1, user_id=0) is None
+    assert svc.get_accounts(user_id=0) == []
+
+
+def test_zero_strength_does_not_get_default_allocation(mixed_signals, monkeypatch):
+    db = mixed_signals
+    svc = PaperTradingService(db)
+    db.query(Signal).filter_by(etf_code="P1").one().strength = 0
+    db.query(Signal).filter_by(etf_code="S1").one().strength = None
+    db.flush()
+    calls = []
+    monkeypatch.setattr(svc, "_get_current_price", calls.append)
+    monkeypatch.setattr(svc, "get_positions", lambda _: [])
+    assert svc.auto_trade_from_signals(1, DAY) == []
+    assert sorted(calls) == ["S1", "S2"]
+
+
+def test_known_bad_anchor_also_blocks_explicit_link(mixed_signals, monkeypatch):
+    from decimal import Decimal
+
+    from app.models.etf import InstrumentDailyBar
+    from app.services.paper_trading_service import PaperTradingError
+
+    db = mixed_signals
+    svc = PaperTradingService(db)
+    sig = db.query(Signal).filter_by(etf_code="S1").one()
+    db.get(ETFInfo, "S1").market = "CRYPTO"
+    db.add(InstrumentDailyBar(etf_code="S1", trade_date=DAY, open=1, high=1, low=0, close=0))
+    db.flush()
+    monkeypatch.setattr(svc, "_get_provider", lambda _: pytest.fail("unexpected quote"))
+    with pytest.raises(PaperTradingError, match="Signal unavailable"):
+        svc.place_order(1, "S1", "BUY", Decimal("1"), signal_id=sig.id)

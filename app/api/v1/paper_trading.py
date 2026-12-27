@@ -200,7 +200,7 @@ def cancel_order(
     """Cancel a pending order."""
     if not service.get_account(account_id, user_id=current_user.id):
         raise HTTPException(status_code=404, detail="Account not found")
-    if not service.cancel_order(order_id):
+    if not service.cancel_order(order_id, account_id=account_id):
         raise HTTPException(status_code=404, detail="Order not found or already filled")
     return None
 

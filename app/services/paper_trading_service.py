@@ -152,7 +152,7 @@ class PaperTradingService:
             PaperTradeAccount.id == account_id,
             PaperTradeAccount.status == "active",
         )
-        if user_id:
+        if user_id is not None:
             query = query.filter(PaperTradeAccount.user_id == user_id)
         return query.first()
 
@@ -161,7 +161,7 @@ class PaperTradingService:
         query = self.db.query(PaperTradeAccount).filter(
             PaperTradeAccount.status == "active"
         )
-        if user_id:
+        if user_id is not None:
             query = query.filter(PaperTradeAccount.user_id == user_id)
         return query.order_by(PaperTradeAccount.created_at.desc()).all()
 
@@ -205,7 +205,8 @@ class PaperTradingService:
             from app.models.etl import Signal
 
             linked = (
-                self.db.query(Signal.id)
+                self.db.query(Signal, ETFInfo)
+                .join(ETFInfo, Signal.etf_code == ETFInfo.code)
                 .filter(
                     Signal.id == signal_id,
                     Signal.etf_code == instrument_code,
@@ -214,7 +215,7 @@ class PaperTradingService:
                 )
                 .first()
             )
-            if linked is None:
+            if linked is None or invalid_crypto_signal_ids(self.db, [linked]):
                 raise PaperTradingError("Signal unavailable for this order")
 
         # 2. Validate instrument
@@ -323,17 +324,20 @@ class PaperTradingService:
         self.db.refresh(order)
         return order
 
-    def cancel_order(self, order_id: int) -> bool:
-        """Cancel a pending paper-trade order."""
-        order = self.db.query(PaperTradeOrder).filter(
-            PaperTradeOrder.id == order_id,
-            PaperTradeOrder.status == "pending",
-        ).first()
-        if not order:
-            return False
-        order.status = "cancelled"
-        self.db.commit()
-        return True
+    def cancel_order(self, order_id: int, *, account_id: int) -> bool:
+        """Apply ownership scope and the pending-state transition atomically."""
+        changed = (
+            self.db.query(PaperTradeOrder)
+            .filter(
+                PaperTradeOrder.id == order_id,
+                PaperTradeOrder.account_id == account_id,
+                PaperTradeOrder.status == "pending",
+            )
+            .update({PaperTradeOrder.status: "cancelled"}, synchronize_session="fetch")
+        )
+        if changed:
+            self.db.commit()
+        return bool(changed)
 
     # ------------------------------------------------------------------
     # Positions
@@ -692,7 +696,7 @@ class PaperTradingService:
                     # capped at MAX_POSITION_PCT.  Strength defaults to
                     # 50 (HOLD-strength) so an unscaled signal still
                     # gets a meaningful allocation.
-                    strength = abs(int(sig.strength or 50))
+                    strength = abs(int(sig.strength if sig.strength is not None else 50))
                     strength_ratio = Decimal(strength) / Decimal("100")
                     sizing_pct = BASE_POSITION_PCT * strength_ratio
                     if sizing_pct > MAX_POSITION_PCT:
