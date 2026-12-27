@@ -1063,3 +1063,93 @@ def test_conflicting_listing_cannot_corroborate_an_issuer(news_db):
     _make_etf(news_db, code="AAPL.US", name="Different Issuer", market="US")
     a = NewsNormalizer(news_db).normalize(_raw(title="Apple Inc. $AAPL", body="Issuer conflict"))
     assert not a.symbols
+
+
+class TestNewsEventSignals:
+    path = "/api/v1/news/event-signals"
+
+    @pytest.mark.parametrize("key", ["category", "event_category"])
+    def test_filter_before_limit_and_stable_order(self, api_client, news_db, key):
+        rows = _seed_articles(news_db, 55)
+        now = datetime.now(UTC)
+        for i, row in enumerate(rows):
+            row.event_category = "labor" if i < 49 else "earnings"
+            row.importance = 3 if i in (49, 50) else 5
+            row.published_at = now - timedelta(hours=min(i, 51))
+        news_db.commit()
+        result = api_client.get(
+            self.path, params={key: "earnings", "importance_min": 4, "limit": 2}
+        ).json()
+        assert [r["title"] for r in result["items"]] == ["Article 54", "Article 53"]
+        assert result["has_more"] is True
+        assert len(api_client.get(self.path, params={key: "earnings"}).json()["items"]) == 6
+
+    def test_no_future_expired_unrated_or_unclassified(self, api_client, news_db):
+        rows = _seed_articles(news_db, 7)
+        for row in rows:
+            row.event_category = "labor"
+            row.importance = 3
+        rows[0].published_at = datetime.now(UTC) + timedelta(hours=1)
+        rows[1].published_at = datetime.now(UTC) - timedelta(days=8)
+        rows[2].event_category = None
+        rows[3].event_category = ""
+        rows[4].importance = None
+        rows[5].importance = 2
+        news_db.commit()
+        result = api_client.get(self.path).json()
+        assert [r["title"] for r in result["items"]] == ["Article 6"]
+        assert result["has_more"] is False
+        assert api_client.get(self.path, params={"importance_min": 6}).status_code == 422
+
+    def test_sentiment_is_not_inferred_from_importance(self, api_client, news_db):
+        labels = [None, "", "other", "neutral", "positive", "negative", "bullish", "bearish"]
+        rows = _seed_articles(news_db, len(labels))
+        for row, label in zip(rows, labels, strict=True):
+            row.event_category = "health"
+            row.importance = 5
+            row.sentiment_label = label
+        news_db.commit()
+        result = api_client.get(self.path).json()
+        assert [r["signal_direction"] for r in result["items"]] == [
+            "unknown",
+            "unknown",
+            "unknown",
+            "neutral",
+            "bullish",
+            "bearish",
+            "bullish",
+            "bearish",
+        ]
+
+    def test_market_category_and_symbol_evidence(self, api_client, news_db):
+        rows = _seed_articles(news_db, 3)
+        for row, cat in zip(rows, ["health", "disaster", "other"], strict=True):
+            row.importance = 3
+            row.event_category = cat
+        rows[0].market = "us"
+        rows[1].title_zh = "译题"
+        rows[1].summary_zh = "中文摘要"
+        for symbol in ("ABOUT.US", "600009.SH"):
+            news_db.add(NewsArticleSymbol(article_id=rows[1].id, symbol=symbol))
+        news_db.commit()
+        result = api_client.get(
+            self.path, params={"market": "cn_a", "category": ["health", "disaster"]}
+        ).json()
+        (item,) = result["items"]
+        assert item["title_zh"] == "译题" and item["summary_zh"] == "中文摘要"
+        assert [s["symbol"] for s in item["symbols"]] == ["600009.SH"]
+        assert not {"body", "full_content", "translated_zh"}.intersection(item)
+
+    def test_link_only_excludes_excerpts_and_preserves_source(self, api_client, news_db):
+        row = _seed_articles(news_db, 1)[0]
+        row.event_category = "labor"
+        row.importance = 4
+        row.source = "global_mongabay"
+        row.summary_zh = "not for display"
+        news_db.commit()
+        result = api_client.get(self.path, params={"importance_min": 1}).json()
+        (item,) = result["items"]
+        assert item["link_only"] and item["summary"] is None and item["summary_zh"] is None
+        assert item["source"] == row.source and item["url"] == row.url
+        assert item["published_at"].endswith("+00:00")
+        assert result["as_of"].endswith("+00:00")

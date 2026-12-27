@@ -1379,51 +1379,63 @@ def get_retail_sentiment(
     }
 
 
+_EVENT_TONE = {
+    "positive": "bullish",
+    "bullish": "bullish",
+    "negative": "bearish",
+    "bearish": "bearish",
+    "neutral": "neutral",
+}
+
+
 @router.get("/event-signals")
 def event_signals(
     days: int = Query(7, ge=1, le=30),
-    market: str | None = Query(None, description="Filter by market (cn_a | us | crypto | global)"),
-    category: list[str] | None = Query(
-        None,
-        description=(
-            "Filter by event_category. Repeatable. Allowed: "
-            "earnings|m&a|product|macro|regulation|guidance|analyst|legal|rumor"
-            "|geopolitics|central_bank|election|trade_war|sanction|other"
-        ),
-    ),
+    market: str | None = Query(None, description="News market or discovery desk"),
+    category: list[str] | None = Query(None, description="Repeatable event category"),
+    event_category: list[str] | None = Query(None, description="Alias used by the news feed"),
+    importance_min: int = Query(3, ge=1, le=5, description="Minimum importance, floor 3"),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Event-driven signals from ``news_article``.
+    """Recent classified articles. Direction is text sentiment, not a trading signal.
 
-    Returns articles whose ``event_category`` is set and ``importance >= 3``
-    as actionable signals.  ``signal_direction`` is derived from
-    ``sentiment_label`` and ``signal_strength`` from ``importance`` (1-5
-    mapped to 1-100).  Used by the SignalDashboard "事件信号" integration.
+    Keep the legacy strength scale (importance times 20) independent of sentiment.
+    Never infer neutral sentiment from an absent or unrecognized label.
     """
-    since = datetime.now(tz=UTC) - timedelta(days=days)
-
-    stmt = select(NewsArticle).where(
-        NewsArticle.event_category.isnot(None),
-        NewsArticle.importance >= 3,
-        NewsArticle.published_at >= since,
-    )
-    count_stmt = select(func.count(NewsArticle.id)).where(
-        NewsArticle.event_category.isnot(None),
-        NewsArticle.importance >= 3,
-        NewsArticle.published_at >= since,
+    # published_at stores UTC without a timezone, regardless of the DB session timezone.
+    now = datetime.now(UTC).replace(tzinfo=None)
+    article = NewsArticle
+    # Keep long bodies and embeddings out of this frequently refreshed list.
+    stmt = select(
+        article.id,
+        article.title,
+        article.title_zh,
+        article.source,
+        article.url,
+        article.market,
+        article.event_category,
+        article.importance,
+        article.sentiment_score,
+        article.sentiment_label,
+        article.published_at,
+        article.summary,
+        article.summary_zh,
+    ).where(
+        article.event_category.isnot(None),
+        article.event_category != "",
+        article.importance.between(max(3, importance_min), 5),
+        article.published_at.between(now - timedelta(days=days), now),
     )
     stmt = _filter_market(stmt, market)
-    count_stmt = _filter_market(count_stmt, market)
-    if category:
-        cats = [c for c in category if c]
-        if cats:
-            stmt = stmt.where(_event_filter(cats))
-            count_stmt = count_stmt.where(_event_filter(cats))
+    cats = {c.strip() for c in (category or []) + (event_category or []) if c.strip()}
+    if cats:
+        stmt = stmt.where(article.event_category.in_(sorted(cats)))
 
-    rows = db.execute(
-        stmt.order_by(NewsArticle.published_at.desc()).limit(limit)
-    ).scalars().all()
+    page = db.execute(
+        stmt.order_by(article.published_at.desc(), article.id.desc()).limit(limit + 1)
+    ).all()
+    rows = page[:limit]
 
     # Hydrate linked symbols.
     article_ids = [row.id for row in rows]
@@ -1444,15 +1456,8 @@ def event_signals(
 
     items: list[dict[str, Any]] = []
     for article in rows:
-        if article.sentiment_label == "positive" or article.sentiment_label == "bullish":
-            direction = "bullish"
-        elif article.sentiment_label == "negative" or article.sentiment_label == "bearish":
-            direction = "bearish"
-        else:
-            direction = "neutral"
-
-        strength = (article.importance or 3) * 20
-
+        direction = _EVENT_TONE.get((article.sentiment_label or "").strip().lower(), "unknown")
+        link_only = article.source in LINK_ONLY_SOURCES
         items.append(
             {
                 "id": article.id,
@@ -1466,14 +1471,17 @@ def event_signals(
                 "sentiment_score": article.sentiment_score,
                 "sentiment_label": article.sentiment_label,
                 "published_at": _iso_utc(article.published_at),
-                "summary": article.summary,
+                "link_only": link_only,
+                "summary": None if link_only else article.summary,
+                "summary_zh": None if link_only else article.summary_zh,
                 "symbols": symbols_by_article.get(article.id, []),
                 "signal_direction": direction,
-                "signal_strength": strength,
+                "signal_strength": article.importance * 20,
             }
         )
 
-    return {"items": items}
+    return {"items": items, "has_more": len(page) > limit, "as_of": _iso_utc(now)}
+
 
 @router.get("/{article_id}")
 def get_article(article_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)) -> dict:

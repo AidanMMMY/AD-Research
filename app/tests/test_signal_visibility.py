@@ -48,6 +48,7 @@ def test_private_signals_and_shared_configuration(mixed_signals, viewer):
     assert not svc.get_signals_for_etf("P1")
     for code, row in rows.items():
         assert row["strategy_type"] == "rsi"
+        assert row["strategy_family"] == "mean_reversion"
         if code[-1] == str(viewer):
             assert row["strategy_name"] == f"personal-{viewer}"
             assert row["extra_data"]["period"] == 12

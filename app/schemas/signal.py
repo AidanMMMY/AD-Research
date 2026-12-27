@@ -13,6 +13,7 @@ class SignalItem(BaseModel):
     strategy_id: int
     strategy_name: str | None = None
     strategy_type: str | None = None
+    strategy_family: str | None = None
     etf_code: str
     etf_name: str | None = None
     name_zh: str | None = None

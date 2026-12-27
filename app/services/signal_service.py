@@ -10,6 +10,7 @@ from app.models.etf import ETFInfo
 from app.models.etl import Signal, StrategyConfig
 from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 from app.services.strategy_engine import run_strategy_on_instrument, run_strategy_on_universe
+from app.strategies.base import StrategyRegistry
 
 
 def _public_evidence(data: Any) -> dict[str, Any] | None:
@@ -199,6 +200,7 @@ class SignalService:
             cursor = page[-1][0]
         items = []
         for sig, etf, strat in rows[:limit]:
+            strategy = StrategyRegistry.get(strat.strategy_type) if strat else None
             owns_config = strat is not None and user_id is not None and strat.user_id == user_id
             items.append(
                 {
@@ -206,6 +208,7 @@ class SignalService:
                     "strategy_id": sig.strategy_id,
                     "strategy_name": strat.name if owns_config else None,
                     "strategy_type": strat.strategy_type if strat else None,
+                    "strategy_family": strategy.family if strategy else None,
                     "etf_code": sig.etf_code,
                     "etf_name": etf.name if etf else None,
                     "name_zh": etf.name_zh if etf else None,
