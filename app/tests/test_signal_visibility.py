@@ -189,3 +189,22 @@ def test_automatic_simulation_skips_incompatible_quote_routes_before_network(
     monkeypatch.setattr(svc, "place_order", lambda _, code, *a, **kw: calls.append(code))
     svc.auto_trade_from_signals(1, DAY)
     assert sorted(calls) == ["159915.SZ", "510300.SH", "AAPL.US", "SPY.US"]
+
+
+def test_latest_limits_after_visibility_with_ties_nulls_and_filters(mixed_signals):
+    db = mixed_signals
+    service = SignalService(db)
+    rows = db.query(Signal).order_by(Signal.id).all()
+    for row in rows:
+        row.created_at = rows[-1].created_at
+    db.flush()
+    assert [r["id"] for r in service.get_latest_signals(limit=2, user_id=1)] == [
+        rows[3].id, rows[1].id
+    ]
+    rows[3].created_at = None
+    db.flush()
+    assert [r["id"] for r in service.get_signals(trade_date=DAY, limit=3, user_id=1)] == [
+        rows[1].id, rows[0].id, rows[3].id
+    ]
+    assert service.get_signals(etf_code="P2", user_id=1) == []
+    assert [r["id"] for r in service.get_signals(strategy_id=rows[2].strategy_id)] == [rows[3].id]

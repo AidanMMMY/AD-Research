@@ -161,12 +161,9 @@ class SignalService:
         user_id: int | None = None,
     ) -> list[dict[str, Any]]:
         """Get signals with optional filtering."""
-        query = self.db.query(Signal, ETFInfo, StrategyConfig).outerjoin(
-            ETFInfo, Signal.etf_code == ETFInfo.code
-        ).outerjoin(
-            StrategyConfig, Signal.strategy_id == StrategyConfig.id
-        )
-        query = query.filter(visible_signal_scope(user_id))
+        # Sort only visible IDs before joining wide JSON, instrument and
+        # strategy columns. Keep the whole page in one database snapshot.
+        query = self.db.query(Signal.id).filter(visible_signal_scope(user_id))
         if strategy_id:
             query = query.filter(Signal.strategy_id == strategy_id)
         if etf_code:
@@ -192,7 +189,15 @@ class SignalService:
                             tuple_(Signal.created_at, Signal.id) < (cursor.created_at, cursor.id),
                         )
                     )
-            page = batch.limit(size).all()
+            ids = batch.limit(size).subquery()
+            page = (
+                self.db.query(Signal, ETFInfo, StrategyConfig)
+                .join(ids, Signal.id == ids.c.id)
+                .outerjoin(ETFInfo, Signal.etf_code == ETFInfo.code)
+                .outerjoin(StrategyConfig, Signal.strategy_id == StrategyConfig.id)
+                .order_by(Signal.created_at.desc().nulls_last(), Signal.id.desc())
+                .all()
+            )
             invalid = invalid_crypto_signal_ids(self.db, ((sig, info) for sig, info, _ in page))
             rows.extend(row for row in page if row[0].id not in invalid)
             if len(page) < size:
