@@ -19,6 +19,7 @@ from app.data.providers.binance_provider import BinanceProvider
 from app.data.providers.yfinance_provider import YFinanceProvider
 from app.models.etf import ETFInfo
 from app.models.trading import PaperTradeAccount, PaperTradeOrder, PaperTradePosition
+from app.services.backtest_market import instrument_profile
 from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 
 if TYPE_CHECKING:
@@ -41,6 +42,23 @@ class PaperTradingError(Exception):
 BASE_POSITION_PCT = Decimal("0.10")   # 10% baseline for a max-strength signal
 MAX_POSITION_PCT = Decimal("0.25")    # hard cap regardless of strength
 MIN_POSITION_PCT = Decimal("0.01")    # below this we skip the trade (rounding)
+
+
+def _incompatible_auto_route(code: str, info: ETFInfo | None) -> bool:
+    """Exclude known mismatches without turning on new automatic markets.
+
+    The mainland adapter only returns fund_etf_spot_em. The current .US
+    route strips the suffix and requests a US listing, even for BTC.US.
+    Unrecognised dotted suffixes would otherwise reach the crypto client.
+    """
+    if info is None:
+        return True
+    market, kind, _ = instrument_profile(code, info)
+    if code.endswith((".SH", ".SZ")):
+        return market != "cn_a" or kind != "ETF"
+    if code.endswith(".US"):
+        return market != "us"
+    return "." in code
 
 
 class PaperTradingService:
@@ -686,8 +704,8 @@ class PaperTradingService:
         orders: list[PaperTradeOrder] = []
 
         invalid = invalid_crypto_signal_ids(self.db, signals)
-        for sig, _ in signals:
-            if sig.id in invalid:
+        for sig, info in signals:
+            if sig.id in invalid or _incompatible_auto_route(sig.etf_code, info):
                 continue
             try:
                 if sig.signal_type == "BUY":

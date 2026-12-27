@@ -144,3 +144,48 @@ def test_known_bad_anchor_also_blocks_explicit_link(mixed_signals, monkeypatch):
     monkeypatch.setattr(svc, "_get_provider", lambda _: pytest.fail("unexpected quote"))
     with pytest.raises(PaperTradingError, match="Signal unavailable"):
         svc.place_order(1, "S1", "BUY", Decimal("1"), signal_id=sig.id)
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+def test_automatic_simulation_skips_incompatible_quote_routes_before_network(
+    mixed_signals, monkeypatch, side
+):
+    from app.models.trading import PaperTradePosition
+
+    db = mixed_signals
+    svc = PaperTradingService(db)
+    # Simulate a mixed run without a broker, price request or live account.
+    db.query(Signal).delete()
+    sample = [
+        ("000001.SZ", "A股", "STOCK"),
+        ("600519.SH", "A股", "STOCK"),
+        ("920001.BJ", "A股", "STOCK"),
+        ("BTC.US", "CRYPTO", "CRYPTO"),
+        ("ETH.US", "CRYPTO", "ETF"),
+        ("MATIC.US", "US", "CRYPTO"),
+        ("AAPL.US", "US", "STOCK"),
+        ("SPY.US", "US", "ETF"),
+        ("510300.SH", "A股", "ETF"),
+        ("159915.SZ", "A股", "ETF"),
+    ]
+    strategy = db.query(StrategyConfig).first()
+    for code, market, kind in sample:
+        db.add(ETFInfo(code=code, market=market, instrument_type=kind, name=code))
+        db.flush()
+        db.add(
+            Signal(
+                strategy_id=strategy.id,
+                etf_code=code,
+                signal_type=side,
+                trade_date=DAY,
+                strength=80,
+            )
+        )
+        db.add(PaperTradePosition(account_id=1, instrument_code=code, quantity=1, avg_cost=1))
+    db.flush()
+    calls = []
+    monkeypatch.setattr(svc, "_get_current_price", calls.append)
+    monkeypatch.setattr(svc, "get_positions", lambda _: [])
+    monkeypatch.setattr(svc, "place_order", lambda _, code, *a, **kw: calls.append(code))
+    svc.auto_trade_from_signals(1, DAY)
+    assert sorted(calls) == ["159915.SZ", "510300.SH", "AAPL.US", "SPY.US"]
