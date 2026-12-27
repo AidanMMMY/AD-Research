@@ -8,9 +8,11 @@ of instruments.
 from datetime import UTC, date, datetime
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session
 
+from app.data.crypto_quality import retired
 from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.repositories import price_repository
 from app.models.etf import ETFInfo
@@ -20,6 +22,21 @@ from app.strategies.base import StrategyRegistry
 # Extra calendar days added to the requested lookback when fetching bars,
 # to absorb weekends, public holidays, and exchange closures.
 LOOKBACK_BUFFER = 30
+
+
+def _usable_crypto_window(code: str, bars: pd.DataFrame, cutoff: date) -> bool:
+    """Check only observable bars. Never roll an invalid close back to an old price."""
+    if retired(code, cutoff) or pd.Timestamp(bars["trade_date"].iloc[-1]).date() != cutoff:
+        return False
+    if bars["is_synthetic"].any():
+        return False
+    prices = bars[["open", "high", "low", "close", "raw_close"]].to_numpy(dtype=float)
+    if not np.isfinite(prices).all() or (prices <= 0).any():
+        return False
+    opening, high, low, closing, _ = prices.T
+    return bool(
+        ((low <= np.minimum(opening, closing)) & (high >= np.maximum(opening, closing))).all()
+    )
 
 
 def _fetch_bars(
@@ -32,7 +49,9 @@ def _fetch_bars(
     if price_repository.is_before_list_date(db, etf_code, end_date):
         return pd.DataFrame()
 
-    df = price_repository.get_bars(db, etf_code, start_date, end_date, adjusted=True)
+    df = price_repository.get_bars(
+        db, etf_code, start_date, end_date, adjusted=True, provenance=True
+    )
     if df.empty:
         return df
 
@@ -86,6 +105,9 @@ def run_strategy_on_instrument(
         return []
     as_of = pd.Timestamp(df["trade_date"].iloc[-1]).date()
 
+    if market == "crypto" and not _usable_crypto_window(etf_code, df, cutoff):
+        return []
+
     result = strategy.generate(df)
     if result is None:
         return []
@@ -110,7 +132,9 @@ def _fetch_universe_bars(
     end_date: date,
 ) -> pd.DataFrame:
     """Fetch adjusted daily bars for multiple instruments."""
-    df = price_repository.get_bars_for_codes(db, etf_codes, start_date, end_date, adjusted=True)
+    df = price_repository.get_bars_for_codes(
+        db, etf_codes, start_date, end_date, adjusted=True, provenance=True
+    )
     if df.empty:
         return df
 
@@ -158,15 +182,28 @@ def run_strategy_on_universe(
         infos = {}
         if db is not None:
             infos = {row.code: row for row in db.query(ETFInfo).filter(ETFInfo.code.in_(etf_codes))}
+        markets = {code: instrument_profile(code, infos.get(code))[0] for code in etf_codes}
         cutoffs = {
-            code: completed_through(instrument_profile(code, infos.get(code))[0], trade_date, now)
-            for code in etf_codes
+            code: completed_through(market, trade_date, now) for code, market in markets.items()
         }
         df = df.copy()
         df["trade_date"] = pd.to_datetime(df["trade_date"])
         df = df.loc[df["trade_date"] <= pd.to_datetime(df["etf_code"].map(cutoffs))]
         if df.empty:
             return []
+        # Exclude the entire suspect instrument *before* ranking its peers.
+        crypto = [code for code, market in markets.items() if market == "crypto"]
+        if crypto:
+            groups = df.loc[df["etf_code"].isin(crypto)].groupby("etf_code")
+            invalid = [
+                code
+                for code, bars in groups
+                if not _usable_crypto_window(code, bars, cutoffs[code])
+            ]
+            if invalid:
+                df = df.loc[~df["etf_code"].isin(invalid)].reset_index(drop=True)
+                if df.empty:
+                    return []
         latest = df.groupby("etf_code")["trade_date"].max()
         signals = strategy.generate_universe(df, trade_date)
         for signal in signals:

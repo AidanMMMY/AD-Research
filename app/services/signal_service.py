@@ -3,10 +3,12 @@
 from datetime import date
 from typing import Any
 
+from sqlalchemy import or_, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.etf import ETFInfo
 from app.models.etl import Signal, StrategyConfig
+from app.services.signal_quality import invalid_crypto_signal_ids
 from app.services.strategy_engine import run_strategy_on_instrument, run_strategy_on_universe
 
 
@@ -160,7 +162,30 @@ class SignalService:
         if trade_date:
             query = query.filter(Signal.trade_date == trade_date)
 
-        rows = query.order_by(Signal.created_at.desc()).limit(limit).all()
+        # Use a stable cursor when a quarantined row leaves space to fill.
+        # Concurrent insertions at the head must not repeat rows on the next page.
+        query = query.order_by(Signal.created_at.desc().nulls_last(), Signal.id.desc())
+        rows = []
+        cursor = None
+        while len(rows) < limit:
+            size = min(500, max(100 if cursor is not None else 1, limit - len(rows)))
+            batch = query
+            if cursor is not None:
+                if cursor.created_at is None:
+                    batch = query.filter(Signal.created_at.is_(None), Signal.id < cursor.id)
+                else:
+                    batch = query.filter(
+                        or_(
+                            Signal.created_at.is_(None),
+                            tuple_(Signal.created_at, Signal.id) < (cursor.created_at, cursor.id),
+                        )
+                    )
+            page = batch.limit(size).all()
+            invalid = invalid_crypto_signal_ids(self.db, ((sig, info) for sig, info, _ in page))
+            rows.extend(row for row in page if row[0].id not in invalid)
+            if len(page) < size:
+                break
+            cursor = page[-1][0]
         return [
             {
                 "id": sig.id,
@@ -176,7 +201,7 @@ class SignalService:
                 "extra_data": sig.extra_data,
                 "created_at": sig.created_at.isoformat() if sig.created_at else None,
             }
-            for sig, etf, strat in rows
+            for sig, etf, strat in rows[:limit]
         ]
 
     def get_signals_for_etf(

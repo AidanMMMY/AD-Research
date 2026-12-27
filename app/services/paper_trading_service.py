@@ -19,6 +19,7 @@ from app.data.providers.binance_provider import BinanceProvider
 from app.data.providers.yfinance_provider import YFinanceProvider
 from app.models.etf import ETFInfo
 from app.models.trading import PaperTradeAccount, PaperTradeOrder, PaperTradePosition
+from app.services.signal_quality import invalid_crypto_signal_ids
 
 if TYPE_CHECKING:
     from app.data.providers.base import DataProvider
@@ -647,7 +648,8 @@ class PaperTradingService:
             trade_date = date.today()
 
         signals = (
-            self.db.query(Signal)
+            self.db.query(Signal, ETFInfo)
+            .outerjoin(ETFInfo, Signal.etf_code == ETFInfo.code)
             .filter(Signal.trade_date == trade_date)
             .order_by(Signal.created_at.asc())
             .all()
@@ -658,7 +660,10 @@ class PaperTradingService:
         if not account:
             return orders
 
-        for sig in signals:
+        invalid = invalid_crypto_signal_ids(self.db, signals)
+        for sig, _ in signals:
+            if sig.id in invalid:
+                continue
             try:
                 if sig.signal_type == "BUY":
                     # Scale position by signal strength (quant P0-8).

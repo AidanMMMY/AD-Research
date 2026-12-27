@@ -28,7 +28,9 @@ def _compute_adj_close(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _bars_to_dataframe(bars: list[InstrumentDailyBar], adjusted: bool) -> pd.DataFrame:
+def _bars_to_dataframe(
+    bars: list[InstrumentDailyBar], adjusted: bool, *, provenance: bool = False
+) -> pd.DataFrame:
     """Convert ORM rows to a standard DataFrame.
 
     Always includes an ``etf_code`` column so callers can distinguish bars
@@ -40,6 +42,8 @@ def _bars_to_dataframe(bars: list[InstrumentDailyBar], adjusted: bool) -> pd.Dat
             "trade_date", "open", "high", "low", "close", "volume",
             "amount", "change_pct", "turnover_rate", "adj_factor",
         ]
+        if provenance:
+            columns.append("is_synthetic")
         if adjusted:
             columns.append("adj_close")
         return pd.DataFrame(columns=columns)
@@ -61,6 +65,8 @@ def _bars_to_dataframe(bars: list[InstrumentDailyBar], adjusted: bool) -> pd.Dat
                 "adj_factor": float(bar.adj_factor) if bar.adj_factor is not None else 1.0,
             }
         )
+        if provenance:
+            records[-1]["is_synthetic"] = bar.is_synthetic
     df = pd.DataFrame(records)
     df = df.sort_values("trade_date").reset_index(drop=True)
     df = _compute_adj_close(df)
@@ -76,6 +82,7 @@ def get_bars(
     end_date: date | None = None,
     *,
     adjusted: bool = False,
+    provenance: bool = False,
     limit: int | None = None,
 ) -> pd.DataFrame:
     """Fetch daily bars for a single instrument from the local database.
@@ -87,6 +94,7 @@ def get_bars(
         end_date: Inclusive end date. Defaults to today.
         adjusted: If True, include an ``adj_close`` column computed as
             ``close * adj_factor``.
+        provenance: Include the synthetic flag for input quality checks.
         limit: If provided, return at most the most recent ``limit`` bars
             within the date range (or overall if no dates are given).
 
@@ -103,7 +111,7 @@ def get_bars(
         )
         bars = list(db.scalars(stmt).all())
         bars.sort(key=lambda b: b.trade_date)
-        return _bars_to_dataframe(bars, adjusted=adjusted)
+        return _bars_to_dataframe(bars, adjusted=adjusted, provenance=provenance)
 
     stmt = (
         select(InstrumentDailyBar)
@@ -118,7 +126,7 @@ def get_bars(
     bars = list(db.scalars(stmt).all())
     if limit is not None:
         bars = bars[-limit:]
-    return _bars_to_dataframe(bars, adjusted=adjusted)
+    return _bars_to_dataframe(bars, adjusted=adjusted, provenance=provenance)
 
 
 def get_bars_for_codes(
@@ -128,10 +136,11 @@ def get_bars_for_codes(
     end_date: date | None = None,
     *,
     adjusted: bool = False,
+    provenance: bool = False,
 ) -> pd.DataFrame:
     """Fetch daily bars for multiple instruments."""
     if not codes:
-        return _bars_to_dataframe([], adjusted=adjusted)
+        return _bars_to_dataframe([], adjusted=adjusted, provenance=provenance)
 
     stmt = (
         select(InstrumentDailyBar)
@@ -144,7 +153,7 @@ def get_bars_for_codes(
         stmt = stmt.where(InstrumentDailyBar.trade_date <= end_date)
 
     bars = list(db.scalars(stmt).all())
-    return _bars_to_dataframe(bars, adjusted=adjusted)
+    return _bars_to_dataframe(bars, adjusted=adjusted, provenance=provenance)
 
 
 def get_latest_bar(db: Session, code: str) -> InstrumentDailyBar | None:
