@@ -549,3 +549,62 @@ def test_daily_evidence_size_and_truncation(subscription, monkeypatch, finish):
     else:
         assert verdict["status"] == "passed" and len(verdict["checks"]) == 2
         assert calls == ["DeepSeek-Flash", "MiniMax-M3.1-Flash"]
+
+
+@pytest.mark.parametrize(
+    ("body", "hint"),
+    [
+        ({"error": {"param": "messages", "message": "private data"}}, "messages"),
+        ({"detail": [{"loc": ["body", "max_tokens"], "input": "private data"}]}, "max_tokens"),
+        ({"error": {"code": "context_length_exceeded"}}, "context_length_exceeded"),
+        ({"detail": [{"loc": ["body", "messages", 1, "content"]}]}, "messages"),
+        ({"detail": [{"loc": ["body", "messages"]}, {"loc": ["body", "model"]}]}, "multiple"),
+        ({"detail": [{"loc": ["body", "private data"]}]}, "unspecified"),
+        ({"error": {"param": ["private data"], "code": {"field": "private data"}}}, "unspecified"),
+        ("private data describing max_tokens", "unspecified"),
+    ],
+)
+def test_422_telemetry_is_bounded_and_does_not_retry(subscription, monkeypatch, body, hint):
+    from app.services.llm.minimax_provider import MiniMaxProvider
+
+    attempts = []
+
+    def create(**kwargs):
+        attempts.append(kwargs["model"])
+        exc = RuntimeError("private data")
+        exc.status_code = 422
+        exc.body = body
+        exc.response = SimpleNamespace(headers={"retry-after": "150"})
+        raise exc
+
+    with trial.workflow("news_translate"):
+        provider = MiniMaxProvider()
+        monkeypatch.setattr(provider._client.chat.completions, "create", create)
+        for _ in range(2):
+            with pytest.raises(trial.TrialPaused):
+                provider.complete("private data", max_tokens=2048)
+    window = trial.report()["5h"]
+    stats = window["by_workflow"]["news_translate"]
+    assert len(attempts) == stats["calls"] == stats["http_422"] == 1
+    assert stats["http_429"] == stats["ok"] == 0
+    assert stats["validation_422"] == {hint: 1}
+    assert stats["invalid_http_200"] == 0
+    assert window["local_blocks"] == {"cooldown": 1}
+    assert trial.state()["retry_after"] >= 149
+    events = trial.get_redis_client().lrange(trial.PREFIX + "events", 0, -1)
+    assert "private" not in str(events) + str(window)
+
+
+def test_workflow_breakdown_legacy_events_separate_http_and_output():
+    rows = [
+        {"kind": "news_translate", "http": 422, "result": "upstream"},
+        {"kind": "news_translate", "http": 422, "result": "upstream", "validation": "private"},
+        {"kind": "news_translate", "http": 200, "result": "invalid_output", "finish": "length"},
+        {"kind": "news_translate", "http": 200, "result": "invalid_output", "finish": "private"},
+        {"kind": "news_translate", "http": 200, "result": "ok", "finish": "stop"},
+    ]
+    stats = trial._by_workflow(rows, [])["news_translate"]
+    assert stats["http_422"] == 2 and stats["validation_422"] == {"unrecorded": 2}
+    assert stats["ok"] == 1 and stats["invalid_http_200"] == 2
+    assert stats["invalid_finish"] == {"length": 1, "unknown": 1}
+    assert stats["writes"] is None and "private" not in str(stats)

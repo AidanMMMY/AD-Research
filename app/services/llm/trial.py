@@ -231,6 +231,51 @@ def observe():
         log.warning("M3 usage observation unavailable")
 
 
+# Preserve structured provider hints only. Never parse free text, include
+# field values, retain nested paths or infer a cause from the status alone.
+_REQUEST_FIELDS = (
+    "model",
+    "messages",
+    "temperature",
+    "max_tokens",
+    "max_completion_tokens",
+    "reasoning_effort",
+    "thinking",
+    "response_format",
+    "stream",
+    "tools",
+)
+_REQUEST_CODES = ("context_length_exceeded", "content_policy_violation")
+_HINTS = (*_REQUEST_FIELDS, *_REQUEST_CODES, "multiple", "unspecified")
+
+
+def _validation_hint(exc) -> str:
+    body = getattr(exc, "body", None)
+    if not isinstance(body, dict):
+        return "unspecified"
+    error = body.get("error", body)
+    if isinstance(error, dict):
+        if error.get("code") in _REQUEST_CODES:
+            return error["code"]
+        if error.get("param") in _REQUEST_FIELDS:
+            return error["param"]
+    fields = set()
+    detail = body.get("detail")
+    if isinstance(detail, list):
+        for item in detail[:16]:
+            loc = item.get("loc") if isinstance(item, dict) else None
+            if (
+                isinstance(loc, list)
+                and len(loc) >= 2
+                and loc[0] == "body"
+                and loc[1] in _REQUEST_FIELDS
+            ):
+                fields.add(loc[1])
+    if len(fields) > 1:
+        return "multiple"
+    return next(iter(fields), "unspecified")
+
+
 def classify(exc):
     status = getattr(exc, "status_code", None)
     body = getattr(exc, "body", None)
@@ -341,6 +386,8 @@ def reservation():
                     with contextlib.suppress(Exception):
                         q = quota(r)
                 seconds = _delay(r, reason, q, after)
+                if status == 422:
+                    event["validation"] = _validation_hint(exc)
                 event.update(
                     result=reason, http=status or event.get("http"), code=code, cooldown=seconds
                 )
@@ -410,16 +457,35 @@ def _by_workflow(rows, writes):
                 "total": sum(values) if values else None,
                 "reported_calls": len(values),
             }
+        validation = Counter(
+            e["validation"] if e.get("validation") in _HINTS else "unrecorded"
+            for e in events
+            if e.get("http") == 422
+        )
+        invalid = Counter(
+            (
+                e["finish"]
+                if e.get("finish") in ("stop", "length", "content_filter", "other")
+                else "unknown"
+            )
+            for e in events
+            if e.get("http") == 200 and e.get("result") == "invalid_output"
+        )
         result[kind] = {
             "calls": len(events),
             "requested_models": dict(Counter(e["requested"] for e in events if e.get("requested"))),
             "returned_models": dict(Counter(e["model"] for e in events if e.get("model"))),
             "ok": sum(e["result"] == "ok" for e in events),
             "http_429": sum(e.get("http") == 429 for e in events),
+            "http_422": validation.total(),
+            "validation_422": dict(validation),
+            "invalid_http_200": invalid.total(),
+            "invalid_finish": dict(invalid),
             "tokens": tokens,
             "writes": (
                 {k: sum(w[k] for w in outcomes) for k in ("selected", "saved", "cached")}
-                if outcomes else None
+                if outcomes
+                else None
             ),
         }
     return result
