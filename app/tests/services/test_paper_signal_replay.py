@@ -405,3 +405,69 @@ def test_cn_full_market_snapshot_only_shared_for_scheduled_sizing(replay, monkey
     if count:
         assert orders[0].quantity == 5
         assert orders[0].price == 11
+
+
+@pytest.mark.parametrize("stalled", ["sizing", "valuation", "execution"])
+def test_stalled_adapter_cannot_fill_late_or_start_another_request(
+    replay, monkeypatch, capsys, stalled
+):
+    from threading import Event, get_ident
+
+    from app.core import paper_trade_lease as jobs
+    from app.core.paper_progress import PaperRunProgress
+
+    svc, _, provider = replay
+    if stalled == "valuation":
+        svc.place_order(1, CODE, "BUY", Decimal("1"))
+    svc.db.rollback()
+    provider.reset_mock()
+    svc._providers["us"] = provider
+    owner = get_ident()
+    observed = []
+    release = Event()
+    monkeypatch.setattr(jobs, "_QUOTE_WAIT_SECONDS", 0.25)
+
+    def slow_read(codes):
+        observed.append(get_ident())
+        if len(observed) == (1 if stalled == "sizing" else 2):
+            release.wait(5)
+        return pd.DataFrame([{"etf_code": codes[0], "price": 10}])
+
+    provider.fetch_realtime_quotes.side_effect = slow_read
+    try:
+        with (
+            pytest.raises(jobs.PaperQuoteTimeout),
+            jobs.paper_trade_lease() as lease,
+            PaperRunProgress() as report,
+        ):
+            svc.progress = report
+            svc.quote_lease = lease
+            svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)
+        assert '"state":"quote_timeout"' in capsys.readouterr().out
+        assert not svc.db.in_transaction()
+        assert not jobs.get_redis_client().exists("lock:paper_trade_auto")
+        assert observed and owner not in observed
+        with jobs.paper_trade_lease() as other, pytest.raises(jobs.PaperQuoteTimeout):
+            other.read_quote(lambda: pytest.fail("another provider started"))
+    finally:
+        release.set()
+        assert jobs._quote_slot.acquire(timeout=2)
+        jobs._quote_slot.release()
+    assert svc.db.query(PaperTradeOrder).count() == int(stalled == "valuation")
+    assert svc.get_account(1).cash == (990 if stalled == "valuation" else 1000)
+    assert report.quotes[f"{stalled}.us"]["errors"] == 1
+
+
+def test_scheduled_reader_distinguishes_upstream_timeout_and_recovers(replay):
+    from app.core import paper_trade_lease as jobs
+
+    svc, _, provider = replay
+    svc._providers["us"] = provider
+    svc.db.rollback()
+    with jobs.paper_trade_lease() as lease:
+        svc.quote_lease = lease
+        provider.fetch_realtime_quotes.side_effect = TimeoutError()
+        assert not svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)
+        provider.fetch_realtime_quotes.side_effect = None
+        assert len(svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)) == 1
+    assert svc.db.query(PaperTradeOrder).count() == 1

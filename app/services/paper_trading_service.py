@@ -10,12 +10,14 @@ limit price is better than or equal to the market price.
 
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING
 
 from sqlalchemy import exists
 from sqlalchemy.orm import Session
 
+from app.core.paper_trade_lease import PaperBudgetExpired
 from app.data.providers.akshare_provider import AkshareProvider
 from app.data.providers.binance_provider import BinanceProvider
 from app.data.providers.yfinance_provider import YFinanceProvider
@@ -110,6 +112,67 @@ def _incompatible_auto_route(code: str, info: ETFInfo | None) -> bool:
     return "." in code
 
 
+def _market_provider(providers: dict[str, "DataProvider"], instrument_code: str) -> "DataProvider":
+    """Select the appropriate provider based on instrument code suffix.
+
+    Returns the provider instance for the given market. Raises
+    PaperTradingError if no provider is available for the market.
+    """
+    # Determine market from code suffix
+    if instrument_code.endswith(".SH") or instrument_code.endswith(".SZ"):
+        market = "cn"
+    elif instrument_code.endswith(".HK"):
+        market = "hk"
+    elif instrument_code.endswith(".US"):
+        market = "us"
+    else:
+        # No suffix: assume crypto (BTC, ETH, etc.)
+        market = "crypto"
+
+    # Return cached provider if available
+    if market in providers:
+        return providers[market]
+
+    # Create provider based on market
+    if market == "cn":
+        provider = AkshareProvider()
+        # Health check warns but doesn't block - actual fetch errors are more informative
+        if not provider.check_health():
+            import logging
+            logging.warning("AkshareProvider health check failed, but allowing use")
+        providers[market] = provider
+        return provider
+
+    elif market == "hk":
+        # 港股暂不支持，返回明确错误
+        raise PaperTradingError("该市场暂无可用行情源: 港股")
+
+    elif market == "us":
+        provider = YFinanceProvider()
+        if not provider.check_health():
+            import logging
+            logging.warning("YFinanceProvider health check failed, but allowing use")
+        providers[market] = provider
+        return provider
+
+    elif market == "crypto":
+        provider = BinanceProvider()
+        # Health check warns but doesn't block - network issues may be transient
+        if not provider.check_health():
+            import logging
+            logging.warning("BinanceProvider health check failed, but allowing use")
+        providers[market] = provider
+        return provider
+
+    # Fallback (should not reach here)
+    raise PaperTradingError(f"未知市场: {instrument_code}")
+
+
+def _scheduled_prices(providers: dict[str, "DataProvider"], codes: list[str]) -> dict[str, Decimal]:
+    provider = _market_provider(providers, codes[0])
+    return _quote_prices(provider.fetch_realtime_quotes(codes), codes)
+
+
 class PaperTradingService:
     """Simulated trading with market-aware provider selection.
 
@@ -130,6 +193,7 @@ class PaperTradingService:
     def __init__(self, db: Session):
         self.db = db
         self.progress: PaperRunProgress | None = None
+        self.quote_lease: PaperTradeLease | None = None
         self._providers: dict[str, DataProvider] = {}
 
     def _read_quotes(self, codes: list[str], stage: str) -> dict[str, Decimal]:
@@ -137,8 +201,14 @@ class PaperTradingService:
         start = observer.start_quote() if observer else 0.0
         prices = None
         try:
-            provider = self._get_provider(codes[0])
-            prices = _quote_prices(provider.fetch_realtime_quotes(codes), codes)
+            if self.quote_lease is not None:
+                # The adapter thread only sees its own cache and public symbols.
+                prices = self.quote_lease.read_quote(
+                    partial(_scheduled_prices, self._providers, list(codes))
+                )
+            else:
+                provider = self._get_provider(codes[0])
+                prices = _quote_prices(provider.fetch_realtime_quotes(codes), codes)
             return prices
         finally:
             if observer:
@@ -147,59 +217,7 @@ class PaperTradingService:
                 )
 
     def _get_provider_for_code(self, instrument_code: str) -> "DataProvider":
-        """Select the appropriate provider based on instrument code suffix.
-
-        Returns the provider instance for the given market. Raises
-        PaperTradingError if no provider is available for the market.
-        """
-        # Determine market from code suffix
-        if instrument_code.endswith(".SH") or instrument_code.endswith(".SZ"):
-            market = "cn"
-        elif instrument_code.endswith(".HK"):
-            market = "hk"
-        elif instrument_code.endswith(".US"):
-            market = "us"
-        else:
-            # No suffix: assume crypto (BTC, ETH, etc.)
-            market = "crypto"
-
-        # Return cached provider if available
-        if market in self._providers:
-            return self._providers[market]
-
-        # Create provider based on market
-        if market == "cn":
-            provider = AkshareProvider()
-            # Health check warns but doesn't block - actual fetch errors are more informative
-            if not provider.check_health():
-                import logging
-                logging.warning("AkshareProvider health check failed, but allowing use")
-            self._providers[market] = provider
-            return provider
-
-        elif market == "hk":
-            # 港股暂不支持，返回明确错误
-            raise PaperTradingError("该市场暂无可用行情源: 港股")
-
-        elif market == "us":
-            provider = YFinanceProvider()
-            if not provider.check_health():
-                import logging
-                logging.warning("YFinanceProvider health check failed, but allowing use")
-            self._providers[market] = provider
-            return provider
-
-        elif market == "crypto":
-            provider = BinanceProvider()
-            # Health check warns but doesn't block - network issues may be transient
-            if not provider.check_health():
-                import logging
-                logging.warning("BinanceProvider health check failed, but allowing use")
-            self._providers[market] = provider
-            return provider
-
-        # Fallback (should not reach here)
-        raise PaperTradingError(f"未知市场: {instrument_code}")
+        return _market_provider(self._providers, instrument_code)
 
     def _get_provider(self, instrument_code: str) -> "DataProvider":
         """Get provider for a single instrument. Convenience method."""
@@ -339,7 +357,7 @@ class PaperTradingService:
             market_price = self._read_quotes([instrument_code], "execution").get(instrument_code)
             if market_price is None:
                 raise PaperTradingError("未取得该标的唯一有效的报价，本次模拟委托未成交")
-        except PaperTradingError:
+        except (PaperTradingError, PaperBudgetExpired):
             raise
         except Exception as exc:
             raise PaperTradingError("暂时无法获取行情，本次模拟委托未成交") from exc
@@ -505,6 +523,8 @@ class PaperTradingService:
                 lease.check_budget()
             try:
                 quotes.update(self._read_quotes(group, "valuation"))
+            except PaperBudgetExpired:
+                raise
             except Exception:
                 # Keep the stored valuation when this provider is unavailable.
                 continue
@@ -893,6 +913,8 @@ class PaperTradingService:
                         if cn_until is None or monotonic() >= cn_until:
                             try:
                                 cn_prices = self._read_quotes(sorted(cn_codes), "sizing")
+                            except PaperBudgetExpired:
+                                raise
                             except Exception:
                                 cn_prices = {}
                             cn_until = monotonic() + 15
@@ -991,7 +1013,7 @@ class PaperTradingService:
         """Fetch the latest price for a single instrument using market-specific provider."""
         try:
             return self._read_quotes([instrument_code], "sizing").get(instrument_code)
-        except PaperTradingError:
-            return None
+        except PaperBudgetExpired:
+            raise
         except Exception:
             return None

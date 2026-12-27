@@ -1815,6 +1815,7 @@ def run_paper_trade_auto():
                         service = PaperTradingService(db)
                         lease.checkpoint()
                         service.progress = progress
+                        service.quote_lease = lease
                         service.auto_trade_from_signals(account_id, scheduler_lease=lease)
                 except (PaperLeaseLost, PaperBudgetExpired):
                     raise

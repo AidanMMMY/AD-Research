@@ -1,9 +1,13 @@
 """Renew the scheduled paper-trade lock only while its owner makes progress."""
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, wait
 from contextlib import contextmanager
+from threading import Lock as ThreadLock
+from threading import Thread
 from time import monotonic
+from typing import TypeVar
 
 from redis.exceptions import RedisError
 from redis.lock import Lock
@@ -21,6 +25,15 @@ class PaperBudgetExpired(RuntimeError):
     """End a partial simulation without retrying it or claiming lock loss."""
 
 
+class PaperQuoteTimeout(PaperBudgetExpired):
+    """A blocking provider must not hold the scheduler or place a late order."""
+
+
+_T = TypeVar("_T")
+_QUOTE_WAIT_SECONDS = 90
+_quote_slot = ThreadLock()
+
+
 class PaperTradeLease:
     def __init__(self, lock: Lock):
         self._lock = lock
@@ -32,6 +45,37 @@ class PaperTradeLease:
         # Cooperative cutoff across all accounts. Never interrupt a DB commit.
         if monotonic() >= self._deadline:
             raise PaperBudgetExpired("Scheduled simulation reached its 20 minute budget")
+
+    def read_quote(self, read: Callable[[], _T]) -> _T:
+        """Only a read-only adapter belongs here, never a DB session or fill callback."""
+        self.check_budget()
+        if not _quote_slot.acquire(blocking=False):
+            raise PaperQuoteTimeout("Prior scheduled quote still pending")
+        future: Future[_T] = Future()
+
+        def run() -> None:
+            try:
+                result = read()
+            except BaseException as exc:
+                _quote_slot.release()
+                future.set_exception(exc)
+            else:
+                _quote_slot.release()
+                future.set_result(result)
+
+        try:
+            # At most one outstanding adapter, even across scheduled runs. A hung
+            # library cannot keep the process alive during a later normal restart.
+            Thread(target=run, name="paper-quote", daemon=True).start()
+        except BaseException:
+            _quote_slot.release()
+            raise
+        timeout = min(_QUOTE_WAIT_SECONDS, max(0, self._deadline - monotonic()))
+        done, _ = wait([future], timeout=timeout)
+        self.check_budget()
+        if not done:
+            raise PaperQuoteTimeout("Scheduled quote wait expired")
+        return future.result()
 
     def checkpoint(self, *, before_fill: bool = False) -> None:
         # No independent timer that could keep a stalled operation alive.
