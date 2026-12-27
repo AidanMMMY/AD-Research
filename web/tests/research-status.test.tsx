@@ -157,3 +157,53 @@ it('opens the latest LHB disclosure before historical ranks and defers hidden ta
   await screen.findByText('暂无融资融券数据');
   expect(urls().some(x => x.includes('margin'))).toBe(true);
 });
+
+it('shows event evidence without treating missing labels as neutral or triggering generation', async () => {
+  const event = {
+    id: 75, title: 'Original headline', title_zh: '就业与劳资观察', event_category: 'labor',
+    importance: 4, source: 'source', market: 'us', published_at: '2026-12-27T00:02:00Z',
+    signal_direction: 'neutral', sentiment_label: null, url: 'https://example.org/a',
+    summary_zh: '摘录译文', symbols: [{ symbol: 'AAA.US' }],
+  };
+  vi.mocked(client.get).mockImplementation(async url => {
+    if (url === '/signals/latest') return { data: { items: [] } };
+    return { data: { has_more: false, items: [
+      event,
+      { ...event, id: 76, title_zh: null, sentiment_label: 'neutral', link_only: true,
+        url: 'javascript:invalid', summary_zh: '标题来源不得渲染', symbols: [] },
+    ] } };
+  });
+  page(<SignalDashboard />);
+  const headline = await screen.findByRole('link', { name: '就业与劳资观察' });
+  expect(headline).toHaveAttribute('href', '/news/75');
+  expect(screen.getByText('未判定')).toBeInTheDocument();
+  expect(screen.getAllByText('中性')).toHaveLength(1);
+  expect(screen.getByText(/未判定 1 条/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /AAA.US/ })).toHaveAttribute('href', '/instruments/AAA.US');
+  expect(screen.getByRole('link', { name: /查看原文/ })).toHaveAttribute('href', event.url);
+  expect(screen.getByText('Original headline')).toBeInTheDocument();
+  expect(screen.queryByText(/标题来源不得渲染/)).toBeNull();
+  expect(screen.queryByText('生成')).toBeNull();
+});
+
+it('sends restored category and threshold before the server limit and uses the strategy family', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(client.get).mockImplementation(async url => url === '/signals/latest'
+    ? { data: { items: [{ id: 1, etf_code: 'ABC.US', strategy_type: 'rsi', strategy_family: 'mean_reversion',
+        strategy_id: 2, signal_type: 'HOLD', strength: 0 }] } }
+    : { data: { items: [] } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/signals?event=health&market=macro&importance=4']}
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SignalDashboard />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await screen.findByText('暂无事件信号');
+  expect(client.get).toHaveBeenCalledWith('/news/event-signals', {
+    params: { days: 7, limit: 50, market: 'macro', category: ['health'], importance_min: 4 },
+  });
+  expect(screen.getByText('均值回归 #2')).toBeInTheDocument();
+  expect(screen.getByText('公共卫生')).toBeInTheDocument();
+});

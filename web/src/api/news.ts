@@ -78,7 +78,7 @@ export const newsApi = {
    * Event-driven signals derived from classified news articles.
    * Returns a flat list of signals with direction, importance and
    * affected symbols. The backend is expected to classify articles by
-   * event category and derive a bullish / bearish / neutral stance.
+   * event category and derive article tone when a sentiment label exists.
    */
   eventSignals(params: EventSignalsParams = {}): Promise<{ data: EventSignalsResponse }> {
     return client.get<EventSignalsResponse>('/news/event-signals', { params });

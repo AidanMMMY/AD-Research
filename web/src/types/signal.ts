@@ -5,6 +5,7 @@ export interface Signal {
   strategy_id: number;
   strategy_name?: string;
   strategy_type?: string;
+  strategy_family?: string | null;
   etf_code: string;
   etf_name?: string;
   name_zh?: string | null;
@@ -20,11 +21,9 @@ export interface SignalListResponse {
 }
 
 export interface SignalGenerateRequest {
-  strategy_id?: number;
-  strategy_type?: string;
+  strategy_id: number;
   etf_code: string;
   trade_date?: string;
-  event_signal_id?: number;
 }
 
 export interface SignalGenerateResponse {

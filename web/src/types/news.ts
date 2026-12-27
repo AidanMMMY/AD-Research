@@ -325,11 +325,13 @@ export interface EventSignal {
   event_category: string;
   importance: ImportanceLevel;
   sentiment_score: number | null;
-  sentiment_label: SentimentLabel | null;
+  sentiment_label: SentimentLabel | 'bullish' | 'bearish' | null;
   published_at: string;
   summary: string | null;
+  summary_zh?: string | null;
+  link_only?: boolean;
   symbols: NewsSymbol[];
-  signal_direction: 'bullish' | 'bearish' | 'neutral';
+  signal_direction: 'bullish' | 'bearish' | 'neutral' | 'unknown';
   signal_strength: number;
 }
 
@@ -337,13 +339,17 @@ export interface EventSignal {
 export interface EventSignalsParams {
   days?: number;
   market?: NewsMarket | string;
+  category?: string[];
   event_category?: string[];
+  importance_min?: number;
   limit?: number;
 }
 
 /** Response shape for ``GET /news/event-signals``. */
 export interface EventSignalsResponse {
   items: EventSignal[];
+  has_more?: boolean;
+  as_of?: string;
 }
 
 /** Theme weight in retail sentiment aggregation. */

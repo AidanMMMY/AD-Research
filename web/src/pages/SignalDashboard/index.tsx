@@ -2,15 +2,12 @@ import { CandidateBar } from '@/components/workflow/ResearchTools';
 import './styles.css';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Table, Select, Row, Col, Space, Slider, Tooltip, message, Pagination } from 'antd';
+import EventSignals from './EventSignals';
+import { Table, Select, Row, Col, Space, Pagination } from 'antd';
 import {
   CaretUpOutlined,
   CaretDownOutlined,
   MinusOutlined,
-  StarFilled,
-  LinkOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
@@ -32,10 +29,7 @@ import { clickableRow, clickableProps } from '@/utils/a11y';
 import { buildSignalDashboardContext } from '@/utils/helpContext';
 import { getQuickQuestions } from '@/utils/helpPrompts';
 import { signalDateSummary, signalDay } from '@/utils/signalEvidence';
-import { formatRelative, formatDateTime } from '@/utils/datetime';
-import { newsApi, signalApi } from '@/api';
 import type { Signal } from '@/types/signal';
-import type { EventSignal, NewsMarket } from '@/types/news';
 
 const SIGNAL_VARIANTS: Record<string, ThemeTagVariant> = {
   BUY: 'rise',
@@ -72,78 +66,6 @@ const FAMILY_LABELS: Record<string, string> = {
   event: '事件驱动',
 };
 
-/** Event category display labels (mirrors backend LLM prompt taxonomy). */
-const EVENT_CATEGORY_LABELS: Record<string, string> = {
-  earnings: '财报',
-  'm&a': '并购',
-  product: '产品',
-  macro: '宏观',
-  regulation: '监管',
-  guidance: '指引',
-  analyst: '分析师',
-  legal: '法律',
-  rumor: '传闻',
-  geopolitics: '地缘',
-  central_bank: '央行',
-  election: '选举',
-  trade_war: '贸易战',
-  sanction: '制裁',
-  other: '其他',
-};
-
-const EVENT_CATEGORY_OPTIONS = [
-  { label: '全部', value: 'all' },
-  ...Object.entries(EVENT_CATEGORY_LABELS).map(([value, label]) => ({ label, value })),
-];
-
-const MARKET_OPTIONS: { label: string; value: NewsMarket | 'all' }[] = [
-  { label: '全部', value: 'all' },
-  { label: 'A股', value: 'cn_a' },
-  { label: '美股', value: 'us' },
-  { label: '加密', value: 'crypto' },
-];
-
-const DIRECTION_VARIANTS: Record<EventSignal['signal_direction'], ThemeTagVariant> = {
-  bullish: 'rise',
-  bearish: 'fall',
-  neutral: 'neutral',
-};
-
-const DIRECTION_ICONS: Record<EventSignal['signal_direction'], React.ReactNode> = {
-  bullish: <CaretUpOutlined aria-hidden="true" className="signal-dashboard__type-icon" />,
-  bearish: <CaretDownOutlined aria-hidden="true" className="signal-dashboard__type-icon" />,
-  neutral: <MinusOutlined aria-hidden="true" className="signal-dashboard__type-icon" />,
-};
-
-const DIRECTION_LABELS: Record<EventSignal['signal_direction'], string> = {
-  bullish: '看多',
-  bearish: '看空',
-  neutral: '中性',
-};
-
-function formatSummary(value: string | null, max = 120): string {
-  if (!value) return '';
-  const trimmed = value.replace(/\s+/g, ' ').trim();
-  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
-}
-
-/** 5-star importance indicator, shared by the desktop column and the
- *  mobile row-list side column. */
-function ImportanceStars({ value }: { value: number | null }) {
-  const filled = value ? Math.max(0, Math.min(5, value)) : 0;
-  return (
-    <span className="signal-dashboard__importance" aria-label={`重要性 ${filled} / 5`}>
-      {Array.from({ length: 5 }).map((_, i) => (
-        <StarFilled
-          key={i}
-          className={`signal-dashboard__star ${i < filled ? 'signal-dashboard__star--filled' : 'signal-dashboard__star--empty'}`}
-          aria-hidden="true"
-        />
-      ))}
-    </span>
-  );
-}
-
 export default function SignalDashboard() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -157,53 +79,6 @@ export default function SignalDashboard() {
   // Client-side pagination state for the mobile row-lists (desktop
   // tables keep their own built-in pagination).
   const [signalPage, setSignalPage] = useState(1);
-  const [eventPage, setEventPage] = useState(1);
-
-  // Event signals state and filters
-  const [eventCategoryFilter, setEventCategoryFilter] = useState<string>('all');
-  const [eventMarketFilter, setEventMarketFilter] = useState<NewsMarket | 'all'>('all');
-  const [eventImportanceMin, setEventImportanceMin] = useState<number>(1);
-
-  const eventQuery = useQuery({
-    queryKey: ['news-event-signals', eventMarketFilter, eventCategoryFilter, eventImportanceMin],
-    queryFn: async () => {
-      const params = {
-        days: 7,
-        limit: 50,
-        market: eventMarketFilter === 'all' ? undefined : eventMarketFilter,
-        event_category: eventCategoryFilter === 'all' ? undefined : [eventCategoryFilter],
-        importance_min: eventImportanceMin as 1 | 2 | 3 | 4 | 5,
-      };
-      const res = await newsApi.eventSignals(params);
-      return res.data;
-    },
-    refetchInterval: 60_000,
-    staleTime: 60_000,
-  });
-
-  const {
-    isLoading: eventSignalsLoading,
-    dataUpdatedAt: eventSignalsUpdatedAt,
-  } = eventQuery;
-
-  const eventSignalsData = readableData(eventQuery);
-  const eventSignals = useMemo<EventSignal[]>(() => eventSignalsData?.items ?? [], [eventSignalsData]);
-
-  const filteredEventSignals = useMemo(() => {
-    return eventSignals.filter((item) => {
-      if (eventCategoryFilter !== 'all' && item.event_category !== eventCategoryFilter) {
-        return false;
-      }
-      if (eventMarketFilter !== 'all' && item.market !== eventMarketFilter) {
-        return false;
-      }
-      if (item.importance < eventImportanceMin) {
-        return false;
-      }
-      return true;
-    });
-  }, [eventSignals, eventCategoryFilter, eventMarketFilter, eventImportanceMin]);
-
   const items = useMemo<Signal[]>(() => signals?.items ?? [], [signals]);
 
   const filteredItems = useMemo(() => {
@@ -214,7 +89,7 @@ export default function SignalDashboard() {
       if (typeFilter !== 'all' && item.signal_type !== typeFilter) {
         return false;
       }
-      if (familyFilter !== 'all' && item.strategy_type !== familyFilter) {
+      if (familyFilter !== 'all' && (item.strategy_family || item.strategy_type) !== familyFilter) {
         return false;
       }
       return true;
@@ -236,30 +111,13 @@ export default function SignalDashboard() {
     (safeSignalPage - 1) * MOBILE_PAGE_SIZE,
     safeSignalPage * MOBILE_PAGE_SIZE,
   );
-  const safeEventPage = Math.min(
-    eventPage,
-    Math.max(1, Math.ceil(filteredEventSignals.length / MOBILE_PAGE_SIZE)),
-  );
-  const pagedEventSignals = filteredEventSignals.slice(
-    (safeEventPage - 1) * MOBILE_PAGE_SIZE,
-    safeEventPage * MOBILE_PAGE_SIZE,
-  );
-
-  const handleGenerateSignal = async (signal: EventSignal, symbol: string) => {
-    try {
-      await signalApi.generate({
-        strategy_type: 'event',
-        etf_code: symbol,
-        event_signal_id: signal.id,
-      });
-      message.success(`已为 ${symbol} 生成事件驱动信号`);
-    } catch (err) {
-      message.error('生成信号失败，请稍后重试');
-    }
-  };
-
   const columns = [
-    { title: '策略ID', dataIndex: 'strategy_id', width: 80, responsive: ['md'] as Array<'md' | 'lg' | 'xl' | 'sm' | 'xs' | 'xxl'>, render: (v: any) => <span className="tabular-nums">{v}</span> },
+    {
+      title: '策略', dataIndex: 'strategy_id',
+      render: (id: number, item: Signal) => (
+        <span>{FAMILY_LABELS[item.strategy_family || item.strategy_type || ''] || item.strategy_type} #{id}</span>
+      ),
+    },
     {
       title: '标的',
       dataIndex: 'etf_code',
@@ -347,142 +205,6 @@ export default function SignalDashboard() {
     },
   ];
 
-  const eventColumns = [
-    {
-      title: '事件分类',
-      dataIndex: 'event_category',
-      width: 100,
-      render: (v: string) => {
-        const label = v ? EVENT_CATEGORY_LABELS[v] || v : '未分类';
-        return <ThemeTag variant="accent">{label}</ThemeTag>;
-      },
-    },
-    {
-      title: '标题',
-      dataIndex: 'title',
-      render: (v: string, record: EventSignal) => (
-        /* 外链只挂标题/链接图标，整行不再跳外站（2026-08-25 收窄） */
-        <span className="signal-dashboard__event-title">
-          <LinkOutlined
-            className="signal-dashboard__event-link"
-            {...clickableProps((e) => {
-              e.stopPropagation();
-              window.open(record.url, '_blank', 'noopener,noreferrer');
-            })}
-          />
-          <span
-            {...clickableProps((e) => {
-              e.stopPropagation();
-              window.open(record.url, '_blank', 'noopener,noreferrer');
-            }, { role: 'link' })}
-          >
-            {v}
-          </span>
-        </span>
-      ),
-    },
-    {
-      title: '来源+时间',
-      dataIndex: 'source',
-      width: 160,
-      responsive: ['md'] as Array<'md' | 'lg' | 'xl' | 'sm' | 'xs' | 'xxl'>,
-      render: (_: string, record: EventSignal) => (
-        <div className="signal-dashboard__event-meta">
-          <span>{record.source}</span>
-          <Tooltip title={formatDateTime(record.published_at)}>
-            <span className="signal-dashboard__event-time">
-              {formatRelative(record.published_at)}
-            </span>
-          </Tooltip>
-        </div>
-      ),
-    },
-    {
-      title: '重要性',
-      dataIndex: 'importance',
-      width: 110,
-      render: (v: number | null) => <ImportanceStars value={v} />,
-    },
-    {
-      title: '信号方向',
-      dataIndex: 'signal_direction',
-      width: 90,
-      render: (v: EventSignal['signal_direction']) => (
-        <ThemeTag variant={DIRECTION_VARIANTS[v]}>
-          {DIRECTION_ICONS[v]}
-          <span>{DIRECTION_LABELS[v]}</span>
-        </ThemeTag>
-      ),
-    },
-    {
-      title: '标的',
-      dataIndex: 'symbols',
-      width: 180,
-      render: (symbols: EventSignal['symbols']) => (
-        <Space size="small" wrap className="signal-dashboard__symbols">
-          {symbols.length > 0 ? (
-            symbols.map((s) => (
-              <span
-                key={s.symbol}
-                className="signal-dashboard__symbol-wrapper"
-                {...clickableProps((e) => {
-                  e.stopPropagation();
-                  navigate(`/instruments/${s.symbol}`);
-                })}
-              >
-                <InstrumentCodeTag
-                  code={s.symbol}
-                  name={s.name}
-                  name_zh={s.name_zh}
-                />
-              </span>
-            ))
-          ) : (
-            <span className="signal-dashboard__no-symbol">—</span>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: '摘要',
-      dataIndex: 'summary',
-      responsive: ['lg'] as Array<'lg' | 'xl' | 'md' | 'sm' | 'xs' | 'xxl'>,
-      render: (v: string | null) => {
-        const text = formatSummary(v);
-        return (
-          <Tooltip title={v || ''}>
-            <span className="signal-dashboard__event-summary">{text || '—'}</span>
-          </Tooltip>
-        );
-      },
-    },
-    {
-      title: '',
-      key: 'generate-signal',
-      width: 80,
-      render: (_: unknown, record: EventSignal) => {
-        const firstSymbol = record.symbols[0]?.symbol;
-        return (
-          <span
-            role="button"
-            tabIndex={0}
-            className="signal-dashboard__generate-link"
-            {...clickableProps((e) => {
-              e.stopPropagation();
-              if (firstSymbol) {
-                handleGenerateSignal(record, firstSymbol);
-              } else {
-                message.warning('该事件未关联标的');
-              }
-            })}
-          >
-            <ThunderboltOutlined /> 生成
-          </span>
-        );
-      },
-    },
-  ];
-
   const handleOpenHelp = () => {
     open({
       pageType: 'signal_dashboard',
@@ -544,7 +266,7 @@ export default function SignalDashboard() {
                     ? `${typeFilter}-${familyFilter}`
                     : 'all'
                 }`}
-                headers={['strategy_id', 'etf_code', 'etf_name', 'trade_date', 'as_of_date', 'signal_type', 'strength', 'strategy_type']}
+                headers={['strategy_id', 'etf_code', 'etf_name', 'trade_date', 'as_of_date', 'signal_type', 'strength', 'strategy_type', 'strategy_family']}
                 successPrefix="已导出信号"
               />
             </Space>
@@ -567,7 +289,7 @@ export default function SignalDashboard() {
                   <Select
                     aria-label="信号类型"
                     value={typeFilter}
-                    onChange={setTypeFilter}
+                    onChange={value => { setTypeFilter(value); setSignalPage(1); }}
                     options={typeOptions}
                     className="ad-w-full"
                   />
@@ -576,7 +298,7 @@ export default function SignalDashboard() {
                   <Select
                     aria-label="策略家族"
                     value={familyFilter}
-                    onChange={setFamilyFilter}
+                    onChange={value => { setFamilyFilter(value); setSignalPage(1); }}
                     options={familyOptions}
                     placeholder="按策略家族筛选"
                     className="ad-w-full"
@@ -618,7 +340,7 @@ export default function SignalDashboard() {
                         <span className="tabular-nums">信号 {signalDay(record.trade_date) ?? '—'}</span>
                         <span className="tabular-nums">行情 {signalDay(record.extra_data?.as_of_date) ?? '未记录'}</span>
                         {record.strategy_type && (
-                          <span>{FAMILY_LABELS[record.strategy_type] ?? record.strategy_type}</span>
+                          <span>{FAMILY_LABELS[record.strategy_family || record.strategy_type] ?? record.strategy_type}</span>
                         )}
                       </div>
                     </div>
@@ -670,180 +392,7 @@ export default function SignalDashboard() {
         </Panel>
       </div>
 
-      {/* Event-driven signals panel */}
-      <div data-onboard="event-signals-panel" className="signal-dashboard__event-panel">
-        <Panel
-          variant="default"
-          title="事件信号"
-          extra={
-            <Space size="small">
-              <DataFreshnessHint at={eventSignalsData ? eventSignalsUpdatedAt : undefined} prefix="上次刷新" />
-              <ExportButton
-                rows={filteredEventSignals as unknown as Record<string, unknown>[]}
-                filename={`event-signals-${eventCategoryFilter}-${eventMarketFilter}`}
-                headers={['id', 'title', 'source', 'published_at', 'market', 'event_category', 'importance', 'signal_direction']}
-                successPrefix="已导出事件信号"
-              />
-            </Space>
-          }
-        >
-          <ContextHint
-            hintId="event-signals-table"
-            title="事件信号怎么读"
-            placement="top"
-            trigger="click"
-            content={
-              <>
-                事件信号从分类新闻中提炼，标注方向、重要性及受影响标的。每 60 秒自动刷新，点击标题可阅读原文，点击「生成」可为首个关联标的创建事件驱动策略信号。
-              </>
-            }
-          >
-            <FilterToolbar total={eventSignalsData?.items ? filteredEventSignals.length : undefined} className="signal-dashboard__toolbar">
-              <Row gutter={[12, 12]} align="middle">
-                <Col xs={12} sm={8} md={5}>
-                  <Select
-                    aria-label="事件分类"
-                    value={eventCategoryFilter}
-                    onChange={setEventCategoryFilter}
-                    options={EVENT_CATEGORY_OPTIONS}
-                    placeholder="事件分类"
-                    className="ad-w-full"
-                  />
-                </Col>
-                <Col xs={12} sm={8} md={4}>
-                  <Select
-                    aria-label="市场"
-                    value={eventMarketFilter}
-                    onChange={setEventMarketFilter}
-                    options={MARKET_OPTIONS}
-                    placeholder="市场"
-                    className="ad-w-full"
-                  />
-                </Col>
-                <Col xs={24} sm={8} md={6}>
-                  <div className="signal-dashboard__importance-filter">
-                    <span className="signal-dashboard__importance-label">重要性 ≥ {eventImportanceMin}</span>
-                    <Slider
-                      min={1}
-                      max={5}
-                      step={1}
-                      value={eventImportanceMin}
-                      onChange={setEventImportanceMin}
-                      marks={{ 1: '1', 5: '5' }}
-                    />
-                  </div>
-                </Col>
-              </Row>
-            </FilterToolbar>
-          </ContextHint>
-
-          <QueryStatusAlert label="事件信号" query={eventQuery} />
-          {!eventSignalsData?.items ? (
-            eventQuery.isPending ? <LoadingBlock size="md" /> : eventQuery.isError ? null : <span>信号数据未知</span>
-          ) : isMobile ? (
-            /* Mobile: hairline row-list. 点标题开原文（外链唯一入口）；
-               生成 stays as an inline action in the meta line. */
-            <>
-              <div className="row-list">
-                {pagedEventSignals.map((record) => {
-                  const firstSymbol = record.symbols[0]?.symbol;
-                  return (
-                    <div
-                      key={record.id}
-                      /* 2026-08-25：整行跳外站太隐晦，行不再可点；
-                         外链收窄为标题触发。 */
-                      className="hairline-row signal-dashboard-mrow"
-                    >
-                      <div className="signal-dashboard-mrow__main">
-                        <div className="signal-dashboard-mrow__title">
-                          <span
-                            {...clickableProps(
-                              () => window.open(record.url, '_blank', 'noopener,noreferrer'),
-                              { role: 'link' },
-                            )}
-                          >
-                            {record.title}
-                          </span>
-                        </div>
-                        <div className="signal-dashboard-mrow__meta">
-                          <ThemeTag variant="accent">
-                            {record.event_category
-                              ? EVENT_CATEGORY_LABELS[record.event_category] || record.event_category
-                              : '未分类'}
-                          </ThemeTag>
-                          <span>{record.source}</span>
-                          <span>{formatRelative(record.published_at)}</span>
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            className="signal-dashboard__generate-link"
-                            {...clickableProps((e) => {
-                              e.stopPropagation();
-                              if (firstSymbol) {
-                                handleGenerateSignal(record, firstSymbol);
-                              } else {
-                                message.warning('该事件未关联标的');
-                              }
-                            })}
-                          >
-                            <ThunderboltOutlined /> 生成
-                          </span>
-                        </div>
-                      </div>
-                      <div className="signal-dashboard-mrow__side">
-                        <ThemeTag variant={DIRECTION_VARIANTS[record.signal_direction]}>
-                          {DIRECTION_ICONS[record.signal_direction]}
-                          <span>{DIRECTION_LABELS[record.signal_direction]}</span>
-                        </ThemeTag>
-                        <span className="signal-dashboard-mrow__stars">
-                          <ImportanceStars value={record.importance} />
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-                {filteredEventSignals.length === 0 && !eventSignalsLoading && (
-                  <EmptyState
-                    title="暂无事件信号"
-                    description="当前没有符合条件的事件驱动信号，请调整筛选或稍后重试"
-                  />
-                )}
-              </div>
-              <Pagination
-                current={safeEventPage}
-                pageSize={MOBILE_PAGE_SIZE}
-                total={filteredEventSignals.length}
-                onChange={setEventPage}
-                size="small"
-                showSizeChanger={false}
-                className="signal-dashboard__pagination"
-              />
-            </>
-          ) : (
-          <div className="ad-table-scroll">
-            <Table
-              dataSource={filteredEventSignals}
-              columns={eventColumns}
-              rowKey="id"
-              size="small"
-              loading={eventSignalsLoading}
-              scroll={{ x: 'max-content' }}
-              pagination={{ pageSize: 20 }}
-              locale={{
-                emptyText: (
-                  <EmptyState
-                    title="暂无事件信号"
-                    description="当前没有符合条件的事件驱动信号，请调整筛选或稍后重试"
-                  />
-                ),
-              }}
-              /* 2026-08-25：整行点击 window.open 外站太隐晦，已移除；
-                 外链收窄为「标题 / 链接图标」触发。 */
-            />
-          </div>
-          )}
-        </Panel>
-      </div>
+      <EventSignals layoutReady={!signalsQuery.isPending} />
 
       <SignalDetailDrawer
         signal={selectedSignal}
