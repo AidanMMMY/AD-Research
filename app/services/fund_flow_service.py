@@ -12,9 +12,10 @@ import logging
 from datetime import date
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
+from app.data.lhb import compare_daily, disclosure_window
 from app.data.pipelines.fund_flow import FundFlowPipeline
 from app.models.etf import ETFInfo
 from app.models.fund_flow import (
@@ -24,6 +25,7 @@ from app.models.fund_flow import (
     MarketFundFlow,
     SectorFundFlow,
 )
+from app.models.microstructure import LhbRecord
 
 logger = logging.getLogger(__name__)
 
@@ -371,13 +373,28 @@ def list_signals(
     )
     total = db.execute(count_stmt).scalar() or 0
     rows = db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+    # Link only this result page, using the complete exchange code and trading date.
+    # An absent key is different from a disclosure without a usable daily value.
+    keys = [(r.trade_date, r.ts_code) for r, _, _ in rows if r.lhb_net_buy is not None]
+    daily = {}
+    if keys:
+        disclosures = select(
+            LhbRecord.trade_date, LhbRecord.ts_code, LhbRecord.reason, LhbRecord.lhb_net_amount
+        ).where(tuple_(LhbRecord.trade_date, LhbRecord.ts_code).in_(keys))
+        for day, code, reason, amount in db.execute(disclosures):
+            values = daily.setdefault((day, code), set())
+            if amount is not None and disclosure_window(reason) == "daily":
+                values.add(amount)
     items = []
     for signal, name_zh, name in rows:
         label = next(
             (n.strip() for n in (name_zh, name) if n and n.strip() not in ("", signal.ts_code)),
             None,
         )
-        items.append({**_signal_to_dict(signal), "name": label})
+        evidence = None
+        if signal.lhb_net_buy is not None:
+            evidence = compare_daily(signal.lhb_net_buy, daily.get((signal.trade_date, signal.ts_code)))
+        items.append({**_signal_to_dict(signal), "name": label, "lhb_evidence": evidence})
 
     return {
         "items": items,

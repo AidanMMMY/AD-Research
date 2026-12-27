@@ -1,5 +1,5 @@
 import { useMarketQuery } from '@/hooks/useMarketQuery';
-import { CapitalHeader, CapitalLink, capitalPath, sessionDate } from '../Capital';
+import { CapitalHeader, CapitalLink, DisclosureEvidence, capitalPath, sessionDate } from '../Capital';
 import dayjs from 'dayjs';
 import '@/components/market-summary.css';
 import { type ReactNode } from 'react';
@@ -149,7 +149,8 @@ export default function MicrostructurePage() {
   const unverified = north && needsCheck(north);
   const from = !allDates ? new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date()) : undefined;
   const filters = {page:lhbPage, page_size:20, ts_code:debouncedTicker};
-  const lhbParams = {...filters, start_date:day, end_date:day};
+  const order = choice('order', ['asc', 'desc'] as const, 'desc');
+  const lhbParams = {...filters, start_date:day, end_date:day, sort_dir:order === 'asc' ? order : undefined};
   const marginParams = {...filters, exchange:marginExchange, start_date:selected, end_date:selected};
   const releaseParams = {...filters, start_date:selected ?? from, end_date:selected};
 
@@ -185,9 +186,13 @@ export default function MicrostructurePage() {
     { title: '代码', dataIndex: 'ts_code', key: 'ts_code', width: 110, render: (v: string) => <InstrumentCodeTag code={v} /> },
     { title: '名称', dataIndex: 'name', key: 'name', width: 100, ellipsis: true },
     { title: '涨跌幅', dataIndex: 'pct_change', key: 'pct_change', width: 90, className: 'tabular-nums', align:'right', render: (v: number | null) => <ReturnTagPct value={v} /> },
+    { title: '披露净买额', dataIndex: 'lhb_net_amount', key: 'lhb_net_amount', width: 136, className: 'tabular-nums', align:'right',
+      render: (v: number | null, row) => <>
+        <span style={{ color: getReturnColor(v) }}>{formatMoney(v)}</span>
+        <DisclosureEvidence row={row}/>
+      </> },
     { title: '榜单买入', dataIndex: 'lhb_buy_amount', align: 'right', width: 110, render: (v:number|null) => formatMoney(v) },
     { title: '榜单卖出', dataIndex: 'lhb_sell_amount', align: 'right', width: 110, render: (v:number|null) => formatMoney(v) },
-    { title: '净买额', dataIndex: 'lhb_net_amount', key: 'lhb_net_amount', width: 120, className: 'tabular-nums', align:'right', render: (v: number | null) => <span style={{ color: getReturnColor(v) }}>{formatMoney(v)}</span> },
     { title: '原因', dataIndex: 'reason', key: 'reason', render: (v:string,r) => <span className="capital-reason">{windowLabel(r)} · {v || '—'}</span> },
   ];
 
@@ -276,6 +281,7 @@ export default function MicrostructurePage() {
       </div>
       <div className="mobile-list-item__tags">
         <span className="mobile-list-item__meta tabular-nums">{r.trade_date}</span>
+        <DisclosureEvidence row={r}/>
         {r.reason && <span className="mobile-list-item__meta">{r.reason}</span>}
       </div>
     </div>
@@ -407,14 +413,17 @@ export default function MicrostructurePage() {
               {!selected && ((tab==='lhb' && !ticker && summary?.lhb?.trade_date) || tab==='releases') &&
                 <Segmented options={[{label:tab==='lhb'?'最新交易日':'今日起',value:'latest'},{label:'全部记录',value:'history'}]}
                 value={allDates?'history':'latest'} onChange={v=>update({scope:v,page:null})}/>}
-              {tab !== 'hsgt' && (ticker || selected || allDates || marginExchange || lhbPage>1) &&
-                <Button type="link" onClick={()=>update({code:null,date:null,page:null,exchange:null,scope:null})}>重置</Button>}
+              {tab === 'lhb' && <Segmented aria-label="披露净买额排序" value={order}
+                options={[{label:'净买优先',value:'desc'},{label:'净卖优先',value:'asc'}]}
+                onChange={v=>update({order:v === 'asc' ? v : null,page:null})}/>}
+              {tab !== 'hsgt' && (ticker || selected || allDates || marginExchange || lhbPage>1 || order==='asc') &&
+                <Button type="link" onClick={()=>update({code:null,date:null,page:null,exchange:null,scope:null,order:null})}>重置</Button>}
               <CapitalLink to={capitalPath('fund-flow',tab==='lhb'?day:tab==='margin'?selected:undefined,'signals')}>资金信号</CapitalLink>
             </div>
             <div className="capital-meta micro-basis" role="status">
               <b>{activeQuery.total ?? '—'} 条</b>
               {{
-                lhb:(day || '全部历史')+' · 按披露净买额降序 · 同股可多次上榜，跨周期金额不可相加',
+                lhb:(day || '全部历史')+' · 披露净买额'+(order==='asc'?'升序':'降序')+' · 占比以披露期市场成交额为分母，同股跨期不可相加',
                 hsgt:'近 30 天市场汇总，不受个股及日期筛选影响'+(uncheckedCount ? ' · '+uncheckedCount+' 条缺买卖分项，原始零值待核' : ''),
                 margin:(selected || '全部历史')+' · 当前采集上交所样本，融资余额为存量，缺值不计为零',
                 releases:(selected || from && '今日起' || '全部历史')+' · 计划解禁数量不代表实际减持量',
@@ -423,7 +432,7 @@ export default function MicrostructurePage() {
           </>}
           tabBarGutter={isMobile ? 12 : 26}
           activeKey={tab}
-          onChange={next => update({tab:next,page:null,scope:null,exchange:null,
+          onChange={next => update({tab:next,page:null,scope:null,exchange:null,order:null,
             date: next==='releases' || tab==='releases' ? null : selected})}
           items={[
             {

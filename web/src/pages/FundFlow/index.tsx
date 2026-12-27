@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMarketQuery } from '@/hooks/useMarketQuery';
 import ErrorState from '@/components/ErrorState';
-import { CapitalHeader, CapitalLink, CapitalSwitch, capitalPath } from '../Capital';
+import { CapitalHeader, CapitalLink, CapitalSwitch, SignalEvidence, capitalPath } from '../Capital';
 import './styles.css';
 
 import { useMemo, useState } from 'react';
@@ -132,11 +132,11 @@ function SectorTrace({row}: {row:SectorFundFlow}) {
       <b>观测合计 {moneyCell(points.reduce((sum,p)=>sum+p.main_net_inflow,0))}</b>
     </div>
     <div className="trace-plot">{points.map(p=>
-      <Tooltip key={p.trade_date} title={p.trade_date+' · '+formatMoney(p.main_net_inflow)}>
-        <span tabIndex={0} aria-label={p.trade_date+' 净流入 '+formatMoney(p.main_net_inflow)}>
+      <Tooltip key={p.trade_date} trigger={['hover','focus','click']} title={p.trade_date+' · '+formatMoney(p.main_net_inflow)}>
+        <button type="button" aria-label={p.trade_date+' 净流入 '+formatMoney(p.main_net_inflow)}>
           <i style={{height:Math.abs(p.main_net_inflow)*48/limit+'%', background:'var(--color-'+signClass(p.main_net_inflow)+')',
             [p.main_net_inflow>=0?'bottom':'top']:'50%'}}/>
-        </span>
+        </button>
       </Tooltip>)}</div>
     <div className="trace-endpoints"><span>{points[0].trade_date}</span><span>{points[points.length-1].trade_date}</span></div>
   </div>;
@@ -355,8 +355,8 @@ export default function FundFlowPage() {
       title: '龙虎榜净买',
       dataIndex: 'lhb_net_buy',
       key: 'lhb_net_buy',
-      width: 120,
-      render: (v: number | null) => moneyCell(v),
+      width: 135,
+      render: (v: number | null, row) => <>{moneyCell(v)}<SignalEvidence row={row}/></>,
     },
     {
       title: '最近披露户数变化',
@@ -683,7 +683,7 @@ export default function FundFlowPage() {
     if (!quickSignal) return [];
     const cells: QuickMetric[] = [
       {
-        label: '综合得分',
+        label: '综合得分 · '+quickSignal.trade_date,
         value: (
           <span
             className={`fund-flow__score-cell__chip fund-flow__score-cell__chip--${scoreClass(quickSignal.composite_score)}`}
@@ -697,6 +697,9 @@ export default function FundFlowPage() {
       { label: '交叉核对', value: <CapitalLink to={capitalPath('microstructure',quickSignal.trade_date,'lhb',quickSignal.ts_code)}>该股龙虎榜</CapitalLink> },
       { label: '资金趋势', value: <FlowSparklineCell tsCode={quickSignal.ts_code} asOf={quickSignal.trade_date}/> },
     ];
+    if (quickSignal.lhb_net_buy != null) {
+      cells.push({label:'同日龙虎榜', value:<SignalEvidence row={quickSignal}/>});
+    }
     if (quickSignal.shareholder_count_change != null) {
       cells.push({label:'股东户数公告日', value:quickSignal.shareholder_notice_date ?? '历史未记录'});
     }
@@ -752,7 +755,7 @@ export default function FundFlowPage() {
         )}
         {record.lhb_net_buy != null && (
           <span className="mobile-list-item__meta">
-            龙虎榜 {moneyCell(record.lhb_net_buy)}
+            龙虎榜 {moneyCell(record.lhb_net_buy)}<SignalEvidence row={record}/>
           </span>
         )}
         {record.shareholder_count_change != null && (
@@ -953,7 +956,7 @@ export default function FundFlowPage() {
             <ExportButton
               rows={signalRows as unknown as Record<string, unknown>[]}
               filename={`fundflow-signals-${detailDate ?? dateParam ?? 'latest'}`}
-              headers={['trade_date', 'ts_code', 'name', 'composite_score', 'main_net_inflow', 'margin_net_change', 'lhb_net_buy', 'shareholder_count_change', 'ah_premium', 'block_trade_net', 'method_version', 'shareholder_notice_date']}
+              headers={['trade_date', 'ts_code', 'name', 'composite_score', 'main_net_inflow', 'margin_net_change', 'lhb_net_buy', 'lhb_evidence', 'shareholder_count_change', 'ah_premium', 'block_trade_net', 'method_version', 'shareholder_notice_date']}
               successPrefix="已导出综合信号榜"
             />
           </div>
@@ -1298,6 +1301,7 @@ export default function FundFlowPage() {
             「查看详情」再跳完整标的页 */}
         <InstrumentQuickSheet
           fromList="/fund-flow"
+          showLatestQuote={false}
           open={!!quickSignal}
           onClose={() => setQuickSignal(null)}
           code={quickSignal?.ts_code ?? null}

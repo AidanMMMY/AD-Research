@@ -73,7 +73,8 @@ export interface FlowSignal {
   trade_date: string;
   main_net_inflow: number;
   margin_net_change: number;
-  lhb_net_buy: number;
+  lhb_net_buy: number | null;
+  lhb_evidence?: 'no_disclosure' | 'no_daily_amount' | 'conflicting_daily' | 'same_amount' | 'different_amount' | null;
   shareholder_count_change: number;
   ah_premium: number;
   block_trade_net: number;

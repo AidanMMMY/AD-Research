@@ -400,3 +400,44 @@ def test_summary_only_ranks_unique_unambiguous_daily_disclosures(client, db_sess
     items = client.get("/api/v1/microstructure/lhb").json()["items"]
     assert len(items) == 7
     assert {r["disclosure_window"] for r in items} == {"daily", "multi", "unknown"}
+
+
+def test_lhb_units_and_arithmetic_are_explicit(client, db_session):
+    good = dict(_lhb_row(), net_buy_amt=2)
+    zero = dict(_lhb_row("000002.SZ", lhb_net=0), net_buy_amt=0, lhb_sell_amount=30_000_000)
+    mismatch = dict(_lhb_row("000003.SZ"), net_buy_amt=1_000_000, lhb_sell_amount=29_000_100)
+    missing = dict(_lhb_row("000004.SZ"), net_buy_amt=2, amount=0, lhb_sell_amount=None)
+    other = dict(_lhb_row("000005.SZ"), net_buy_amt=2, source="other")
+    negative = dict(_lhb_row("000006.SZ", lhb_net=-1_000_000), net_buy_amt=-2,
+                    lhb_sell_amount=31_000_000)
+    rounded = dict(zero, ts_code="000007.SZ", net_buy_amt=-0.0001)
+    inconsistent = dict(mismatch, ts_code="000008.SZ", net_buy_amt=2)
+    _seed_lhb(db_session, [good, zero, mismatch, missing, other, negative, rounded, inconsistent])
+    rows = {r["ts_code"]: r for r in client.get("/api/v1/microstructure/lhb").json()["items"]}
+    assert rows["000001.SZ"]["lhb_net_amount"] == 1_000_000
+    assert rows["000001.SZ"]["net_buy_amt"] == 2  # legacy percentage
+    assert rows["000001.SZ"]["net_buy_pct"] == 2
+    assert rows["000001.SZ"]["net_amount_check"] == "matched"
+    assert rows["000002.SZ"]["net_buy_pct"] == 0
+    assert rows["000003.SZ"]["net_buy_pct"] is None
+    assert rows["000003.SZ"]["net_amount_check"] == "mismatch"
+    assert rows["000004.SZ"]["net_buy_pct"] is None
+    assert rows["000004.SZ"]["net_amount_check"] == "incomplete"
+    assert rows["000005.SZ"]["net_buy_pct"] is None
+    assert rows["000006.SZ"]["net_buy_pct"] == -2
+    assert rows["000007.SZ"]["net_buy_pct"] is None
+    assert rows["000008.SZ"]["net_buy_pct"] is None
+
+
+def test_lhb_ascending_sorts_by_net_amount_across_dates(client, db_session):
+    _seed_lhb(db_session, [
+        _lhb_row("000001.SZ", trade_date=date(2026, 12, 21), lhb_net=100),
+        _lhb_row("000002.SZ", trade_date=date(2026, 12, 22), lhb_net=-100),
+        _lhb_row("000003.SZ", trade_date=date(2026, 12, 23), lhb_net=-100),
+        _lhb_row("000004.SZ", trade_date=date(2026, 12, 20), lhb_net=None),
+    ])
+    url = "/api/v1/microstructure/lhb?sort_dir=asc&page_size=2"
+    first, second = (client.get(f"{url}&page={n}").json()["items"] for n in (1, 2))
+    assert [r["ts_code"] for r in first + second] == [
+        "000003.SZ", "000002.SZ", "000001.SZ", "000004.SZ"
+    ]

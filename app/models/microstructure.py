@@ -60,7 +60,7 @@ class LhbRecord(Base):
     total_buy = Column(Numeric(20, 4), comment="总买入额 (元)")
     total_sell = Column(Numeric(20, 4), comment="总卖出额 (元)")
     total_net = Column(Numeric(20, 4), comment="总净额 (元)")
-    net_buy_amt = Column(Numeric(20, 4), comment="买方净额 (元)")
+    net_buy_amt = Column(Numeric(20, 4), comment="历史字段，AKShare 存净买额占总成交比 (%)")
 
     buy_seat_count = Column(Integer, comment="买方营业部个数")
     sell_seat_count = Column(Integer, comment="卖方营业部个数")

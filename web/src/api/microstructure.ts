@@ -20,7 +20,10 @@ export interface LhbRecord {
   total_buy?: number | null;
   total_sell?: number | null;
   total_net?: number | null;
+  /** @deprecated Raw source field. AKShare stores percentage points here. */
   net_buy_amt?: number | null;
+  net_buy_pct?: number | null;
+  net_amount_check?: 'matched' | 'mismatch' | 'incomplete';
   buy_seat_count?: number | null;
   sell_seat_count?: number | null;
   reason: string;

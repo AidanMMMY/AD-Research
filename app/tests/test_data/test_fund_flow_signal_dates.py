@@ -198,3 +198,45 @@ def test_shareholder_source_date_round_trip_keeps_contributions_numeric(
     assert row.score_breakdown and all(isinstance(v, (int, float)) for v in row.score_breakdown.values())
     assert "method_version" not in row.score_breakdown
     assert db_session.query(FlowSignal).one().score_breakdown["shareholder_notice_date"] == PREV.isoformat()
+
+
+def test_daily_disclosures_reconcile_once_per_code_without_using_legacy_ratio(db_session):
+    from app.models.microstructure import LhbRecord
+    from scripts.audit_lhb_evidence import audit
+
+    for code, reason, amount in [
+        (1, "日振幅", 0), (1, "当日换手", 0), (2, "连续三日累计", 5),
+        (3, "日跌", 4), (3, "日振幅", 1), (4, "日振幅", 2), (5, "日振幅", 20),
+    ]:
+        db_session.add(LhbRecord(ts_code=f"60000{code}.SH", trade_date=DAY, reason=reason,
+                                 name="sample", lhb_net_amount=amount, net_buy_amt=amount / 10,
+                                 amount=1000))
+    for code, value in [(1, 0), (2, 5), (3, 1), (4, 0.2), (6, 7)]:
+        db_session.add(FlowSignal(ts_code=f"60000{code}.SH", trade_date=DAY, lhb_net_buy=value,
+                                  score_breakdown={"method_version": 2} if code == 1 else None))
+    db_session.add(FlowSignal(ts_code="600005.SH", trade_date=PREV, lhb_net_buy=20))
+    db_session.flush()
+    result = audit(db_session, DAY)
+    assert result["disclosures"] == result["row_counts_nonexclusive"]["verified_pct"] == 7
+    assert result["unique_daily_amount_codes"] == 3
+    assert result["daily_without_signal_amount"] == 1
+    assert result["signal_amount_codes"] == 5
+    assert result["signal_comparison"] == {
+        "v2": {"same_amount": 1},
+        "legacy_or_unknown": {
+            "no_daily_amount": 1, "conflicting_daily": 1, "different_amount": 1, "no_disclosure": 1,
+        },
+    }
+    assert audit(db_session, PREV)["disclosures"] == 0
+    rows = list_signals(db_session, trade_date=DAY)["items"]
+    assert {r["ts_code"]: r["lhb_evidence"] for r in rows} == {
+        "600001.SH": "same_amount",
+        "600002.SH": "no_daily_amount",
+        "600003.SH": "conflicting_daily",
+        "600004.SH": "different_amount",
+        "600006.SH": "no_disclosure",
+    }
+    previous = list_signals(db_session, ts_code="600005.SH")["items"][0]
+    assert previous["trade_date"] == PREV.isoformat()
+    assert previous["lhb_evidence"] == "no_disclosure"
+    assert previous["lhb_net_buy"] == 20

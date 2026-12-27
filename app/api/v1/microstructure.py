@@ -46,7 +46,7 @@ def list_lhb(
     ts_code: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
-    sort_dir: str = Query("desc"),
+    sort_dir: str = Query("desc", description="按披露净买额 asc / desc，缺失排末尾"),
     db: Session = Depends(get_db),
 ) -> LhbRecordListResponse:
     """Return a paginated list of 龙虎榜 (LHB) records."""

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CapitalSwitch, capitalPath, sessionDate } from '@/pages/Capital';
+import { CapitalSwitch, DisclosureEvidence, SignalEvidence, capitalPath, sessionDate } from '@/pages/Capital';
 import { relatedPath } from '@/navigation';
 import { fundFlowApi } from '@/api/fundFlow';
 import client from '@/api/client';
@@ -33,4 +33,24 @@ it('exposes a selected view and native button actions',()=>{
   expect(screen.getByRole('button',{pressed:true})).toHaveTextContent('signals');
   fireEvent.click(screen.getByRole('button',{pressed:false}));
   expect(select).toHaveBeenCalledWith('sector');
+});
+
+it('keeps a zero amount separate from missing evidence and names conflicts', () => {
+  const {rerender} = render(<SignalEvidence row={{lhb_net_buy:0,lhb_evidence:'same_amount'}}/>);
+  expect(screen.getByText('单日金额相符')).toBeVisible();
+  rerender(<SignalEvidence row={{lhb_net_buy:200,lhb_evidence:'different_amount'}}/>);
+  expect(screen.getByText('与单日金额不符')).toBeVisible();
+  rerender(<SignalEvidence row={{lhb_net_buy:null}}/>);
+  expect(screen.queryByText('与单日金额不符')).toBeNull();
+});
+
+it('renders turnover percentages in points and preserves the separate amount check', () => {
+  const {rerender} = render(<DisclosureEvidence row={{net_buy_pct:-2,net_amount_check:'mismatch'}}/>);
+  expect(screen.getByText('占成交 -2.00%')).toBeVisible();
+  expect(screen.getByText('买卖差额不符')).toBeVisible();
+  rerender(<DisclosureEvidence row={{net_buy_pct:null,net_amount_check:'incomplete'}}/>);
+  expect(screen.queryByText(/占成交/)).toBeNull();
+  expect(screen.getByText('买卖分项待核')).toBeVisible();
+  rerender(<DisclosureEvidence row={{net_buy_pct:0.0001,net_amount_check:'matched'}}/>);
+  expect(screen.getByText('占成交 0.0001%')).toBeVisible();
 });

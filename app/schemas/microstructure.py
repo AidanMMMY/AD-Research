@@ -5,7 +5,7 @@ data classes (龙虎榜 / 沪深港通 / 融资融券 / 限售解禁).
 """
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,12 +29,18 @@ class LhbRecordBase(BaseModel):
 
     lhb_buy_amount: float | None = None
     lhb_sell_amount: float | None = None
-    lhb_net_amount: float | None = None
+    lhb_net_amount: float | None = Field(None, description="披露净买额（元）")
+    net_buy_pct: float | None = Field(None, description="经成交额核对的披露净买额占比（%）")
+    net_amount_check: Literal["matched", "mismatch", "incomplete"] = Field(
+        "incomplete", description="买入减卖出与披露净买额是否相符，容差 0.01 元"
+    )
 
     total_buy: float | None = None
     total_sell: float | None = None
     total_net: float | None = None
-    net_buy_amt: float | None = None
+    net_buy_amt: float | None = Field(
+        None, deprecated=True, description="历史原值，AKShare 存百分数。请用 net_buy_pct 或 lhb_net_amount"
+    )
 
     buy_seat_count: int | None = None
     sell_seat_count: int | None = None

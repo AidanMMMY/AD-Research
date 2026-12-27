@@ -153,6 +153,9 @@ it('opens the latest LHB disclosure before historical ranks and defers hidden ta
   fireEvent.click(screen.getByText('全部记录'));
   await screen.findByText(/全部历史/);
   expect(urls()).toContain('/microstructure/lhb?page=1&page_size=20');
+  fireEvent.click(screen.getByText('净卖优先'));
+  await screen.findByText(/披露净买额升序/);
+  expect(urls()).toContain('/microstructure/lhb?page=1&page_size=20&sort_dir=asc');
   fireEvent.click(screen.getByRole('tab',{name:/融资融券/}));
   await screen.findByText('暂无融资融券数据');
   expect(urls().some(x => x.includes('margin'))).toBe(true);

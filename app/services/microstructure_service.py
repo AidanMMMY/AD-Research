@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from app.data.lhb import disclosure_window
+from app.data.lhb import check_amounts, disclosure_window
 from app.models.microstructure import (
     HsgtFlow,
     LhbRecord,
@@ -63,8 +63,12 @@ def list_lhb(
         stmt = stmt.where(LhbRecord.trade_date <= end_date)
         count_stmt = count_stmt.where(LhbRecord.trade_date <= end_date)
 
-    sort_col = LhbRecord.lhb_net_amount if sort_dir_norm == "desc" else LhbRecord.trade_date
-    stmt = stmt.order_by((sort_col.desc() if sort_dir_norm == "desc" else sort_col.asc()).nulls_last(), LhbRecord.trade_date.desc(), LhbRecord.id)
+    net = LhbRecord.lhb_net_amount
+    stmt = stmt.order_by(
+        (net.desc() if sort_dir_norm == "desc" else net.asc()).nulls_last(),
+        LhbRecord.trade_date.desc(),
+        LhbRecord.id,
+    )
 
     total = db.execute(count_stmt).scalar() or 0
     rows = db.execute(
@@ -380,7 +384,10 @@ def get_facets(db: Session) -> dict[str, list[str]]:
 
 
 def _lhb_to_dict(r: LhbRecord) -> dict[str, Any]:
+    pct, check = check_amounts(r)
     return {
+        "net_buy_pct": pct,
+        "net_amount_check": check,
         "id": r.id,
         "trade_date": r.trade_date.isoformat() if r.trade_date else None,
         "ts_code": r.ts_code,

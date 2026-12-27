@@ -70,3 +70,14 @@
   .capital-tools { margin-bottom: 10px; }
   .capital-meta { gap: 6px 12px; font-size: 12px; }
 }
+
+.capital-evidence {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.capital-evidence[data-caution="true"] { color: var(--color-warning); }

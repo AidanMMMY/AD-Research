@@ -11,6 +11,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.data.lhb import AmountEvidence
+
 # ---------------------------------------------------------------------------
 # 1. 个股资金流
 # ---------------------------------------------------------------------------
@@ -141,6 +143,9 @@ class FlowSignalBase(BaseModel):
     main_net_inflow: float | None = None
     margin_net_change: float | None = None
     lhb_net_buy: float | None = None
+    lhb_evidence: AmountEvidence | None = Field(
+        None, description="与站内同日同代码的单日龙虎榜披露净买额核对，不改写历史评分"
+    )
     shareholder_count_change: float | None = None
     ah_premium: float | None = None
     block_trade_net: float | None = None

@@ -38,6 +38,8 @@ export interface InstrumentQuickSheetProps {
    *  ``/etfs/{code}``. Disable for universes the endpoint does not
    *  cover and pass ``metrics`` instead. Default true. */
   withFundamentals?: boolean;
+  /** Hide undated latest prices and their request for historical research views. */
+  showLatestQuote?: boolean;
   /** Extra caller-supplied metric cells (e.g. crypto 24h volume). */
   metrics?: QuickMetric[];
 }
@@ -73,19 +75,20 @@ export default function InstrumentQuickSheet({
   detailPath,
   fromList,
   withFundamentals = true,
+  showLatestQuote = true,
   metrics,
 }: InstrumentQuickSheetProps) {
   const navigate = useNavigate();
   const { data: detail, isLoading: detailLoading } = useInstrumentDetail(
     withFundamentals && open && code ? code : '',
   );
-  const { data: spark } = useSparkline({ code, days: 30, enabled: open && !!code });
+  const { data: spark } = useSparkline({ code, days: 30, enabled: showLatestQuote && open && !!code });
 
   const shownName = detail?.name ?? name ?? code ?? '';
   const shownNameZh = detail?.name_zh ?? nameZh;
 
   const metricCells = useMemo<QuickMetric[]>(() => {
-    const cells: QuickMetric[] = [];
+    const cells: QuickMetric[] = [...(metrics ?? [])];
     if (withFundamentals && detail) {
       if (detail.market) cells.push({ label: '市场', value: detail.market });
       if (detail.category) cells.push({ label: '分类', value: detail.category });
@@ -97,7 +100,6 @@ export default function InstrumentQuickSheet({
       if (detail.board) cells.push({ label: '板块', value: detail.board });
       if (detail.fund_manager) cells.push({ label: '管理公司', value: detail.fund_manager });
     }
-    if (metrics) cells.push(...metrics);
     return cells;
   }, [withFundamentals, detail, metrics]);
 
@@ -131,24 +133,24 @@ export default function InstrumentQuickSheet({
             <InstrumentCodeTag code={code} name={shownName} name_zh={shownNameZh} />
           </div>
 
-          <div className="quick-sheet__price-row">
+          {showLatestQuote && <div className="quick-sheet__price-row">
             <span className="tabular-nums quick-sheet__price">
               {price != null
                 ? (formatPrice ? formatPrice(price) : price.toFixed(2))
                 : NULL_PLACEHOLDER}
             </span>
             {changePct != null && <ReturnTagPct value={changePct} />}
-          </div>
+          </div>}
 
-          <div className="quick-sheet__sparkline">
+          {showLatestQuote && <div className="quick-sheet__sparkline">
             {spark?.points && spark.points.length > 0 ? (
               <Sparkline data={spark.points} width="100%" height={56} strokeWidth={1.5} />
             ) : (
               <span className="mobile-list-item__meta">近 30 日走势暂无数据</span>
             )}
-          </div>
+          </div>}
 
-          {withFundamentals && detailLoading ? (
+          {withFundamentals && detailLoading && !metricCells.length ? (
             <LoadingBlock size="sm" />
           ) : metricCells.length > 0 ? (
             <div className="quick-sheet__metrics">
