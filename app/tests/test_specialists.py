@@ -82,3 +82,47 @@ def test_correction_keeps_original_and_never_sends_archive(db_session, monkeypat
         len(revisions.current_edition(db_session, "week", revisions.ISSUE).payload["topics"]) == 3
     )
     assert db_session.get(OpportunityEdition, ("week", revisions.ISSUE)).payload == payload
+
+
+def test_notebook_records_interruption_without_model_payload(db_session, monkeypatch):
+    """Publish only checked desks. No retry or indirect calls after a broken batch."""
+    from app.services.digest import indirect
+
+    now = datetime(2026, 12, 27, 2, tzinfo=UTC)
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setenv("RESEARCH_NOTEBOOKS", "1")
+    for index, title in enumerate(["比亚迪销量", "芯片出口变化", "医美机构监管", "宠物保险覆盖", "养老机构改革"]):
+        db_session.add(
+            NewsArticle(
+                id=index + 1, source="one", source_id=str(index), url_hash=str(index),
+                url="https://example.org", title=title,
+                published_at=datetime(2026, 12, 26, 12), fetched_at=datetime(2026, 12, 26, 13),
+            )
+        )
+    db_session.commit()
+    calls = []
+
+    def call(kind, system, data, models):
+        calls.append(kind)
+        if len(calls) == 3:
+            raise RuntimeError("must-not-store-raw-error")
+        if kind == "report_evidence":
+            return {
+                k: {"quote": v.splitlines()[-1][-4:], "finding": "本期暂时观察"}
+                for k, v in data.items()
+            }
+        return {k: {"status": "pass", "reason": "核对标题通过"} for k in data}
+
+    monkeypatch.setattr(review, "_call", call)
+    monkeypatch.setattr(indirect, "assess", lambda *_: 1 / 0)
+    result = specialists.publish(db_session, now)
+    issue = db_session.get(OpportunityEdition, ("field", now.date())).payload
+    assert calls == ["report_evidence", "report_review", "report_evidence"]
+    assert result["passed"] == 4
+    assert issue["review"] == {
+        "status": "pending", "stage": "evidence", "reason": "response", "completed": 4, "total": 5
+    }
+    assert "must-not-store" not in str(issue)
+    assert issue["inspection"]["state"] == "not_started"
+    assert specialists.publish(db_session, now)["skip_reason"] == "already_recorded"
+    assert len(calls) == 3

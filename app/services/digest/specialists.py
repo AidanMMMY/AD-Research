@@ -303,9 +303,20 @@ def publish(db, now=None):
             desk["finding"] = item["finding"]
         elif item["status"] == "pass":
             desk["state"] = "unanchored"
-    inspection=indirect.assess(sample,issuers) if verdict.get("status")!="pending" else {"state":"pending","sample":0,"issuers":len(issuers),"items":[]}
+    # Preserve progress without copying model drafts, prompts or raw errors.
+    progress = {
+        "status": verdict["status"],
+        "completed": len(verdict.get("checks", [])),
+        "total": len(checks),
+    }
+    if verdict["status"] == "pending":
+        progress.update(stage=verdict.get("stage"), reason=verdict.get("reason"))
+        inspection = {"state": "not_started", "sample": 0, "issuers": len(issuers), "items": []}
+    else:
+        inspection = indirect.assess(sample, issuers)
     payload = {
-        "inspection":inspection,
+        "inspection": inspection,
+        "review": progress,
         "cutoff": cutoff.isoformat(),
         "due": (cutoff + WEEK).isoformat(),
         "desks": desks,

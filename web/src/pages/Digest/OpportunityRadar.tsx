@@ -5,6 +5,7 @@ import { SOURCE_LABELS } from '@/components/NewsCard';
 import { sourceLanguage } from '@/utils/newsLanguage';
 import { formatDateTime } from '@/utils/datetime';
 import { useRadarReturn } from './useRadarReturn';
+import { reviewInterruption } from './reviewInterruption';
 import './radar.css';
 
 export const periods = [['week', '周报'], ['month', '月报'], ['quarter', '季报']] as const;
@@ -18,19 +19,6 @@ const labels: Record<string, string> = {
 const source = (value:string) => SOURCE_LABELS[value]?.label || value;
 const stamp = (value?:string|null) => value ? formatDateTime(value, 'YYYY-MM-DD HH:mm', '') : '无记录';
 const fromReport = {fromList:'/digest'};
-const pendingReasons: Record<string, string> = {
-  overview_scope: '主线与证据范围无法对应',
-  sections: '未能辨认全部章节',
-  duplicate_item: '核对项编号重复',
-  oversize: '单项材料超出核对长度',
-  output_truncated: '模型输出达到长度上限，未采纳截断结果',
-  response: '未取得可用的结构化结果',
-  missing_items: '返回的核对项与送审范围不一致',
-  quote: '引文未能与原始材料逐字对应',
-  finding: '初核判断缺失或格式异常',
-  verdict: '复核结论缺失或格式异常',
-  deferred: '模型调用暂不可用',
-};
 type Check = NonNullable<Review['checks']>[number];
 const verdictLabels = { pass: '材料核对通过', conflict: '复核有分歧', unknown: '证据不足' };
 
@@ -93,13 +81,11 @@ export function ReviewTrail({review, index}:{review?:Review; index?:Record<strin
     : checks.filter(c => c.status === 'pass').length;
   const inconsistent = !!index && review.status === 'passed' &&
     (!review.total || passed !== review.total || passed !== Object.keys(index).length || passed !== checks.length);
-  const stage = review.stage && {prepare:'准备材料', evidence:'提取证据', review:'复核稿件'}[review.stage];
-  const issue = review.reason && Object.prototype.hasOwnProperty.call(pendingReasons, review.reason) ? pendingReasons[review.reason] : undefined;
   const label = {passed:'两轮复核通过', held:'存在争议 · 待核', pending:'复核未完成', insufficient:'证据不足', restricted:'材料使用受限'}[review.status];
   return <details className="review-trail" data-ok={review.status==='passed' && !inconsistent}>
     <summary>{inconsistent ? '核对记录不完整' : label} {review.total ? ' · ' + passed + ' / ' + review.total + ' 项通过' : ''}</summary>
     {review.status === 'pending' && <p>
-      {stage && stage + '阶段 · '}{issue || '尚未取得完整复核结果'}。
+      {reviewInterruption(review)}。
       {checks.length > 0 && '以下仅列出已完成核对的项目。'}
     </p>}
     <p>先独立提取证据，再对照稿件。两轮使用同一批资料，无法替代独立来源。</p>
