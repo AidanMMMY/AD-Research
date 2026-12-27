@@ -1,0 +1,309 @@
+"""One bounded, owner-requested round. A GET can never enqueue or resume work."""
+
+import logging
+import os
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+
+from app.core.database import SessionLocal
+from app.models.agent_forum import ForumEntry as Entry
+from app.models.agent_forum import ForumTopic as Topic
+from app.models.user import User
+from app.services.agent_forum import discussion as protocol
+from app.services.digest.radar import SHANGHAI
+from app.services.llm import trial
+
+log = logging.getLogger(__name__)
+MAX_TOPICS = 3
+MAX_CALLS = 12
+STALE = timedelta(minutes=8)
+
+
+def now():
+    return datetime.now(UTC)
+
+
+def iso(dt):
+    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).isoformat()
+
+
+def enabled():
+    return trial.workflows() and os.getenv("AGENT_FORUM_ENABLED", "1") == "1"
+
+
+def require_owner(db, user):
+    if not trial.owner(user) or not db.scalar(
+        select(User.id).filter(
+            User.id == user.id, User.is_active.is_(True), User.must_change_password.is_(False)
+        )
+    ):
+        raise HTTPException(403, "仅订阅本人可操作")
+
+
+def totals(db):
+    day = now().astimezone(SHANGHAI).date()
+    count = db.scalar(
+        select(func.count()).select_from(Entry).filter(Entry.day == day, Entry.kind == "attempt")
+    )
+    topics = db.scalar(
+        select(func.count()).select_from(Entry).filter(Entry.day == day, Entry.kind == "opened")
+    )
+    return day, count, topics
+
+
+def append(db, topic, kind, data, day=None, slot=None):
+    topic.version += 1
+    topic.updated = now()
+    db.add(
+        Entry(
+            topic=topic.id,
+            seq=topic.version,
+            kind=kind,
+            at=topic.updated,
+            data=data,
+            day=day,
+            slot=slot,
+        )
+    )
+
+
+def ledger(db, topic):
+    return list(db.scalars(select(Entry).filter_by(topic=topic.id).order_by(Entry.seq)))
+
+
+def posts(entries):
+    return [e.data for e in entries if e.kind == "posted"]
+
+
+def expired(topic):
+    return bool(topic.active) and datetime.fromisoformat(iso(topic.updated)) < now() - STALE
+
+
+def read_topic(topic, user, entries):
+    private = trial.owner(user) and topic.owner == user.id
+    if not private and not topic.shared:
+        raise HTTPException(404, "讨论不存在或未分享")
+    return {
+        "id": topic.id,
+        "source": topic.source,
+        "version": topic.version,
+        "updated": iso(topic.updated),
+        "shared": topic.shared,
+        "mine": private,
+        "running": bool(topic.active),
+        "expired": expired(topic),
+        "posts": [dict(e.data, at=iso(e.at), seq=e.seq) for e in entries if e.kind == "posted"],
+        "history": (
+            [
+                {
+                    **({} if e.kind == "posted" else e.data),
+                    "kind": e.kind,
+                    "at": iso(e.at),
+                    "seq": e.seq,
+                }
+                for e in entries
+            ]
+            if private
+            else []
+        ),
+    }
+
+
+def board(db, user, page=1, focus=None):
+    owner = trial.owner(user)
+    scope = Topic.shared.is_(True)
+    if owner:
+        scope = scope | (Topic.owner == user.id)
+    page_size = 16
+    rows = list(
+        db.scalars(
+            select(Topic)
+            .where(scope)
+            .order_by(Topic.updated.desc(), Topic.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size + 1)
+        )
+    )
+    more = len(rows) > page_size
+    rows = rows[:page_size]
+    if focus and all(t.id != focus for t in rows):
+        target = db.scalar(select(Topic).where(scope, Topic.id == focus))
+        if target:
+            rows.append(target)
+    groups = {t.id: [] for t in rows}
+    if groups:
+        for entry in db.scalars(select(Entry).where(Entry.topic.in_(groups)).order_by(Entry.seq)):
+            groups[entry.topic].append(entry)
+    result = {
+        "owner": owner,
+        "topics": [
+            read_topic(t, user, [e for e in groups[t.id] if e.seq <= t.version]) for t in rows
+        ],
+        "choices": [],
+        "more": more,
+    }
+    if owner:
+        day, count, started = totals(db)
+        options = candidates_for(user, db)
+        taken = set(db.scalars(select(Topic.id).where(Topic.id.in_(options))))
+        result.update(
+            choices=[dict(id=k, **v) for k, v in options.items() if k not in taken],
+            available=enabled(),
+            day=day.isoformat(),
+            calls_left=max(0, MAX_CALLS - count),
+            topics_left=max(0, MAX_TOPICS - started),
+        )
+    return result
+
+
+def candidates_for(user, db):
+    return {protocol.fingerprint([user.id, k])[:32]: v for k, v in protocol.candidates(db).items()}
+
+
+def commit(db):
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        db.rollback()
+        raise HTTPException(409, "讨论状态已变更，请刷新查看") from exc
+
+
+def command(db, user, key, action, version, via="web"):
+    require_owner(db, user)
+    t = db.scalar(select(Topic).filter_by(id=key).with_for_update())
+    if t and t.owner != user.id:
+        raise HTTPException(403, "无权操作")
+    if t and action == "open":
+        return None  # A duplicate submission can never re-run a topic.
+    if (not t and action != "open") or (t.version if t else 0) != version:
+        raise HTTPException(409, "讨论状态已变更，请刷新查看")
+    if t and action == "interrupt" and expired(t):
+        t.active = None
+        append(db, t, "unknown", {"via": via})
+        commit(db)
+        return None
+    if t and (t.active or action == "interrupt"):
+        raise HTTPException(409, "该轮仍在执行或等待确认")
+    if action in ("share", "hide"):
+        if action == "share" and len(posts(ledger(db, t))) != len(protocol.ROLES):
+            raise HTTPException(409, "仅完整讨论可分享")
+        t.shared = action == "share"
+        append(db, t, action, {"via": via})
+        commit(db)
+        return None
+    if not enabled():
+        raise HTTPException(503, "论坛生成暂不可用，未切换其他计费路径")
+    if db.scalar(select(Topic.id).filter_by(active=1)):
+        raise HTTPException(409, "已有讨论在进行，请先查看该轮状态")
+    day, calls, started = totals(db)
+    if calls >= MAX_CALLS or (not t and started >= MAX_TOPICS):
+        raise HTTPException(429, "今日论坛预算已用完")
+    if not t:
+        source = candidates_for(user, db).get(key)
+        if not source:
+            raise HTTPException(409, "选题已更新，请重新选择")
+        t = Topic(id=key, source=source, owner=user.id, version=0, shared=False)
+        db.add(t)
+        append(
+            db,
+            t,
+            "opened",
+            {"via": via, "source_hash": protocol.fingerprint(source), "protocol": protocol.VERSION},
+            day,
+        )
+    else:
+        if t.shared or len(posts(ledger(db, t))) >= len(protocol.ROLES):
+            raise HTTPException(409, "本轮已结束")
+        append(db, t, "resumed", {"via": via})
+    t.active = 1
+    seq = t.version
+    if action == "open":
+        try:
+            db.flush([t])
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "另一轮讨论已开始，请刷新") from exc
+    commit(db)
+    return seq
+
+
+def _turn(key, seq):
+    with SessionLocal() as db:
+        t = db.scalar(select(Topic).filter_by(id=key).with_for_update())
+        if not t or t.version != seq or not t.active or expired(t):
+            return None
+        owner = SimpleNamespace(id=t.owner)
+        day, count, _ = totals(db)
+        previous = posts(ledger(db, t))
+        source = t.source
+        role, kind, _ = protocol.ROLES[len(previous)]
+        if len(previous) in (0, 3):
+            role = source["label"] + "观察员" if source["category"] == "专题" else "自由漫游者"
+        meta = {
+            "role": role,
+            "turn": len(previous) + 1,
+            "workflow": kind,
+            "protocol": protocol.VERSION,
+            "release": os.getenv("GIT_SHA", "unknown")[:40],
+            "plan": "MiniMax Token Plan",
+            "blind": len(previous) == 1,
+        }
+        try:
+            require_owner(db, owner)
+            allowed = enabled()
+        except HTTPException:
+            allowed = False
+        if not allowed or count >= MAX_CALLS:
+            t.active = None
+            append(db, t, "budget" if allowed else "unavailable", meta)
+            commit(db)
+            return None
+        append(db, t, "attempt", dict(meta), day, count + 1)
+        attempt = t.version
+        commit(db)
+    # No SQL transaction is held during a network call.
+    post = None
+    try:
+        outcome, post = protocol.speak(owner, source, previous, meta)
+    except trial.SlotDeferred as exc:
+        outcome = exc.reason
+    except trial.TrialPaused:
+        outcome = "paused"
+    except Exception:
+        outcome = "unknown"
+    with SessionLocal() as db:
+        t = db.scalar(select(Topic).filter_by(id=key).with_for_update())
+        if not t or t.version != attempt or not t.active:
+            return None
+        if post:
+            post.update(
+                role=role,
+                model=meta["model"],
+                turn=len(previous) + 1,
+                reply_to=len(previous) if len(previous) >= 2 else None,
+                revises=1 if len(previous) == 3 else None,
+                protocol=protocol.VERSION,
+            )
+            append(db, t, "posted", post)
+        append(db, t, "accepted" if post else outcome, {**meta, "attempt": attempt})
+        more = post is not None and len(previous) + 1 < len(protocol.ROLES)
+        t.active = 1 if more else None
+        seq = t.version
+        commit(db)
+        return seq if more else None
+
+
+def run(key, seq):
+    """A restarted process never guesses whether a remote call was completed."""
+    try:
+        for _ in protocol.ROLES:
+            if not seq:
+                return
+            seq = _turn(key, seq)
+    except Exception as exc:
+        log.error("Forum round left pending for review (%s)", type(exc).__name__)

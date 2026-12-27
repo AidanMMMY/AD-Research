@@ -73,6 +73,10 @@ _SUBSCRIPTION_ROUTES = {
 def subscription_model(translation_language: str | None = None) -> str:
     """Only trust server configuration for the currently authorized workflow."""
     kind = trial.request_kind()
+    if kind in trial.FORUM:
+        if not trial.workflows():
+            raise trial.TrialPaused("Forum subscription unavailable")
+        return _FLASH if kind == "forum_author" else _RATING_MODEL
     if kind not in _SUBSCRIPTION_ROUTES or (kind in trial.WORKFLOWS and not trial.workflows()):
         return _DEFAULT_MODEL
     role, allowed = _SUBSCRIPTION_ROUTES[kind]
@@ -180,6 +184,8 @@ class MiniMaxProvider(LLMProvider):
         if trial.enabled() and self.model != subscription_model(self._translation_language):
             raise trial.TrialPaused("Subscription scope changed")
         with trial.reservation() as event:
+            if trial.request_kind() in trial.FORUM:
+                self.forum_usage = event
             return self._generate(messages, max_tokens, temperature, event)
 
     def _generate(self, messages, max_tokens, temperature, event):
@@ -196,6 +202,7 @@ class MiniMaxProvider(LLMProvider):
             "translate",
             "article",
             *trial.WORKFLOWS,
+            *trial.FORUM,
         }
         if self.model in _ADAPTIVE:
             # Thinking cannot be disabled. Keep a bounded allowance separate from

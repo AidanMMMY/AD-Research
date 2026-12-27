@@ -17,6 +17,7 @@ if config.config_file_name is not None:
 # add your model's MetaData object here
 # for 'autogenerate' support
 from app.core.database import Base
+from app.models.agent_forum import *
 from app.models.audit_log import *
 from app.models.digest import *
 from app.models.etf import *

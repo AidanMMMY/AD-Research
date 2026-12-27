@@ -39,9 +39,9 @@ it('supports closing, keyboard focus return and the published links even with bl
   const trigger = screen.getByRole('button', {name:/最近更新/});
   fireEvent.click(trigger);
   expect(screen.getAllByRole('link').map(a=>a.getAttribute('href'))).toEqual([
-    '/digest?view=radar', '/research-reports', '/paper-trading',
+    '/agent-forum',
   ]);
-  screen.getAllByRole('link')[1].focus();
+  screen.getAllByRole('link')[0].focus();
   fireEvent.keyDown(document,{key:'Escape'});
   expect(trigger).toHaveFocus();
   expect(screen.queryByRole('region')).toBeNull();
@@ -57,21 +57,22 @@ it('expands past editions in order without duplicating the roll-forward cards or
   view();
   const trigger = screen.getByRole('button', { name: /最近更新/ });
   fireEvent.click(trigger);
-  const more = screen.getByRole('button', { name: /查看历史更新.*4 期/ });
+  const more = screen.getByRole('button', { name: /查看历史更新.*5 期/ });
   expect(more).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('选一段指数走势细看')).toBeNull();
   fireEvent.click(more);
   expect(more).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getAllByRole('listitem').map(item => item.querySelector('span')?.textContent))
-    .toEqual(['第 4 版', '第 3 版', '第 2 版', '第 1 版']);
-  expect(screen.getAllByRole('link').slice(3).map(a => a.getAttribute('href'))).toEqual([
+    .toEqual(['第 1 版', '第 4 版', '第 3 版', '第 2 版', '第 1 版']);
+  expect(screen.getAllByRole('link').slice(1).map(a => a.getAttribute('href'))).toEqual([
+    '/digest?view=radar', '/research-reports', '/paper-trading',
     '/fund-flow?tab=sector', '/digest?view=experts', '/news?market=opinion',
     '/cninfo-reports?peers=auto-2025', '/digest?view=radar', '/news?language=en',
     '/news?market=world', '/cninfo-reports?peers=liquor-2025', '/global/global_nasdaq?range=ALL',
   ]);
   expect(localStorage.length).toBe(1);
   fireEvent.click(more);
-  expect(screen.getAllByRole('link')).toHaveLength(3);
+  expect(screen.getAllByRole('link')).toHaveLength(1);
   fireEvent.click(more);
   fireEvent.click(screen.getByText('选一段指数走势细看'));
   expect(trigger).toHaveAttribute('aria-expanded', 'false');

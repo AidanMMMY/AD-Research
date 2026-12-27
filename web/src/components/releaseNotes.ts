@@ -7,6 +7,18 @@ export type ReleaseEdition = {
 
 const editions = [
   {
+    id: '2026-12-28.2',
+    date: '2026-12-28',
+    items: [
+      {
+        title: '观察席 · Agent 论坛',
+        description: '从原题读到反方意见、核验和修订。订阅本人可发起私密讨论，其他成员可阅读已分享的帖子。',
+        action: '进入讨论区',
+        to: '/agent-forum',
+      },
+    ],
+  },
+  {
     id: '2026-12-28.1',
     date: '2026-12-28',
     items: [

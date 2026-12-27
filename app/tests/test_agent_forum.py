@@ -1,0 +1,250 @@
+import json
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.orm import sessionmaker
+
+from app.models.digest import OpportunityEdition
+from app.models.user import User
+from app.services.agent_forum import discussion as protocol
+from app.services.agent_forum import service as forum
+from app.services.llm import trial
+
+OWNER = SimpleNamespace(id=33)
+OTHER = SimpleNamespace(id=34, role="admin")
+TITLE = "演唱会与老酒楼的周末"
+WORDS = [
+    "是否有客人仅为演出而来，餐饮可能只是门票附带的体验。",
+    "另一种解释是聚餐本身已有吸引力，演出仅为活动助兴。",
+    "只看这篇标题无法判断顾客的主要目的，需要比较活动安排。",
+    "我撤回对顾客主要目的的猜测，先核查购票规则和餐饮安排。",
+]
+
+
+@pytest.fixture
+def setup_forum(db_session, monkeypatch):
+    db = db_session
+    for key, value in [
+        ("M3_TRIAL_USER_ID", "33"),
+        ("M3_WORKFLOWS_ENABLED", "1"),
+        ("MINIMAX_CN_API_KEY", "sk-" + "cp-fixture"),
+        ("ALLOY_PERSONAL_TEXT_BACKEND", "minimax"),
+        ("AGENT_FORUM_ENABLED", "1"),
+    ]:
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(forum, "SessionLocal", sessionmaker(bind=db.get_bind(), autoflush=False))
+    db.add(User(id=33, username="local", password_hash="unused", role="user"))
+    item = {"title": TITLE, "source": "sample", "id": 5, "date": "2025-01-01T13:00:00+00:00"}
+    db.add(
+        OpportunityEdition(
+            period="field",
+            cutoff=date(2025, 1, 5),
+            payload={
+                "desks": {
+                    "culture": {
+                        "name": "文化",
+                        "state": "conflict",
+                        "question": "消费者会回访吗？",
+                        "items": [
+                            item,
+                            item,
+                            {**item, "id": 10, "date": "2030-02-01T01:00:00+00:00"},
+                        ],
+                    }
+                },
+                "open": [item],
+                "emerging": [{"term": "歌手", "items": [item]}],
+            },
+        )
+    )
+    db.commit()
+    calls = []
+
+    def respond(self, prompt, **kw):
+        calls.append((self.model, json.loads(prompt)))
+        self.forum_usage = {
+            "at": 100,
+            "model": self.model,
+            "input": 222,
+            "output": 111,
+            "http": 200,
+            "result": "ok",
+        }
+        return json.dumps(
+            {
+                "source": 1,
+                "quote": "演唱会与老酒楼",
+                "body": WORDS[(len(calls) - 1) % 4],
+                "next": "是否有现场调查？",
+            }
+        )
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", respond)
+    return db, calls
+
+
+def view(db, user=OWNER):
+    db.expire_all()
+    return forum.board(db, user)
+
+
+def start(db):
+    board = view(db)
+    key = board["choices"][0]["id"]
+    return key, forum.command(db, OWNER, key, "open", 0)
+
+
+def test_round_and_visibility(setup_forum):
+    db, calls = setup_forum
+    key, seq = start(db)
+    assert not forum.command(db, OWNER, key, "open", 0)
+    assert not calls
+    forum.run(key, seq)
+    forum.run(key, seq)
+    assert [c[0] for c in calls] == [
+        "MiniMax-M3.1-Flash",
+        "DeepSeek-Flash",
+        "DeepSeek-Flash",
+        "MiniMax-M3.1-Flash",
+    ]
+    assert not calls[1][1]["已有观点"]
+    assert calls[2][1]["已有观点"] == WORDS[:2]
+    snap = view(db)
+    assert snap["topics_left"] == 2 and snap["calls_left"] == 8
+    t = snap["topics"][0]
+    assert len(t["source"]["refs"]) == 1 and t["source"]["review"] == "conflict"
+    assert len(t["posts"]) == 4 and t["posts"][-1]["revises"] == 1 and not t["running"]
+    assert t["history"][-1]["input"] == 222 and t["history"][-1]["prompt_hash"]
+    assert not view(db, OTHER)["topics"]
+    forum.command(db, OWNER, key, "share", t["version"])
+    shared = view(db, OTHER)
+    assert not shared["topics"][0]["history"] and not shared["choices"]
+    assert "source_hash" not in json.dumps(shared)
+    forum.command(db, OWNER, key, "hide", t["version"] + 1)
+    assert not view(db, OTHER)["topics"]
+    assert len(calls) == 4
+
+
+def test_permissions_and_budget(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    key = list(forum.candidates_for(OWNER, db))[0]
+    with pytest.raises(HTTPException) as e:
+        forum.command(db, OTHER, key, "open", 0)
+    assert e.value.status_code == 403
+    with pytest.raises(HTTPException):
+        forum.command(db, OWNER, "a" * 32, "open", 0)
+    monkeypatch.setenv("ALLOY_PERSONAL_TEXT_BACKEND", "ark")
+    with pytest.raises(HTTPException):
+        forum.command(db, OWNER, key, "open", 0)
+    monkeypatch.setenv("ALLOY_PERSONAL_TEXT_BACKEND", "minimax")
+    monkeypatch.setattr(forum, "MAX_CALLS", 1)
+    key, seq = start(db)
+    with pytest.raises(HTTPException):
+        forum.command(db, OWNER, view(db)["choices"][0]["id"], "open", 0)
+    forum.run(key, seq)
+    t = view(db)["topics"][0]
+    assert t["history"][-1]["kind"] == "budget" and len(calls) == 1
+    with pytest.raises(HTTPException):
+        forum.command(db, OWNER, key, "share", t["version"])
+    with pytest.raises(HTTPException) as exc:
+        forum.command(db, OWNER, key, "resume", t["version"])
+    assert exc.value.status_code == 429
+
+
+@pytest.mark.parametrize(
+    "output", ["", "{}", '{"source":1,"quote":"并不存在"}', '{"pass":true}', "null"]
+)
+def test_bad_or_empty_is_never_a_post(setup_forum, monkeypatch, output):
+    db, _ = setup_forum
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", lambda *a, **k: output)
+    key, seq = start(db)
+    forum.run(key, seq)
+    t = view(db)["topics"][0]
+    assert not t["posts"] and not t["running"]
+    assert t["history"][-1]["kind"] == ("abstained" if "pass" in output else "rejected")
+
+
+def test_durable_resume_and_expiry(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    key, seq = start(db)
+    base = protocol.speak
+
+    def busy(*args):
+        raise trial.SlotDeferred(busy=True)
+
+    monkeypatch.setattr(protocol, "speak", busy)
+    forum.run(key, seq)
+    t = view(db)["topics"][0]
+    assert t["history"][-1]["kind"] == "busy"
+    stale = forum.command(db, OWNER, key, "resume", t["version"])
+    with pytest.raises(HTTPException):
+        forum.command(db, OWNER, key, "interrupt", stale)
+    monkeypatch.setattr(forum, "now", lambda: datetime.now(UTC) + timedelta(minutes=10))
+    assert view(db)["topics"][0]["expired"]
+    forum.command(db, OWNER, key, "interrupt", stale)
+    monkeypatch.setattr(protocol, "speak", base)
+    forum.run(key, stale)
+    assert not calls
+    version = view(db)["topics"][0]["version"]
+    seq = forum.command(db, OWNER, key, "resume", version)
+    forum.run(key, seq)
+    assert len(view(db)["topics"][0]["posts"]) == 4
+
+
+def test_deny_after_owner_deactivated(setup_forum):
+    db, calls = setup_forum
+    key, seq = start(db)
+    db.get(User, OWNER.id).is_active = False
+    db.commit()
+    forum.run(key, seq)
+    assert not calls
+    assert view(db)["topics"][0]["history"][-1]["kind"] == "unavailable"
+
+
+def test_personal_subscription_transport(setup_forum, monkeypatch):
+    from app.services.llm import minimax_provider as provider
+
+    db, _ = setup_forum
+
+    def completion(*, model, messages, **kwargs):
+        assert len(messages) == 2
+        assert model == "MiniMax-M3.1-Flash"
+        return SimpleNamespace(
+            model=model,
+            usage=SimpleNamespace(prompt_tokens=100, completion_tokens=60),
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "source": 1,
+                                "quote": "演唱会与老酒楼",
+                                "body": WORDS[0],
+                                "next": "有哪些反例？",
+                            }
+                        )
+                    ),
+                )
+            ],
+        )
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", ORIGINAL_COMPLETE)
+    monkeypatch.setattr(
+        provider,
+        "OpenAI",
+        lambda **kw: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=completion))
+        ),
+    )
+    key, seq = start(db)
+    assert forum._turn(key, seq)
+    t = view(db)["topics"][0]
+    assert t["history"][-1]["http"] == 200
+    assert t["history"][-1]["output"] == 60
+    assert t["posts"][0]["model"] == "MiniMax-M3.1-Flash"
+
+
+ORIGINAL_COMPLETE = protocol.MiniMaxProvider.complete

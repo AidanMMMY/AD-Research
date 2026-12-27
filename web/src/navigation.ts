@@ -29,7 +29,7 @@ export const primary: WorkspaceGroup[] = [
   ]},
   {label:'研究', short:'研究', icon:'ReadOutlined', tasks:[
     {label:'公司披露', paths:['/cninfo-reports','/filing-changes','/sec-filings']},
-    {label:'研报资料', paths:['/research-reports']},
+    {label:'研报与讨论', paths:['/research-reports','/agent-forum']},
     {label:'标的池', paths:['/pools','/reports']},
   ]},
 ];

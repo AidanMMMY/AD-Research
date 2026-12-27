@@ -26,7 +26,8 @@ WINDOW = 5 * 3600
 _IN_DIGEST = ContextVar("digest_owner", default=False)
 REVIEWS = {"report_evidence", "report_review"}
 WORKFLOWS = {*REVIEWS, "digest", "rating", "news_summary", "news_translate", "report_summary"}
-OPTIONAL = {"translate", "summary", "article"}
+FORUM = {"forum_author", "forum_critic"}
+OPTIONAL = {"translate", "summary", "article"} | FORUM
 _KIND = ContextVar("m3_request_kind", default="")
 
 
@@ -149,6 +150,8 @@ def owner(user):
 @contextlib.contextmanager
 def scope(user, kind):
     allowed = owner(user) and kind in OPTIONAL | {"chat", "research"}
+    if kind in FORUM:
+        allowed = allowed and workflows()
     token = _KIND.set(kind if allowed else "")
     try:
         yield
@@ -423,7 +426,7 @@ def reservation():
         try:
             if r.exists(PREFIX + "pause"):
                 raise SlotDeferred(busy=False)
-            if (kind in WORKFLOWS - {"digest"} and not (kind in REVIEWS and _IN_DIGEST.get())
+            if (kind in (WORKFLOWS | FORUM) - {"digest"} and not (kind in REVIEWS and _IN_DIGEST.get())
                     and r.exists("lock:daily_digest")):
                 raise SlotDeferred(busy=True)
             _record_attempt(r)
