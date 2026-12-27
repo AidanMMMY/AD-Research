@@ -55,11 +55,9 @@ export const DISPLAY_TZ = 'Asia/Shanghai';
  */
 export function toLocal(value: string | number | null | undefined): Dayjs {
   ensurePlugins();
-  if (value === null || value === undefined || value === '') {
-    // dayjs(undefined) / dayjs('') already produce an invalid Dayjs, so
-    // we just route through the public API and let the caller branch on
-    // isValid() — no need for a separate ``dayjs.invalid`` helper.
-    return dayjs(value) as unknown as Dayjs;
+  if (value == null || (typeof value === 'string' && !value.trim())) {
+    // dayjs(undefined) means now, which would fabricate a fresh observation.
+    return dayjs(null);
   }
   // Epoch ms — the SSE market stream emits these.
   if (typeof value === 'number' || /^\d+$/.test(String(value))) {
@@ -122,7 +120,7 @@ export function formatRelative(
   const diff = now.diff(t, 'minute');
   // Future timestamps (e.g. cninfo announcements whose published_at is
   // disclosure-day midnight) must not render as "刚刚".
-  if (diff < 0) {
+  if (t.isAfter(now)) {
     return t.isSame(now, 'day') ? `今天 ${t.format('HH:mm')}` : t.format('YYYY-MM-DD HH:mm');
   }
   if (diff < 1) return '刚刚';

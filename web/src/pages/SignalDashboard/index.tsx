@@ -31,6 +31,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { clickableRow, clickableProps } from '@/utils/a11y';
 import { buildSignalDashboardContext } from '@/utils/helpContext';
 import { getQuickQuestions } from '@/utils/helpPrompts';
+import { signalDateSummary, signalDay } from '@/utils/signalEvidence';
 import { formatRelative, formatDateTime } from '@/utils/datetime';
 import { newsApi, signalApi } from '@/api';
 import type { Signal } from '@/types/signal';
@@ -279,7 +280,23 @@ export default function SignalDashboard() {
         </span>
       ),
     },
-    { title: '日期', dataIndex: 'trade_date', responsive: ['sm'] as Array<'sm' | 'md' | 'lg' | 'xl' | 'xs' | 'xxl'> },
+    {
+      title: '信号日期', dataIndex: 'trade_date',
+      render: (v: unknown) => <span className="tabular-nums">{signalDay(v) ?? '—'}</span>,
+    },
+    {
+      title: '行情截至', key: 'as_of_date',
+      render: (_: unknown, record: Signal) => {
+        const day = signalDay(record.trade_date);
+        const anchor = signalDay(record.extra_data?.as_of_date);
+        return (
+          <span className="tabular-nums">
+            {anchor ?? '未记录'}
+            {day && anchor && anchor > day && <ThemeTag variant="warning">日期异常</ThemeTag>}
+          </span>
+        );
+      },
+    },
     {
       title: '信号',
       dataIndex: 'signal_type',
@@ -299,7 +316,7 @@ export default function SignalDashboard() {
       // Tiered tag mirrors the page hint: strength ≥ 70 counts as a strong signal.
       render: (v: number) => (
         <ThemeTag variant={v >= 70 ? 'accent' : 'neutral'}>
-          <span className="tabular-nums">{v}</span>
+          <span className="tabular-nums">{v ?? '—'}</span>
         </ThemeTag>
       ),
     },
@@ -492,7 +509,7 @@ export default function SignalDashboard() {
       <PageHeader
         eyebrow="交易"
         title="信号看板"
-        description="按策略类别和方向缩小范围，再核对信号日期及标的行情。"
+        description="在最近 50 条信号中筛选，点击行可核对行情日期与入库时间。"
         extra={<DataFreshnessHint at={signals ? dataUpdatedAt : undefined} prefix="上次刷新" />}
       />
 
@@ -519,13 +536,15 @@ export default function SignalDashboard() {
             <Space size="small">
               <HelpTrigger tooltip="AI 解释信号含义" onClick={handleOpenHelp} />
               <ExportButton
-                rows={filteredItems as unknown as Record<string, unknown>[]}
+                rows={filteredItems.map(({ extra_data, ...row }) => ({
+                  ...row, as_of_date: signalDay(extra_data?.as_of_date),
+                }))}
                 filename={`signals-${
                   typeFilter !== 'all' || familyFilter !== 'all'
                     ? `${typeFilter}-${familyFilter}`
                     : 'all'
                 }`}
-                headers={['strategy_id', 'etf_code', 'etf_name', 'trade_date', 'signal_type', 'strength', 'strategy_type']}
+                headers={['strategy_id', 'etf_code', 'etf_name', 'trade_date', 'as_of_date', 'signal_type', 'strength', 'strategy_type']}
                 successPrefix="已导出信号"
               />
             </Space>
@@ -538,7 +557,7 @@ export default function SignalDashboard() {
             trigger="click"
             content={
               <>
-                每一行是一次「策略 → 标的」的判断。点击行可跳到策略说明，看为什么生成这条信号；强度 ≥ 70 通常视为强信号。
+                行情截至指策略使用的最后一根日线日期。强度达到 70 的信号会高亮，分值不代表获利概率。
               </>
             }
           >
@@ -568,7 +587,11 @@ export default function SignalDashboard() {
           </ContextHint>
 
           <CandidateBar rows={filteredItems.map(s=>({code:s.etf_code,name:s.etf_name}))} />
-          {filteredItems.length>0 && <p className="rf-note">当前筛选 · {new Set(filteredItems.map(s=>s.etf_code)).size} 只标的 · 信号日 {filteredItems.map(s=>s.trade_date).filter(Boolean).sort()[0]} 至 {filteredItems.map(s=>s.trade_date).filter(Boolean).sort().pop()}。信号日期与刷新时间分别记录。</p>}
+          {filteredItems.length > 0 && (
+            <p className="rf-note">
+              {new Set(filteredItems.map(s => s.etf_code)).size} 只标的 · {signalDateSummary(filteredItems)}
+            </p>
+          )}
           <QueryStatusAlert label="交易信号" query={signalsQuery} />
           {!signals?.items ? (
             signalsQuery.isPending ? <LoadingBlock size="md" /> : signalsQuery.isError ? null : <span>信号数据未知</span>
@@ -592,7 +615,8 @@ export default function SignalDashboard() {
                         />
                       </div>
                       <div className="signal-dashboard-mrow__meta">
-                        <span className="tabular-nums">{record.trade_date}</span>
+                        <span className="tabular-nums">信号 {signalDay(record.trade_date) ?? '—'}</span>
+                        <span className="tabular-nums">行情 {signalDay(record.extra_data?.as_of_date) ?? '未记录'}</span>
                         {record.strategy_type && (
                           <span>{FAMILY_LABELS[record.strategy_type] ?? record.strategy_type}</span>
                         )}
@@ -604,7 +628,7 @@ export default function SignalDashboard() {
                         <span>{SIGNAL_LABELS[record.signal_type] || record.signal_type}</span>
                       </ThemeTag>
                       <span className="signal-dashboard-mrow__strength tabular-nums">
-                        强度 {record.strength}
+                        强度 {record.strength ?? '—'}
                       </span>
                     </div>
                   </div>

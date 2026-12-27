@@ -6,7 +6,7 @@
  * absolute date/time, never as "刚刚".
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatRelative } from '@/utils/datetime';
+import { formatDateTime, formatRelative, toLocal } from '@/utils/datetime';
 
 describe('formatRelative', () => {
   beforeEach(() => {
@@ -17,6 +17,20 @@ describe('formatRelative', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([undefined, null, '', '  '])('never synthesizes a timestamp for %j', value => {
+    expect(toLocal(value).isValid()).toBe(false);
+    expect(formatDateTime(value)).toBe('-');
+    expect(formatRelative(value)).toBe('');
+  });
+
+  it('preserves epoch zero as a real observation', () => {
+    expect(formatDateTime(0)).toBe('1970-01-01 08:00');
+  });
+
+  it('does not round a near future timestamp down to just now', () => {
+    expect(formatRelative('2026-07-20T02:00:40Z')).toBe('今天 10:00');
   });
 
   it('renders recent past timestamps as relative text', () => {

@@ -1015,8 +1015,14 @@
 }
 
 /* ---- SignalDetailDrawer ---- */
+.signal-detail-note,
+.signal-detail-warning {
+  margin: var(--space-4) 0 var(--space-2);
+  line-height: 1.6;
+}
+
 .signal-detail-disclaimer {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }

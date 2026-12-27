@@ -1,85 +1,70 @@
-import { Drawer, Descriptions, Tag } from 'antd';
+import { Descriptions, Drawer, Tag } from 'antd';
 import type { Signal } from '@/types/signal';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useFocusRestore } from '@/hooks/useFocusRestore';
+import { signalDay } from '@/utils/signalEvidence';
+import { formatDateTime } from '@/utils/datetime';
 
 interface Props {
   signal: Signal | null;
   onClose: () => void;
 }
 
-const SIGNAL_TYPE_COLOR: Record<string, string> = {
-  BUY: 'success',
-  SELL: 'error',
-  HOLD: 'default',
+const directions = {
+  BUY: { color: 'success', label: '买入' },
+  SELL: { color: 'error', label: '卖出' },
+  HOLD: { color: 'default', label: '持有' },
 };
 
-/**
- * Read-only drawer that surfaces the fields that matter most for "why did
- * this signal fire?". Currently shows the signal's metadata plus a
- * prominent disclaimer explaining the data lineage and known caveats.
- *
- * The detailed "历史胜率 / 平均持有期" stats are intentionally NOT yet
- * surfaced because the upstream `score_history` endpoint isn't wired in
- * here — once it is, we should populate the "依据" section with real
- * numbers rather than the placeholder copy.
- */
+function evidenceNote(day: string | null, anchor: string | null) {
+  if (!anchor) return '未记录有效行情日期，无法判断数据时效。';
+  if (!day) return '缺少信号日期，无法比较行情时点。';
+  if (anchor > day) return '行情日期晚于信号日期，时点异常，请核实后再使用。';
+  if (anchor < day) return '行情日期早于信号日期。休市或跨时区都可能造成日期差，请核对交易日。';
+  return '行情日期与信号日期相同。';
+}
+
 export default function SignalDetailDrawer({ signal, onClose }: Props) {
   const isMobile = useIsMobile();
-  // WCAG 2.4.3: when the drawer closes, return keyboard focus to the
-  // signal row in the dashboard table that opened it.
   useFocusRestore(!!signal);
   if (!signal) return null;
 
-  const signalType = signal.signal_type;
+  const day = signalDay(signal.trade_date);
+  const anchor = signalDay(signal.extra_data?.as_of_date);
+  const direction = directions[signal.signal_type];
   return (
     <Drawer
-      title={`信号详情 · ${signal.etf_code || ''}`}
+      title={`信号详情 · ${signal.etf_code}`}
       open={!!signal}
       onClose={onClose}
       width={isMobile ? '100%' : 520}
       destroyOnClose
     >
       <Descriptions column={1} bordered size="small">
-        <Descriptions.Item label="触发时间">
-          {signal.trade_date || signal.created_at?.slice(0, 16) || '—'}
-        </Descriptions.Item>
-        <Descriptions.Item label="策略 ID">
-          {signal.strategy_id}
-        </Descriptions.Item>
-        <Descriptions.Item label="策略名">
-          {signal.strategy_name || '—'}
-        </Descriptions.Item>
-        <Descriptions.Item label="策略家族">
-          {signal.strategy_type || '—'}
-        </Descriptions.Item>
         <Descriptions.Item label="标的">
           {signal.etf_code}
-          {signal.etf_name ? ` · ${signal.etf_name}` : ''}
+          {(signal.name_zh || signal.etf_name) && ` · ${signal.name_zh || signal.etf_name}`}
         </Descriptions.Item>
-        <Descriptions.Item label="信号类型">
-          <Tag color={SIGNAL_TYPE_COLOR[signalType] || 'default'}>
-            {signalType}
-          </Tag>
+        <Descriptions.Item label="方向与强度">
+          <Tag color={direction?.color}>{direction?.label ?? signal.signal_type}</Tag>
+          <span className="tabular-nums">{signal.strength ?? '—'}</span>
         </Descriptions.Item>
-        <Descriptions.Item label="信号强度">
-          {signal.strength ?? '—'}
+        <Descriptions.Item label="策略">
+          {signal.strategy_name || signal.strategy_type || '—'} · #{signal.strategy_id}
+          {signal.strategy_name && signal.strategy_type && ` · ${signal.strategy_type}`}
         </Descriptions.Item>
-        <Descriptions.Item label="依据">
-          <span className="signal-detail-disclaimer">
-            此信号由策略{' '}
-            <code>
-              {signal.strategy_name || signal.strategy_id}
-            </code>{' '}
-            在样本期内基于历史胜率统计生成。
-            详细回测胜率、平均持有期、最大回撤等指标将在 <code>score_history</code>{' '}
-            接口返回后接入展示（待接入）。
-            <br />
-            <br />
-            <strong className="signal-detail-warning">仅供研究参考，不构成投资建议。</strong>
-          </span>
+        <Descriptions.Item label="信号日期">{day ?? '—'}</Descriptions.Item>
+        <Descriptions.Item label="行情截至">{anchor ?? '—'}</Descriptions.Item>
+        <Descriptions.Item label="入库时间（北京）">
+          {formatDateTime(signal.created_at, 'YYYY-MM-DD HH:mm', '—')}
         </Descriptions.Item>
       </Descriptions>
+      <p className={anchor && day && anchor > day ? 'signal-detail-warning' : 'signal-detail-note'}>
+        {evidenceNote(day, anchor)}
+      </p>
+      <p className="signal-detail-disclaimer">
+        强度表示策略给出的信号分值，不能解读为获利概率。仅供研究参考，不构成投资建议。
+      </p>
     </Drawer>
   );
 }
