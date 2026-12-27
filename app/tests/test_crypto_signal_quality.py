@@ -155,7 +155,7 @@ def test_paper_path_rejects_invalid_anchor_before_quote_or_order(db_session, mon
     )
     db.flush()
     svc = PaperTradingService(db)
-    monkeypatch.setattr(svc, "get_account", lambda _: SimpleNamespace(cash=Decimal(100)))
+    monkeypatch.setattr(svc, "get_account", lambda _: SimpleNamespace(user_id=1, cash=Decimal(100)))
     monkeypatch.setattr(svc, "get_positions", lambda _: [])
     monkeypatch.setattr(svc, "_get_current_price", lambda _: pytest.fail("unexpected quote"))
     monkeypatch.setattr(svc, "place_order", lambda *a, **kw: pytest.fail("unexpected order"))

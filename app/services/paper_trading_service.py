@@ -19,7 +19,7 @@ from app.data.providers.binance_provider import BinanceProvider
 from app.data.providers.yfinance_provider import YFinanceProvider
 from app.models.etf import ETFInfo
 from app.models.trading import PaperTradeAccount, PaperTradeOrder, PaperTradePosition
-from app.services.signal_quality import invalid_crypto_signal_ids
+from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 
 if TYPE_CHECKING:
     from app.data.providers.base import DataProvider
@@ -200,6 +200,22 @@ class PaperTradingService:
         account = self.get_account(account_id)
         if not account:
             raise PaperTradingError(f"Account {account_id} not found or archived")
+
+        if signal_id is not None:
+            from app.models.etl import Signal
+
+            linked = (
+                self.db.query(Signal.id)
+                .filter(
+                    Signal.id == signal_id,
+                    Signal.etf_code == instrument_code,
+                    Signal.signal_type == order_type,
+                    visible_signal_scope(account.user_id),
+                )
+                .first()
+            )
+            if linked is None:
+                raise PaperTradingError("Signal unavailable for this order")
 
         # 2. Validate instrument
         instrument = (
@@ -636,7 +652,7 @@ class PaperTradingService:
         account_id: int,
         trade_date: date | None = None,
     ) -> list[PaperTradeOrder]:
-        """Execute trades for all active BUY/SELL signals on the given date.
+        """Execute shared and owner-specific BUY/SELL signals on the given date.
 
         Signals are looked up from the ``signal`` table.  Each BUY allocates
         a fixed percentage of available cash (default 10%).  Each SELL closes
@@ -647,18 +663,23 @@ class PaperTradingService:
         if trade_date is None:
             trade_date = date.today()
 
+        account = self.get_account(account_id)
+        if not account:
+            return []
+
         signals = (
             self.db.query(Signal, ETFInfo)
             .outerjoin(ETFInfo, Signal.etf_code == ETFInfo.code)
-            .filter(Signal.trade_date == trade_date)
+            .filter(
+                Signal.trade_date == trade_date,
+                Signal.signal_type.in_(("BUY", "SELL")),
+                visible_signal_scope(account.user_id),
+            )
             .order_by(Signal.created_at.asc())
             .all()
         )
 
         orders: list[PaperTradeOrder] = []
-        account = self.get_account(account_id)
-        if not account:
-            return orders
 
         invalid = invalid_crypto_signal_ids(self.db, signals)
         for sig, _ in signals:

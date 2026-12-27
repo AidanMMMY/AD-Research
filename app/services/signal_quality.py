@@ -1,4 +1,4 @@
-"""Read-time quarantine for signals with demonstrably invalid price evidence."""
+"""Read-time signal visibility and price evidence checks."""
 
 from collections import defaultdict
 from collections.abc import Iterable
@@ -10,6 +10,12 @@ from sqlalchemy.orm import Session
 from app.models.etf import ETFInfo, InstrumentDailyBar
 from app.models.etl import Signal
 from app.services.backtest_market import instrument_profile
+
+
+def visible_signal_scope(user_id: int | None):
+    """Without an owner context, only system-published signals are visible."""
+    shared = Signal.user_id.is_(None)
+    return shared if user_id is None else or_(shared, Signal.user_id == user_id)
 
 
 def invalid_crypto_signal_ids(

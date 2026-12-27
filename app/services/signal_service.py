@@ -8,8 +8,23 @@ from sqlalchemy.orm import Session
 
 from app.models.etf import ETFInfo
 from app.models.etl import Signal, StrategyConfig
-from app.services.signal_quality import invalid_crypto_signal_ids
+from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 from app.services.strategy_engine import run_strategy_on_instrument, run_strategy_on_universe
+
+
+def _public_evidence(data: Any) -> dict[str, Any] | None:
+    """Published signals contain private strategy inputs mixed with execution metadata."""
+    if not isinstance(data, dict):
+        return None
+    evidence: dict[str, Any] = {}
+    if isinstance(data.get("as_of_date"), str):
+        try:
+            evidence["as_of_date"] = date.fromisoformat(data["as_of_date"]).isoformat()
+        except ValueError:
+            pass
+    if isinstance(data.get("stale"), bool):
+        evidence["stale"] = data["stale"]
+    return evidence or None
 
 
 class SignalService:
@@ -150,11 +165,7 @@ class SignalService:
         ).outerjoin(
             StrategyConfig, Signal.strategy_id == StrategyConfig.id
         )
-        if user_id:
-            # System-generated signals have user_id NULL and are visible to everyone.
-            query = query.filter(
-                (Signal.user_id == user_id) | (Signal.user_id.is_(None))
-            )
+        query = query.filter(visible_signal_scope(user_id))
         if strategy_id:
             query = query.filter(Signal.strategy_id == strategy_id)
         if etf_code:
@@ -186,23 +197,28 @@ class SignalService:
             if len(page) < size:
                 break
             cursor = page[-1][0]
-        return [
-            {
-                "id": sig.id,
-                "strategy_id": sig.strategy_id,
-                "strategy_name": strat.name if strat else None,
-                "strategy_type": strat.strategy_type if strat else None,
-                "etf_code": sig.etf_code,
-                "etf_name": etf.name if etf else None,
-                "name_zh": etf.name_zh if etf else None,
-                "trade_date": sig.trade_date.isoformat() if sig.trade_date else None,
-                "signal_type": sig.signal_type,
-                "strength": sig.strength,
-                "extra_data": sig.extra_data,
-                "created_at": sig.created_at.isoformat() if sig.created_at else None,
-            }
-            for sig, etf, strat in rows[:limit]
-        ]
+        items = []
+        for sig, etf, strat in rows[:limit]:
+            owns_config = strat is not None and user_id is not None and strat.user_id == user_id
+            items.append(
+                {
+                    "id": sig.id,
+                    "strategy_id": sig.strategy_id,
+                    "strategy_name": strat.name if owns_config else None,
+                    "strategy_type": strat.strategy_type if strat else None,
+                    "etf_code": sig.etf_code,
+                    "etf_name": etf.name if etf else None,
+                    "name_zh": etf.name_zh if etf else None,
+                    "trade_date": sig.trade_date.isoformat() if sig.trade_date else None,
+                    "signal_type": sig.signal_type,
+                    "strength": sig.strength,
+                    "extra_data": (
+                        sig.extra_data if owns_config else _public_evidence(sig.extra_data)
+                    ),
+                    "created_at": sig.created_at.isoformat() if sig.created_at else None,
+                }
+            )
+        return items
 
     def get_signals_for_etf(
         self,
