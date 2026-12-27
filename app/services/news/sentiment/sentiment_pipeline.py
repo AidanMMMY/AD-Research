@@ -97,6 +97,17 @@ class PipelineResult:
 # ---------------------------------------------------------------------------
 
 
+def _bounded_number(value: Any, minimum: float = -1.0) -> float | None:
+    """Only finite JSON scores in range count as observations, including real zero."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if minimum <= number <= 1.0 else None
+
+
 class SentimentPipeline:
     """Async LLM-backed sentiment pipeline.
 
@@ -540,6 +551,7 @@ class SentimentPipeline:
             if isinstance(item, dict) and isinstance(item.get("symbol"), str)
             and 0 < len(item["symbol"]) <= 20
             and self._to_internal_code(item["symbol"]) in allowed
+            and _bounded_number(item.get("score")) is not None
         ]
 
     def _filter_cached_symbols(self, result: PipelineResult, original: str) -> None:
@@ -598,17 +610,13 @@ class SentimentPipeline:
                     article.get("url"),
                 )
                 continue
-            score = sym_payload.get("score", 0.0)
-            label = sym_payload.get("label", "neutral")
-            conf = sym_payload.get("confidence", 0.5)
-            try:
-                score_dec = Decimal(str(round(float(score or 0.0), 4)))
-            except (TypeError, ValueError):
-                score_dec = Decimal("0.0000")
-            try:
-                conf_dec = Decimal(str(round(float(conf or 0.0), 4)))
-            except (TypeError, ValueError):
-                conf_dec = Decimal("0.0000")
+            score = _bounded_number(sym_payload.get("score"))
+            if score is None:
+                continue
+            score_dec = Decimal(str(round(score, 4)))
+            label = sym_payload.get("label")
+            conf = _bounded_number(sym_payload.get("confidence"), minimum=0.0)
+            conf_dec = Decimal(str(round(conf, 4))) if conf is not None else None
             try:
                 drivers = sym_payload.get("drivers") or []
                 drivers_text = "; ".join(str(d) for d in drivers)[:500]
@@ -623,7 +631,7 @@ class SentimentPipeline:
                     content=drivers_text or (article.get("body") or "")[:1000],
                     url=(article.get("url") or "")[:1000],
                     sentiment_score=score_dec,
-                    sentiment_label=str(label)[:20],
+                    sentiment_label=label if label in ("positive", "negative", "neutral") else None,
                     confidence=conf_dec,
                     published_at=article.get("published_at") or datetime.utcnow(),
                 )
@@ -682,10 +690,9 @@ class SentimentPipeline:
         for sym_payload in result.sentiment or []:
             if not isinstance(sym_payload, dict):
                 continue
-            try:
-                scores.append(float(sym_payload.get("score", 0.0) or 0.0))
-            except (TypeError, ValueError):
-                continue
+            score = _bounded_number(sym_payload.get("score"))
+            if score is not None:
+                scores.append(score)
         updates: dict = {
             "event_category": (result.entity or {}).get("event_category"),
             "importance": result.importance or None,

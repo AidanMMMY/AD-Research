@@ -596,3 +596,52 @@ def test_prompt_body_truncated_to_lede(db_session, fake_redis):
     assert res.success is True
     for call in pipe.llm.provider.calls:
         assert tail_marker not in call["prompt"]
+
+
+def test_invalid_symbol_scores_keep_triage_without_fabricating_neutral(db_session, fake_redis):
+    from app.models.etf import ETFInfo
+    from app.models.research import SentimentData
+
+    db_session.add(ETFInfo(code="AAPL.US", name="Apple Inc"))
+    article = _article()
+    row = _news_article(db_session, url=article["url"], key="missing-score")
+    article["id"] = row.id
+    payloads = [{"symbol": "AAPL", "label": "neutral"}]
+    for value in (None, "", "bad", True, False, "NaN", "Infinity", 1.01, -1.01, [], {}):
+        payloads.append({"symbol": "AAPL", "score": value})
+    pipe = _make_pipeline(db_session, fake_redis, responses={"sentiment": json.dumps(payloads)})
+    result = asyncio.run(pipe.process_article(article))
+    assert result.success and result.symbols == ["AAPL"]
+    assert result.sentiment == []
+    db_session.refresh(row)
+    assert row.importance == 5 and row.sentiment_processed_at is not None
+    assert row.sentiment_score is None and row.sentiment_label is None
+    assert db_session.query(SentimentData).count() == 0
+    cached = pipe.cache.get_article(article["url"])
+    cached["sentiment"] = payloads
+    pipe.cache.set_article(article["url"], cached)
+    replay = asyncio.run(pipe.process_article(article))
+    assert replay.cache_hit and replay.sentiment == []
+    db_session.refresh(row)
+    assert row.sentiment_score is None and row.sentiment_label is None
+
+
+def test_real_zero_is_valid_and_bad_siblings_do_not_dilute_scores(db_session, fake_redis):
+    from app.models.etf import ETFInfo
+    from app.models.research import SentimentData
+
+    db_session.add(ETFInfo(code="AAPL.US", name="Apple Inc"))
+    for index, (score, label) in enumerate([(0, "neutral"), ("0.24", "positive"), (-1, "negative")]):
+        article = _article()
+        article["url"] += str(index)
+        row = _news_article(db_session, url=article["url"], key=f"valid-{index}")
+        article["id"] = row.id
+        payloads = [{"symbol": "AAPL"}, {"symbol": "AAPL", "score": score, "label": label}]
+        pipe = _make_pipeline(db_session, fake_redis, responses={"sentiment": json.dumps(payloads)})
+        result = asyncio.run(pipe.process_article(article))
+        assert result.success and len(result.sentiment) == 1
+        db_session.refresh(row)
+        assert row.sentiment_score == round(float(score) * 100) and row.sentiment_label == label
+        stored = db_session.query(SentimentData).filter_by(url=article["url"]).one()
+        assert float(stored.sentiment_score) == float(score)
+        assert stored.confidence is None
