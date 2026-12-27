@@ -39,7 +39,7 @@ it('supports closing, keyboard focus return and the published links even with bl
   const trigger = screen.getByRole('button', {name:/最近更新/});
   fireEvent.click(trigger);
   expect(screen.getAllByRole('link').map(a=>a.getAttribute('href'))).toEqual([
-    '/fund-flow?tab=sector', '/digest?view=experts', '/news?market=opinion', '/digest?view=radar', '/cninfo-reports?peers=auto-2025',
+    '/digest?view=radar', '/research-reports', '/paper-trading',
   ]);
   screen.getAllByRole('link')[1].focus();
   fireEvent.keyDown(document,{key:'Escape'});
@@ -50,5 +50,44 @@ it('supports closing, keyboard focus return and the published links even with bl
   expect(trigger).toHaveFocus();
   fireEvent.click(trigger);
   fireEvent.pointerDown(screen.getByText('其他工具'));
+  expect(screen.queryByRole('region')).toBeNull();
+});
+
+it('expands past editions in order without duplicating the roll-forward cards or changing read state', () => {
+  view();
+  const trigger = screen.getByRole('button', { name: /最近更新/ });
+  fireEvent.click(trigger);
+  const more = screen.getByRole('button', { name: /查看历史更新.*4 期/ });
+  expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText('选一段指数走势细看')).toBeNull();
+  fireEvent.click(more);
+  expect(more).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getAllByRole('listitem').map(item => item.querySelector('span')?.textContent))
+    .toEqual(['第 4 版', '第 3 版', '第 2 版', '第 1 版']);
+  expect(screen.getAllByRole('link').slice(3).map(a => a.getAttribute('href'))).toEqual([
+    '/fund-flow?tab=sector', '/digest?view=experts', '/news?market=opinion',
+    '/cninfo-reports?peers=auto-2025', '/digest?view=radar', '/news?language=en',
+    '/news?market=world', '/cninfo-reports?peers=liquor-2025', '/global/global_nasdaq?range=ALL',
+  ]);
+  expect(localStorage.length).toBe(1);
+  fireEvent.click(more);
+  expect(screen.getAllByRole('link')).toHaveLength(3);
+  fireEvent.click(more);
+  fireEvent.click(screen.getByText('选一段指数走势细看'));
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
+  expect(screen.getByRole('button', { name:/查看历史更新/ })).toHaveAttribute('aria-expanded','false');
+});
+
+it('keeps a pressed history link mounted across WebKit focus changes', () => {
+  view();
+  fireEvent.click(screen.getByRole('button', { name: /最近更新/ }));
+  fireEvent.click(screen.getByRole('button', { name:/查看历史更新/ }));
+  const link = screen.getByText('查看纳指走势', { exact: false });
+  fireEvent.pointerDown(link);
+  fireEvent.focusIn(screen.getByText('其他工具'));
+  expect(link).toBeVisible();
+  fireEvent.pointerUp(link);
+  fireEvent.focusIn(screen.getByText('其他工具'));
   expect(screen.queryByRole('region')).toBeNull();
 });
