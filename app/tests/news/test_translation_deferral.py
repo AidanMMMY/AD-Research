@@ -1,5 +1,6 @@
 """A rejected batch must not immediately monopolize the next translation slot."""
 
+import json
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
@@ -52,15 +53,20 @@ def test_defers_only_submitted_rows_after_upstream_422(
         bt.run_batch()
     assert provider.complete.call_count == 1
     bt.trial.record_output.assert_not_called()
+    # The scheduler rotates oldest/newest priority with the clock.
+    submitted = set(json.loads(provider.complete.call_args.args[0]))
+    remaining = {f"t{i}" for i in range(1, 21)} - submitted
+    assert len(submitted) == 16 and len(remaining) == 4
     for i in range(1, 21):
         ttl = cache.ttl(bt.PREFIX + str(i))
-        if validation_error and not store_down and i >= 5:
+        if validation_error and not store_down and f"t{i}" in submitted:
             assert 898 <= ttl <= 900
         else:
             assert ttl == -2
         assert db_session.get(bt.N, i).title_zh is None
     if validation_error and not store_down:
         provider.complete.side_effect = None
-        provider.complete.return_value = '{"t1":"订单"}'
+        provider.complete.return_value = json.dumps({min(remaining): "订单"})
         result = bt.run_batch()
+        assert set(json.loads(provider.complete.call_args.args[0])) == remaining
         assert result["written"] == 1 and result["fetched"] == 4
