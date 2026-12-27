@@ -222,7 +222,9 @@ def _record_etl(
                             for field in (
                                 "titles", "bodies", "titles_requested", "bodies_requested",
                                 "invalid_response", "fields_missing", "fields_rejected",
-                                "fields_unapplied",
+                                "fields_unapplied", "duplicate_keys", "rejected_not_text",
+                                "rejected_no_chinese", "rejected_length", "rejected_script",
+                                "rejected_markup", "rejected_numbers",
                             ):
                                 if type(result.get(field)) is int and result[field] >= 0:
                                     counts[field] = result[field]

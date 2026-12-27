@@ -5,6 +5,7 @@ import json
 import os
 import re
 import unicodedata
+from collections import Counter
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
@@ -31,15 +32,37 @@ def enabled():
     return os.getenv("NEWS_MULTILINGUAL_TRANSLATION") == "1" and trial.workflows()
 
 
-def valid(original, value):
-    if not isinstance(value, str) or not re.search(r"[\u3400-\u9fff]", value):
-        return False
-    if len(value) > max(100, len(original) * 3) or re.search(
-        r"[가-힣ぁ-ゖァ-ヺ]{3,}|<[^>]+>|https?://", value
-    ):
-        return False
+def _rejection(original, value):
+    """First failed rule only, so a rejected field is never counted twice."""
+    if not isinstance(value, str):
+        return "not_text"
+    if not re.search(r"[\u3400-\u9fff]", value):
+        return "no_chinese"
+    if len(value) > max(100, len(original) * 3):
+        return "length"
+    if re.search(r"[가-힣ぁ-ゖァ-ヺ]{3,}", value):
+        return "script"
+    if re.search(r"<[^>]+>|https?://", value):
+        return "markup"
+    if _numbers(original) != _numbers(value):
+        return "numbers"
+    return None
 
-    return _numbers(original) == _numbers(value)
+
+def valid(original, value):
+    return _rejection(original, value) is None
+
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_fields(pairs):
+    # json.loads would silently keep the last translation of the same field.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise _DuplicateKey
+    return fields
 
 
 def _numbers(text):
@@ -173,7 +196,7 @@ def run_batch():
         provider = MiniMaxProvider(translation_language="ko" if lane else "und")
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
-        invalid_response = 0
+        invalid_response = duplicate_keys = 0
         try:
             answer = provider.complete(
                 json.dumps(material, ensure_ascii=False),
@@ -181,14 +204,21 @@ def run_batch():
                 max_tokens=min(4096, 1600 + size),
                 temperature=0.1,
             )
-            decoded = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer, flags=re.I))
+            decoded = json.loads(
+                re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer, flags=re.I),
+                object_pairs_hook=_unique_fields,
+            )
             if not isinstance(decoded, dict) or not decoded.keys() <= material.keys():
                 invalid_response = 1
                 decoded = {}
+        except _DuplicateKey:
+            duplicate_keys = invalid_response = 1
+            decoded = {}
         except (ValueError, TypeError):
             invalid_response = 1
             decoded = {}
-        saved = titles = bodies = rejected = 0
+        saved = titles = bodies = 0
+        rejections = Counter()
         for row in db.scalars(
             select(N)
             .where(N.id.in_(targets))
@@ -198,9 +228,12 @@ def run_batch():
             changed = False
             for key, raw in targets[row.id].items():
                 field = key[0] + str(row.id)
-                text = decoded.get(field)
-                if not valid(material[field], text):
-                    rejected += int(field in decoded)
+                if field not in decoded:
+                    continue
+                text = decoded[field]
+                reason = _rejection(material[field], text)
+                if reason:
+                    rejections[reason] += 1
                     continue
                 if key == "title" and raw == row.title and not row.title_zh and len(text) <= 1000:
                     row.title_zh = text.strip()
@@ -233,6 +266,8 @@ def run_batch():
             "bodies_requested": len(material) - requested,
             "invalid_response": invalid_response,
             "fields_missing": len(material) - len(decoded),
-            "fields_rejected": rejected,
-            "fields_unapplied": len(decoded) - rejected - titles - bodies,
+            "fields_rejected": rejections.total(),
+            "fields_unapplied": len(decoded) - rejections.total() - titles - bodies,
+            "duplicate_keys": duplicate_keys,
+            **{f"rejected_{reason}": count for reason, count in rejections.items()},
         }

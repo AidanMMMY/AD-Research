@@ -78,6 +78,8 @@ def test_translation_unrated_and_index_only(db_session, monkeypatch):
     assert result["titles_requested"] == 3 and result["bodies_requested"] == 2
     assert result["fields_missing"] == 1 and result["fields_rejected"] == 1
     assert result["fields_unapplied"] == 0 and result["invalid_response"] == 0
+    assert result["rejected_numbers"] == 1
+    assert sum(v for k, v in result.items() if k.startswith("rejected_")) == 1
     db_session.expire_all()
     assert db_session.get(bt.N, 1).translated_zh == "销售增长"
     assert db_session.get(bt.N, 2).translated_zh is None
@@ -93,6 +95,12 @@ def test_translation_unrated_and_index_only(db_session, monkeypatch):
     assert invalid["fields_missing"] == 2
     assert invalid["fields_rejected"] == invalid["fields_unapplied"] == 0
     assert "sensitive" not in json.dumps(invalid)
+    bt.MiniMaxProvider.return_value.complete = Mock(
+        return_value='{"t3":"订单 3", "t3":"另一个意思 3"}'
+    )
+    ambiguous = bt.run_batch()
+    assert ambiguous["invalid_response"] == 1 and ambiguous["written"] == 0
+    assert ambiguous["duplicate_keys"] == 1
     db_session.expire_all()
     assert db_session.get(bt.N, 3).title_zh is None
 
@@ -161,3 +169,17 @@ def test_batch_and_reader_prefer_the_same_nonempty_text():
     assert bt.source(row) == "Real body"
     row.source = next(iter(bt.LINK_ONLY_SOURCES))
     assert bt.source(row) == ""
+
+
+def test_batch_rejection_diagnostics_do_not_retain_payloads_or_relax_checks():
+    for value, reason in (
+        (None, "not_text"),
+        ("untranslated", "no_chinese"),
+        ("中" * 101, "length"),
+        ("测试 <b>9</b>", "markup"),
+        ("测试 판정선 9", "script"),
+        ("测试 -9", "numbers"),
+    ):
+        assert bt._rejection("Test +9", value) == reason
+        assert not bt.valid("Test +9", value)
+    assert bt.valid("Test +9", "测试 +9")

@@ -182,6 +182,7 @@ def test_multilingual_etl_counts_fields_without_copying_model_payload(db_session
             "fetched": 3, "written": 1, "titles_requested": 3, "bodies_requested": 2,
             "titles": 1, "bodies": 1, "fields_missing": 1, "fields_rejected": 2,
             "fields_unapplied": -1, "invalid_response": False, "answer": "private",
+            "rejected_numbers": 2, "rejected_other": "private", "duplicate_keys": 0,
         }
 
     translate()
@@ -192,4 +193,5 @@ def test_multilingual_etl_counts_fields_without_copying_model_payload(db_session
     assert counts == {
         "fetched": 3, "titles_requested": 3, "bodies_requested": 2,
         "titles": 1, "bodies": 1, "fields_missing": 1, "fields_rejected": 2,
+        "rejected_numbers": 2, "duplicate_keys": 0,
     }
