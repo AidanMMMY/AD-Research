@@ -110,24 +110,12 @@ export const newsApi = {
     return client.get<NewsHealthResponse>('/news/health');
   },
 
-  /**
-   * Trigger a Jina Reader fetch for the given article. Returns the
-   * cached Markdown body when the server already has a fresh copy.
-   * Rejection/non-2xx is rare — the endpoint never raises 5xx because
-   * Jina errors are coerced into ``{success:false, error:'...'}``.
-   */
+  /** Only a successful result contains a verified, persisted article body. */
   fetchContent(id: number): Promise<{ data: NewsFetchContentResponse }> {
     return client.post<NewsFetchContentResponse>(`/news/${id}/fetch-content`);
   },
 
-  /**
-   * Translate an English article's body to Chinese via DeepSeek.
-   *
-   * The server caches the result on the article row, so the second
-   * call for the same id returns ``cached=true`` with no LLM cost.
-   * Backend enforces ``language == 'en'`` (400 otherwise) and a
-   * per-user daily rate limit (429 otherwise).
-   */
+  /** Translate non-Chinese text on request, reusing only a current translation. */
   translate(id: number, targetLanguage = 'zh'): Promise<{ data: NewsTranslateResponse }> {
     return client.post<NewsTranslateResponse>(
       `/news/${id}/translate`,

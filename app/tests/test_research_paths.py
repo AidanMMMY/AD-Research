@@ -150,3 +150,14 @@ def test_coverage_counts_stale_text_and_separates_link_only(db_session):
     assert report["hours"][24]["text_available"] == report["hours"][24]["text_cached"] == 1
     assert report["language_24h"]["en"]["text_older_than_full"] == 1
     assert "Hidden" not in json.dumps(report)
+
+
+def test_batch_and_reader_prefer_the_same_nonempty_text():
+    row = bt.N(source="wire", full_content=" \n ", body="  ", summary="Short excerpt")
+    assert bt.source(row) == "Short excerpt"
+    row.full_content = "Unusable extraction"
+    row.ai_cleanup_status = "failed"
+    row.body = "Real body"
+    assert bt.source(row) == "Real body"
+    row.source = next(iter(bt.LINK_ONLY_SOURCES))
+    assert bt.source(row) == ""

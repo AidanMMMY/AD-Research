@@ -43,7 +43,11 @@ from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
 from app.services.news.observations import SOURCE_TO_JOB as _SOURCE_TO_JOB
-from app.services.news.translation_service import NewsTranslationService
+from app.services.news.translation_service import (
+    NewsTranslationService,
+    TranslationChangedError,
+    cached_translation,
+)
 from app.services.news.world_feeds import (
     FIELD_DESKS,
     INTERNATIONAL_DESKS,
@@ -266,8 +270,7 @@ def _article_to_dict(
             if article.ai_cleanup_status != "failed"
             else None
         ),
-        # Chinese translation cache (only populated for English articles;
-        # the ``/translate`` endpoint enforces ``language == 'en'``).
+        # The reader can compare a previous excerpt translation to a newer original.
         "translated_zh": None if compact else article.translated_zh,
         "translation_generated_at": _iso_utc(article.translation_generated_at),
         # AI-cleanup observability (M22-3, 2026-07-05). ``None`` when
@@ -1515,7 +1518,7 @@ def fetch_article_content(
     article_id: int,
     db: Session = Depends(get_db),
 ) -> dict:
-    """Fetch the full article body via Jina Reader and cache it.
+    """Read a persisted article body or attempt extraction via the configured tiers.
 
     Returns ``{success, content, cached, error}``. On failure the
     caller (the frontend detail page) should fall back to ``body`` /
@@ -1534,21 +1537,33 @@ def fetch_article_content(
     fetcher = ContentFetcher(db)
     result = fetcher.fetch(article_id)
 
-    if not result.success:
-        # 502 lets the frontend distinguish "Jina failed" from a 404.
-        # We still echo the article's intro/summary so the user has
-        # something to read instead of a broken page.
+    # The extractor can return a cached marker or a local result even
+    # after its commit failed. Only expose text that the reader and the
+    # translation service can load on a subsequent request.
+    stored = db.get(NewsArticle, article_id, populate_existing=True)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+    if stored.source in LINK_ONLY_SOURCES:
+        raise HTTPException(status_code=409, detail="仅收录标题与出处，请到来源网站阅读。")
+    if (
+        not result.success
+        or stored.ai_cleanup_status == "failed"
+        or not (stored.full_content or "").strip()
+        or stored.full_content != result.content
+    ):
         return {
             "success": False,
             "cached": False,
-            "content": article.summary or article.body,
-            "error": result.error or "unknown error",
+            "content": stored.body or stored.summary,
+            "error": "暂未取得可读正文",
         }
 
     return {
         "success": True,
         "cached": result.cached,
-        "content": result.content,
+        "content": stored.full_content,
+        "full_content_fetched_at": _iso_utc(stored.full_content_fetched_at),
+        "ai_cleanup_status": stored.ai_cleanup_status,
         "error": None,
     }
 
@@ -1567,13 +1582,13 @@ def translate_article(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(get_current_user),
 ) -> dict:
-    """Translate an English news article to Chinese via the configured LLM.
+    """Translate available non-Chinese text, refreshing an outdated excerpt on request.
 
     Mirrors the ``/research-reports/{id}/summarize`` flow:
 
     * Per-user daily counter in Redis (24h TTL, fail-open if Redis is
       down) capped at ``news_translate_daily_limit``.
-    * 60s Redis lock to serialize concurrent translate calls so two
+    * A per-article Redis lock serializes concurrent translate calls so two
       users clicking the button at the same time don't both hit the LLM.
     * The translation is persisted on ``news_article.translated_zh`` so
       a second call is a cache hit (no LLM cost, no rate-limit burn).
@@ -1582,9 +1597,9 @@ def translate_article(
     source_language, target_language}``. Errors:
 
     * 404 — article not found
-    * 400 — non-English article, empty body, or unsupported target
+    * 400 — Chinese article, empty text, or unsupported target
     * 429 — daily limit exceeded
-    * 409 — concurrent translate already in progress
+    * 409 — link-only source, concurrent request, or changed source text
     * 502 — LLM provider call failed (no key, timeout, 5xx…)
     """
     article = db.get(NewsArticle, article_id)
@@ -1594,37 +1609,50 @@ def translate_article(
     # over at midnight UTC. Redis-down → fail-open (logged + skip).
     if trial.enabled() and not trial.owner(current_user):
         raise HTTPException(status_code=503, detail="翻译暂未开放，仍可阅读原文。")
-    daily_limit = get_settings().news_translate_daily_limit
-    today = date.today().isoformat()
-    counter_key = f"news_translate_user:{current_user.id}:{today}"
-    try:
-        redis_client = get_redis_client()
-        current = redis_client.incr(counter_key)
-        if current == 1:
-            redis_client.expire(counter_key, 86400)
-        if current > daily_limit:
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    f"今日翻译次数已达上限（{daily_limit} 次），"
-                    "明天 0 点重置"
-                ),
-            )
-    except redis.RedisError as exc:
-        logger.warning("news_translate rate-limit unavailable (Redis error): %s", exc)
-    except HTTPException:
-        raise
-
-    with redis_lock(f"news_translate:{article_id}", expire_seconds=60) as acquired:
+    with redis_lock(f"news_translate:{article_id}", expire_seconds=300) as acquired:
         if not acquired:
             raise HTTPException(
                 status_code=409,
                 detail="该文章正在翻译中，请稍后再试",
             )
+        # A scheduled translation may have completed after our first lookup.
+        article = db.get(NewsArticle, article_id, populate_existing=True)
+        if article is None:
+            raise HTTPException(status_code=404, detail="Article not found")
+        if article.source in LINK_ONLY_SOURCES:
+            raise HTTPException(status_code=409, detail="仅收录标题与出处，请到来源网站阅读。")
+        cached = cached_translation(article, target_language)
+        if cached is not None:
+            return cached
+        daily_limit = get_settings().news_translate_daily_limit
+        today = date.today().isoformat()
+        counter_key = f"news_translate_user:{current_user.id}:{today}"
+        try:
+            redis_client = get_redis_client()
+            current = redis_client.incr(counter_key)
+            if current == 1:
+                redis_client.expire(counter_key, 86400)
+            if current > daily_limit:
+                raise HTTPException(
+                    status_code=429,
+                    detail=(
+                        f"今日翻译次数已达上限（{daily_limit} 次），"
+                        "明天 0 点重置"
+                    ),
+                )
+        except redis.RedisError as exc:
+            logger.warning("news_translate rate-limit unavailable (Redis error): %s", exc)
+        except HTTPException:
+            raise
+
         service = NewsTranslationService(db)
         try:
             with trial.scope(current_user, "translate"):
-                result = service.translate(article_id, target_language=target_language)
+                result = service.translate(
+                    article_id, target_language=target_language, allow_summary=True
+                )
+        except TranslationChangedError as exc:
+            raise HTTPException(status_code=409, detail="来源或译文已更新，请刷新后核对。") from exc
         except ValueError as exc:
             msg = str(exc)
             if "not found" in msg:

@@ -136,6 +136,8 @@ export interface NewsFetchContentResponse {
   success: boolean;
   /** Cached Markdown body, or a fallback to the intro on failure. */
   content: string | null;
+  full_content_fetched_at?: string | null;
+  ai_cleanup_status?: NewsArticle['ai_cleanup_status'];
   cached: boolean;
   error: string | null;
 }

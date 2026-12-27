@@ -139,10 +139,14 @@ function Story({item}: {item: NewsArticle}) {
     mutationFn: async () => {
       const { data } = await newsApi.fetchContent(id);
       if (!data.success || !data.content?.trim()) throw new Error();
-      return data.content;
+      return data;
     },
-    onSuccess: content => {
-      update({full_content:content, ai_cleanup_status:null});
+    onSuccess: data => {
+      update({
+        full_content: data.content,
+        full_content_fetched_at: data.full_content_fetched_at ?? null,
+        ai_cleanup_status: data.ai_cleanup_status ?? null,
+      });
       void cache.invalidateQueries({queryKey:['news-detail',id]});
     },
   });
@@ -152,7 +156,10 @@ function Story({item}: {item: NewsArticle}) {
       if (!data.translation?.trim()) throw new Error();
       return data;
     },
-    onSuccess: data => update({translated_zh:data.translation, translation_generated_at:data.generated_at}),
+    onSuccess: data => {
+      update({translated_zh:data.translation, translation_generated_at:data.generated_at});
+      void cache.invalidateQueries({queryKey:['news-detail',id]});
+    },
   });
   const sourceLink = '/news?source=' + encodeURIComponent(item.source);
   const topicLink = '/news?event_category=' + encodeURIComponent(item.event_category || '');
@@ -174,7 +181,7 @@ function Story({item}: {item: NewsArticle}) {
         {item.duplicate_of && <Link to={'/news/'+item.duplicate_of} state={{fromList:'/news/'+id}}>查看系统匹配的较早报道 →</Link>}
         {originalUrl(item.url) && <a href={item.url} target="_blank" rel="noreferrer"> 查原始出处 ↗</a>}
       </details>
-      <ArticleReading key={item.translation_generated_at || (item.translated_zh ? 'translated' : 'original')} item={item}
+      <ArticleReading item={item}
         pending={translation.isPending} actions={<>
           {!text.stored && originalUrl(item.url) && <Button size="small" disabled={disabled} loading={fetchBody.isPending}
             onClick={() => fetchBody.mutate()}>尝试读取正文</Button>}
@@ -185,7 +192,13 @@ function Story({item}: {item: NewsArticle}) {
         </>} />
       {fetchBody.isError && <p role="alert">未取得可读正文，部分来源限制访问，请到原文页面阅读。</p>}
       {translation.isError && <p role="alert">{error?.response?.status === 429 ? '翻译请求达到限额，请稍后再试。'
-        : error?.response?.status === 409 ? '该篇翻译处理中，请稍后查看。' : '翻译暂不可用，已保留原文。'}</p>}
+        : error?.response?.status === 409 ? <>
+          来源或译文可能已更新，或仍在处理中。
+          <Button size="small" type="link" onClick={() => {
+            translation.reset();
+            void cache.invalidateQueries({queryKey:['news-detail',id]});
+          }}>刷新内容</Button>
+        </> : '翻译暂不可用，已保留原文。'}</p>}
       <ArticleSignals item={item} />
       {originalUrl(item.url) && <a className="press-original" href={item.url} target="_blank" rel="noopener noreferrer">到来源网站阅读原文 ↗</a>}
     </article>

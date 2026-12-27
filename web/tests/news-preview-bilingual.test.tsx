@@ -150,3 +150,22 @@ it('加载失败仍可前往站内详情并用 Escape 收起', () => {
   fireEvent.keyDown(view.getByRole('link', {name:/站内详情/}), {key:'Escape'});
   expect(closed).toBe(true);
 });
+
+it('已展开的旧译文遇到新正文时切回原文，新译文到达后可读', () => {
+  const original = makeArticle();
+  const view = renderPreview(original);
+  const refresh = (article: NewsArticle) => view.rerender(
+    <MemoryRouter>
+      <NewsPreview id="preview" article={article} onClose={noop} onReadFull={noop} onPickSymbol={noop} />
+    </MemoryRouter>,
+  );
+  const revised = { ...original, full_content: 'Updated report', full_content_fetched_at: '2026-08-03T01:00:00Z' };
+  refresh(revised);
+  expect(view.getByText('Updated report')).toBeTruthy();
+  fireEvent.click(view.getByText('中文译文'));
+  expect(view.getByText(/喜剧演员金淑/)).toBeTruthy();
+  fireEvent.click(view.getByText('KO 原文'));
+  refresh({ ...revised, translated_zh: '完整新报道', translation_generated_at: '2026-08-03T01:02:00Z' });
+  expect(view.getByText('完整新报道')).toBeTruthy();
+  expect(view.queryByText(/可能只覆盖摘录/)).toBeNull();
+});

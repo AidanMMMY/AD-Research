@@ -1104,3 +1104,23 @@ def test_clean_strips_investing_style_page_chrome() -> None:
     assert "Risk Disclosure" not in cleaned
     assert "Telecom Italia posted second-quarter" in cleaned
     assert "EBITDA after leases reached" in cleaned
+
+
+def test_article_endpoint_does_not_revive_failed_cache(fastapi_client, seeded_article, db_session):
+    seeded_article.full_content = "Failed extraction placeholder"
+    seeded_article.full_content_fetched_at = datetime.now(UTC)
+    seeded_article.ai_cleanup_status = "failed"
+    db_session.commit()
+    with patch("app.services.news.content_fetcher.httpx.get") as outbound:
+        resp = fastapi_client.post(f"/news/{seeded_article.id}/fetch-content")
+    assert resp.status_code == 200 and not resp.json()["success"]
+    assert "placeholder" not in resp.text
+    outbound.assert_not_called()
+
+
+def test_article_endpoint_rejects_uncommitted_result(fastapi_client, seeded_article):
+    uncommitted = SimpleNamespace(success=True, cached=False, content="Uncommitted result")
+    with patch("app.services.news.content_fetcher.ContentFetcher.fetch", return_value=uncommitted):
+        resp = fastapi_client.post(f"/news/{seeded_article.id}/fetch-content")
+    assert resp.status_code == 200 and not resp.json()["success"]
+    assert "Uncommitted result" not in resp.text

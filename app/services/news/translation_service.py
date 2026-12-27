@@ -1,36 +1,9 @@
-"""News article translation service.
+"""Translate a non-Chinese article on request or via the legacy drain.
 
-Calls the configured LLM provider (MiniMax / DeepSeek) to translate the
-body (or Jina-fetched ``full_content``) of a non-Chinese
-:class:`NewsArticle` into Chinese, then caches the result on the row so
-subsequent reads are free.
-
-Design notes
-------------
-* **Source of truth**: we prefer ``full_content`` over ``body`` when both
-  are present, because the Jina-fetched Markdown is the richer text the
-  user will actually see on the detail page. Falling back to ``body``
-  keeps the endpoint useful for crawlers that haven't filled
-  ``full_content`` yet.
-* **Language gate**: the service refuses to translate anything whose
-  ``language`` is a Chinese variant (``zh``/``zh-tw``/…); every other
-  language is translated. This was widened from English-only on
-  2026-07-28 for the global multi-language RSS expansion (ja/de/fr/ko/
-  es feeds) — the system prompt is multi-language aware, so a Japanese
-  or German article translates just as well.
-* **Caching**: the translation is written to ``translated_zh`` /
-  ``translation_generated_at``. Re-running with the cache present is a
-  no-op — we read straight from the row. The DB column doubles as the
-  "did we already translate this" sentinel.
-* **Rate-limit**: enforced at the API layer (per user / per day), not
-  here, mirroring ``research_report_service.summarize_with_deepseek``.
-* **Failure modes**: provider unavailable (no API key), LLM timeout,
-  or 429 all return ``None`` so the API layer can return a 5xx-ish
-  hint; the row stays untranslated for the next call.
-
-Mirrors ``app.services.research_report_service.ResearchReportService``
-style: ``chat()`` with retry, single-flight Redis lock lives in the API
-layer.
+Use a readable full text, then the body. The manual reader and multilingual
+worker may also use a source excerpt. A newer full text invalidates a
+cached excerpt, but the previous translation remains available for comparison
+until replacement succeeds. The API enforces account access and quotas.
 """
 
 from __future__ import annotations
@@ -164,17 +137,32 @@ def _truncate(text: str) -> str:
     return text[: _MAX_INPUT_CHARS - 30].rstrip() + "\n\n（…以下省略…）"
 
 
-def _pick_source(article: NewsArticle) -> str | None:
-    """Pick the best source text for translation.
+class TranslationChangedError(RuntimeError):
+    """An article or translation changed while its provider was running."""
 
-    Prefers the Jina-fetched ``full_content`` (Markdown, richer) over
-    ``body`` (usually an excerpt). Returns ``None`` if neither is set.
-    """
-    if article.full_content and article.full_content.strip():
-        return article.full_content
-    if article.body and article.body.strip():
-        return article.body
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def translation_source(article: NewsArticle, *, allow_summary: bool = False) -> str | None:
+    """Use the same readable text as the detail page, never a failed extraction."""
+    if article.source in LINK_ONLY_SOURCES:
+        return None
+    full = article.full_content if article.ai_cleanup_status != "failed" else None
+    for text in (full, article.body, article.summary if allow_summary else None):
+        if text and text.strip():
+            return text
     return None
+
+
+def _version(article: NewsArticle, allow_summary: bool) -> tuple:
+    # Compare the exact material sent, not just the translation timestamp.
+    return (
+        article.source, article.source_id, article.language, article.title,
+        translation_source(article, allow_summary=allow_summary),
+        article.full_content_fetched_at, article.translation_generated_at, article.translated_zh,
+    )
 
 
 def translation_is_stale(article: NewsArticle) -> bool:
@@ -187,16 +175,37 @@ def translation_is_stale(article: NewsArticle) -> bool:
     job or manual fetch), the translation must be redone — the product
     requirement is full-body Chinese, not a translated teaser.
     """
-    if not article.translated_zh:
+    if not article.translated_zh or article.ai_cleanup_status == "failed":
         return False
     if not (article.full_content and article.full_content.strip()):
         return False
     fetched_at = article.full_content_fetched_at
     generated_at = article.translation_generated_at
     if fetched_at and generated_at:
-        return fetched_at > generated_at
+        return _utc(fetched_at) > _utc(generated_at)
     # Missing timestamps — can't order the events, assume not stale.
     return False
+
+
+def cached_translation(article: NewsArticle, target_language: str) -> dict[str, Any] | None:
+    """Only a current translation of an eligible article is a cache hit."""
+    if (
+        target_language != "zh"
+        or article.source in LINK_ONLY_SOURCES
+        or is_chinese_language(article.language)
+        or not (article.translated_zh or "").strip()
+        or translation_is_stale(article)
+    ):
+        return None
+    when = article.translation_generated_at
+    return {
+        "translation": article.translated_zh,
+        "cached": True,
+        "tokens_used": None,
+        "generated_at": _utc(when).isoformat() if when else None,
+        "source_language": article.language or "en",
+        "target_language": target_language,
+    }
 
 
 def body_translation_importance_ok(article: NewsArticle) -> bool:
@@ -243,10 +252,16 @@ class NewsTranslationService:
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return None
-        return article.translated_zh
+        result = cached_translation(article, "zh")
+        return result["translation"] if result else None
 
     def translate(
-        self, article_id: int, *, target_language: str = "zh", force: bool = False
+        self,
+        article_id: int,
+        *,
+        target_language: str = "zh",
+        force: bool = False,
+        allow_summary: bool = False,
     ) -> dict[str, Any]:
         """Translate one article; persist the result on the row.
 
@@ -272,7 +287,7 @@ class NewsTranslationService:
         RuntimeError
             - LLM call failed (timeout, 429, no key configured).
         """
-        if target_language and target_language != "zh":
+        if target_language != "zh":
             # v1 only ships zh; reject anything else loudly so future
             # maintainers see where to extend.
             raise ValueError(
@@ -291,6 +306,16 @@ class NewsTranslationService:
                 "translation is only enabled for non-Chinese content"
             )
 
+        if not force:
+            cached = cached_translation(article, target_language)
+            if cached is not None:
+                return cached
+
+        source = translation_source(article, allow_summary=allow_summary)
+        if not source:
+            raise ValueError(f"Article {article_id} has no body / full_content to translate")
+        version = _version(article, allow_summary)
+
         # Opportunistically fill the Chinese title too — the detail page
         # renders ``title_zh`` as the headline, so a manual translate of
         # an older article should upgrade the title in the same click.
@@ -301,27 +326,6 @@ class NewsTranslationService:
             except Exception as exc:  # pragma: no cover - defensive
                 logger.info("title translation skipped for %s: %s", article_id, exc)
                 self.db.rollback()
-
-        if article.translated_zh and not force:
-            # Cache hit — return immediately, do NOT burn LLM tokens.
-            return {
-                "translation": article.translated_zh,
-                "cached": True,
-                "tokens_used": None,
-                "generated_at": (
-                    article.translation_generated_at.isoformat()
-                    if article.translation_generated_at
-                    else None
-                ),
-                "source_language": article.language or "en",
-                "target_language": target_language,
-            }
-
-        source = _pick_source(article)
-        if not source:
-            raise ValueError(
-                f"Article {article_id} has no body / full_content to translate"
-            )
 
         # Call the configured LLM provider (imported lazily so unit tests
         # can patch the factory without paying the OpenAI SDK import cost).
@@ -349,6 +353,15 @@ class NewsTranslationService:
                 "(timeout, 429 or empty response)"
             )
 
+        # No row locks during the model call. Coordinate with the background
+        # writer, refresh the identity map and refuse stale results.
+        article = self.db.get(NewsArticle, article_id, populate_existing=True, with_for_update=True)
+        if article is None or _version(article, allow_summary) != version:
+            self.db.rollback()
+            raise TranslationChangedError("来源或译文已更新，请刷新后核对。")
+        if len(source) > _MAX_INPUT_CHARS:
+            content = "（原文较长，本次仅翻译前段。）\n\n" + content
+
         # Persist. We use a fresh ``now`` rather than func.now() so the
         # returned ``generated_at`` matches what was actually written.
         now = datetime.now(tz=UTC).replace(tzinfo=None)
@@ -360,7 +373,7 @@ class NewsTranslationService:
             "translation": content,
             "cached": False,
             "tokens_used": tokens,
-            "generated_at": now.isoformat(),
+            "generated_at": _utc(now).isoformat(),
             "source_language": article.language or "en",
             "target_language": target_language,
         }
@@ -445,7 +458,7 @@ class NewsTranslationService:
 
         had_title = bool(article.title_zh)
         stale = translation_is_stale(article)
-        has_text = _pick_source(article) is not None
+        has_text = translation_source(article) is not None
         # 2026-08-25 重要性门：正文调用（~2-4k tok）只给过门的行；
         # 标题（~80 tok）永远翻。被门挡住不算失败、不增 attempts——
         # 分类落值后 drain 会捡回（NULL），或永久跳过（低分）。

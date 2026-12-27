@@ -16,7 +16,7 @@ fixture defined in this directory's ``conftest.py``.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -370,12 +370,17 @@ class TestTranslateEndpoint:
                 first = api_client.post(f"/api/v1/news/{article.id}/translate")
             assert first.status_code == 200
 
-            # Second call would re-hit the LLM, so it should be 429.
-            ctx2, _ = _patch_provider("不再调用")
+            # A current cache hit is read-only. A different article still
+            # cannot initiate another generation after this user's cap.
+            other = _make_english_article(news_db, key="other")
+            ctx2, provider = _patch_provider("不再调用")
             with ctx2:
-                second = api_client.post(f"/api/v1/news/{article.id}/translate")
+                cached = api_client.post(f"/api/v1/news/{article.id}/translate")
+                second = api_client.post(f"/api/v1/news/{other.id}/translate")
             assert second.status_code == 429
             assert "上限" in second.json()["detail"]
+            assert cached.status_code == 200 and cached.json()["cached"]
+            provider.chat.assert_not_called()
         finally:
             get_settings().news_translate_daily_limit = original
 
@@ -1036,3 +1041,127 @@ class TestPendingTranslationImportanceGate:
         news_db.commit()
 
         assert _pending_translation_ids(news_db, 100) == []
+
+
+def _stale_article(db):
+    row = _make_english_article(db)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    row.title_zh = "示例标题"
+    row.translated_zh = "早期摘要"
+    row.translation_generated_at = now - timedelta(hours=2)
+    row.full_content = "The entire article."
+    row.full_content_fetched_at = now - timedelta(hours=1)
+    db.commit()
+    return row
+
+
+def test_manual_update_reads_new_text_once_and_returns_explicit_utc(news_db, api_client):
+    row = _stale_article(news_db)
+    path = f"/api/v1/news/{row.id}"
+    ctx, provider = _patch_provider("完整报道。")
+    with ctx:
+        first = api_client.post(path + "/translate")
+        cached = api_client.post(path + "/translate")
+        article = api_client.get(path)
+    assert first.status_code == cached.status_code == article.status_code == 200
+    assert first.json()["cached"] is False and cached.json()["cached"] is True
+    provider.chat.assert_called_once()
+    assert provider.chat.call_args.kwargs["messages"][0]["content"] == "The entire article."
+    assert article.json()["translated_zh"] == "完整报道。"
+    for result in (first, cached):
+        when = datetime.fromisoformat(result.json()["generated_at"])
+        assert when.tzinfo == UTC
+        assert when > datetime.fromisoformat(article.json()["full_content_fetched_at"])
+
+
+def test_manual_update_failure_keeps_old_translation(news_db, api_client):
+    row = _stale_article(news_db)
+    before = row.translation_generated_at
+    ctx, _ = _patch_provider("<think>reasoning only</think>")
+    with ctx:
+        failed = api_client.post(f"/api/v1/news/{row.id}/translate")
+    assert failed.status_code == 502
+    news_db.refresh(row)
+    assert row.translated_zh == "早期摘要" and row.translation_generated_at == before
+
+
+@pytest.mark.parametrize("change", ["body", "translation", "source"])
+def test_changed_material_during_manual_request_is_not_overwritten(news_db, api_client, change):
+    from app.services.news.world_feeds import LINK_ONLY_SOURCES
+
+    row = _make_english_article(news_db)
+    row.title_zh = "示例标题"
+    news_db.commit()
+    ctx, provider = _patch_provider()
+
+    def change_material(**_):
+        if change == "body":
+            row.full_content = "Corrected report"
+        elif change == "source":
+            row.source = next(iter(LINK_ONLY_SOURCES))
+        else:
+            row.translated_zh = "更新稿"
+        news_db.commit()
+        return "旧的翻译"
+
+    provider.chat.side_effect = change_material
+    with ctx:
+        result = api_client.post(f"/api/v1/news/{row.id}/translate")
+    assert result.status_code == 409
+    assert "旧的翻译" not in result.text
+    news_db.refresh(row)
+    assert row.translated_zh == ("更新稿" if change == "translation" else None)
+
+
+def test_manual_excerpt_excludes_failed_cleanup_text(news_db, api_client):
+    row = _make_english_article(news_db, body=None)
+    row.title_zh = "示例标题"
+    row.full_content = "Failed marker only"
+    row.ai_cleanup_status = "failed"
+    news_db.commit()
+    ctx, provider = _patch_provider("来源摘录")
+    with ctx:
+        result = api_client.post(f"/api/v1/news/{row.id}/translate")
+    assert result.status_code == 200
+    assert provider.chat.call_args.kwargs["messages"][0]["content"] == "Short intro"
+
+
+def test_uncached_long_translation_discloses_limit_and_keeps_original(news_db, api_client):
+    from app.services.news.translation_service import _MAX_INPUT_CHARS
+
+    row = _make_english_article(news_db, body="Paragraph. " * 1700 + "End of article.")
+    row.title_zh = "标题"
+    news_db.commit()
+    ctx, provider = _patch_provider("翻译内容")
+    with ctx:
+        result = api_client.post(f"/api/v1/news/{row.id}/translate")
+        cached = api_client.post(f"/api/v1/news/{row.id}/translate")
+    assert result.status_code == cached.status_code == 200
+    assert "仅翻译前段" in result.json()["translation"] == cached.json()["translation"]
+    provider.chat.assert_called_once()
+    assert len(provider.chat.call_args.kwargs["messages"][0]["content"]) <= _MAX_INPUT_CHARS
+    news_db.refresh(row)
+    assert row.body.endswith("End of article.")
+
+
+def test_manual_update_only_in_authorized_personal_workflow(api_client, news_db, monkeypatch):
+    from app.services.llm import trial
+
+    row = _stale_article(news_db)
+    row.language = "ko"
+    news_db.commit()
+    path = f"/api/v1/news/{row.id}/translate"
+    monkeypatch.setattr(trial, "workflows", lambda: True)
+    monkeypatch.setenv("M3_TRIAL_USER_ID", "2")
+    with patch("app.services.llm.minimax_provider.MiniMaxProvider") as provider:
+        assert api_client.post(path).status_code == 503
+        provider.assert_not_called()
+        monkeypatch.setenv("M3_TRIAL_USER_ID", "1")
+        provider.return_value.is_available = True
+        provider.return_value.chat.return_value = "更新后的报道"
+        assert api_client.post(path).json()["translation"] == "更新后的报道"
+        assert api_client.post(path).json()["cached"] is True
+        provider.assert_called_once_with(translation_language="ko")
+        provider.return_value.chat.assert_called_once()
+        monkeypatch.setenv("M3_TRIAL_USER_ID", "2")
+        assert api_client.post(path).status_code == 503
