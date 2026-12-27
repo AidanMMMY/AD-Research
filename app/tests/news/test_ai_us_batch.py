@@ -8,17 +8,15 @@ tested elsewhere. Mirrors the structure of
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
+from app.services.news.sources.ai_cn_batch import AI_CN_FEEDS
 from app.services.news.sources.ai_us_batch import (
     AI_US_BATCH_JOBS,
     AI_US_BATCHES,
     AI_US_FEEDS,
 )
-
-_EXISTING_SOURCES = Path("/tmp/adresearch-build/existing_sources.txt")
+from app.tests.news.source_ids import registered_non_ai_sources
 
 
 class TestBatchTable:
@@ -58,16 +56,8 @@ class TestUniqueness:
         names = [name for _, name, *_ in AI_US_FEEDS]
         assert len(names) == len(set(names))
 
-    @pytest.mark.skipif(
-        not _EXISTING_SOURCES.exists(),
-        reason="existing-source slug snapshot not available on this machine",
-    )
     def test_zero_overlap_with_existing_sources(self):
-        existing = {
-            line.strip()
-            for line in _EXISTING_SOURCES.read_text().splitlines()
-            if line.strip()
-        }
+        existing = registered_non_ai_sources() | {row[0] for row in AI_CN_FEEDS}
         ours = {slug for slug, *_ in AI_US_FEEDS}
         overlap = ours & existing
         assert not overlap, f"slugs already in the library: {sorted(overlap)}"

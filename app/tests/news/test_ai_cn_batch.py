@@ -6,17 +6,13 @@ health / seed wiring is done by the main session and tested elsewhere.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import pytest
-
 from app.services.news.sources.ai_cn_batch import (
     AI_CN_BATCH_JOBS,
     AI_CN_BATCHES,
     AI_CN_FEEDS,
 )
-
-_EXISTING_SOURCES = Path("/tmp/adresearch-build/existing_sources.txt")
+from app.services.news.sources.ai_us_batch import AI_US_FEEDS
+from app.tests.news.source_ids import registered_non_ai_sources
 
 
 class TestBatchTable:
@@ -52,16 +48,8 @@ class TestIntraModuleDedup:
 
 
 class TestNoOverlapWithExistingSources:
-    @pytest.mark.skipif(
-        not _EXISTING_SOURCES.exists(),
-        reason="existing sources snapshot not available",
-    )
     def test_zero_overlap_with_existing_slugs(self):
-        existing = {
-            line.strip()
-            for line in _EXISTING_SOURCES.read_text().splitlines()
-            if line.strip()
-        }
+        existing = registered_non_ai_sources() | {row[0] for row in AI_US_FEEDS}
         mine = {slug for slug, *_ in AI_CN_FEEDS}
         assert not (mine & existing), f"overlap: {mine & existing}"
 
