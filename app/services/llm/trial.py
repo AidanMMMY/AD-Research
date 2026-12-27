@@ -186,6 +186,45 @@ def record_output(kind, selected, saved, cached=0):
             )
 
 
+# Separate scheduler outcomes from provider attempts and confirmed article writes.
+# At one dispatch per minute a bounded list covers just over a day.
+_RATING_HISTORY = 1500
+_RATING_OUTCOMES = frozenset({
+    "generation_busy", "subscription_cooldown", "rating_lock",
+    "no_claim", "written", "unwritten", "error",
+})
+
+
+def record_rating_tick(outcome: str) -> None:
+    if not workflows() or outcome not in _RATING_OUTCOMES:
+        return
+    with contextlib.suppress(Exception):
+        _append(
+            get_redis_client(), "rating_ticks",
+            {"at": int(time.time()), "outcome": outcome}, _RATING_HISTORY,
+        )
+
+
+def _rating_counts(r, now: float) -> dict:
+    counts = {label: Counter() for label in ("1h", "5h", "24h")}
+    try:
+        events = r.lrange(PREFIX + "rating_ticks", 0, _RATING_HISTORY - 1)
+    except Exception:
+        return {}
+    for raw in events:
+        try:
+            tick = json.loads(raw)
+            at, outcome = tick["at"], tick["outcome"]
+        except (ValueError, TypeError, KeyError):
+            continue
+        if type(at) is not int or not isinstance(outcome, str) or outcome not in _RATING_OUTCOMES:
+            continue
+        for label, seconds in (("1h", 3600), ("5h", WINDOW), ("24h", 86400)):
+            if now - seconds < at <= now:
+                counts[label][outcome] += 1
+    return {label: dict(values) for label, values in counts.items()}
+
+
 def _percentage(value):
     number = float(str(value).removesuffix("%"))
     if not 0 <= number <= 100:
@@ -527,6 +566,7 @@ def report():
         "latest": samples[:1],
         "recent": events[:8],
         "writes": writes[:12],
+        "rating_ticks": _rating_counts(r, now),
     }
     for label, period in (("5h", WINDOW), ("24h", 86400), ("7d", WEEK)):
         rows = [e for e in events if e["at"] > now - period]

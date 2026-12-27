@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -219,20 +219,27 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
 def _rate_pending(limit: int, sources: list[str] | None = None) -> int:
     if limit <= 0 or sources == [] or (trial.enabled() and sources is not None):
         return 0
-    with trial.scheduled("rating") as ready:
-        if not ready:
-            return 0
-        return _process_claims(min(limit, 1) if trial.enabled() else limit, sources)
+    outcome = "error"
+    try:
+        with trial.scheduled("rating") as ready:
+            if not ready:
+                outcome = trial.deferral_reason()
+                return 0
+            written, outcome = _process_claims(min(limit, 1) if trial.enabled() else limit, sources)
+            return written
+    finally:
+        if sources is None:
+            trial.record_rating_tick(outcome)
 
 
-def _process_claims(limit: int, sources: list[str] | None) -> int:
+def _process_claims(limit: int, sources: list[str] | None) -> tuple[int, str]:
     with redis_lock(f"{_LOCK_BATCH}_news", expire_seconds=600) as acquired:
         if not acquired:
-            return 0
+            return 0, "rating_lock"
         with SessionLocal() as db:
             articles = _claim_articles(db, limit, sources)
             if not articles:
-                return 0
+                return 0, "no_claim"
             pipe = SentimentPipeline(db)
 
             async def _go():
@@ -257,7 +264,7 @@ def _process_claims(limit: int, sources: list[str] | None) -> int:
                 "live" if sources is None else "backfill",
                 len(articles), ok, sum(1 for r in results if r.cache_hit),
             )
-            return ok
+            return ok, "written" if ok else "unwritten"
 
 
 def run_news_article_categorization(limit: int = 60) -> int:
@@ -354,6 +361,23 @@ def run_nightly_flush() -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _rating_trigger(scheduler: BackgroundScheduler):
+    """Keep the two minute jobs apart, including after interval startup jitter."""
+    translation = scheduler.get_job("news_translate_multilingual_1m")
+    if trial.workflows() and translation and isinstance(translation.trigger, CronTrigger):
+        now = datetime.now(UTC)
+        due = translation.trigger.get_next_fire_time(None, now)
+        if due:
+            # Translation currently starts at :37. Allow it 33 seconds, then
+            # leave 27 seconds for rating. Do not run immediately on restart.
+            return CronTrigger(
+                second=(due.second + 33) % 60,
+                start_date=now + timedelta(minutes=1),
+                timezone="Asia/Shanghai",
+            )
+    return IntervalTrigger(minutes=1)
+
+
 def init_sentiment_jobs(scheduler: BackgroundScheduler) -> None:
     """Register all sentiment-pipeline jobs on the given scheduler."""
     if trial.enabled():
@@ -387,7 +411,7 @@ def init_sentiment_jobs(scheduler: BackgroundScheduler) -> None:
     scheduler.add_job(
         run_news_article_categorization,
         kwargs={"limit": 10},
-        trigger=IntervalTrigger(minutes=1),
+        trigger=_rating_trigger(scheduler),
         id="news_article_categorization_1m",
         name="新闻事件分类-1分钟",
         replace_existing=True,

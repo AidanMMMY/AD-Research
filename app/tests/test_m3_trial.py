@@ -37,6 +37,7 @@ def gate(monkeypatch):
         "quota",
         "events",
         "outputs",
+        "rating_ticks",
         "blocked",
         "read",
     ):
@@ -307,6 +308,7 @@ def test_fresh_rating_writes_once_then_summary_and_translation(subscription, mon
     db.refresh(new)
     assert new.summary_zh and new.title_zh
     assert trial.report()["5h"]["actions"]["rating"] == 1
+    assert trial.report()["rating_ticks"]["1h"] == {"written": 1, "no_claim": 1}
 
 
 def test_usage_detail_absence_is_unknown_and_writes_are_independent():
@@ -671,3 +673,97 @@ def test_translation_race_is_not_an_upstream_attempt(
     assert (row.error_msg or row.extra_data["reason"]) == reason
     assert gate.llen(trial.PREFIX + "events") == calls
     assert gate.zcard(trial.PREFIX + "attempts") == calls
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_live_rating_phase_survives_startup_stagger(subscription, monkeypatch, registered):
+    from datetime import UTC, datetime, timedelta
+
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.cron import CronTrigger
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    from app.core import scheduler as core
+
+    clock = BackgroundScheduler(timezone="Asia/Shanghai")
+    monkeypatch.setattr(core, "scheduler", clock)
+    monkeypatch.setattr(core, "_rss_last_starts", lambda *a: {})
+    monkeypatch.setattr(core, "cleanup_stuck_etl_jobs", lambda: 0)
+    monkeypatch.setattr(core, "_scheduler_heartbeat", lambda: None)
+    monkeypatch.setattr(core.activity, "attach", lambda *a: None)
+    monkeypatch.setattr(clock, "start", lambda: None)
+    monkeypatch.setenv("NEWS_MULTILINGUAL_TRANSLATION", "1" if registered else "0")
+    now = datetime.now(UTC)
+    core.init_scheduler()
+    assert not clock.running
+    rating = clock.get_job("news_article_categorization_1m")
+    assert rating.max_instances == 1 and rating.coalesce
+    assert isinstance(clock.get_job("news_sentiment_backfill_6h").trigger, IntervalTrigger)
+    if not registered:
+        assert isinstance(rating.trigger, IntervalTrigger)
+        assert clock.get_job("news_translate_10m") is not None
+        assert clock.get_job("news_translate_multilingual_1m") is None
+        return
+    assert isinstance(rating.trigger, CronTrigger)
+    first = rating.trigger.get_next_fire_time(None, now)
+    assert first.second == 10 and first >= now + timedelta(seconds=60)
+    assert not hasattr(rating, "next_run_time")  # Not rescheduled by startup staggering.
+    second = rating.trigger.get_next_fire_time(first, first)
+    assert second - first == timedelta(seconds=60)
+    translation = clock.get_job("news_translate_multilingual_1m").trigger
+    assert translation.get_next_fire_time(None, first) - first == timedelta(seconds=27)
+
+
+def test_rating_deferrals_are_not_provider_failures(subscription, gate, monkeypatch):
+    from unittest.mock import Mock
+
+    claim = Mock(side_effect=AssertionError("no claims during deferral"))
+    monkeypatch.setattr(scheduler_sentiment, "_claim_articles", claim)
+    gate.set(trial.PREFIX + "pause", "throttle", ex=60)
+    assert scheduler_sentiment.run_news_article_categorization() == 0
+    gate.delete(trial.PREFIX + "pause")
+    gate.set(trial.PREFIX + "inflight", "busy", ex=60)
+    try:
+        assert scheduler_sentiment.run_news_article_categorization() == 0
+    finally:
+        gate.delete(trial.PREFIX + "inflight")
+    assert scheduler_sentiment.run_source_sentiment_backfill(["local"]) == 0
+    claim.assert_not_called()
+    report = trial.report()
+    assert report["rating_ticks"]["1h"] == {"generation_busy": 1, "subscription_cooldown": 1}
+    assert not report["5h"]["attempts"] and not report["5h"]["by_workflow"]
+
+
+def test_rating_tick_uses_confirmed_rows_and_preserves_cap(subscription, monkeypatch):
+    from unittest.mock import Mock
+
+    process = Mock(side_effect=[(0, "unwritten"), RuntimeError("private-example")])
+    monkeypatch.setattr(scheduler_sentiment, "_process_claims", process)
+    assert scheduler_sentiment.run_news_article_categorization(limit=25) == 0
+    process.assert_called_once_with(1, None)
+    with pytest.raises(RuntimeError):
+        scheduler_sentiment.run_news_article_categorization()
+    report = trial.report()
+    assert report["rating_ticks"]["1h"] == {"unwritten": 1, "error": 1}
+    assert "private-example" not in str(report)
+
+
+def test_rating_tick_telemetry_is_bounded_and_optional(subscription, gate, monkeypatch):
+    import json
+    import time
+
+    key = trial.PREFIX + "rating_ticks"
+    now = int(time.time())
+    for sec in (0, 3700, 18100, 86410, -99):
+        gate.lpush(key, json.dumps({"at": now - sec, "outcome": "written"}))
+    gate.lpush(key, "bad", json.dumps({"at": now, "outcome": "private-example"}))
+    trial.record_rating_tick("private-example")
+    assert gate.llen(key) == 7
+    ticks = trial.report()["rating_ticks"]
+    assert ticks == {"1h": {"written": 1}, "5h": {"written": 2}, "24h": {"written": 3}}
+
+    def unavailable(*args, **kwargs):
+        raise ConnectionError("not logged")
+
+    monkeypatch.setattr(trial, "_append", unavailable)
+    trial.record_rating_tick("written")
