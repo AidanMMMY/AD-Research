@@ -10,6 +10,7 @@ Rate limit: 0.1 s sleep per request (~10 req/s) leaves comfortable headroom.
 """
 
 import json
+import math
 import time
 from datetime import UTC, date, datetime, timedelta
 
@@ -17,6 +18,7 @@ import pandas as pd
 import requests
 
 from app.core.exceptions import DataProviderError
+from app.data.crypto_quality import retired
 from app.data.providers.base import DataProvider, ETFInfo, MarketHours
 
 # ---------------------------------------------------------------------------
@@ -236,11 +238,15 @@ class BinanceProvider(DataProvider):
             end_date + timedelta(days=1), datetime.min.time(), tzinfo=UTC
         )
         start_ms = int(start_dt.timestamp() * 1000)
-        end_ms = int(end_dt.timestamp() * 1000)
+        end_ms = int(end_dt.timestamp() * 1000) - 1  # Inclusive API boundary.
 
         rows: list[dict] = []
         failed_codes: list[str] = []
+        issues: dict[str, str] = {}
         for code in codes:
+            if retired(code, start_date):
+                issues[code] = "retired_pair"
+                continue
             symbol = self.to_binance_symbol(code)
             params = {
                 "symbol": symbol,
@@ -252,13 +258,14 @@ class BinanceProvider(DataProvider):
 
             try:
                 candles = self._get("/api/v3/klines", params=params)
-            except DataProviderError as exc:
-                print(f"[BinanceProvider] Failed to fetch {code}: {exc}")
+            except DataProviderError:
+                issues[code] = "request_failed"
                 failed_codes.append(code)
                 time.sleep(_REQUEST_DELAY)
                 continue
 
             if not isinstance(candles, list) or not candles:
+                issues[code] = "empty_response" if isinstance(candles, list) else "malformed"
                 time.sleep(_REQUEST_DELAY)
                 continue
 
@@ -270,12 +277,15 @@ class BinanceProvider(DataProvider):
             for candle in candles:
                 try:
                     open_time_ms = candle[0]
+                    if not start_ms <= open_time_ms <= end_ms:
+                        continue
+                    if open_time_ms % 86_400_000:
+                        issues[code] = "malformed"
+                        continue
                     # Binance daily candles open at 00:00:00 UTC; pin the
                     # conversion to UTC so the trade date does not depend
                     # on the container's local timezone.
-                    trade_date_val = datetime.fromtimestamp(
-                        open_time_ms / 1000, tz=UTC
-                    ).date()
+                    trade_date_val = datetime.fromtimestamp(open_time_ms / 1000, tz=UTC).date()
                     open_px = float(candle[1])
                     close_px = float(candle[4])
                     rows.append(
@@ -287,41 +297,31 @@ class BinanceProvider(DataProvider):
                             "low": float(candle[3]),
                             "close": close_px,
                             "volume": float(candle[5]),
-                            "amount": float(candle[7]),   # quote volume in USDT
+                            "amount": float(candle[7]),  # quote volume in USDT
                         }
                     )
-                except (IndexError, ValueError, TypeError) as exc:
-                    print(
-                        f"[BinanceProvider] Skipping malformed candle "
-                        f"for {code}: {exc}"
-                    )
+                except (IndexError, KeyError, ValueError, TypeError, OverflowError):
+                    issues[code] = "malformed"
                     continue
 
             time.sleep(_REQUEST_DELAY)
 
-        if not rows:
-            if failed_codes:
-                # Every request-level failure with zero rows landed means
-                # the feed is down (geo-block, DNS, outage) — fail loudly
-                # instead of returning an empty frame that downstream
-                # pipelines would record as a fake "success".
-                raise DataProviderError(
-                    f"Binance klines failed for all {len(failed_codes)} "
-                    f"symbol(s): {', '.join(failed_codes)}"
-                )
-            return pd.DataFrame(columns=COLUMNS)
-
-        df = pd.DataFrame(rows)
-        df["trade_date"] = pd.to_datetime(df["trade_date"]).dt.date
-        # change_pct uses the prev-close basis (close-to-close), matching
-        # every other provider on the platform. Crypto trades 24/7 so this
-        # is numerically almost identical to the previous open→close basis;
-        # the change is purely a convention alignment. The first row per
-        # code has no previous close and stays NaN.
-        df = df.sort_values(["etf_code", "trade_date"]).reset_index(drop=True)
-        df["change_pct"] = (
-            df.groupby("etf_code")["close"].pct_change(fill_method=None) * 100
-        )
+        if not rows and failed_codes:
+            raise DataProviderError(
+                f"Binance klines returned no rows with {len(failed_codes)} request failure(s)"
+            )
+        df = pd.DataFrame(rows, columns=[*COLUMNS, "pre_close"])
+        if not df.empty:
+            # A missing UTC candle must not turn a multi-day move into a daily return.
+            df = df.sort_values(["etf_code", "trade_date"]).reset_index(drop=True)
+            unique = ~df.duplicated(["etf_code", "trade_date"], keep=False)
+            dates = pd.to_datetime(df["trade_date"])
+            prior = df["close"].where(unique).groupby(df["etf_code"]).shift()
+            adjacent = dates.diff().eq(pd.Timedelta(days=1))
+            valid = unique & adjacent & prior.gt(0) & prior.lt(float("inf"))
+            df["pre_close"] = prior.where(valid)
+            df["change_pct"] = (df["close"] / df["pre_close"] - 1) * 100
+        df.attrs["pair_issues"] = issues
         return df
 
     # ------------------------------------------------------------------
@@ -339,37 +339,52 @@ class BinanceProvider(DataProvider):
             DataFrame with columns: ``etf_code``, ``price``,
             ``price_change_pct``, ``high``, ``low``, ``volume``, ``amount``.
         """
-        COLUMNS = [
-            "etf_code", "price", "price_change_pct",
-            "high", "low", "volume", "amount",
+        columns = [
+            "etf_code",
+            "price",
+            "price_change_pct",
+            "high",
+            "low",
+            "volume",
+            "amount",
+            "observed_ms",
         ]
-
-        symbols = [self.to_binance_symbol(c) for c in codes]
+        today = datetime.now(UTC).date()
+        symbols = sorted({self.to_binance_symbol(c) for c in codes if not retired(c, today)})
+        if not symbols:
+            return pd.DataFrame(columns=columns)
         params = {"symbols": json.dumps(symbols, separators=(",", ":"))}
-
         data = self._get("/api/v3/ticker/24hr", params=params)
-
         if not isinstance(data, list):
-            return pd.DataFrame(columns=COLUMNS)
+            return pd.DataFrame(columns=columns)
 
-        rows: list[dict] = []
+        def number(raw, *, minimum=None):
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(value) or (minimum is not None and value < minimum):
+                return None
+            return value
+
+        rows = []
         for ticker in data:
-            internal_code = self.from_binance_symbol(ticker.get("symbol", ""))
-            rows.append(
-                {
-                    "etf_code": internal_code,
-                    "price": float(ticker.get("lastPrice", 0)),
-                    "price_change_pct": float(
-                        ticker.get("priceChangePercent", 0)
-                    ),
-                    "high": float(ticker.get("highPrice", 0)),
-                    "low": float(ticker.get("lowPrice", 0)),
-                    "volume": float(ticker.get("volume", 0)),
-                    "amount": float(ticker.get("quoteVolume", 0)),
-                }
-            )
-
-        return pd.DataFrame(rows)
+            if not isinstance(ticker, dict) or ticker.get("symbol") not in symbols:
+                continue
+            price = number(ticker.get("lastPrice"), minimum=0)
+            if not price:
+                continue
+            rows.append({
+                "etf_code": self.from_binance_symbol(ticker["symbol"]),
+                "price": price,
+                "price_change_pct": number(ticker.get("priceChangePercent")),
+                "high": number(ticker.get("highPrice"), minimum=0) or None,
+                "low": number(ticker.get("lowPrice"), minimum=0) or None,
+                "volume": number(ticker.get("volume"), minimum=0),
+                "amount": number(ticker.get("quoteVolume"), minimum=0),
+                "observed_ms": number(ticker.get("closeTime"), minimum=1),
+            })
+        return pd.DataFrame(rows, columns=columns).drop_duplicates("etf_code", keep=False)
 
     # ------------------------------------------------------------------
     # Market hours

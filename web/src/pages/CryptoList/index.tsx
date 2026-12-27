@@ -1,3 +1,4 @@
+import { formatCryptoPrice, quoteTimeUtc as formatUtc } from '@/utils/cryptoQuote';
 import { useMarketQuery } from '@/hooks/useMarketQuery';
 import MarketSummary from '@/components/MarketSummary';
 import { breadth, numericOrder } from '@/utils/market';
@@ -107,19 +108,6 @@ const SORT_OPTIONS = [
   { label: '24h 涨跌', value: 'change_24h' },
 ];
 
-function formatUtc(iso: string): string {
-  try {
-    return new Date(iso).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-  } catch {
-    return iso;
-  }
-}
-
-/** Crypto price precision: sub-cent tokens need 6 decimals. */
-function formatCryptoPrice(v: number): string {
-  return `${v < 0.01 ? v.toFixed(6) : v < 1 ? v.toFixed(4) : v.toFixed(2)}`;
-}
-
 export default function CryptoList() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -180,7 +168,10 @@ export default function CryptoList() {
 
   const tableWrapClass = 'ad-table-scroll ad-table-sticky';
 
-  const times = visibleItems.flatMap(i => i.last_updated ? [i.last_updated] : []).sort();
+  const times = visibleItems.flatMap(i =>
+    i.price != null && i.last_updated && formatUtc(i.last_updated) ? [i.last_updated] : [],
+  ).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const inactive = visibleItems.filter(i => i.spot_last_day).length;
   const scope = breadth(visibleItems.map(i => i.change_pct ?? i.change_24h));
   const sortChange = (order: 'asc' | 'desc') => {
     filters.setSort('change_24h', order);
@@ -203,7 +194,8 @@ export default function CryptoList() {
       width: 140,
       // 桌面和移动端使用统一的 USDT 精度，
       // 与移动端行及 InstrumentQuickSheet 口径一致）。
-      render: (v: number) =>
+      render: (v: number, row: { spot_last_day?: string | null }) =>
+        row.spot_last_day ? <span title={row.spot_last_day + ' · 最后交易日（UTC）'}>交易对已下架</span> :
         v != null ? (
           <span className="tabular-nums mobile-list-item__value">
             {formatCryptoPrice(v)}
@@ -311,7 +303,7 @@ export default function CryptoList() {
         {label:'本页最新报价',value:times.length ? formatUtc(times[times.length-1]).slice(11,19) + ' UTC' : null,
          hint:times.length ? formatUtc(times[times.length-1]).slice(0,10) : '未提供时间'},
         {label:'可比涨跌', value:scope.measured + ' / ' + scope.total},
-      ]} note={'排序与分布仅限本页。价格按 USDT 计，成交量按各自原币计。' + (times.length !== visibleItems.length ? '部分时间未提供。' : times[0] !== times[times.length - 1] ? '最早报价 ' + formatUtc(times[0]) : '')}/>}
+      ]} note={'排序与分布仅限本页。价格按 USDT 计，成交量按各自原币计。' + (inactive ? inactive + ' 个已下架交易对只保留历史。' : '') + (times.length !== visibleItems.length ? '时间只统计带时点的有效报价。' : times[0] !== times[times.length - 1] ? '最早报价 ' + formatUtc(times[0]) : '')}/>}
       <div className="market-tools">
         <Button type={filters.sortBy === 'change_24h' && filters.sortOrder === 'desc' ? 'primary' : 'default'} onClick={() => sortChange('desc')}>涨幅优先</Button>
         <Button type={filters.sortBy === 'change_24h' && filters.sortOrder === 'asc' ? 'primary' : 'default'} onClick={() => sortChange('asc')}>跌幅优先</Button>
@@ -376,7 +368,7 @@ export default function CryptoList() {
                     </div>
                     <div className="mobile-list-item__metrics">
                       <span className="tabular-nums mobile-list-item__value">
-                        {item.price != null ? formatCryptoPrice(item.price) : '-'}
+                        {item.spot_last_day ? '已下架' : item.price != null ? formatCryptoPrice(item.price) : '—'}
                       </span>
                       <ReturnTagPct value={item.change_pct ?? item.change_24h} />
                     </div>

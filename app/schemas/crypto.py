@@ -60,7 +60,8 @@ class CryptoInfoOut(BaseModel):
     # Prefer this in new code; change_24h is preserved for backward compat.
     change_pct: float | None = None
     volume_24h: float | None = None
-    # Timestamp when the live price was fetched from the upstream provider.
+    # Exchange ticker window close, never the platform request time.
+    spot_last_day: date | None = None
     last_updated: datetime | None = None
 
     class Config:
@@ -149,6 +150,8 @@ class CryptoDetailOut(BaseModel):
     volume_24h: float | None = None
     amount_24h: float | None = None
 
+    last_updated: datetime | None = None
+    spot_last_day: date | None = None
     latest_indicator: IndicatorOut | None = None
 
     class Config:

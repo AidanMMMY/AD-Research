@@ -1,3 +1,4 @@
+import { consecutiveUtcDays } from '@/utils/cryptoQuote';
 import { ChartWindow, type Dates } from '@/components/ChartWindow';
 import { adjustOHLC, closingQuote } from '@/utils/priceBars';
 import { useState, useEffect } from 'react';
@@ -145,7 +146,6 @@ export default function InstrumentDetail() {
     ? requestedTemplate : readableData(templates)?.find(t => t.is_default)?.id;
   const templateName = readableData(templates)?.find(t => t.id === templateId)?.name ?? (templateId ? `#${templateId}` : '未知');
   const scoreQuery = useInstrumentScore(code || '', templateId);
-  const score = readableData(scoreQuery);
   const { isFavorite: serverIsFavorite, toggle, isToggling } = useFavoriteStatus(code || '');
   /* Response: optimistic favorite flip — the UI reflects the new state on
      pointer-down instead of waiting for the network round-trip. We roll
@@ -156,7 +156,9 @@ export default function InstrumentDetail() {
   const [selection, setSelection] = useState<{code?: string; dates?: Dates}>();
   const dates = selection?.code === code ? selection?.dates : undefined;
   const timeRange = dates ? 10000 : shortcut;
-  const [adjusted, setAdjusted] = useState(true);
+  const [adjustPrices, setAdjusted] = useState(true);
+  const crypto = instrument?.market === 'CRYPTO';
+  const adjusted = !crypto && adjustPrices;
 
   /* Tab 状态入 URL query 支持深链（P1-6）；非法值回落默认 market。
      默认 tab 不写 query，保持旧链接 /instruments/:code 语义不变。 */
@@ -211,7 +213,7 @@ export default function InstrumentDetail() {
   const { data: historyData, isLoading: historyLoading, isError: historyError, refetch: retryHistory } = useQuery({
     queryKey: ['instrument-history', code, timeRange, adjusted],
     queryFn: () => marketApi.history(code || '', { limit: timeRange, adjusted }).then((r) => r.data),
-    enabled: !!code,
+    enabled: !!code && !!instrument,
     retry: 1,
   });
 
@@ -227,7 +229,11 @@ export default function InstrumentDetail() {
     enabled: !!code && activeTab === 'market',
     retry: 1,
   });
-  const indicator = indicatorQuery.isError ? undefined : indicatorQuery.data ?? undefined;
+  const missingPrices = crypto ? historyData?.excluded_prices ?? 0 : 0;
+  const spotEnd = crypto && historyData?.spot_last_day;
+  const unreliable = missingPrices > 0 && !historyData?.items.length;
+  const score = unreliable ? undefined : readableData(scoreQuery);
+  const indicator = unreliable || indicatorQuery.isError ? undefined : indicatorQuery.data ?? undefined;
 
   const { data: researchNotes, isLoading: notesLoading, isError: notesError } = useQuery({
     queryKey: ['research-notes', code],
@@ -314,7 +320,9 @@ export default function InstrumentDetail() {
 
   const latestNote: ResearchNote | null = researchNotes?.[0] || null;
 
-  const { latestBar, dayChange } = closingQuote(safeHistoryItems, adjusted);
+  const { latestBar, dayChange: relativeChange } = closingQuote(safeHistoryItems, adjusted);
+  const dayChange = crypto && !consecutiveUtcDays(safeHistoryItems[safeHistoryItems.length - 2]?.trade_date, latestBar?.trade_date)
+    ? null : relativeChange;
   const precision = latestBar && latestBar.close < 1 ? 8 :
     instrument.market === 'A股' ? (instrument.instrument_type === 'ETF' ? 3 : 2) : 4;
   const dimensions = [
@@ -353,7 +361,7 @@ export default function InstrumentDetail() {
         <div className="symbol-price">
           <strong>{latestBar ? latestBar.close.toLocaleString('zh-CN', {minimumFractionDigits: instrument.instrument_type === 'ETF' ? 3 : 2, maximumFractionDigits: precision}) : '—'}</strong>
           <ReturnTag value={dayChange} />
-          <small>{latestBar ? latestBar.trade_date + (adjusted ? ' · 前复权收盘' : ' · 收盘') : historyLoading ? '正在读取行情' : historyError ? '行情读取失败' : '暂无收盘数据'}</small>
+          <small>{latestBar ? latestBar.trade_date + (spotEnd ? ' · 下架前收盘' : adjusted ? ' · 前复权收盘' : ' · 收盘') : historyLoading ? '正在读取行情' : historyError ? '行情读取失败' : '暂无收盘数据'}</small>
         </div>
         <div className="symbol-actions">
           <Button icon={isFavorite ? <StarFilled /> : <StarOutlined />} loading={isToggling}
@@ -384,7 +392,8 @@ export default function InstrumentDetail() {
             {instrument.board}
           </ThemeTag>
         )}
-        {instrument.status && (
+        {spotEnd && <ThemeTag variant="warning">现货交易对已下架</ThemeTag>}
+        {!crypto && instrument.status && (
           <ThemeTag
             variant={
               instrument.status === 'active' || instrument.status === 'listed'
@@ -461,6 +470,7 @@ export default function InstrumentDetail() {
                   </Checkbox>
                 ))}
               </Checkbox.Group>
+              {!crypto && <>
               <strong>价格口径</strong>
               <Radio.Group
                 value={adjusted}
@@ -472,10 +482,14 @@ export default function InstrumentDetail() {
                 <Radio.Button value={false}>不复权</Radio.Button>
                 <Radio.Button value={true}>前复权</Radio.Button>
               </Radio.Group>
+              </>}
             </div>}>
-            <Button>指标 · {adjusted ? '前复权' : '不复权'} ▾</Button>
+            <Button>指标 · {crypto ? 'UTC 日线' : adjusted ? '前复权' : '不复权'} ▾</Button>
           </Popover>
         </div>
+        {spotEnd && <p className="chart-coverage">该交易对已下架，最后交易日 {spotEnd}（UTC）。</p>}
+        {missingPrices > 0 && <Alert type="warning" showIcon message={`已隔离 ${missingPrices} 条异常日线`}
+          description="本次读取中有价格为零或无效的记录，已从图表排除。滚动报价请看下方现货行情。" />}
         {historyLoading && safeHistoryItems.length === 0 ? <LoadingBlock size="sm" /> : (
           historyError ? <Alert type="warning" message="行情读取失败" action={<Button onClick={() => retryHistory()}>重试</Button>} /> :
           latestBar ? (
@@ -495,7 +509,7 @@ export default function InstrumentDetail() {
                 : <p role="status">所选区间没有交易记录，请重新选择日期。</p>}
             </div>
           ) : (
-            <Alert className="detail-chart__empty" message="暂无历史行情数据" type="info" showIcon />
+            missingPrices ? null : <Alert className="detail-chart__empty" message="暂无历史行情数据" type="info" showIcon />
           )
         )}
         </Panel>
@@ -506,7 +520,8 @@ export default function InstrumentDetail() {
           padding="md"
           extra={<HelpTrigger tooltip="AI 解释技术指标" onClick={handleOpenHelp} />}
         >
-          {indicatorQuery.isLoading ? <LoadingBlock size="sm" /> :
+          {unreliable ? <EmptyState title="无有效日线" description="暂停展示基于异常日线计算的技术指标。" /> :
+            indicatorQuery.isLoading ? <LoadingBlock size="sm" /> :
             indicatorQuery.isError ? <Alert type="warning" message="技术指标读取失败"
               action={<Button onClick={() => indicatorQuery.refetch()}>重试</Button>} /> :
             indicator ? <MarketMetrics data={indicator} quoteDate={latestBar?.trade_date} precision={precision} /> :
@@ -549,7 +564,9 @@ export default function InstrumentDetail() {
         </div>
         <QueryStatusAlert label="评分模板" query={templates} />
         <QueryStatusAlert label="标的评分" query={scoreQuery} />
-        {score ? (
+        {unreliable ? (
+          <EmptyState title="暂停展示评分" description="日线价格异常，无法核对这份评分的计算依据。" />
+        ) : score ? (
           <>
           <dl className="score-top">
             <div><dt><HelpPopover termKey="composite_score" mode={mode}>综合评分</HelpPopover></dt><dd>{score.composite_score ?? '—'}</dd></div>

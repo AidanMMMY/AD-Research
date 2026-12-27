@@ -8,6 +8,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from app.data.crypto_quality import LAST_SPOT_DAY
 from app.data.repositories import price_repository
 from app.models.etf import ETFInfo
 from app.schemas.market_data import (
@@ -52,15 +53,19 @@ class MarketDataService:
         along with the raw ``adj_factor`` so the frontend can re-derive
         open/high/low/close for the K-line view.
         """
-        df = price_repository.get_bars(
-            self.db, code, start, end, adjusted=adjusted, limit=limit
-        )
+        df = price_repository.get_bars(self.db, code, start, end, adjusted=adjusted, limit=limit)
 
-        etf = (
-            self.db.query(ETFInfo.name)
-            .filter(ETFInfo.code == code)
-            .scalar()
-        )
+        etf = self.db.query(ETFInfo.name, ETFInfo.market).filter(ETFInfo.code == code).first()
+        excluded = 0
+        spot_end = None
+        if etf and etf.market == "CRYPTO":
+            spot_end = LAST_SPOT_DAY.get(code)
+            if not df.empty:
+                valid = (df[["open", "high", "low", "close"]] > 0).all(axis=1)
+                if spot_end:
+                    valid &= df["trade_date"] <= spot_end
+                excluded = int((~valid).sum())
+                df = df.loc[valid]
 
         items = [
             DailyBarResponse(
@@ -69,7 +74,7 @@ class MarketDataService:
                 high=_safe_float(row.get("high")),
                 low=_safe_float(row.get("low")),
                 close=_safe_float(row.get("close")),
-                volume=int(row["volume"]) if row.get("volume") is not None else None,
+                volume=int(row["volume"]) if _safe_float(row.get("volume")) is not None else None,
                 amount=_safe_float(row.get("amount")),
                 change_pct=_safe_float(row.get("change_pct")),
                 turnover_rate=_safe_float(row.get("turnover_rate")),
@@ -81,7 +86,9 @@ class MarketDataService:
 
         return MarketDataHistoryResponse(
             etf_code=code,
-            etf_name=etf,
+            etf_name=etf.name if etf else None,
+            excluded_prices=excluded,
+            spot_last_day=spot_end,
             items=items,
         )
 
@@ -91,9 +98,9 @@ class MarketDataService:
             return MarketSnapshotResponse(items=[], count=0)
 
         latest = price_repository.get_latest_bars(self.db, codes)
-        etf_names = {
-            r.code: r.name
-            for r in self.db.query(ETFInfo.code, ETFInfo.name)
+        instruments = {
+            r.code: r
+            for r in self.db.query(ETFInfo.code, ETFInfo.name, ETFInfo.market)
             .filter(ETFInfo.code.in_(codes))
             .all()
         }
@@ -102,13 +109,16 @@ class MarketDataService:
             SnapshotItem(
                 trade_date=bar.trade_date,
                 etf_code=code,
-                etf_name=etf_names.get(code),
+                etf_name=instruments[code].name if code in instruments else None,
                 close=_safe_float(bar.close),
                 change_pct=_safe_float(bar.change_pct),
                 volume=int(bar.volume) if bar.volume is not None else None,
                 amount=_safe_float(bar.amount),
             )
             for code, bar in latest.items()
+            if code not in instruments
+            or instruments[code].market != "CRYPTO"
+            or (bar.close and bar.close > 0 and code not in LAST_SPOT_DAY)
         ]
 
         return MarketSnapshotResponse(items=items, count=len(items))

@@ -10,7 +10,8 @@ dedicated crypto service is needed — all downstream systems are
 already instrument-agnostic.
 """
 
-from datetime import UTC, date, datetime
+import math
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -24,6 +25,7 @@ from app.api.deps import (
     get_scoring_service,
     get_signal_service,
 )
+from app.data.crypto_quality import LAST_SPOT_DAY, retired
 from app.data.providers.binance_provider import BinanceProvider
 from app.schemas.crypto import (
     CryptoDetailOut,
@@ -48,27 +50,39 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 # Helper – enrich ETFInfoResponse with live price from Binance
 # ---------------------------------------------------------------------------
 
-def _enrich_with_realtime(
-    items: list[ETFInfoResponse],
-) -> list[CryptoInfoOut]:
-    """Attach latest Binance 24hr ticker data to a list of instrument rows.
 
-    If the Binance API is unreachable the rows are returned with price
-    fields set to None — the caller still gets the instrument list.
-    """
-    codes = [i.code for i in items]
+def _quotes(codes: list[str]) -> dict:
+    if not codes:
+        return {}
     try:
-        provider = BinanceProvider()
-        quotes_df = provider.fetch_realtime_quotes(codes)
-        quotes = {}
-        if not quotes_df.empty:
-            for _, row in quotes_df.iterrows():
-                quotes[row["etf_code"]] = row
+        df = BinanceProvider().fetch_realtime_quotes(codes)
     except Exception:
-        quotes = {}
+        return {}
+    quotes = {}
+    for _, row in df.iterrows():
+        code = row.get("etf_code")
+        if code not in codes or retired(code, datetime.now(UTC).date()):
+            continue
+        values = {
+            k: float(row[k])
+            for k in ("price", "price_change_pct", "high", "low", "volume", "amount")
+            if row.get(k) is not None and math.isfinite(row[k])
+        }
+        if values.get("price", 0) <= 0:
+            continue
+        try:
+            stamp = datetime.fromtimestamp(row.get("observed_ms") / 1000, UTC)
+            if stamp <= datetime.now(UTC) + timedelta(minutes=1):
+                values["last_updated"] = stamp
+        except (OSError, TypeError, ValueError, OverflowError):
+            pass
+        quotes[code] = values
+    return quotes
 
+
+def _enrich_with_realtime(items: list[ETFInfoResponse]) -> list[CryptoInfoOut]:
+    quotes = _quotes([i.code for i in items if i.market == "CRYPTO"])
     enriched: list[CryptoInfoOut] = []
-    last_updated = datetime.now(UTC)
     for item in items:
         q = quotes.get(item.code, {}) if quotes else {}
         change_pct = q.get("price_change_pct")
@@ -87,7 +101,8 @@ def _enrich_with_realtime(
                 change_24h=change_pct,  # deprecated alias for change_pct
                 change_pct=change_pct,
                 volume_24h=q.get("volume"),
-                last_updated=last_updated,
+                last_updated=q.get("last_updated"),
+                spot_last_day=LAST_SPOT_DAY.get(item.code),
             )
         )
     return enriched
@@ -141,29 +156,11 @@ def get_crypto(
     Includes basic info, live price, and latest technical indicators.
     """
     etf = service.get_etf(code)
-    if not etf:
+    if not etf or etf.market != "CRYPTO":
         raise HTTPException(status_code=404, detail=f"Instrument {code} not found")
 
-    # Live price
-    price = None
-    change_24h = None
-    high_24h = None
-    low_24h = None
-    volume_24h = None
-    amount_24h = None
-    try:
-        provider = BinanceProvider()
-        quotes_df = provider.fetch_realtime_quotes([code])
-        if not quotes_df.empty:
-            row = quotes_df.iloc[0]
-            price = row.get("price")
-            change_24h = row.get("price_change_pct")
-            high_24h = row.get("high")
-            low_24h = row.get("low")
-            volume_24h = row.get("volume")
-            amount_24h = row.get("amount")
-    except Exception:
-        pass
+    quote = _quotes([etf.code]).get(etf.code, {})
+    change_24h = quote.get("price_change_pct")
 
     # Latest indicator
     latest_indicator = None
@@ -184,13 +181,15 @@ def get_crypto(
         currency=etf.currency,
         instrument_type=etf.instrument_type,
         status=etf.status,
-        price=price,
+        price=quote.get("price"),
+        last_updated=quote.get("last_updated"),
+        spot_last_day=LAST_SPOT_DAY.get(etf.code),
         change_24h=change_24h,  # deprecated alias for change_pct
         change_pct=change_24h,
-        high_24h=high_24h,
-        low_24h=low_24h,
-        volume_24h=volume_24h,
-        amount_24h=amount_24h,
+        high_24h=quote.get("high"),
+        low_24h=quote.get("low"),
+        volume_24h=quote.get("volume"),
+        amount_24h=quote.get("amount"),
         latest_indicator=latest_indicator,
     )
 
@@ -214,14 +213,16 @@ def get_crypto_history(
     Falls back to Binance provider when no local data exists yet.
     """
     history = service.get_history(code, start=start_date, end=end_date, limit=limit)
-    if history and history.items:
+    if history and (history.items or history.excluded_prices or history.spot_last_day):
         return [DailyBarOut.model_validate(b) for b in history.items]
 
     # Fallback: fetch from Binance directly
     try:
         provider = BinanceProvider()
-        s = start_date or date.today().replace(year=date.today().year - 1)
-        e = end_date or date.today()
+        e = min(end_date or date.max, datetime.now(UTC).date() - timedelta(days=1))
+        s = start_date or e - timedelta(days=limit - 1)
+        if s > e:
+            return []
         df = provider.fetch_daily_bars([code], s, e)
         if df.empty:
             return []
@@ -235,7 +236,7 @@ def get_crypto_history(
                 close=row.get("close"),
                 volume=row.get("volume"),
                 amount=row.get("amount"),
-                change_pct=row.get("change_pct"),
+                change_pct=row["change_pct"] if math.isfinite(row["change_pct"]) else None,
             )
             for _, row in df.iterrows()
         ]

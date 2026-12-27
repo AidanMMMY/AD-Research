@@ -24,6 +24,8 @@ class MarketDataHistoryResponse(BaseModel):
     etf_code: str
     etf_name: str | None = None
     items: list[DailyBarResponse]
+    excluded_prices: int = 0
+    spot_last_day: date | None = None
 
 
 class SnapshotItem(BaseModel):

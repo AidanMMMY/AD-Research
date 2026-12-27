@@ -1,3 +1,4 @@
+import { formatCryptoPrice, quoteTimeUtc } from '@/utils/cryptoQuote';
 import { isAxiosError } from 'axios';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -413,9 +414,7 @@ function StockFundamentalsModule({ instrument }: { instrument: InstrumentInfo })
 /**
  * CRYPTO branch — live market data card. Pulls ``cryptoApi.get``
  * which returns price, 24h change, 24h volume and 24h high / low.
- * Market-cap and circulating-supply fields aren't yet on the
- * ``CryptoDetail`` API; the card marks them as pending so we don't
- * silently render zeros.
+ * Display only measurements supplied by the spot ticker.
  */
 function CryptoMarketDataModule({ instrument }: { instrument: InstrumentInfo }) {
   const { data: cryptoDetail, isLoading, error } = useQuery({
@@ -443,59 +442,55 @@ function CryptoMarketDataModule({ instrument }: { instrument: InstrumentInfo }) 
     );
   }
 
+  const quantity = (value?: number | null) => value == null ? undefined :
+    value > 0 && value < 1 ? formatCryptoPrice(value) :
+      value.toLocaleString('zh-CN', { maximumFractionDigits: 4 });
   const change = cryptoDetail.change_pct ?? cryptoDetail.change_24h ?? null;
   const cells = [
     {
       title: '最新价',
       value:
         cryptoDetail.price != null
-          ? `${cryptoDetail.price.toLocaleString()} ${cryptoDetail.currency || 'USDT'}`
+          ? `${formatCryptoPrice(cryptoDetail.price)} ${cryptoDetail.currency || 'USDT'}`
           : undefined,
     },
     {
       title: '24h 涨跌',
       value: change != null ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : undefined,
-      color: change != null ? (change >= 0 ? 'detail-kpi-rise' : 'detail-kpi-fall') : undefined,
+      color: change ? (change > 0 ? 'detail-kpi-rise' : 'detail-kpi-fall') : undefined,
     },
     {
       title: '24h 最高',
-      value: cryptoDetail.high_24h != null ? cryptoDetail.high_24h.toLocaleString() : undefined,
+      value: cryptoDetail.high_24h != null ? formatCryptoPrice(cryptoDetail.high_24h) : undefined,
     },
     {
       title: '24h 最低',
-      value: cryptoDetail.low_24h != null ? cryptoDetail.low_24h.toLocaleString() : undefined,
+      value: cryptoDetail.low_24h != null ? formatCryptoPrice(cryptoDetail.low_24h) : undefined,
     },
     {
       title: '24h 成交量',
-      value: cryptoDetail.volume_24h != null ? cryptoDetail.volume_24h.toLocaleString() : undefined,
-      suffix: cryptoDetail.currency || 'USDT',
+      value: quantity(cryptoDetail.volume_24h),
+      suffix: instrument.code.replace(/\.US$/, ''),
     },
     {
       title: '24h 成交额',
       value:
-        cryptoDetail.amount_24h != null ? cryptoDetail.amount_24h.toLocaleString() : undefined,
-      suffix: 'USD',
+        quantity(cryptoDetail.amount_24h),
+      suffix: cryptoDetail.currency || 'USDT',
     },
   ].filter((c) => c.value != null);
 
-  const pendingCells = [
-    { title: '流通市值', pending: true },
-    { title: '总市值', pending: true },
-    { title: '流通供应量', pending: true },
-  ];
-
+  const timestamp = quoteTimeUtc(cryptoDetail.last_updated);
   return (
-    <Panel
-      title="市场数据"
-      padding="md"
-      extra={
-        cryptoDetail.last_updated ? (
-          <span className="ad-text-small ad-text-tertiary">
-            数据更新于 {cryptoDetail.last_updated}
-          </span>
-        ) : null
-      }
+    <Panel title="Binance 现货 · 滚动 24 小时" padding="md"
+      extra={timestamp ? <span className="ad-text-small ad-text-tertiary">{timestamp}</span> : null}
     >
+      {cryptoDetail.spot_last_day ? (
+        <EmptyState title="该现货交易对已下架"
+          description={`最后交易日 ${cryptoDetail.spot_last_day}（UTC）。仅展示历史资料，不拼接其他交易对。`} />
+      ) : cryptoDetail.price == null ? (
+        <EmptyState title="暂未取得现货报价" description="交易所未返回可核实的价格，历史日线仍可单独查看。" />
+      ) : (
       <div className="valuation-grid">
         {cells.map((c) => (
           <div key={c.title} className={`valuation-cell ${c.color ?? ''}`}>
@@ -506,21 +501,8 @@ function CryptoMarketDataModule({ instrument }: { instrument: InstrumentInfo }) 
             </div>
           </div>
         ))}
-        {pendingCells.map((c) => (
-          <div key={c.title} className="valuation-cell">
-            <div className="valuation-cell__label">{c.title}</div>
-            <div className="valuation-cell__value tabular-nums valuation-cell__empty">
-              接入中
-            </div>
-          </div>
-        ))}
       </div>
-      <Alert
-        type="info"
-        message="数据来源：交易所公开行情"
-        description="流通市值 / 总市值 / 流通供应量等字段待公共行情聚合层接入后展示。"
-        className="ad-mt-3"
-      />
+      )}
     </Panel>
   );
 }

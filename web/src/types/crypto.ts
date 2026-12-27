@@ -23,8 +23,9 @@ export interface CryptoInfo {
   change_24h?: number;
   /** 24h base-asset volume */
   volume_24h?: number;
-  /** UTC timestamp when the live price was fetched from the provider. */
-  last_updated?: string;
+  /** UTC close of the rolling ticker window, if supplied by the exchange. */
+  last_updated?: string | null;
+  spot_last_day?: string | null;
 }
 
 /** Paginated list response. */
@@ -62,7 +63,8 @@ export interface CryptoDetail {
   volume_24h?: number;
   amount_24h?: number;
   /** UTC timestamp when the live market snapshot was fetched. */
-  last_updated?: string;
+  last_updated?: string | null;
+  spot_last_day?: string | null;
   latest_indicator?: IndicatorSummary;
 }
 

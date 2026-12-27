@@ -9,6 +9,7 @@ timezone so the CronTrigger value is 08:05 local time.
 """
 
 import logging
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
 from app.core.exceptions import DataProviderError
+from app.data.crypto_quality import bar_issue, retired
 from app.data.pipelines.base import ETLPipeline
 from app.data.providers.binance_provider import _DEFAULT_CRYPTO, BinanceProvider
 from app.models.etf import ETFInfo, InstrumentDailyBar
@@ -55,46 +57,33 @@ class CryptoDailyPipeline(ETLPipeline):
     # Extract
     # ------------------------------------------------------------------
 
-    def _ensure_instruments(self) -> list[ETFInfo]:
+    def _ensure_instruments(self) -> None:
         """Ensure crypto instruments exist in ``etf_info``.
 
         On first run inserts the curated list of instruments so that
         downstream queries (filtered by market="CRYPTO") return them.
         Subsequent runs are a no-op because of ON CONFLICT DO NOTHING.
         """
-        records: list[dict] = []
-        for code, name, category in _SEED_INSTRUMENTS:
-            records.append(
-                {
-                    "code": code,
-                    "name": name,
-                    "market": "CRYPTO",
-                    "exchange": "BINANCE",
-                    "category": category,
-                    "currency": "USDT",
-                    "instrument_type": "CRYPTO",
-                    "status": "active",
-                }
-            )
-
-        stmt = (
-            insert(ETFInfo)
-            .values(records)
-            .on_conflict_do_update(
-                index_elements=["code"],
-                set_={
-                    "name": insert(ETFInfo).excluded.name,
-                    "category": insert(ETFInfo).excluded.category,
-                    "instrument_type": insert(ETFInfo).excluded.instrument_type,
-                },
-            )
+        records = [
+            {
+                "code": code,
+                "name": name,
+                "market": "CRYPTO",
+                "exchange": "BINANCE",
+                "category": category,
+                "currency": "USDT",
+                "instrument_type": "CRYPTO",
+                "status": "active",
+            }
+            for code, name, category in _SEED_INSTRUMENTS
+            if not retired(code, datetime.now(UTC).date())
+        ]
+        # Internal .US codes can collide with equities. Never overwrite an
+        # existing instrument's identity, name or category during daily ETL.
+        self.db.execute(
+            insert(ETFInfo).values(records).on_conflict_do_nothing(index_elements=["code"])
         )
-        self.db.execute(stmt)
         self.db.commit()
-        logger.info(
-            "CryptoDailyPipeline: Ensured %d crypto instruments in etf_info",
-            len(records),
-        )
 
     def extract(self) -> pd.DataFrame:
         """Fetch daily bars for active crypto instruments."""
@@ -108,29 +97,23 @@ class CryptoDailyPipeline(ETLPipeline):
             .all()
         )
 
+        self._expected_codes = [inst.code for inst in instruments]
         if not instruments:
-            logger.info(
-                "CryptoDailyPipeline: No active crypto instruments found"
-            )
+            logger.info("CryptoDailyPipeline: No active crypto instruments found")
             return pd.DataFrame()
 
-        codes = [inst.code for inst in instruments]
-        self._expected_codes = codes
-        logger.info(
-            "CryptoDailyPipeline: Fetching %d crypto instruments", len(codes)
-        )
+        codes = self._expected_codes
+        logger.info("CryptoDailyPipeline: Fetching %d crypto instruments", len(codes))
 
         # Crypto markets are 24/7.  The target date is "yesterday" in UTC
-        # because the daily candle closes at 00:00 UTC.  Use a 90-day window
-        # so missed days can be backfilled automatically.
-        target_date = self.target_date or (
-            datetime.now(UTC).date() - timedelta(days=1)
-        )
+        # because the daily candle closes at 00:00 UTC. Only the target and
+        # its immediate predecessor are needed. This is not a backfill.
+        target_date = self.target_date or (datetime.now(UTC).date() - timedelta(days=1))
         self._effective_date = target_date
-        start_date = target_date - timedelta(days=90)
+        start_date = target_date - timedelta(days=1)
         end_date = target_date
-
-        df = self.provider.fetch_daily_bars(codes, start_date, end_date)
+        requested = [code for code in codes if not retired(code, target_date)]
+        df = self.provider.fetch_daily_bars(requested, start_date, end_date)
 
         if df.empty:
             # Zero rows with active instruments means the feed is broken
@@ -141,39 +124,46 @@ class CryptoDailyPipeline(ETLPipeline):
                 f"active crypto instruments ({start_date}..{end_date})"
             )
 
-        # Keep only the target date
-        df = df[df["trade_date"] == target_date].copy()
-        if df.empty:
-            raise DataProviderError(
-                f"Binance returned no rows for target date {target_date} "
-                f"across {len(codes)} active crypto instruments"
-            )
+        current = df[df["trade_date"] == target_date].copy()
+        if current.empty:
+            raise DataProviderError(f"Binance returned no rows for target date {target_date}")
 
-        # Ultra-low-priced coins (e.g. PEPE/BONK at ~1e-5) cannot fit the
-        # numeric(12,4) columns of instrument_daily_bar and would be stored
-        # as 0, polluting downstream indicator calculations. Skip them with
-        # a warning instead of writing zero prices.
-        low_price_mask = pd.to_numeric(df["close"], errors="coerce") < 0.0001
-        if low_price_mask.any():
-            skipped = sorted(df.loc[low_price_mask, "etf_code"].unique())
+        # A .US suffix alone is not evidence of a requested Binance pair.
+        unexpected = ~current["etf_code"].isin(requested)
+        if unexpected.any():
             logger.warning(
-                "CryptoDailyPipeline: skipping %d instrument(s) with "
-                "close < 0.0001 (below numeric(12,4) precision): %s",
-                len(skipped),
-                skipped,
+                "Ignoring unsolicited crypto rows: %s",
+                current.loc[unexpected, "etf_code"].tolist()[:10],
             )
-            df = df[~low_price_mask].copy()
+        current = current.loc[~unexpected]
+        issues = {code: "retired_pair" for code in codes if code not in requested}
+        by_code = df.attrs.get("pair_issues", {})
+        for code in set(requested) - set(current["etf_code"]):
+            issues[code] = by_code.get(code, "target_missing")
 
-        logger.info(
-            "CryptoDailyPipeline: Extracted %d rows for target date %s",
-            len(df),
-            target_date,
+        prior = df[df["trade_date"] == start_date]
+        prior = prior[~prior.duplicated("etf_code", keep=False)]
+        previous = {
+            r["etf_code"]: float(r["close"]) for _, r in prior.iterrows() if not bar_issue(r)
+        }
+        duplicated = current.duplicated("etf_code", keep=False)
+        for code in current.loc[duplicated, "etf_code"]:
+            issues[code] = "duplicate"
+        for _, row in current.loc[~duplicated].iterrows():
+            if issue := bar_issue(row):
+                issues[row["etf_code"]] = issue
+
+        current = current[~current["etf_code"].isin(issues)].copy()
+        current["pre_close"] = current["etf_code"].map(previous)
+        change = (pd.to_numeric(current["close"]) / current["pre_close"] - 1) * 100
+        current["change_pct"] = change.where(change.abs() <= 9999.9999)
+        if issues:
+            logger.warning("Crypto daily gaps for %s: %s", target_date, sorted(issues.items())[:25])
+        current.attrs["source_stats"] = dict(Counter(issues.values()))
+        current.attrs["rejected_bars"] = int(unexpected.sum()) + sum(
+            reason in {"duplicate", "invalid_bar", "precision"} for reason in issues.values()
         )
-        return df
-
-    # ------------------------------------------------------------------
-    # Load
-    # ------------------------------------------------------------------
+        return current
 
     def load(self, data: pd.DataFrame) -> int:
         """Upsert daily bar records into ``instrument_daily_bar``.
@@ -199,14 +189,9 @@ class CryptoDailyPipeline(ETLPipeline):
                 "change_pct": row.get("change_pct"),
                 "turnover_rate": row.get("turnover_rate"),
             }
-            # Drop None/NaN values so they don't overwrite existing data on conflict,
-            # but keep legitimate zeros (e.g. volume=0, change_pct=0).
-            record = {
-                k: v
-                for k, v in record.items()
-                if v is not None
-                and not (isinstance(v, float) and pd.isna(v))
-            }
+            # PostgreSQL multi-value inserts need identical keys for all rows.
+            # A missing prior session must not preserve a stale derived return.
+            record = {k: None if pd.isna(v) else v for k, v in record.items()}
             records.append(record)
 
         if not records:
@@ -226,7 +211,6 @@ class CryptoDailyPipeline(ETLPipeline):
                     "amount": insert(InstrumentDailyBar).excluded.amount,
                     "pre_close": insert(InstrumentDailyBar).excluded.pre_close,
                     "change_pct": insert(InstrumentDailyBar).excluded.change_pct,
-                    "turnover_rate": insert(InstrumentDailyBar).excluded.turnover_rate,
                 },
             )
         )
@@ -240,8 +224,6 @@ class CryptoDailyPipeline(ETLPipeline):
             cache_invalidate_pattern("screen:*")
             cache_invalidate_pattern("etf:list:*")
         except Exception:
-            logger.exception(
-                "Failed to invalidate caches after crypto daily bar ETL"
-            )
+            logger.exception("Failed to invalidate caches after crypto daily bar ETL")
 
         return len(records)

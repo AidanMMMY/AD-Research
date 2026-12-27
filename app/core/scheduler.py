@@ -1493,8 +1493,9 @@ def run_crypto_indicator_calculation(target_date: date | None = None):
             )
             return
 
+        target_date = target_date or datetime.now(UTC).date() - timedelta(days=1)
         calculate_indicators.delay(
-            target_date=target_date.isoformat() if target_date else None,
+            target_date=target_date.isoformat(),
             full_history=False,
             market_filter="CRYPTO",
         )

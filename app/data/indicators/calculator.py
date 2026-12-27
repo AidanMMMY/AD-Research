@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
 from app.core.us_calendar import session_date
+from app.data.crypto_quality import MIN_STORED_PRICE, retired
 from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.indicators.market_config import get_market_config, normalise_market
 from app.data.indicators.risk import calculate_return_indicators, calculate_risk_indicators
@@ -379,6 +380,34 @@ def batch_calculate_indicators(
         # Log and return 0
         _log_etl(db, job_name, "success", 0, start_time, None)
         return 0
+
+    # Crypto trades daily. "Latest on or before" could otherwise keep
+    # recomputing a delisted ticker or a row rounded to zero months ago.
+    if market_filter == "CRYPTO" and target_date is not None and not full_history:
+        bar = InstrumentDailyBar
+        eligible = set(
+            db.scalars(
+                select(bar.etf_code).where(
+                    bar.etf_code.in_([r.code for r in active_rows]),
+                    bar.trade_date == target_date,
+                    bar.is_synthetic.is_(False),
+                    bar.low >= MIN_STORED_PRICE,
+                    bar.open.between(bar.low, bar.high),
+                    bar.close.between(bar.low, bar.high),
+                )
+            )
+        )
+        expected = len(active_rows)
+        active_rows = [
+            r for r in active_rows if r.code in eligible and not retired(r.code, target_date)
+        ]
+        if len(active_rows) != expected:
+            errors.append(
+                f"Valid crypto daily bars on {target_date}: {len(active_rows)}/{expected}"
+            )
+        if not active_rows:
+            _log_etl(db, job_name, "failed", 0, start_time, errors[0])
+            return 0
 
     # Group by market so each path (SQL/pandas) can use the correct
     # MarketIndicatorConfig (windows, annualisation factor, min_periods).
