@@ -6,9 +6,10 @@ import os
 import re
 import unicodedata
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime, timedelta
 
+from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import load_only
 
@@ -211,6 +212,15 @@ def run_batch():
             if not isinstance(decoded, dict) or not decoded.keys() <= material.keys():
                 invalid_response = 1
                 decoded = {}
+        except trial.BatchRejected:
+            # A 422 can reject an entire request without identifying a bad field.
+            # Keep the shared provider pause. Rotate only submitted rows for one
+            # short interval instead of immediately replaying them on recovery.
+            with suppress(RedisError), state.pipeline() as pipe:
+                for row_id in targets:
+                    pipe.set(PREFIX + str(row_id), "batch_422", ex=900, nx=True)
+                pipe.execute()
+            raise
         except _DuplicateKey:
             duplicate_keys = invalid_response = 1
             decoded = {}

@@ -34,6 +34,10 @@ class TrialPaused(RuntimeError):
     """Safe for application logs. Upstream exception bodies must not escape."""
 
 
+class BatchRejected(TrialPaused):
+    """A translation request returned 422. No attribution to a particular article."""
+
+
 class OutputTruncated(TrialPaused):
     """A verified subscription response exhausted its completion allowance."""
 
@@ -394,6 +398,8 @@ def reservation():
                 log.warning(
                     "M3 paused reason=%s http=%s code=%s seconds=%s", reason, status, code, seconds
                 )
+                if kind == "news_translate" and status == 422 and reason == "upstream":
+                    raise BatchRejected("Translation batch rejected") from None
                 if isinstance(exc, OutputTruncated):
                     raise OutputTruncated("Subscription output truncated") from None
                 raise TrialPaused("M3 temporarily unavailable") from None

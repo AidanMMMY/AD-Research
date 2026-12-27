@@ -580,9 +580,11 @@ def test_422_telemetry_is_bounded_and_does_not_retry(subscription, monkeypatch, 
     with trial.workflow("news_translate"):
         provider = MiniMaxProvider()
         monkeypatch.setattr(provider._client.chat.completions, "create", create)
-        for _ in range(2):
-            with pytest.raises(trial.TrialPaused):
-                provider.complete("private data", max_tokens=2048)
+        with pytest.raises(trial.BatchRejected):
+            provider.complete("private data", max_tokens=2048)
+        with pytest.raises(trial.TrialPaused) as blocked:
+            provider.complete("private data", max_tokens=2048)
+        assert not isinstance(blocked.value, trial.BatchRejected)
     window = trial.report()["5h"]
     stats = window["by_workflow"]["news_translate"]
     assert len(attempts) == stats["calls"] == stats["http_422"] == 1
