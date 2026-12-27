@@ -18,6 +18,7 @@ from app.core.cache import (
 from app.data.indicators.scoring import ScoreCalculator
 from app.models.etf import ETFIndicator, ETFInfo
 from app.models.scoring import ETFScore, ScoreTemplate
+from app.services.crypto_evidence import eligible_indicator, score_has_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,7 @@ class ScoringService:
         # Populated by ``calculate_daily_scores`` after each run.
         # Maps template_id → {category_bucket: [codes]}.
         self.last_buckets_used: dict[int, dict[str, list[str]]] = {}
+        self.last_score_windows: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------
     # Template CRUD
@@ -169,6 +171,8 @@ class ScoringService:
         Returns:
             Dict mapping template_id to number of ETF scores calculated.
         """
+        self.last_score_windows = []
+        self.last_buckets_used = {}
         # Fetch all templates (init defaults if none exist)
         templates = self.get_templates()
         if not templates:
@@ -201,15 +205,26 @@ class ScoringService:
                 self.db.query(ETFIndicator)
                 .join(ETFInfo, ETFIndicator.etf_code == ETFInfo.code)
                 .filter(ETFIndicator.trade_date == market_date)
+                .filter(eligible_indicator(latest=trade_date is None))
                 .filter(
                     (ETFInfo.delist_date.is_(None))
                     | (ETFInfo.delist_date > market_date)
                 )
             )
-            if market is not None:
+            # NULL is a separate group in automatic runs. Only an explicitly
+            # requested date may evaluate the whole universe in one batch.
+            if trade_date is None:
                 indicators_query = indicators_query.filter(ETFInfo.market == market)
 
             indicators = indicators_query.all()
+            window = {
+                "scope": "market" if trade_date is None else "explicit_date",
+                "market": market,
+                "date": market_date.isoformat(),
+                "indicators": len(indicators),
+                "written": 0,
+            }
+            self.last_score_windows.append(window)
             if not indicators:
                 continue
 
@@ -217,6 +232,7 @@ class ScoringService:
                 count, buckets_used = self._calculate_scores_for_template(
                     template, indicators, market_date
                 )
+                window["written"] += count
                 results[template.id] = results.get(template.id, 0) + count
                 buckets_by_template.setdefault(template.id, {}).update(buckets_used)
 
@@ -284,7 +300,7 @@ class ScoringService:
             enable_bucket_aware=True,
         )
         if not scores:
-            return 0
+            return 0, {}
 
         # Overall rankings
         rankings = self.calculator.rank_scores(scores)
@@ -742,6 +758,8 @@ class ScoringService:
             return None
 
         score_obj, info = score
+        if not score_has_evidence(self.db, score_obj, info, latest=True):
+            return None
         return {
             "etf_code": score_obj.etf_code,
             "name": info.name if info else None,

@@ -203,3 +203,61 @@ def test_signal_generation_partial_failure_recorded(etl_db, monkeypatch):
     assert row.status == "partial"
     assert row.records_count == 1
     assert (row.extra_data or {}).get("failed") == ["etf:BAD"]
+
+
+@pytest.mark.parametrize(
+    ("manual", "count", "reason"),
+    [(False, 6, "crypto_indicator_date_lag"), (True, 6, None), (True, 0, "no_score_output")],
+)
+def test_score_log_distinguishes_input_day_from_template_total(
+    etl_db, monkeypatch, manual, count, reason
+):
+    day = date(2024, 8, 1)
+    windows = [
+        {
+            "scope": "explicit_date" if manual else "market",
+            "market": None if manual else "CRYPTO",
+            "date": day.isoformat(),
+            "indicators": 3,
+            "written": count,
+        }
+    ]
+    service = SimpleNamespace(
+        calculate_daily_scores=lambda trade_date: {1: count // 2, 2: count // 2},
+        last_score_windows=windows,
+    )
+    monkeypatch.setattr(sched, "ScoringService", lambda db: service)
+    sched._run_score_calculation_locked(target_date=day if manual else None)
+    row = etl_db.query(ETLLog).filter(ETLLog.job_name == "score_calculation").one()
+    assert row.status == ("partial" if reason else "success")
+    assert row.extra_data.get("partial_reason") == reason
+    assert row.extra_data["score_windows"] == windows
+    assert row.records_count == count
+    assert row.extra_data["per_series"] == {"1": count // 2, "2": count // 2}
+
+
+@pytest.mark.parametrize("written", [0, 2])
+def test_score_log_uses_utc_close_and_records_an_empty_market(etl_db, monkeypatch, written):
+    from datetime import UTC, datetime, timedelta
+
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    windows = [
+        {
+            "scope": "market",
+            "market": "CRYPTO",
+            "date": yesterday,
+            "indicators": 2,
+            "written": written,
+        },
+        {"scope": "market", "market": "A股", "date": "2024-08-01", "indicators": 8, "written": 8},
+    ]
+    service = SimpleNamespace(
+        calculate_daily_scores=lambda trade_date: {1: written + 8},
+        last_score_windows=windows,
+    )
+    monkeypatch.setattr(sched, "ScoringService", lambda db: service)
+    sched._run_score_calculation_locked()
+    row = etl_db.query(ETLLog).filter(ETLLog.job_name == "score_calculation").one()
+    assert row.status == ("success" if written else "partial")
+    assert row.extra_data.get("partial_reason") == (None if written else "empty_score_window")
+    assert row.extra_data["score_windows"] == windows

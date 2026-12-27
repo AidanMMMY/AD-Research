@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
 from app.core.us_calendar import session_date
-from app.data.crypto_quality import MIN_STORED_PRICE, retired
+from app.data.crypto_quality import retired, valid_stored_bar
 from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.indicators.market_config import get_market_config, normalise_market
 from app.data.indicators.risk import calculate_return_indicators, calculate_risk_indicators
@@ -390,10 +390,7 @@ def batch_calculate_indicators(
                 select(bar.etf_code).where(
                     bar.etf_code.in_([r.code for r in active_rows]),
                     bar.trade_date == target_date,
-                    bar.is_synthetic.is_(False),
-                    bar.low >= MIN_STORED_PRICE,
-                    bar.open.between(bar.low, bar.high),
-                    bar.close.between(bar.low, bar.high),
+                    valid_stored_bar(bar),
                 )
             )
         )

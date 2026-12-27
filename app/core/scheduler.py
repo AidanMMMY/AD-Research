@@ -1113,16 +1113,30 @@ def _run_score_calculation_locked(target_date: date | None = None) -> dict[str, 
     ``per_series`` 携带各 template 的行数供运维面板钻取。
     """
     with SessionLocal() as db:
+        expected_crypto = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
         service = ScoringService(db)
         results = service.calculate_daily_scores(trade_date=target_date)
         total = sum(results.values())
         print(
             f"[Scheduler] Score calculation (target={target_date}): {total} scores across {len(results)} templates"
         )
-        return {
+        # Each template writes a row per scored instrument. Preserve the
+        # actual market dates separately, even when one input slice is empty.
+        windows = getattr(service, "last_score_windows", [])
+        summary = {
             "written": total,
             "per_series": {str(tid): count for tid, count in results.items()},
+            "score_windows": windows,
         }
+        if not total:
+            summary["partial_reason"] = "no_score_output"
+        elif target_date is None and any(
+            w["market"] == "CRYPTO" and w["date"] < expected_crypto for w in windows
+        ):
+            summary["partial_reason"] = "crypto_indicator_date_lag"
+        elif any(not w["written"] for w in windows):
+            summary["partial_reason"] = "empty_score_window"
+        return summary
 
 
 def run_sw_industry_index_refresh():

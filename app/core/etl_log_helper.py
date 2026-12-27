@@ -218,8 +218,10 @@ def record_etl(
             # Carry across per-source / per-series summaries so the
             # admin dashboards can drill down without re-fetching.
             if isinstance(result, dict):
-                for key in ("per_source", "per_series", "skip_reason",
-                            "failed", "error", "partial_reason"):
+                for key in (
+                    "per_source", "per_series", "score_windows", "skip_reason",
+                    "failed", "error", "partial_reason",
+                ):
                     if result.get(key) is not None:
                         extra[key] = result[key]
             finish_log(

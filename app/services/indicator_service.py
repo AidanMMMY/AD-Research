@@ -5,12 +5,13 @@ Provides queries for latest, historical, and batch technical indicators.
 
 from datetime import date
 
-from sqlalchemy import func
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_get, cache_set
-from app.models.etf import ETFIndicator
+from app.models.etf import ETFIndicator, ETFInfo
 from app.schemas.indicators import IndicatorBatchResponse, IndicatorResponse
+from app.services.crypto_evidence import eligible_indicator
 
 
 class IndicatorService:
@@ -18,6 +19,28 @@ class IndicatorService:
 
     def __init__(self, db: Session):
         self.db = db
+
+    def _latest_rows(self, codes: list[str]) -> list[ETFIndicator]:
+        # One descending index probe per requested code. Resolve the actual
+        # last date before validation; never substitute an older usable row.
+        latest_date = (
+            select(ETFIndicator.trade_date)
+            .where(ETFIndicator.etf_code == ETFInfo.code)
+            .order_by(ETFIndicator.trade_date.desc())
+            .limit(1)
+            .correlate(ETFInfo)
+            .scalar_subquery()
+        )
+        return (
+            self.db.query(ETFIndicator)
+            .select_from(ETFInfo)
+            .join(
+                ETFIndicator,
+                (ETFIndicator.etf_code == ETFInfo.code) & (ETFIndicator.trade_date == latest_date),
+            )
+            .filter(ETFInfo.code.in_(codes), eligible_indicator(latest=True))
+            .all()
+        )
 
     def get_latest(self, code: str) -> IndicatorResponse | None:
         """Get the latest technical indicators for an ETF.
@@ -29,18 +52,13 @@ class IndicatorService:
             IndicatorResponse or None if no data.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:latest:{code}"
+        cache_key = f"indicator:v2:latest:{code}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorResponse(**cached) if cached else None
 
-        indicator = (
-            self.db.query(ETFIndicator)
-            .filter(ETFIndicator.etf_code == code)
-            .order_by(ETFIndicator.trade_date.desc())
-            .first()
-        )
-        response = self._to_response(indicator) if indicator else None
+        indicators = self._latest_rows([code])
+        response = self._to_response(indicators[0]) if indicators else None
         cache_set(cache_key, response.model_dump() if response else None, ttl=300)
         return response
 
@@ -68,6 +86,8 @@ class IndicatorService:
         code: str,
         start: date | None = None,
         end: date | None = None,
+        *,
+        limit: int | None = None,
     ) -> list[IndicatorResponse]:
         """Get historical technical indicators for an ETF.
 
@@ -75,18 +95,21 @@ class IndicatorService:
             code: ETF code.
             start: Start date (inclusive).
             end: End date (inclusive).
+            limit: Most recent eligible observations, returned oldest first.
 
         Returns:
             List of IndicatorResponse.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:history:{code}:{start}:{end}"
+        cache_key = f"indicator:v2:history:{code}:{start}:{end}:{limit}"
         cached = cache_get(cache_key)
         if cached is not None:
             return [IndicatorResponse(**item) for item in cached]
 
-        query = self.db.query(ETFIndicator).filter(
-            ETFIndicator.etf_code == code
+        query = (
+            self.db.query(ETFIndicator)
+            .outerjoin(ETFInfo, ETFInfo.code == ETFIndicator.etf_code)
+            .filter(ETFIndicator.etf_code == code, eligible_indicator(latest=False))
         )
 
         if start:
@@ -94,7 +117,11 @@ class IndicatorService:
         if end:
             query = query.filter(ETFIndicator.trade_date <= end)
 
-        indicators = query.order_by(ETFIndicator.trade_date.asc()).all()
+        if limit is None:
+            indicators = query.order_by(ETFIndicator.trade_date.asc()).all()
+        else:
+            indicators = query.order_by(ETFIndicator.trade_date.desc()).limit(limit).all()
+            indicators.reverse()
         response = [self._to_response(ind) for ind in indicators]
         cache_set(cache_key, [item.model_dump() for item in response], ttl=300)
         return response
@@ -112,7 +139,7 @@ class IndicatorService:
         Returns:
             IndicatorBatchResponse.
         """
-        cache_key = f"indicator:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
+        cache_key = f"indicator:v2:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorBatchResponse(**cached)
@@ -120,27 +147,7 @@ class IndicatorService:
         if not codes:
             return IndicatorBatchResponse(items=[], count=0)
 
-        # Subquery: latest trade_date per ETF
-        latest_dates = (
-            self.db.query(
-                ETFIndicator.etf_code,
-                func.max(ETFIndicator.trade_date).label("latest_date"),
-            )
-            .filter(ETFIndicator.etf_code.in_(codes))
-            .group_by(ETFIndicator.etf_code)
-            .subquery()
-        )
-
-        indicators = (
-            self.db.query(ETFIndicator)
-            .join(
-                latest_dates,
-                (ETFIndicator.etf_code == latest_dates.c.etf_code)
-                & (ETFIndicator.trade_date == latest_dates.c.latest_date),
-            )
-            .all()
-        )
-
+        indicators = self._latest_rows(codes)
         items = [self._to_response(ind) for ind in indicators]
 
         # If fields filter is specified, trim the response

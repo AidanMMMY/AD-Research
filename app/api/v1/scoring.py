@@ -16,6 +16,7 @@ from app.schemas.scoring import (
     ScoreTemplateResponse,
     ScoreTemplateUpdate,
 )
+from app.services.crypto_evidence import score_has_evidence
 from app.services.scoring_service import ScoringService
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -194,7 +195,7 @@ def get_etf_score(
             query = query.filter(ETFScore.trade_date == latest_date)
 
     result = query.first()
-    if not result:
+    if not result or not score_has_evidence(service.db, *result, latest=trade_date is None):
         raise HTTPException(
             status_code=404, detail=f"No score found for ETF {etf_code}"
         )
