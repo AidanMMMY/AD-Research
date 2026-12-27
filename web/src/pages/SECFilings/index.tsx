@@ -1,5 +1,5 @@
 import { ResearchLinks, Retry, safeSymbol } from '@/components/workflow/ResearchTools';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth';
 import {
   Table, Input, Select, Button, Space, Tag, Row, Col, message, Spin, Pagination,
@@ -23,9 +23,10 @@ import {
   useRefreshSecFilings,
   useSyncSecTicker,
 } from '@/api/secFilings';
-import type { SecFiling } from '@/api/secFilings';
+import type { SecFiling, SecFilingListItem } from '@/api/secFilings';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useIsMobile } from '@/hooks/useBreakpoint';
+import FilingEvidence from './FilingEvidence';
 import './styles.css';
 
 const FORM_TYPES = ['10-K', '10-Q', '20-F', '20-F/A', '10-K/A', '10-Q/A'];
@@ -56,6 +57,8 @@ export default function SECFilingsPage() {
   const update = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(query);
     next.delete('page');
+    next.delete('filing');
+    next.delete('version');
     for (const [key, value] of Object.entries(patch)) {
       if (value) next.set(key, value);
       else next.delete(key);
@@ -117,23 +120,60 @@ export default function SECFilingsPage() {
   const statusCounts = data?.status_counts;
   const visibleItems = data?.items ?? [];
 
-  const columns: ColumnsType<SecFiling> = [
+  const linkedCode = ticker && ticker === debouncedTicker
+    ? visibleItems.find(item => item.instrument_code && item.ticker === ticker.trim().replace(/\.US$/, ''))?.instrument_code
+    : undefined;
+  const opened = visibleItems.find(item => String(item.id) === query.get('filing'));
+  const evidenceButton = (row: SecFiling) => {
+    const expanded = row.id === opened?.id;
+    return (
+      <button type="button" className="sec-proof-toggle" aria-expanded={expanded}
+        aria-controls={expanded ? `sec-proof-${row.id}` : undefined}
+        aria-label={`${expanded ? '收起证据' : '查看证据'} · ${row.ticker} ${row.form_type} ${row.filing_date}`}
+        onClick={() => {
+          const next = new URLSearchParams(query);
+          next.delete('version');
+          if (expanded) next.delete('filing');
+          else next.set('filing', String(row.id));
+          setQuery(next, { replace: true, preventScrollReset: true });
+        }}>
+        {expanded ? '收起证据' : '查看证据'}
+      </button>
+    );
+  };
+
+  const [tableHost, setTableHost] = useState<HTMLDivElement | null>(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    if (!tableHost || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 1000));
+    observer.observe(tableHost);
+    return () => observer.disconnect();
+  }, [tableHost]);
+
+  const columns: ColumnsType<SecFilingListItem> = [
     {
-      title: '代码',
+      title: compact ? '代码与公司' : '代码',
       dataIndex: 'ticker',
       key: 'ticker',
-      width: 106,
-      fixed: 'left',
-      render: (v: string) => (
-        <Link className="instrument-code-tag--clickable" to={`/instruments/${encodeURIComponent(v)}`}>
-          <InstrumentCodeTag code={v} />
-        </Link>
+      width: compact ? undefined : 106,
+      ellipsis: true,
+      render: (v: string, row) => (
+        <>
+          {row.instrument_code ? (
+            <Link className="instrument-code-tag--clickable" to={`/instruments/${encodeURIComponent(row.instrument_code)}`}>
+              <InstrumentCodeTag code={v} />
+            </Link>
+          ) : <InstrumentCodeTag code={v} variant="static" />}
+          {compact && <div className="sec-filings-company" title={row.company_name ?? undefined}>{row.company_name}</div>}
+        </>
       ),
     },
     {
       title: '公司',
       dataIndex: 'company_name',
       key: 'company_name',
+      hidden: compact,
       ellipsis: true,
     },
     {
@@ -144,15 +184,17 @@ export default function SECFilingsPage() {
       render: (v: string) => <Tag>{v}</Tag>,
     },
     {
-      title: '申报日期',
+      title: compact ? '申报日 / 报告期' : '申报日期',
       dataIndex: 'filing_date',
       key: 'filing_date',
-      width: 120,
+      width: compact ? 136 : 120,
+      render: (v: string, row) => <>{v}{compact && <div className="sec-filings-period">{row.report_period ?? '未提供'}</div>}</>,
     },
     {
       title: '报告期',
       dataIndex: 'report_period',
       key: 'report_period',
+      hidden: compact,
       width: 120,
     },
     {
@@ -165,17 +207,23 @@ export default function SECFilingsPage() {
       ),
     },
     {
-      title: '申报编号 · SEC 原件',
+      title: '版本与数值',
+      key: 'evidence',
+      width: 115,
+      render: (_, row) => evidenceButton(row),
+    },
+    {
+      title: compact ? 'SEC 原件' : '申报编号 · SEC 原件',
       dataIndex: 'accession_number',
       key: 'accession_number',
-      width: 220,
+      width: compact ? 94 : 220,
       render: (v: string, row: SecFiling) =>
         row.filing_url ? (
           <a href={row.filing_url} target="_blank" rel="noopener noreferrer">
-            {v}
+            {compact ? <span title={v}>原件 ↗</span> : v}
           </a>
         ) : (
-          v
+          compact ? '未核实' : v
         ),
     },
   ];
@@ -221,7 +269,7 @@ export default function SECFilingsPage() {
         />
         <div className="sec-filings-kpi-success">
           <StatCard
-            title="含已核对的 XBRL 数值"
+            title="已提取 XBRL 的申报"
             value={coverage?.extractions_completed ?? '—'}
           />
         </div>
@@ -262,7 +310,7 @@ export default function SECFilingsPage() {
         </div>
       )}
 
-      <ResearchLinks symbol={safeSymbol(ticker)} omit="查 SEC" />
+      <ResearchLinks symbol={linkedCode} omit="查 SEC" />
       <Panel variant="default" title="公告列表 · 按筛选范围统计" className="ad-mt-5">
         <div className="ad-mb-3 ad-flex ad-flex-wrap ad-gap-2 sec-filings__chips">
           {(['all', 'pending', 'success', 'failed'] as const).map((key) => {
@@ -369,10 +417,18 @@ export default function SECFilingsPage() {
                     </Tag>
                   </>
                 );
-                return row.filing_url ? (
-                  <a key={row.id} className="hairline-row hairline-row--clickable sec-filings-mrow"
-                    href={row.filing_url} target="_blank" rel="noopener noreferrer">{content}</a>
-                ) : <div key={row.id} className="hairline-row sec-filings-mrow">{content}</div>;
+                return <div key={row.id} className="row-list sec-filings-record">
+                  {row.filing_url ? (
+                    <a className="hairline-row hairline-row--clickable sec-filings-mrow"
+                      href={row.filing_url} target="_blank" rel="noopener noreferrer">{content}</a>
+                  ) : <div className="hairline-row sec-filings-mrow">{content}</div>}
+                  <div className="sec-filings-actions">
+                    {evidenceButton(row)}
+                    {row.instrument_code &&
+                      <Link to={`/instruments/${encodeURIComponent(row.instrument_code)}`}>标的详情</Link>}
+                  </div>
+                  {opened?.id === row.id && <FilingEvidence row={row} />}
+                </div>;
               })}
             </div>
             <Pagination
@@ -386,13 +442,18 @@ export default function SECFilingsPage() {
             />
           </>
         ) : (
-          <div className="ad-table-scroll ad-table-sticky">
+          <div ref={setTableHost} className="ad-table-scroll ad-table-sticky">
             <Table
               rowKey="id"
               dataSource={visibleItems}
               columns={columns}
               size="small"
-              scroll={{ x: 'max-content' }}
+              expandable={{
+                showExpandColumn: false,
+                expandedRowKeys: opened ? [opened.id] : [],
+                expandedRowRender: row => opened?.id === row.id ? <FilingEvidence key={row.id} row={row} /> : null,
+              }}
+              tableLayout="fixed"
               pagination={{
                 current: page,
                 pageSize,

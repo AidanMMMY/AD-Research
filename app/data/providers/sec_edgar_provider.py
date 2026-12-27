@@ -137,6 +137,22 @@ class SecEdgarProvider:
     # Public API
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def cached_tickers(cache_path: Path | None = None) -> dict[str, str]:
+        """Read local issuer identities only. Page views must never fetch a directory."""
+        path = cache_path or _TICKER_CACHE_PATH
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        tickers = data.get("tickers", data) if isinstance(data, dict) else data
+        if isinstance(tickers, dict):
+            return {
+                str(t).upper(): str(v.get("cik") if isinstance(v, dict) else v)
+                for t, v in tickers.items()
+            }
+        return SecEdgarProvider._tickers_list_to_map(tickers)
+
     def load_ticker_to_cik_map(
         self,
         force_refresh: bool = False,
@@ -155,20 +171,10 @@ class SecEdgarProvider:
         We normalise it into a flat dict keyed by uppercase ticker.
         """
         path = Path(cache_path) if cache_path else _TICKER_CACHE_PATH
-        if not force_refresh and path.exists():
-            try:
-                with path.open("r", encoding="utf-8") as fh:
-                    data = json.load(fh)
-                tickers = data.get("tickers") or data
-                if isinstance(tickers, dict) and tickers:
-                    return {
-                        str(t).upper(): str(v.get("cik") if isinstance(v, dict) else v)
-                        for t, v in tickers.items()
-                    }
-                if isinstance(tickers, list) and tickers:
-                    return self._tickers_list_to_map(tickers)
-            except Exception as exc:  # noqa: BLE001 - fallback to network
-                logger.warning("SEC ticker cache read failed (%s); refetching", exc)
+        if not force_refresh:
+            cached = self.cached_tickers(path)
+            if cached:
+                return cached
 
         # Cache miss — hit the network.
         url = f"{self.WWW_BASE}/files/company_tickers.json"

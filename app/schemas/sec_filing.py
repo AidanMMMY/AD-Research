@@ -41,11 +41,23 @@ class SecFilingOut(SecFilingBase):
     updated_at: datetime | None = None
 
 
+class SecFact(BaseModel):
+    namespace: str
+    concept: str
+    unit: str
+    period_start: date | None
+    value: str  # Preserve large integers across the JavaScript boundary.
+
+
 class SecFilingDetail(SecFilingOut):
     """Detail view including the raw XBRL-extracted metrics payload."""
 
     extracted_metrics: list[dict[str, Any]] | dict[str, Any] | None = None
     xbrl_file_path: str | None = None
+    related_filings: list[SecFilingOut] = Field(default_factory=list)
+    evidence: list[SecFact] = Field(default_factory=list)
+    conflicting_contexts: int = 0
+    excluded_observations: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -53,10 +65,14 @@ class SecFilingDetail(SecFilingOut):
 # ---------------------------------------------------------------------------
 
 
+class SecFilingListItem(SecFilingOut):
+    instrument_code: str | None = None
+
+
 class SecFilingListResponse(BaseModel):
     """Paginated SEC filing list response."""
 
-    items: list[SecFilingOut]
+    items: list[SecFilingListItem]
     status_counts: dict[str, int]
     total: int
     page: int

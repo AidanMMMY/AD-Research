@@ -22,6 +22,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import deps as api_deps
 from app.api.v1 import sec_filings as sec_filings_module
 from app.main import app
+from app.models.etf import ETFInfo
 from app.models.sec_filing import SecFiling
 from app.services.sec_filing_service import SecFilingService
 
@@ -47,6 +48,7 @@ def db_session():
     from app.models.sec_filing import SecFiling as _SecFiling
 
     _SecFiling.__table__.create(engine, checkfirst=True)
+    ETFInfo.__table__.create(engine, checkfirst=True)
     Session_ = sessionmaker(bind=engine)
     session = Session_()
     try:
@@ -348,3 +350,100 @@ def test_manual_sec_jobs_do_not_compete_with_weekly_collection(admin_client, db_
         for suffix in ("refresh", "sync/AAPL", "1/extract-metrics"):
             assert admin_client.post("/api/v1/sec-filings/" + suffix).status_code == 409
             assert lock.call_args.args[0] == "sec_edgar_daily"
+
+
+def test_sec_read_evidence_scopes_related_forms_and_fact_context(client, db_session):
+    from app.tests.test_data.test_sec_evidence import AMENDMENT, CIK, ID, filing
+
+    original = filing()
+    revision = filing(AMENDMENT, "10-K/A")
+    later = filing("0000320193-24-000125", "10-K/A")
+    later.filing_date = date(2024, 12, 1)
+    unrelated = [filing(f"0000320193-24-00013{i}", "10-K/A") for i in range(4)]
+    unrelated[0].cik = "0000320194"
+    unrelated[1].report_period = None
+    unrelated[2].report_period = date(2023, 9, 28)
+    unrelated[3].form_type = "10-Q/A"
+    db_session.add_all([original, revision, later, *unrelated])
+    db_session.commit()
+    common = {
+        "accession": ID, "period_end": "2024-09-28", "filed": "2024-11-01", "form": "10-K",
+        "unit": "USD", "namespace": "us-gaap", "concept": "Assets", "value": 9007199254740993,
+    }
+    sales = dict(common, concept="Revenues", period_start="2023-10-01", value=0)
+    assert SecFilingService(db_session).save_verified_metrics(original, CIK, [
+        common, sales, dict(sales, period_start="2024-07-01", value=-10),
+    ])
+    base = "/api/v1/sec-filings/"
+    detail = client.get(base + str(original.id)).json()
+    assert detail == client.get(base + "by-accession/" + ID).json()
+    assert [r["id"] for r in detail["related_filings"]] == [revision.id, later.id]
+    assert [r["value"] for r in detail["evidence"]] == ["9007199254740993", "0", "-10"]
+    assert [r["period_start"] for r in detail["evidence"]] == [None, "2023-10-01", "2024-07-01"]
+    assert all("extracted_metrics" not in row for row in detail["related_filings"])
+    amended = client.get(base + str(revision.id)).json()
+    assert not amended["evidence"]
+    assert {r["id"] for r in amended["related_filings"]} == {original.id, later.id}
+    assert client.get(base + str(unrelated[1].id)).json()["related_filings"] == []
+    assert "related_filings" not in client.get(base[:-1]).json()["items"][0]
+
+
+def test_sec_read_quarantines_unverifiable_and_conflicting_values(client, db_session):
+    from app.tests.test_data.test_sec_evidence import ID, filing
+
+    row = filing()
+    row.extraction_status = "success"
+    fact = {
+        "cik": row.cik, "accession": ID, "period_end": "2024-09-28", "filed": "2024-11-01", "form": "10-K",
+        "unit": "USD", "namespace": "us-gaap", "concept": "Assets", "value": 301,
+    }
+    row.extracted_metrics = [
+        fact, dict(fact, value=302), dict(fact, unit="EUR"), dict(fact, unit="EUR"),
+        dict(fact, unit="shares"), dict(fact, concept="Revenues"),
+        dict(fact, concept="Revenues", period_start="2024-09-29"),
+        dict(fact, concept="Revenues", period_start="2024-01-32"),
+        dict(fact, namespace="unknown"), dict(fact, accession="other"), dict(fact, value=False),
+        dict(fact, concept="Liabilities", period_start="2024-01-01"),
+        dict(fact, concept="Liabilities", filed="2020-01-01"),
+        dict(fact, concept="Liabilities", form="10-Q"),
+        dict(fact, concept="Liabilities", period_end="2023-09-28"),
+        dict(fact, concept="Liabilities", cik="0000000009"),
+        dict(fact, concept="Liabilities", cik=None),
+    ]
+    db_session.add(row)
+    db_session.commit()
+    data = client.get(f"/api/v1/sec-filings/{row.id}").json()
+    assert [(v["unit"], v["value"]) for v in data["evidence"]] == [("EUR", "301")]
+    assert data["conflicting_contexts"] == 1
+    assert data["excluded_observations"] == 13
+    assert len(data["extracted_metrics"]) == 17
+
+
+def test_sec_instrument_links_require_current_issuer_and_us_stock(client, db_session, monkeypatch, tmp_path):
+    from app.data.providers import sec_edgar_provider as provider
+
+    _seed_filings(db_session, [
+        _filing_row(),
+        _filing_row("BLK", "0001364742"),
+        _filing_row("AMD", "0000002488"),
+        _filing_row("MSFT", "0000789019"),
+    ])
+    db_session.add_all([
+        ETFInfo(code="AAPL.US", name="Apple", market="US", instrument_type="STOCK"),
+        ETFInfo(code="BLK.US", name="BlackRock", market="US", instrument_type="STOCK"),
+        ETFInfo(code="AMD.US", name="wrong type", market="US", instrument_type="ETF"),
+    ])
+    db_session.commit()
+
+    def links():
+        return {
+            item["ticker"]: item["instrument_code"]
+            for item in client.get("/api/v1/sec-filings").json()["items"]
+        }
+
+    request = MagicMock(side_effect=AssertionError("navigation must not refresh SEC"))
+    monkeypatch.setattr(provider.SecEdgarProvider, "load_ticker_to_cik_map", request)
+    assert links() == {"AAPL": "AAPL.US", "BLK": None, "AMD": None, "MSFT": None}
+    monkeypatch.setattr(provider, "_TICKER_CACHE_PATH", tmp_path / "missing")
+    assert not any(links().values())
+    request.assert_not_called()

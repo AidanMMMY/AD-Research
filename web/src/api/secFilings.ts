@@ -23,7 +23,19 @@ export interface SecFiling {
   updated_at?: string | null;
 }
 
+export interface SecFact {
+  namespace: string;
+  concept: string;
+  unit: string;
+  period_start: string | null;
+  value: string;
+}
+
 export interface SecFilingDetail extends SecFiling {
+  related_filings?: SecFiling[];
+  evidence?: SecFact[];
+  conflicting_contexts?: number;
+  excluded_observations?: number;
   extracted_metrics?: Record<string, unknown>[] | Record<string, unknown> | null;
   xbrl_file_path?: string | null;
 }
@@ -42,8 +54,12 @@ export interface SecFilingListParams {
   sort_dir?: 'asc' | 'desc';
 }
 
+export interface SecFilingListItem extends SecFiling {
+  instrument_code?: string | null;
+}
+
 export interface SecFilingListResponse {
-  items: SecFiling[];
+  items: SecFilingListItem[];
   status_counts?: Record<string, number>;
   total: number;
   page: number;

@@ -31,7 +31,9 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.data.providers.sec_edgar_provider import SecAccessPaused, SecEdgarProvider
+from app.models.etf import ETFInfo
 from app.models.sec_filing import SecFiling
+from app.services.sec_evidence import filing_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +134,10 @@ class SecFilingService:
         if not issuer or str(issuer).zfill(10) != str(filing.cik).zfill(10):
             return False
         metrics = [
-            {**m, "ticker": filing.ticker}
+            {**m, "ticker": filing.ticker, "cik": filing.cik}
             for m in observations
             if filing.report_period
+            and (m.get("cik") is None or m.get("cik") == filing.cik)
             and m.get("period_end") == filing.report_period.isoformat()
             and m.get("accession") == filing.accession_number
             and m.get("form") == filing.form_type
@@ -217,8 +220,29 @@ class SecFilingService:
             stmt.offset((page - 1) * page_size).limit(page_size)
         ).scalars().all()
 
+        # Filing symbols are bare tickers. Only link a known, matching US stock
+        # under the current registrant. Symbol reuse alone is not issuer continuity.
+        mapping = SecEdgarProvider.cached_tickers() if rows else {}
+        candidates = {
+            row.id: f"{row.ticker}.US"
+            for row in rows
+            if re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", row.ticker)
+            and re.fullmatch(r"[0-9]{10}", row.cik)
+            and mapping.get(row.ticker) == row.cik
+        }
+        codes = set()
+        if candidates:
+            links = select(ETFInfo.code).where(
+                ETFInfo.code.in_(set(candidates.values())),
+                ETFInfo.market == "US",
+                ETFInfo.instrument_type == "STOCK",
+            )
+            codes.update(self.db.scalars(links))
+        verified = {key: code for key, code in candidates.items() if code in codes}
         return {
-            "items": [_to_out(row) for row in rows],
+            "items": [
+                {**_to_out(row), "instrument_code": verified.get(row.id)} for row in rows
+            ],
             "status_counts": counts,
             "total": int(total),
             "page": page,
@@ -230,7 +254,7 @@ class SecFilingService:
         filing = self.db.get(SecFiling, filing_id)
         if filing is None:
             return None
-        return _to_detail(filing)
+        return self._detail(filing)
 
     def get_filing_by_accession(self, accession_number: str) -> dict[str, Any] | None:
         """Return one SEC filing detail by accession number."""
@@ -240,7 +264,34 @@ class SecFilingService:
         filing = self.db.execute(stmt).scalar_one_or_none()
         if filing is None:
             return None
-        return _to_detail(filing)
+        return self._detail(filing)
+
+    def _detail(self, filing: SecFiling) -> dict[str, Any]:
+        payload = _to_detail(filing)
+        payload["related_filings"] = []
+        if (
+            filing.form_type not in _TARGET_FORMS
+            or not filing.report_period
+            or filing.report_period > filing.filing_date
+            or not payload["filing_url"]
+        ):
+            return payload
+        payload.update(filing_evidence(filing))
+        base = filing.form_type.removesuffix("/A")
+        # These are candidates, not a claim about supersession or intraday order.
+        stmt = (
+            select(SecFiling)
+            .where(
+                SecFiling.id != filing.id,
+                SecFiling.cik == filing.cik,
+                SecFiling.report_period == filing.report_period,
+                SecFiling.filing_date >= filing.report_period,
+                SecFiling.form_type.in_((base, base + "/A")),
+            )
+            .order_by(SecFiling.filing_date, SecFiling.accession_number)
+        )
+        payload["related_filings"] = [_to_out(item) for item in self.db.scalars(stmt)]
+        return payload
 
     def get_coverage(self) -> dict[str, Any]:
         """Return coverage stats for the dashboard."""
