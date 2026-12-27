@@ -101,8 +101,23 @@
   width: min(100%, 300px);
 }
 
+.news-health-task {
+  overflow-wrap: anywhere;
+}
+
+.news-health-outcome {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.news-health-worker-table .news-health-age {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
 .news-health-result {
-  max-width: 320px;
   font-size: var(--text-small-size);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -115,4 +130,33 @@
 
 .news-health-result[data-status="partial"] {
   color: var(--color-warning);
+}
+
+.news-health-translation {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-block: 10px;
+  margin-block-start: -6px;
+  border-block-start: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: var(--text-small-size);
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.news-health-translation button {
+  background: none;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.news-health-translation button:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

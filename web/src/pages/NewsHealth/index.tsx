@@ -1,4 +1,4 @@
-import { workerOutcome } from './workerOutcome';
+import { translationSummary, workerOutcome } from './workerOutcome';
 import './styles.css';
 import { Alert, Badge, Button, Checkbox, Input, List, Spin, Statistic, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -106,7 +106,7 @@ function workerStatusProps(status: string): { variant: ThemeTagVariant; label: s
 export default function NewsHealth() {
   const isAdmin = useAuthStore(s => s.user?.role === 'admin');
   const health = useQuery<NewsHealthResponse>({
-    queryKey: ['news-health'],
+    queryKey: ['news-health', isAdmin],
     queryFn: () => newsApi.health().then((r) => r.data),
     refetchInterval: REFRESH_MS,
   });
@@ -120,7 +120,10 @@ export default function NewsHealth() {
   const workers = data?.workers ?? NO_WORKERS;
   const [workerQuery, setWorkerQuery] = useState('');
   const [needsAttention, setNeedsAttention] = useState(false);
+  const translation = workers.find(row => row.translation_60m);
+  const summary = translationSummary(translation);
   const keyword = workerQuery.trim().toLowerCase();
+  const translationSelected = keyword === translation?.label.toLowerCase();
   const visibleWorkers = workers.filter(row =>
     (!needsAttention || ['failed', 'partial', 'unknown', 'never_run'].includes(row.last_status)
       || (row.last_status === 'skipped' && (row.last_yahoo?.cooldown_seconds || row.last_yahoo?.state_error))) &&
@@ -285,44 +288,42 @@ export default function NewsHealth() {
     {
       title: '采集与处理任务',
       key: 'worker',
-      width: 220,
+      width: '31%',
       render: (_v, row) => (
-        <div>
-          <div className="ad-font-medium">{row.label}</div>
+        <div className="news-health-task">
+          <div className="ad-font-medium">
+            {row.label} <span className="ad-text-xs ad-text-secondary">{row.schedule}</span>
+          </div>
           <div className="ad-text-xs ad-text-tertiary">{row.name}</div>
         </div>
       ),
     },
     {
-      title: '调度周期',
-      dataIndex: 'schedule',
-      key: 'schedule',
-      width: 140,
-    },
-    {
-      title: '状态',
+      title: '最近结果',
       key: 'status',
-      width: 110,
       render: (_v, row) => {
         const { variant, label } = workerStatusProps(row.last_status);
-        return <ThemeTag variant={variant}>{label}</ThemeTag>;
+        const outcome = workerOutcome(row);
+        return (
+          <div className="news-health-outcome">
+            <ThemeTag variant={variant}>{label}</ThemeTag>
+            {outcome && <span className="news-health-result" data-status={row.last_status}>{outcome}</span>}
+          </div>
+        );
       },
     },
     {
       title: '最近运行',
       key: 'last_run',
-      width: 220,
+      width: '22%',
       render: (_v, row) => {
-        const v = row.last_run;
-        const minutes = ageMinutes(v);
-        const base = fmtTime(v);
+        const minutes = ageMinutes(row.last_run);
+        const base = fmtTime(row.last_run);
         if (minutes === null) return <span>{base}</span>;
         return (
-          <Tooltip title={base}>
-            <span className="news-health-age" style={{ color: ageTone(minutes) }}>
-              {base} <span className="ad-text-xs">({minutes}m 前)</span>
-            </span>
-          </Tooltip>
+          <time dateTime={row.last_run ?? undefined} className="news-health-age" style={{ color: ageTone(minutes) }}>
+            {base} <span className="ad-text-xs">({minutes}m 前)</span>
+          </time>
         );
       },
     },
@@ -330,21 +331,9 @@ export default function NewsHealth() {
       title: '24h 来源收录',
       dataIndex: 'articles_24h',
       key: 'articles_24h',
-      width: 120,
+      align: 'right',
+      width: 115,
       render: (v: number, row) => row.source_mapped === false ? '—' : v?.toLocaleString() ?? '—',
-    },
-    {
-      title: '最近结果',
-      key: 'last_error',
-      render: (_v, row) => {
-        const v = workerOutcome(row);
-        if (!v) return <span>—</span>;
-        return (
-          <Tooltip title={v}>
-            <div className="news-health-result" data-status={row.last_status}>{v}</div>
-          </Tooltip>
-        );
-      },
     },
   ];
 
@@ -588,6 +577,20 @@ export default function NewsHealth() {
             </Checkbox>
             <span aria-live="polite">{visibleWorkers.length} / {workers.length} 项</span>
           </div>
+          {summary && translation && (!keyword || translationSelected) && !needsAttention && (
+            <div className="news-health-translation">
+              <button type="button" onClick={() => setWorkerQuery(translationSelected ? '' : translation.label)}
+                aria-pressed={translationSelected} aria-label="筛选多语翻译任务">
+                多语翻译 · 近 60 分钟 {translationSelected ? '×' : '→'}
+              </button>
+              <span>{summary}</span>
+              {translation.translation_60m?.last_write_at && (
+                <time dateTime={translation.translation_60m.last_write_at}>
+                  最近写入 {formatDateTime(translation.translation_60m.last_write_at, 'HH:mm:ss', '—')}
+                </time>
+              )}
+            </div>
+          )}
           {visibleWorkers.length > 0 ? (
             isMobile ? (
               /* 移动端行式降级：6 列宽表 → 行卡片（名称+状态+24h 条数+最近运行） */
@@ -636,7 +639,8 @@ export default function NewsHealth() {
               rowKey="name"
               pagination={false}
               size="middle"
-              scroll={{ x: 'max-content' }}
+              tableLayout="fixed"
+              className="news-health-worker-table"
               rowClassName={(row) =>
                 isWorkerChanged(row.name) ? 'news-health-row-changed' : ''
               }

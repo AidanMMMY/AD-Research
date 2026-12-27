@@ -20,6 +20,7 @@ cache columns).
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
@@ -713,6 +714,7 @@ class NewsWorkerStatus(BaseModel):
     last_fetched: int | None = None
     last_feeds: dict[str, int] | None = None
     last_yahoo: dict[str, int] | None = None
+    translation_60m: dict[str, int | str | None] | None = None
     source_mapped: bool = False
     articles_24h: int
 
@@ -1027,6 +1029,52 @@ _WORKER_REASONS = {
 }
 
 
+_TRANSLATION_JOB = "news_translate_multilingual_1m"
+_SAFE_ERRORS = frozenset({
+    "BatchRejected", "TrialPaused", "OutputTruncated", "TimeoutError", "ReadTimeout",
+    "ConnectTimeout", "PoolTimeout", "ConnectError", "ReadError", "RemoteProtocolError",
+    "HTTPStatusError", "OperationalError", "IntegrityError", "ValueError", "RuntimeError",
+    "JSONDecodeError", "UnicodeDecodeError", "DataError", "KeyError", "TypeError",
+})
+
+
+def _health_error(raw: str | None) -> str | None:
+    """Old ETL rows can contain unbounded provider details. Never relay free text."""
+    if not raw:
+        return None
+    if raw in _SAFE_ERRORS or re.fullmatch(r"HTTP [1-5][0-9]{2}", raw):
+        return raw
+    return "未分类异常"
+
+
+def _translation_window(db: Session, now: datetime) -> dict[str, Any]:
+    """Completed ETL runs by finish time. Counts are row writes, not distinct articles."""
+    succeeded = ETLLog.status == "success"
+    failed = ETLLog.status == "failed"
+    skipped = ETLLog.status == "skipped"
+    valid = succeeded & (ETLLog.records_count >= 0)
+    reason = ETLLog.extra_data["reason"].as_string()
+    row = db.execute(
+        select(
+            func.count().label("completed"),
+            func.coalesce(func.sum(ETLLog.records_count).filter(valid), 0).label("written"),
+            (func.count().filter(succeeded) - func.count().filter(valid)).label("unknown_counts"),
+            func.count().filter(failed).label("failed"),
+            func.count().filter(failed, ETLLog.error_msg == "BatchRejected").label("rejected"),
+            func.count().filter(skipped).label("skipped"),
+            func.count().filter(skipped, reason == "subscription_cooldown").label("cooldown"),
+            func.count().filter(skipped, reason == "generation_busy").label("busy"),
+            func.max(ETLLog.end_time).filter(succeeded, ETLLog.records_count > 0).label("last_write_at"),
+        ).where(
+            ETLLog.job_name == _TRANSLATION_JOB,
+            ETLLog.status.in_(("success", "skipped", "failed")),
+            ETLLog.end_time >= now - timedelta(hours=1),
+            ETLLog.end_time < now,
+        )
+    ).mappings().one()
+    return {**row, "last_write_at": _iso_utc(row["last_write_at"])}
+
+
 def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any]:
     """Build a ``NewsWorkerStatus`` dict for a single scheduler job."""
     meta = _WORKER_META.get(
@@ -1073,9 +1121,7 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
         if all(type(n) is int and n >= 0 for n in stats.values()):
             yahoo = stats
 
-    error = last_run.error_msg
-    if error:
-        error = error[:200]
+    error = _health_error(last_run.error_msg)
 
     return {
         "name": job_id,
@@ -1161,7 +1207,7 @@ def _source_health_row(db: Session, source: str) -> dict[str, Any]:
             etl = {
                 "status": last_run.status,
                 "records": last_run.records_count,
-                "error_msg": last_run.error_msg,
+                "error_msg": _health_error(last_run.error_msg),
                 "finished_at": _iso_utc(last_run.end_time),
                 "started_at": _iso_utc(last_run.start_time),
             }
@@ -1178,7 +1224,10 @@ def _source_health_row(db: Session, source: str) -> dict[str, Any]:
 
 
 @router.get("/health")
-def news_health(db: Session = Depends(get_db)) -> dict[str, Any]:
+def news_health(
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(get_current_user),
+) -> dict[str, Any]:
     """Per-source diagnostic: latest article time + 24h count + scheduler status.
 
     Used by the ``NewsHealth`` operations dashboard. Returns gracefully
@@ -1197,7 +1246,12 @@ def news_health(db: Session = Depends(get_db)) -> dict[str, Any]:
     """
     now = datetime.now(tz=UTC)
 
+    admin = getattr(current_user, "role", None) == "admin"
     sources = [_source_health_row(db, src) for src in _NEWS_SOURCES]
+    if not admin:
+        for source in sources:
+            if source.get("latest_etl"):
+                source["latest_etl"]["error_msg"] = None
 
     # Scheduler introspection — safe even when the BackgroundScheduler
     # was never started (returns empty list + running=false).
@@ -1212,12 +1266,15 @@ def news_health(db: Session = Depends(get_db)) -> dict[str, Any]:
     # new crawlers appear automatically.
     worker_jobs = [
         j for j in scheduler_jobs
-        if any(k in j["id"] for k in _WORKER_KEYWORDS)
+        if admin and any(k in j["id"] for k in _WORKER_KEYWORDS)
     ]
     workers = [
         _worker_status_row(db, j["id"], j.get("name", j["id"]))
         for j in worker_jobs
     ]
+    for worker in workers:
+        if worker["name"] == _TRANSLATION_JOB:
+            worker["translation_60m"] = _translation_window(db, now)
 
     # AI-cleanup observability (M22-3). Counts only the rows the
     # scheduler actually reached in the last 24 h

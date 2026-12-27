@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { workerOutcome } from '@/pages/NewsHealth/workerOutcome';
+import { translationSummary, workerOutcome } from '@/pages/NewsHealth/workerOutcome';
 import type { NewsWorkerStatus } from '@/types/news';
 
 const base: NewsWorkerStatus = {
@@ -57,4 +57,22 @@ it('describes empty valid output, rejected items and prior records without new t
   expect(workerOutcome({...quiet, last_yahoo: {...quiet.last_yahoo, rejected_items: 3, errors: 1}}))
     .toContain('过滤无效条目 3 条');
   expect(workerOutcome({...yahoo, last_yahoo: undefined})).toBe('HTTP 429');
+});
+
+it('separates recent write volume from the last translation slot and protects unknown failures', () => {
+  const row: NewsWorkerStatus = {
+    ...base, name: 'news_translate_multilingual_1m', last_reason: null, last_status: 'failed',
+    last_error: 'BatchRejected', translation_60m: {
+      completed: 12, failed: 3, rejected: 2, skipped: 5, cooldown: 3, busy: 1,
+      written: 9, unknown_counts: 1, last_write_at: null,
+    },
+  };
+  expect(workerOutcome(row)).toContain('422');
+  expect(workerOutcome({ ...row, last_error: 'TrialPaused' })).not.toContain('422');
+  expect(translationSummary(row)).toContain('至少 9 行次');
+  expect(translationSummary(row)).toContain('失败 3 轮（其中 422 拒绝 2 轮）');
+  expect(translationSummary(row)).toContain('跳过 5 轮（冷却 3、繁忙 1）');
+  expect(translationSummary(base)).toBeNull();
+  expect(translationSummary({ ...row, translation_60m: { ...row.translation_60m!, completed: 0 } }))
+    .toContain('无已结束记录');
 });

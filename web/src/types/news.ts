@@ -274,6 +274,17 @@ export interface NewsWorkerStatus {
   source_mapped?: boolean;
   last_reason?: string | null;
   last_fetched?: number | null;
+  translation_60m?: {
+    completed: number;
+    written: number;
+    unknown_counts: number;
+    failed: number;
+    rejected: number;
+    skipped: number;
+    cooldown: number;
+    busy: number;
+    last_write_at: string | null;
+  } | null;
   last_yahoo?: {
     attempted: number;
     errors: number;
