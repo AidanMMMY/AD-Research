@@ -210,3 +210,25 @@ it('sends restored category and threshold before the server limit and uses the s
   expect(screen.getByText('均值回归 #2')).toBeInTheDocument();
   expect(screen.getByText('公共卫生')).toBeInTheDocument();
 });
+
+it('separates silent feeds from outages and only links to sources with recent intake', async () => {
+  vi.mocked(client.get).mockResolvedValue({ data: { scheduler_running: true, sources: [
+    { source: 'coindesk', job_id: 'cd', last_24h: 0, latest_etl: { status: 'skipped' } },
+    { source: 'cointelegraph', last_24h: 3 },
+    { source: 'decrypt', last_24h: 0 },
+    { source: 'cninfo', last_24h: 0, job_id: 'cn', latest_etl: { status: 'skipped' } },
+  ].map(s => ({ ...s, total: 5, last_published_at: null, last_fetched_at: null })), workers: [
+    { name: 'cd', label: 'CD', last_status: 'skipped', last_reason: 'http_403_cooldown' },
+    { name: 'cn', label: 'CN', last_status: 'skipped', last_reason: 'no_recent_verified_filings' },
+  ] } });
+  page(<NewsHealth />);
+  const link = await screen.findByRole('link', { name: 'Cointelegraph' });
+  expect(link.getAttribute('href')).toBe('/news?source=cointelegraph');
+  expect(screen.queryByRole('link', { name: 'Decrypt' })).toBeNull();
+  expect(link.closest('tr')?.textContent).toMatch(/403/);
+  expect(link.closest('tr')?.textContent).toContain('异常');
+  expect(screen.getByRole('link', { name: '另查 A 股定期报告' }).closest('tr')?.textContent).toContain('暂无新增');
+  fireEvent.click(screen.getByText('仅异常与缺记录'));
+  expect(screen.getByText('CD')).toBeTruthy();
+  expect(screen.queryByText('CN')).toBeNull();
+});

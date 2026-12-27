@@ -1,4 +1,5 @@
-import { translationSummary, workerOutcome } from './workerOutcome';
+import { Link } from 'react-router-dom';
+import { reasonLabels, translationSummary, workerOutcome } from './workerOutcome';
 import './styles.css';
 import { Alert, Badge, Button, Checkbox, Input, List, Spin, Statistic, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -22,28 +23,34 @@ const REFRESH_MS = 30_000;
 const NO_SOURCES: NewsSourceHealth[] = [];
 const NO_WORKERS: NewsWorkerStatus[] = [];
 
-type HealthTone = 'green' | 'yellow' | 'red' | 'unknown';
+type HealthTone = 'green' | 'yellow' | 'red' | 'unknown' | 'quiet';
 
-/**
- * Decide a colour for the source row.
- *
- *  green : >=5 articles in the last 24h, scheduler running
- *  yellow: 1-4 articles
- *  red   : 0 articles OR scheduler not running OR etl log last failed
- */
-function statusColor(row: NewsSourceHealth, schedulerRunning?: boolean): HealthTone {
+const alternatives: Record<string, string[]> = {
+  coindesk: ['cointelegraph', 'decrypt'],
+  wallstreetcn: ['cls', 'sina_finance'],
+  xueqiu: ['cls', 'sina_finance'],
+};
+const names: Record<string, string> = {
+  cointelegraph: 'Cointelegraph', decrypt: 'Decrypt', cls: '财联社', sina_finance: '新浪财经',
+};
+const interruptions = new Set([
+  'http_403_cooldown', 'connection_cooldown', 'missing_credentials',
+  'invalid_credentials', 'auth_unavailable',
+]);
+
+function statusColor(row: NewsSourceHealth, schedulerRunning?: boolean, reason?: string): HealthTone {
   if (schedulerRunning == null || row.last_24h == null) return 'unknown';
-  if (!schedulerRunning) return 'red';
-  const etlStatus = row.latest_etl?.status?.toLowerCase();
-  if (etlStatus === 'failed') return 'red';
-  if (row.last_24h >= 5) return 'green';
-  if (row.last_24h >= 1) return 'yellow';
-  return 'red';
+  const status = row.latest_etl?.status?.toLowerCase();
+  if (!schedulerRunning || status === 'failed' || interruptions.has(reason ?? '')) return 'red';
+  if (!row.last_24h) return 'quiet';
+  if (status === 'partial' || status === 'skipped' || row.last_24h < 5) return 'yellow';
+  return 'green';
 }
 
 const STATUS_LABEL: Record<HealthTone, string> = {
-  green: '健康',
-  yellow: '偏慢',
+  green: '有更新',
+  yellow: '需关注',
+  quiet: '暂无新增',
   red: '异常',
   unknown: '未知',
 };
@@ -54,6 +61,7 @@ const TONE_VARIANT: Record<HealthTone, ThemeTagVariant> = {
   yellow: 'warning',
   red: 'error',
   unknown: 'neutral',
+  quiet: 'neutral',
 };
 
 /**
@@ -118,6 +126,28 @@ export default function NewsHealth() {
   const jobs = data?.scheduler_jobs ?? [];
   const sources = data?.sources ?? NO_SOURCES;
   const workers = data?.workers ?? NO_WORKERS;
+  function reasonFor(row: NewsSourceHealth) {
+    if (!isAdmin || !row.job_id || row.latest_etl?.status !== 'skipped') return;
+    const job = workers.find(w => w.name === row.job_id);
+    if (job?.last_status === 'skipped') return job.last_reason ?? undefined;
+  }
+  function sourceContext(row: NewsSourceHealth) {
+    const reason = reasonFor(row);
+    const label = reason && Object.prototype.hasOwnProperty.call(reasonLabels, reason) ? reasonLabels[reason] : null;
+    if (row.last_24h !== 0 && !label) return null;
+    const related = (alternatives[row.source] ?? []).filter(key =>
+      sources.some(s => s.source === key && s.last_24h > 0 && s.latest_etl?.status !== 'failed')
+    );
+    return (
+      <div className="ad-text-xs ad-text-secondary">
+        {label && <div>{label}</div>}
+        {related.length > 0 && <div>同主题 · 24h 有入库
+          {related.map(key => <Link key={key} className="ad-ml-2" to={'/news?source=' + key}>{names[key]}</Link>)}
+        </div>}
+        {row.source === 'cninfo' && <Link to="/cninfo-reports">另查 A 股定期报告</Link>}
+      </div>
+    );
+  }
   const [workerQuery, setWorkerQuery] = useState('');
   const [needsAttention, setNeedsAttention] = useState(false);
   const translation = workers.find(row => row.translation_60m);
@@ -126,7 +156,7 @@ export default function NewsHealth() {
   const translationSelected = keyword === translation?.label.toLowerCase();
   const visibleWorkers = workers.filter(row =>
     (!needsAttention || ['failed', 'partial', 'unknown', 'never_run'].includes(row.last_status)
-      || (row.last_status === 'skipped' && (row.last_yahoo?.cooldown_seconds || row.last_yahoo?.state_error))) &&
+      || (row.last_status === 'skipped' && (interruptions.has(row.last_reason ?? '') || row.last_yahoo?.cooldown_seconds || row.last_yahoo?.state_error))) &&
     (!keyword || (row.label + ' ' + row.name).toLowerCase().includes(keyword))
   );
   const workerTotal = workers.length;
@@ -199,6 +229,7 @@ export default function NewsHealth() {
         <div>
           <div className="ad-font-medium">{v}</div>
           <div className="ad-text-xs ad-text-tertiary">{isAdmin && row.job_id}</div>
+          {sourceContext(row)}
         </div>
       ),
     },
@@ -207,7 +238,7 @@ export default function NewsHealth() {
       key: 'status',
       width: 110,
       render: (_v, row) => {
-        const color = statusColor(row, schedulerRunning);
+        const color = statusColor(row, schedulerRunning, reasonFor(row));
         return <ThemeTag variant={TONE_VARIANT[color]}>{STATUS_LABEL[color]}</ThemeTag>;
       },
     },
@@ -515,7 +546,7 @@ export default function NewsHealth() {
               className="ad-list-compact mobile-list"
               dataSource={sources}
               renderItem={(row) => {
-                const color = statusColor(row, schedulerRunning);
+                const color = statusColor(row, schedulerRunning, reasonFor(row));
                 const minutes = ageMinutes(row.last_published_at);
                 return (
                   <div
@@ -537,6 +568,7 @@ export default function NewsHealth() {
                         )}
                       </div>
                     </div>
+                    {sourceContext(row)}
                     <div className="mobile-list-item__tags">
                       <span
                         className="mobile-list-item__meta news-health-age"
@@ -560,7 +592,7 @@ export default function NewsHealth() {
             scroll={{ x: 'max-content' }}
             rowClassName={(row) => {
               const classes: string[] = [];
-              if (statusColor(row, schedulerRunning) === 'red') classes.push('news-health-row-red');
+              if (statusColor(row, schedulerRunning, reasonFor(row)) === 'red') classes.push('news-health-row-red');
               if (isSourceChanged(row.source)) classes.push('news-health-row-changed');
               return classes.join(' ');
             }}

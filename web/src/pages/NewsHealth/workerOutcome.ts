@@ -1,6 +1,6 @@
 import type { NewsWorkerStatus } from '@/types/news';
 
-const reasonLabels: Record<string, string> = {
+export const reasonLabels: Record<string, string> = {
   no_due_feeds: '本轮暂无到期来源', feed_errors: '订阅源异常', feed_cooldown: '部分来源冷却中',
   lock_busy: '已有任务在执行',
   no_articles: '本次未取回文章', missing_credentials: '未配置访问凭据',
