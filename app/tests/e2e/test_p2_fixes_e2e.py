@@ -118,12 +118,12 @@ def _seed_backtest_result(
     return br
 
 
-def _provider(price: float) -> MagicMock:
+def _provider(price: float, code: str = "BTC.US") -> MagicMock:
     """Build a BinanceProvider mock that returns ``price`` for every quote."""
     df = pd.DataFrame(
         [
             {
-                "etf_code": "BTC.US",
+                "etf_code": code,
                 "price": price,
                 "price_change_pct": 0.0,
                 "high": price,
@@ -413,6 +413,7 @@ def test_p2_5_paper_trading_pnl_summary_one_batched_quote_call(db_session, crypt
     # Open positions on both BTC.US and ETH.US so the symbol set is plural
     with patch.object(PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0)):
         svc.place_order(account.id, "BTC.US", "BUY", Decimal("0.5"))
+    with patch.object(PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0, "ETH.US")):
         svc.place_order(account.id, "ETH.US", "BUY", Decimal("1.0"))
     # After the two BUYs, both positions have avg_cost = 100.
 

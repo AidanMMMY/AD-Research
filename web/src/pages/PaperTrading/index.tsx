@@ -1,5 +1,6 @@
 import { Retry } from '@/components/workflow/ResearchTools';
 import './styles.css';
+import { isAxiosError } from 'axios';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -47,22 +48,23 @@ import {
 } from '@/hooks/usePaperTrading';
 import type { PaperOrder, PaperPosition } from '@/types/trading';
 
-/** Format a number as USDT with appropriate precision. */
-function fmtUSDT(v: number | null | undefined): string {
-  if (v == null) return '-';
-  v = Number(v);
-  if (!Number.isFinite(v)) return '-';
-  if (Math.abs(v) >= 1000) return `$${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-  if (Math.abs(v) >= 1) return `$${v.toFixed(2)}`;
-  if (v === 0) return '$0.00';
-  return `$${v.toFixed(6)}`;
+// Keep decimal input as text through submission. NUMERIC(18,8) exceeds JS precision.
+const orderNumber = {
+  pattern: /^(?=[0-9.]*[1-9])(?:[0-9]{1,10}(?:[.][0-9]{1,8})?|[.][0-9]{1,8})$/,
+  message: '请输入正数，整数最多 10 位，小数最多 8 位',
+};
+
+/** Provider quotes keep their original unit. The paper ledger performs no FX conversion. */
+function fmtAmount(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  return Number(v).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:8});
 }
 
 function fmtPnL(v: number | null | undefined): { text: string; color: string } {
   if (v == null) return { text: '-', color: 'var(--text-tertiary)' };
   const sign = v >= 0 ? '+' : '';
   return {
-    text: `${sign}${fmtUSDT(v)}`,
+    text: `${sign}${fmtAmount(v)}`,
     color: v > 0 ? 'var(--color-rise)' : v < 0 ? 'var(--color-fall)' : 'var(--text-tertiary)',
   };
 }
@@ -130,6 +132,7 @@ export default function PaperTrading() {
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [signalAccount, setSignalAccount] = useState<number>();
   const [createForm] = Form.useForm();
   const [orderForm] = Form.useForm();
 
@@ -152,20 +155,24 @@ export default function PaperTrading() {
   const handlePlaceOrder = async (values: {
     instrument_code: string;
     order_type: 'BUY' | 'SELL';
-    quantity: number;
-    price?: number;
+    quantity: string;
+    price?: string;
   }) => {
     if (!selectedAccountId) return;
     try {
       await placeOrder.mutateAsync({
         accountId: selectedAccountId,
-        data: values,
+        data: {...values, instrument_code: values.instrument_code.trim(), price: values.price || undefined},
       });
       message.success(`${values.order_type === 'BUY' ? '买入' : '卖出'} 订单已成交`);
       setOrderModalOpen(false);
       orderForm.resetFields();
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail || '下单失败');
+    } catch (err) {
+      const response = isAxiosError(err) ? err.response : undefined;
+      const detail = response?.data?.detail;
+      if (response?.status === 422) message.error('请核对标的代码、数量与限价');
+      else if (response?.status === 400 && typeof detail === 'string') message.error(detail);
+      else message.error('未能确认模拟成交结果，请先核对订单记录');
     }
   };
 
@@ -180,12 +187,14 @@ export default function PaperTrading() {
   };
 
   const handleAutoTrade = async () => {
-    if (!selectedAccountId) return;
+    if (!selectedAccountId || signalAccount !== selectedAccountId || autoTrade.isPending) return;
     try {
       const res = await autoTrade.mutateAsync({ accountId: selectedAccountId });
       message.success(`自动交易完成，执行了 ${res.data.length} 笔订单`);
     } catch {
-      message.error('自动交易失败');
+      message.error('未能确认模拟执行结果，请先核对订单记录');
+    } finally {
+      setSignalAccount(undefined);
     }
   };
 
@@ -204,7 +213,7 @@ export default function PaperTrading() {
   // --- Position table columns ---
   const positionColumns = [
     {
-      title: '币种',
+      title: '标的',
       dataIndex: 'instrument_code',
       key: 'code',
       render: (_: unknown, r: PaperPosition) => (
@@ -230,21 +239,21 @@ export default function PaperTrading() {
       dataIndex: 'avg_cost',
       key: 'avg',
       responsive: ['md'] as ('md' | 'lg' | 'xl' | 'xxl')[],
-      render: (v: number) => <span className="font-mono">{fmtUSDT(v)}</span>,
+      render: (v: number) => <span className="font-mono">{fmtAmount(v)}</span>,
     },
     {
       title: '现价',
       dataIndex: 'current_price',
       key: 'price',
       responsive: ['md'] as ('md' | 'lg' | 'xl' | 'xxl')[],
-      render: (v: number | null) => <span className="font-mono">{fmtUSDT(v)}</span>,
+      render: (v: number | null) => <span className="font-mono">{fmtAmount(v)}</span>,
     },
     {
       title: <HelpPopover termKey="market_value" mode={mode}>市值</HelpPopover>,
       dataIndex: 'market_value',
       key: 'mv',
-      render: (v: number | null) => (
-        <span className="font-mono ad-font-semibold">{fmtUSDT(v)}</span>
+      render: (v: number | null, row: PaperPosition) => (
+        <span className="font-mono ad-font-semibold">{fmtAmount(v)}{v!=null && row.current_price==null && <small> · 旧估值</small>}</span>
       ),
     },
     {
@@ -305,7 +314,7 @@ export default function PaperTrading() {
       ),
     },
     {
-      title: '币种',
+      title: '标的',
       dataIndex: 'instrument_code',
       key: 'code',
       render: (_: string, r: PaperOrder) => (
@@ -328,7 +337,7 @@ export default function PaperTrading() {
       title: '价格',
       dataIndex: 'price',
       key: 'price',
-      render: (v: number | null) => <span className="font-mono">{fmtUSDT(v)}</span>,
+      render: (v: number | null) => <span className="font-mono">{fmtAmount(v)}</span>,
     },
     {
       title: '状态',
@@ -348,7 +357,7 @@ export default function PaperTrading() {
       <PageHeader
         eyebrow="交易"
         title="模拟交易"
-        description="模拟资金 · 成交与盈亏仅用于复盘，不代表实际交易结果。"
+        description="仅供模拟复盘。报价保留原单位，跨币种金额未换汇，混合持仓的盈亏仅供参考。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
             创建账户
@@ -374,11 +383,11 @@ export default function PaperTrading() {
       ) : (
         <ContextHint
           hintId="paper-trading-intro"
-          title="先开一个模拟账户"
+          title="模拟成交与复盘"
           placement="bottom"
           content={
             <>
-              平台不会动用真实资金。先创建账户，下一笔小单练手；熟练后再到「策略管理」开启自动交易，让平台按信号自动下单。
+              定时任务会尝试处理活跃模拟账户的信号。手动执行前请核对订单记录，避免重复模拟成交。
             </>
           }
         >
@@ -401,7 +410,7 @@ export default function PaperTrading() {
                       <span>
                         {a.name}
                         <span className="font-mono ad-ml-2 ad-text-tertiary">
-                          {fmtUSDT(a.total_value)}
+                          {fmtAmount(a.total_value)}
                         </span>
                       </span>
                     ),
@@ -426,9 +435,9 @@ export default function PaperTrading() {
                         />
                         <Button
                           icon={<ThunderboltOutlined />}
-                          onClick={handleAutoTrade}
+                          onClick={() => setSignalAccount(selectedAccountId)}
                           loading={autoTrade.isPending}
-                          aria-label="信号自动交易"
+                          aria-label="按信号模拟"
                         />
                         <Dropdown
                           trigger={['click']}
@@ -476,10 +485,10 @@ export default function PaperTrading() {
                         </Button>
                         <Button
                           icon={<ThunderboltOutlined />}
-                          onClick={handleAutoTrade}
+                          onClick={() => setSignalAccount(selectedAccountId)}
                           loading={autoTrade.isPending}
                         >
-                          信号自动交易
+                          按信号模拟
                         </Button>
                         <Popconfirm
                           title="确认归档该账户？"
@@ -512,7 +521,10 @@ export default function PaperTrading() {
               Panel — hairline 分隔的指标行，tabular-nums 大数字，
               卡片容器退场。Panel 间距统一走 .ad-panel+.ad-panel 兄弟规则，
               不再叠加 phase5c-section 的 margin-bottom。 */}
-          <Panel title="账户概览">
+          <Panel title={account?.currency ? '账户概览 · 记账单位 ' + account.currency : '账户概览'}>
+            {positions?.some(row=>row.current_price == null) && (
+              <p role="status">部分持仓暂无有效报价，汇总可能沿用上次估值。</p>
+            )}
             {accountFailed && <Retry label="账户" onRetry={reloadAccount} />}
             {pnlFailed && <Retry label="盈亏" onRetry={reloadPnl} />}
             <div className="kpi-strip paper-kpi-strip">
@@ -521,25 +533,22 @@ export default function PaperTrading() {
                   title="总权益"
                   value={pnl?.total_equity ?? account?.total_value ?? '—'}
                   precision={2}
-                  prefix={(pnl?.total_equity ?? account?.total_value) != null ? '$' : undefined}
                   loading={pnlLoading && accountLoading}
                 />
               </div>
               <div className="kpi-cell">
                 <Statistic
                   title="可用现金"
-                  value={account?.cash}
+                  value={account?.cash ?? '—'}
                   precision={2}
-                  prefix="$"
                   loading={accountLoading}
                 />
               </div>
               <div className="kpi-cell">
                 <Statistic
                   title="持仓市值"
-                  value={pnl?.market_value}
+                  value={pnl?.market_value ?? '—'}
                   precision={2}
-                  prefix="$"
                   loading={pnlLoading}
                 />
               </div>
@@ -549,7 +558,7 @@ export default function PaperTrading() {
                     title="总盈亏"
                     value={pnl?.total_pnl != null ? Math.abs(pnl.total_pnl) : '—'}
                     precision={2}
-                    prefix={pnl?.total_pnl == null ? '' : pnl.total_pnl >= 0 ? '+$' : '-$'}
+                    prefix={pnl?.total_pnl == null ? '' : pnl.total_pnl >= 0 ? '+' : '-'}
                     loading={pnlLoading}
                   />
                 </div>
@@ -656,6 +665,18 @@ export default function PaperTrading() {
       </Modal>
 
       <Modal
+        title="确认按今日信号模拟成交？"
+        open={signalAccount != null && signalAccount === selectedAccountId}
+        onCancel={() => setSignalAccount(undefined)}
+        onOk={handleAutoTrade}
+        okText="确认模拟执行"
+        cancelText="取消"
+        confirmLoading={autoTrade.isPending}
+      >
+        <p>本次只更新模拟账户「{accounts.find(a=>a.id===signalAccount)?.name}」，不涉及真实资金。</p>
+        <p>定时任务也会处理信号。请先核对订单记录，重复执行可能重复成交。跨币种金额未换汇。</p>
+      </Modal>
+      <Modal
         title="手动下单"
         open={orderModalOpen}
         onCancel={() => setOrderModalOpen(false)}
@@ -668,14 +689,14 @@ export default function PaperTrading() {
           form={orderForm}
           layout="vertical"
           onFinish={handlePlaceOrder}
-          initialValues={{ order_type: 'BUY', quantity: 0.01 }}
+          initialValues={{ order_type: 'BUY', quantity: '0.01' }}
         >
           <Form.Item
             name="instrument_code"
-            label="币种代码"
-            rules={[{ required: true, message: '请输入代码，如 BTC.US' }]}
+            label="标的代码"
+            rules={[{ required: true, whitespace: true, max: 20, message: '请输入不超过 20 个字符的标的代码' }]}
           >
-            <Input placeholder="BTC.US" />
+            <Input placeholder="输入标的库中的完整代码" />
           </Form.Item>
           <Form.Item
             name="order_type"
@@ -692,12 +713,12 @@ export default function PaperTrading() {
           <Form.Item
             name="quantity"
             label="数量"
-            rules={[{ required: true, message: '请输入数量' }]}
+            rules={[{ required: true, message: '请输入数量' }, orderNumber]}
           >
-            <InputNumber min={0.00000001} step={0.001} className="phase5c-form-input--full" />
+            <Input inputMode="decimal" autoComplete="off" />
           </Form.Item>
-          <Form.Item name="price" label="限价 (留空则市价成交)">
-            <InputNumber min={0} className="phase5c-form-input--full" placeholder="市价" />
+          <Form.Item name="price" label="限价（留空使用市价）" rules={[orderNumber]}>
+            <Input inputMode="decimal" autoComplete="off" placeholder="市价" />
           </Form.Item>
         </Form>
       </Modal>

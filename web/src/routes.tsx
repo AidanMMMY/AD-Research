@@ -206,7 +206,7 @@ export const routes: RouteConfig[] = [
   { path: '/signals', element: wrap(SignalDashboard), auth: true, menu: { name: '交易信号', icon: 'ThunderboltOutlined', group: 'quant' } },
   // === 交易 ===
   // 2026-08-02 IA 调整：模拟交易仅支持 USDT 加密合约，菜单 label 明示范围
-  { path: '/paper-trading', element: wrap(PaperTrading), auth: true, menu: { name: '模拟交易', label: '模拟交易（加密）', icon: 'DollarOutlined', group: 'trade' } },
+  { path: '/paper-trading', element: wrap(PaperTrading), auth: true, menu: { name: '模拟交易', label: '模拟交易', icon: 'DollarOutlined', group: 'trade' } },
   { path: '/live-trading', element: wrap(TradingPanel), auth: true, admin: true },
   // Portfolio Center (P1) — aggregation page reachable from the Dashboard
   // "组合中心" chip row AND from the sidebar (trade group).

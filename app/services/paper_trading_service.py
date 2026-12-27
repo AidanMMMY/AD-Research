@@ -9,7 +9,7 @@ limit price is better than or equal to the market price.
 """
 
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Session
@@ -28,6 +28,45 @@ if TYPE_CHECKING:
 
 class PaperTradingError(Exception):
     """Raised when a paper-trade operation cannot be completed."""
+
+
+_ORDER_TICK = Decimal("0.00000001")
+_ORDER_BOUND = Decimal("10000000000")
+
+
+def _fits_order_column(value: Decimal) -> bool:
+    """Do not silently discard sub-tick quantities or limits in NUMERIC(18,8)."""
+    return (
+        value.is_finite()
+        and _ORDER_TICK <= value < _ORDER_BOUND
+        and value.quantize(_ORDER_TICK) == value
+    )
+
+
+def _quote_prices(frame, codes: list[str]) -> dict[str, Decimal]:
+    """Use one positive, representable quote per requested code, independent of row order."""
+    if frame.empty or not frame.columns.is_unique or not {"etf_code", "price"} <= set(frame.columns):
+        return {}
+    requested = set(codes)
+    seen: set[str] = set()
+    prices: dict[str, Decimal] = {}
+    for code, raw in frame[["etf_code", "price"]].itertuples(index=False, name=None):
+        if not isinstance(code, str) or code not in requested:
+            continue
+        if code in seen:
+            prices.pop(code, None)
+            continue
+        seen.add(code)
+        try:
+            value = Decimal(str(raw))
+            if not value.is_finite() or not _ORDER_TICK <= value < _ORDER_BOUND:
+                continue
+            value = value.quantize(_ORDER_TICK, rounding=ROUND_HALF_UP)
+        except (InvalidOperation, ValueError):
+            continue
+        if value < _ORDER_BOUND:
+            prices[code] = value
+    return prices
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +253,9 @@ class PaperTradingService:
         price (market order).  If a limit price is supplied the order only
         fills when the market price is at-or-better than the limit.
         """
+        if not _fits_order_column(quantity) or (price is not None and not _fits_order_column(price)):
+            raise PaperTradingError("数量与限价须大于零，整数最多 10 位，小数最多 8 位")
+
         # 1. Validate account
         account = self.get_account(account_id)
         if not account:
@@ -249,16 +291,13 @@ class PaperTradingService:
         try:
             provider = self._get_provider(instrument_code)
             quotes_df = provider.fetch_realtime_quotes([instrument_code])
-            if quotes_df.empty:
-                raise PaperTradingError(f"No price data for {instrument_code}")
-            market_price = Decimal(str(quotes_df.iloc[0]["price"]))
+            market_price = _quote_prices(quotes_df, [instrument_code]).get(instrument_code)
+            if market_price is None:
+                raise PaperTradingError("未取得该标的唯一有效的报价，本次模拟委托未成交")
         except PaperTradingError:
             raise
         except Exception as exc:
-            raise PaperTradingError(f"Failed to fetch price for {instrument_code}: {exc}") from exc
-
-        if market_price <= 0:
-            raise PaperTradingError(f"Invalid market price {market_price} for {instrument_code}")
+            raise PaperTradingError("暂时无法获取行情，本次模拟委托未成交") from exc
 
         # 4. Check limit price
         if price is not None:
@@ -276,6 +315,9 @@ class PaperTradingService:
 
         # 5. Validate funds
         notional = execution_price * quantity
+        # Cash and position market value use NUMERIC(18,4), unlike order quantities.
+        if not Decimal("0.0001") <= notional < Decimal("1e14"):
+            raise PaperTradingError("模拟成交金额须在 0.0001 至 100 万亿之间（不含上限）")
         if order_type == "BUY":
             if account.cash < notional:
                 raise PaperTradingError(
@@ -404,9 +446,7 @@ class PaperTradingService:
                 try:
                     provider = self._get_provider(market_code_list[0])
                     quotes_df = provider.fetch_realtime_quotes(market_code_list)
-                    if not quotes_df.empty:
-                        for _, row in quotes_df.iterrows():
-                            quotes[row["etf_code"]] = Decimal(str(row["price"]))
+                    quotes.update(_quote_prices(quotes_df, market_code_list))
                 except PaperTradingError:
                     # Skip unavailable markets
                     continue
@@ -418,8 +458,9 @@ class PaperTradingService:
         for pos in positions:
             pos.instrument_name = instruments.get(pos.instrument_code)
             current_price = quotes.get(pos.instrument_code)
+            pos.current_price = current_price
+            pos.pnl_pct = None
             if current_price is not None:
-                pos.current_price = current_price
                 pos.market_value = pos.quantity * current_price
                 if pos.quantity > 0:
                     pos.unrealized_pnl = pos.quantity * (current_price - pos.avg_cost)
@@ -503,9 +544,7 @@ class PaperTradingService:
                     try:
                         provider = self._get_provider(market_code_list[0])
                         quotes_df = provider.fetch_realtime_quotes(market_code_list)
-                        if not quotes_df.empty:
-                            for _, row in quotes_df.iterrows():
-                                quotes[row["etf_code"]] = Decimal(str(row["price"]))
+                        quotes.update(_quote_prices(quotes_df, market_code_list))
                     except PaperTradingError:
                         continue
                     except Exception:
@@ -642,9 +681,7 @@ class PaperTradingService:
                 try:
                     provider = self._get_provider(market_code_list[0])
                     quotes_df = provider.fetch_realtime_quotes(market_code_list)
-                    if not quotes_df.empty:
-                        for _, row in quotes_df.iterrows():
-                            quotes[row["etf_code"]] = Decimal(str(row["price"]))
+                    quotes.update(_quote_prices(quotes_df, market_code_list))
                 except PaperTradingError:
                     continue
                 except Exception:
@@ -798,9 +835,7 @@ class PaperTradingService:
         try:
             provider = self._get_provider(instrument_code)
             quotes_df = provider.fetch_realtime_quotes([instrument_code])
-            if quotes_df.empty:
-                return None
-            return Decimal(str(quotes_df.iloc[0]["price"]))
+            return _quote_prices(quotes_df, [instrument_code]).get(instrument_code)
         except PaperTradingError:
             return None
         except Exception:

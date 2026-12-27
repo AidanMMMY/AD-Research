@@ -49,8 +49,8 @@ export interface PaperOrderListResponse {
 export interface PaperOrderCreate {
   instrument_code: string;
   order_type: 'BUY' | 'SELL';
-  quantity: number;
-  price?: number;
+  quantity: number | string;
+  price?: number | string;
   signal_id?: number;
 }
 

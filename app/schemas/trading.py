@@ -53,9 +53,9 @@ class PaperOrderCreate(BaseModel):
 
     instrument_code: str = Field(..., max_length=20, description="e.g. BTC.US")
     order_type: str = Field(..., pattern="^(BUY|SELL)$", description="BUY or SELL")
-    quantity: Decimal = Field(..., gt=0, description="Quantity in base asset")
+    quantity: Decimal = Field(..., gt=0, max_digits=18, decimal_places=8, description="Quantity in base asset")
     price: Decimal | None = Field(
-        default=None, ge=0, description="Limit price; uses market price if omitted"
+        default=None, gt=0, max_digits=18, decimal_places=8, description="Limit price; uses market price if omitted"
     )
     signal_id: int | None = Field(default=None, description="Associated signal (optional)")
 
