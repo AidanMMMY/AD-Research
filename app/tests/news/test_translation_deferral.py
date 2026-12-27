@@ -70,3 +70,60 @@ def test_defers_only_submitted_rows_after_upstream_422(
         result = bt.run_batch()
         assert set(json.loads(provider.complete.call_args.args[0])) == remaining
         assert result["written"] == 1 and result["fetched"] == 4
+
+
+@pytest.mark.parametrize(
+    ("lengths", "used", "expected"),
+    [
+        ([3200, 2500, 400, 300], 0, [1, 4, 3, 2]),
+        ([6100, 2500, 400, 300], 100, [2, 4, 3]),
+        ([6100, 2500, 400, 300], 0, [1, 4, 3, 2]),
+        ([16001, 0, 5100, 5100], 700, [3, 4]),
+        ([300, 6000], 5700, []),
+    ],
+)
+def test_translation_fill_preserves_first_eligible_story(lengths, used, expected):
+    rows = {
+        i: bt.N(id=i, source="wire", body="a" * length) for i, length in enumerate(lengths, start=1)
+    }
+    assert bt._body_order([99, *rows], rows, used) == expected
+
+
+def test_batch_fills_around_priority_without_extra_calls(
+    db_session, monkeypatch, _isolated_test_redis
+):
+    now = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1)
+    rows = [
+        bt.N(
+            id=i,
+            source="wire",
+            source_id=str(i),
+            language="en",
+            url_hash=str(i),
+            title="News",
+            title_zh="新闻",
+            url="https://example.org",
+            body="a" * size,
+            published_at=now,
+            fetched_at=now,
+        )
+        for i, size in enumerate([3200, 2500, 400, 300], start=1)
+    ]
+    db_session.add_all(rows)
+    db_session.commit()
+    monkeypatch.setattr(bt, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+    monkeypatch.setattr(bt, "pending", lambda *_: rows)
+    monkeypatch.setattr(bt, "enabled", lambda: True)
+    monkeypatch.setattr(bt, "redis_lock", lambda *a, **kw: nullcontext(True))
+    monkeypatch.setattr(bt, "get_redis_client", lambda: _isolated_test_redis)
+    monkeypatch.setattr(bt.trial, "request_kind", lambda: "news_translate")
+    monkeypatch.setattr(bt.trial, "preflight_blocked", lambda: False)
+    monkeypatch.setattr(bt.trial, "record_output", Mock())
+    provider = Mock()
+    provider.complete.return_value = json.dumps({"b1": "示例", "b4": "示例", "b3": "示例"})
+    monkeypatch.setattr(bt, "MiniMaxProvider", lambda **kw: provider)
+    result = bt.run_batch()
+    assert provider.complete.call_count == 1
+    assert list(json.loads(provider.complete.call_args.args[0])) == ["b1", "b4", "b3"]
+    assert result["written"] == result["bodies"] == 3
+    assert not rows[1].translated_zh

@@ -117,6 +117,25 @@ def pending(db, now):
     return recent + sample + back
 
 
+def _body_order(ids, rows, used):
+    # Give the rotating queue's first eligible story the same place as before.
+    # Only fill the remaining space shortest-first. No additional provider calls.
+    first = []
+    rest = []
+    for i in ids:
+        row = rows.get(i)
+        if row is None or (row.translated_zh and not translation_is_stale(row)):
+            continue
+        length = len(html.unescape(source(row)).strip())
+        if not length or length > 16000 or (used and used + length > 5800):
+            continue
+        if not first:
+            first.append(i)
+        else:
+            rest.append((i, length))
+    return first + [i for i, _ in sorted(rest, key=lambda item: item[1])]
+
+
 def run_batch():
     if not enabled() or trial.request_kind() != "news_translate":
         return {"skipped": True, "skip_reason": "disabled", "written": 0}
@@ -165,7 +184,10 @@ def run_batch():
         targets = {}
         size = 0
         for key in ("title", "body"):
-            for i in ids:
+            if len(material) >= 24:
+                break
+            candidates = ids if key == "title" else _body_order(ids, rows, size)
+            for i in candidates:
                 row = rows.get(i)
                 if row is None:
                     continue
