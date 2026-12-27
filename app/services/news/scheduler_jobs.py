@@ -218,6 +218,14 @@ def _record_etl(
                     if isinstance(result, dict):
                         counts = {k: result[k] for k in ("fetched", "skip_count", "rejected_marketing")
                                   if type(result.get(k)) is int and result[k] >= 0}
+                        if job_id == "news_translate_multilingual_1m":
+                            for field in (
+                                "titles", "bodies", "titles_requested", "bodies_requested",
+                                "invalid_response", "fields_missing", "fields_rejected",
+                                "fields_unapplied",
+                            ):
+                                if type(result.get(field)) is int and result[field] >= 0:
+                                    counts[field] = result[field]
                         log_row.extra_data = {**log_row.extra_data, **counts}
                         _record_feed_health(log_row, result)
                     db.commit()

@@ -173,3 +173,23 @@ def test_xueqiu_skip_and_written_counts(db_session):
     assert (row["last_status"], row["last_reason"]) == ("skipped", "missing_credentials")
     row = news._worker_status_row(db_session, "valid", "")
     assert (row["last_records"], row["last_fetched"]) == (2, 5)
+
+
+def test_multilingual_etl_counts_fields_without_copying_model_payload(db_session):
+    @jobs._record_etl("news_translate_multilingual_1m")
+    def translate():
+        return {
+            "fetched": 3, "written": 1, "titles_requested": 3, "bodies_requested": 2,
+            "titles": 1, "bodies": 1, "fields_missing": 1, "fields_rejected": 2,
+            "fields_unapplied": -1, "invalid_response": False, "answer": "private",
+        }
+
+    translate()
+    row = db_session.query(ETLLog).one()
+    assert row.records_count == 1
+    counts = dict(row.extra_data)
+    counts.pop("duration_seconds")
+    assert counts == {
+        "fetched": 3, "titles_requested": 3, "bodies_requested": 2,
+        "titles": 1, "bodies": 1, "fields_missing": 1, "fields_rejected": 2,
+    }

@@ -172,6 +172,7 @@ def run_batch():
         provider = MiniMaxProvider(translation_language="ko" if lane else "und")
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
+        invalid_response = 0
         try:
             answer = provider.complete(
                 json.dumps(material, ensure_ascii=False),
@@ -181,10 +182,12 @@ def run_batch():
             )
             decoded = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer, flags=re.I))
             if not isinstance(decoded, dict) or not decoded.keys() <= material.keys():
+                invalid_response = 1
                 decoded = {}
         except (ValueError, TypeError):
+            invalid_response = 1
             decoded = {}
-        saved = titles = bodies = 0
+        saved = titles = bodies = rejected = 0
         for row in db.scalars(
             select(N)
             .where(N.id.in_(targets))
@@ -196,6 +199,7 @@ def run_batch():
                 field = key[0] + str(row.id)
                 text = decoded.get(field)
                 if not valid(material[field], text):
+                    rejected += int(field in decoded)
                     continue
                 if key == "title" and raw == row.title and not row.title_zh and len(text) <= 1000:
                     row.title_zh = text.strip()
@@ -216,4 +220,18 @@ def run_batch():
                 state.set(PREFIX + str(row.id), "recheck", ex=6 * 3600)
         db.commit()
         trial.record_output("news_translate", len(targets), saved)
-        return {"fetched": len(targets), "written": saved, "titles": titles, "bodies": bodies}
+        # One row can write two fields. Keep field counts separate from
+        # saved rows, and never store translation payloads in scheduler logs.
+        requested = sum(field.startswith("t") for field in material)
+        return {
+            "fetched": len(targets),
+            "written": saved,
+            "titles": titles,
+            "bodies": bodies,
+            "titles_requested": requested,
+            "bodies_requested": len(material) - requested,
+            "invalid_response": invalid_response,
+            "fields_missing": len(material) - len(decoded),
+            "fields_rejected": rejected,
+            "fields_unapplied": len(decoded) - rejected - titles - bodies,
+        }

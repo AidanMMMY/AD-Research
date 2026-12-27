@@ -72,10 +72,28 @@ def test_translation_unrated_and_index_only(db_session, monkeypatch):
     monkeypatch.setattr(
         bt, "MiniMaxProvider", Mock(return_value=Mock(is_available=True, complete=complete))
     )
-    assert bt.run_batch()["written"] == 2
+    result = bt.run_batch()
+    assert result["written"] == 2
+    assert result["titles"] == 2 and result["bodies"] == 1
+    assert result["titles_requested"] == 3 and result["bodies_requested"] == 2
+    assert result["fields_missing"] == 1 and result["fields_rejected"] == 1
+    assert result["fields_unapplied"] == 0 and result["invalid_response"] == 0
     db_session.expire_all()
     assert db_session.get(bt.N, 1).translated_zh == "销售增长"
     assert db_session.get(bt.N, 2).translated_zh is None
+    assert db_session.get(bt.N, 3).title_zh is None
+
+    # An unexpected model key invalidates the whole envelope, even if a
+    # different key looks usable. The audit must not retain the response.
+    bt.MiniMaxProvider.return_value.complete = Mock(
+        return_value=json.dumps({"t3": "订单 3", "unrelated": "sensitive"})
+    )
+    invalid = bt.run_batch()
+    assert invalid["invalid_response"] == 1 and invalid["written"] == 0
+    assert invalid["fields_missing"] == 2
+    assert invalid["fields_rejected"] == invalid["fields_unapplied"] == 0
+    assert "sensitive" not in json.dumps(invalid)
+    db_session.expire_all()
     assert db_session.get(bt.N, 3).title_zh is None
 
 
