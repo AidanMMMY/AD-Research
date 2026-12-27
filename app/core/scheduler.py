@@ -1826,21 +1826,49 @@ def run_paper_trade_auto():
 
 
 def _close_scores_ready(day: date) -> bool:
-    """Do not issue a new signal batch against the previous session's scores."""
-    from sqlalchemy import func
+    """Check coverage on one snapshot. This does not certify a specific scoring run."""
+    from sqlalchemy import func, select
 
-    from app.models.scoring import ETFScore
+    from app.models.etf import ETFIndicator
+    from app.models.scoring import ETFScore, ScoreTemplate
 
+    # Missing or ambiguous defaults yield NULL and cannot release the gate.
+    template = (
+        select(func.min(ScoreTemplate.id))
+        .where(ScoreTemplate.is_default.is_(True))
+        .having(func.count() == 1)
+        .scalar_subquery()
+    )
+    active = (ETFInfo.status == "active", ETFInfo.market == "A股")
+    total_active = (
+        select(func.count()).select_from(ETFInfo).where(*active).correlate(None).scalar_subquery()
+    )
     with SessionLocal() as db:
-        active = db.query(ETFInfo).filter(ETFInfo.status == "active", ETFInfo.market == "A股")
-        total = active.count()
-        scored = (
-            db.query(func.count(func.distinct(ETFScore.etf_code)))
+        total, scored = (
+            db.query(total_active, func.count(func.distinct(ETFScore.etf_code)))
+            .select_from(ETFScore)
             .join(ETFInfo, ETFScore.etf_code == ETFInfo.code)
-            .filter(ETFInfo.status == "active", ETFInfo.market == "A股", ETFScore.trade_date == day)
-            .scalar()
+            .join(
+                ETFIndicator,
+                (ETFIndicator.etf_code == ETFScore.etf_code)
+                & (ETFIndicator.trade_date == ETFScore.trade_date),
+            )
+            .filter(
+                *active,
+                ETFScore.trade_date == day,
+                ETFScore.template_id == template,
+                ETFScore.composite_score.isnot(None),
+            )
+            .one()
         )
         return bool(total and scored >= total * INDICATOR_MIN_COVERAGE)
+
+
+def _signal_inputs_ready(day: date, require_close: bool) -> tuple[bool, str | None]:
+    ready, reason = check_indicator_completion("A股", day)
+    if ready and require_close and not _close_scores_ready(day):
+        return False, f"insufficient matching A-share default score coverage for {day}"
+    return ready, reason
 
 
 def run_signal_generation(
@@ -1852,17 +1880,28 @@ def run_signal_generation(
     记录（job_name="signal_generation"，与 scheduler job id 及运维面板
     ``_TRACKED_JOBS`` 对齐）。
 
-    2026-10-25（P0-1）：调度路径（``target_date=None``）先过 A 股指标
-    完成标记门控（同 :func:`run_score_calculation`）——信号逐标的读最新
-    指标，同样绝不能在未完成的指标集上生成。未 ready → log warning +
-    跳过 + 30 分钟延时重试（当日 20:00 截止）。显式 ``target_date`` 为
-    回填语义，不过门控。``attempt`` 是重试链内部计数。
+    Scheduled runs wait for the indicator refresh. The daily close path also
+    checks default score coverage before and after waiting for the pipeline
+    lock. These are workflow prerequisites, not strategy input provenance.
+    Explicit dates retain manual backfill semantics.
 
     Args:
         target_date: If provided, generate signals for this date instead of today.
         attempt: Internal retry-chain counter (do not pass manually).
     """
     logger = logging.getLogger(__name__)
+
+    def defer(day: date, reason: str | None) -> None:
+        logger.warning(
+            "[indicator-gate] Signal generation deferred (attempt %d): %s", attempt, reason
+        )
+        _schedule_indicator_gate_retry(
+            job_label="signal_generation",
+            target_date=day,
+            attempt=attempt,
+            retry_fn=partial(run_signal_generation, None, attempt + 1, require_close=require_close),
+        )
+
     if target_date is None:
         with SessionLocal() as db:
             gated_date = _resolve_a_share_target_date(None, db)
@@ -1871,21 +1910,9 @@ def run_signal_generation(
             return
         if require_close:
             gated_date = _latest_a_share_close()
-        ready, reason = check_indicator_completion("A股", gated_date)
-        if ready and require_close and not _close_scores_ready(gated_date):
-            ready, reason = False, f"insufficient A-share score coverage for {gated_date}"
+        ready, reason = _signal_inputs_ready(gated_date, require_close)
         if not ready:
-            logger.warning(
-                "[indicator-gate] Signal generation deferred (attempt %d): %s",
-                attempt,
-                reason,
-            )
-            _schedule_indicator_gate_retry(
-                job_label="signal_generation",
-                target_date=gated_date,
-                attempt=attempt,
-                retry_fn=partial(run_signal_generation, None, attempt + 1, require_close=require_close),
-            )
+            defer(gated_date, reason)
             return
 
     # Short-lived session: only read config and the instrument universe.
@@ -1910,20 +1937,17 @@ def run_signal_generation(
     with redis_lock(
         _LOCK_DAILY_PIPELINE, expire_seconds=expire_seconds, wait_timeout=1800
     ) as acquired:
-        if not acquired or (
-            target_date is None and not check_indicator_completion("A股", gated_date)[0]
-        ):
-            if target_date is None:
-                _schedule_indicator_gate_retry(
-                    job_label="signal_generation",
-                    target_date=gated_date,
-                    attempt=attempt,
-                    retry_fn=partial(
-                        run_signal_generation, None, attempt + 1, require_close=require_close
-                    ),
-                )
-            else:
-                logger.warning("Signal generation could not acquire the pipeline lock")
+        if target_date is None:
+            latest = _latest_a_share_close() if require_close else gated_date
+            if not acquired or latest != gated_date:
+                defer(latest, "pipeline lock unavailable" if not acquired else "close changed")
+                return
+            ready, reason = _signal_inputs_ready(latest, require_close)
+            if not ready:
+                defer(latest, reason)
+                return
+        elif not acquired:
+            logger.warning("Signal generation could not acquire the pipeline lock")
             return
 
         return _run_signal_generation_locked(active_strategies, etfs, target_date)

@@ -791,3 +791,72 @@ def test_existing_refresh_with_previous_success_is_not_ready(gate_db, full):
     ready, reason = sched.check_indicator_completion("A股", TARGET)
     assert not ready and "reserved" in reason
     assert client.exists(_marker_key("A股", TARGET))
+
+
+def test_close_gate_counts_matching_default_scores_and_indicators(gate_db):
+    from app.models.scoring import ETFScore, ScoreTemplate
+
+    db = gate_db
+    codes = _seed_a_share_universe(db, n_codes=20, n_indicators=19)
+    default = ScoreTemplate(name="base", weights={}, is_default=True)
+    other = ScoreTemplate(name="alternative", weights={}, is_default=False)
+    db.add_all([default, other])
+    db.flush()
+
+    def score(code, value, template=default, day=TARGET):
+        return ETFScore(
+            etf_code=code, template_id=template.id, trade_date=day, composite_score=value
+        )
+
+    missing = score(codes[18], None)
+    db.add_all([score(c, 50) for c in codes[:18]])
+    db.add_all(
+        [
+            missing,
+            score(codes[18], 80, other),
+            score(codes[18], 80, day=TARGET - timedelta(days=1)),
+            score(codes[19], 80),
+        ]
+    )
+    db.commit()
+    assert not sched._close_scores_ready(TARGET)
+    missing.composite_score = 0
+    db.commit()
+    assert sched._close_scores_ready(TARGET)  # Exactly 19/20, zero is valid.
+    other.is_default = True
+    db.commit()
+    assert not sched._close_scores_ready(TARGET)
+    other.is_default = default.is_default = False
+    db.commit()
+    assert not sched._close_scores_ready(TARGET)
+
+
+@pytest.mark.parametrize("change", ["coverage", "close", "unchanged", "explicit"])
+def test_signal_rechecks_close_after_waiting(gate_db, monkeypatch, change):
+    from contextlib import nullcontext
+
+    _pin_retry_clock_to_morning(monkeypatch)
+    _seed_a_share_universe(gate_db)
+    fake = _FakeScheduler()
+    monkeypatch.setattr(sched, "scheduler", fake)
+    monkeypatch.setattr(sched, "redis_lock", lambda *a, **kw: nullcontext(True))
+    monkeypatch.setattr(sched, "check_indicator_completion", lambda *a: (True, None))
+    latest = TARGET + timedelta(days=3) if change == "close" else TARGET
+    dates = iter([TARGET, latest])
+    checks = iter([True, change != "coverage"])
+    monkeypatch.setattr(sched, "_latest_a_share_close", lambda: next(dates))
+    monkeypatch.setattr(sched, "_close_scores_ready", lambda d: next(checks))
+    monkeypatch.setattr(sched, "_run_signal_generation_locked", lambda *args: "ran")
+    explicit = TARGET if change == "explicit" else None
+    result = sched.run_signal_generation(target_date=explicit, require_close=True)
+    if change in ("coverage", "close"):
+        assert result is None
+        key = f"indicator_gate_retry:signal_generation:{latest}"
+        assert list(fake.jobs) == [key]
+        assert fake.jobs[key]["func"].keywords == {"require_close": True}
+    else:
+        assert result == "ran"
+        assert not fake.jobs
+        if change == "explicit":
+            assert list(dates) == [TARGET, TARGET]
+            assert list(checks) == [True, True]
