@@ -146,3 +146,34 @@ def test_duplicate_and_conflicting_disclosures_do_not_move_verified_facts(db_ses
     with pytest.raises(ValueError, match="identity changed"):
         service._upsert_records([{**item, "form_type": "10-K/A"}])
     assert db_session.query(SecFiling).one().ticker == "AAPL"
+
+
+def test_blk_directory_routes_new_filings_without_reassigning_old_issuer(db_session, monkeypatch):
+    # The 2024 10-K identifies the new listed parent and retention of BLK.
+    # Synthetic filings below test the two identities, not actual accession values.
+    old = "0001364742"
+    new = "0002012383"
+    previous = SecFiling(
+        accession_number="0001364742-24-999999", cik=old, ticker="BLK", form_type="10-Q",
+        filing_date=date(2024, 8, 6), report_period=date(2024, 6, 30),
+    )
+    db_session.add(previous)
+    db_session.commit()
+    service = SecFilingService(db_session)
+    submissions = Mock(return_value={
+        "cik": 2012383,
+        "filings": {"recent": {
+            "form": ["10-K"], "reportDate": ["2024-12-31"], "filingDate": ["2025-02-28"],
+            "accessionNumber": ["0002012383-25-999999"], "primaryDocument": ["sample.htm"],
+        }},
+    })
+    monkeypatch.setattr(service.provider, "fetch_submissions", submissions)
+    monkeypatch.setattr(service.provider._session, "get", Mock(side_effect=AssertionError))
+    assert service.provider.load_ticker_to_cik_map()["BLK"] == new
+    assert service.sync_filings_for_ticker("BLK.US") == 1
+    submissions.assert_called_once_with(new)
+    assert service.sync_filings_for_ticker("BLK") == 0
+    rows = db_session.query(SecFiling).order_by(SecFiling.filing_date).all()
+    assert [r.cik for r in rows] == [old, new]
+    assert not service.save_verified_metrics(previous, new, [])
+    assert previous.extraction_status == "pending"
