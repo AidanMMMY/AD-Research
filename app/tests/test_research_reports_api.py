@@ -374,7 +374,7 @@ def test_refresh_runs_pipeline_as_admin(admin_client):
         "ResearchReportsPipeline",
         return_value=MagicMock(
             run_with_retry=MagicMock(
-                return_value=MagicMock(success=True, records=11, error=None)
+                return_value=MagicMock(success=True, records=11, error=None, warnings=[])
             )
         ),
     ):
@@ -395,7 +395,7 @@ def test_refresh_returns_500_when_pipeline_fails(admin_client):
     ):
         resp = admin_client.post("/api/v1/research-reports/refresh")
     assert resp.status_code == 500
-    assert "boom" in resp.json()["detail"]
+    assert "boom" not in resp.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -497,3 +497,36 @@ def test_summarize_rate_limit_enforced(client, db_session):
     # user a clear message.
     assert "100" in body["detail"]
     assert "今日" in body["detail"]
+
+
+def test_empty_guide_is_not_a_success(client, db_session):
+    _seed_reports(db_session, [_report_row(title="EmptyGuide")])
+    rid = db_session.query(ResearchReport).filter_by(title="EmptyGuide").one().id
+    with patch.object(
+        research_reports_module.ResearchReportService,
+        "summarize_with_deepseek",
+        return_value="  ",
+    ):
+        resp = client.post(f"/api/v1/research-reports/{rid}/summarize")
+    assert resp.status_code == 503
+    assert "未生成有效目录导读" in resp.json()["detail"]
+
+
+def test_admin_refresh_shares_daily_lock_and_reports_partial(admin_client):
+    from contextlib import nullcontext
+
+    with patch.object(research_reports_module, "redis_lock") as lock, patch.object(
+        research_reports_module, "ResearchReportsPipeline"
+    ) as pipeline:
+        lock.return_value = nullcontext(False)
+        resp = admin_client.post("/api/v1/research-reports/refresh")
+        assert resp.status_code == 409
+        lock.assert_called_once_with("research_reports_daily", expire_seconds=3600)
+        pipeline.assert_not_called()
+        lock.return_value = nullcontext(True)
+        pipeline.return_value.run_with_retry.return_value = MagicMock(
+            success=True, records=9, warnings=["incomplete research report collection"]
+        )
+        resp = admin_client.post("/api/v1/research-reports/refresh")
+        assert resp.status_code == 202
+        assert resp.json() == {"status": "partial", "records": "9"}

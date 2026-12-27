@@ -103,11 +103,11 @@ def refresh_research_reports(
     _admin: UserResponse = Depends(require_admin),
 ) -> dict[str, str]:
     """Manually trigger a refresh of the research-reports table (admin only)."""
-    with redis_lock("research_reports_refresh", expire_seconds=1800) as acquired:
+    with redis_lock("research_reports_daily", expire_seconds=3600) as acquired:
         if not acquired:
             raise HTTPException(
                 status_code=409,
-                detail="Research-reports refresh already in progress",
+                detail="券商研报采集正在进行，请稍后刷新列表。",
             )
         db = SessionLocal()
         try:
@@ -116,10 +116,10 @@ def refresh_research_reports(
             if not result.success:
                 raise HTTPException(
                     status_code=500,
-                    detail=f"Research-reports refresh failed: {result.error}",
+                    detail="券商研报采集失败，请查看采集记录。",
                 )
             return {
-                "status": "ok",
+                "status": "partial" if result.warnings else "ok",
                 "records": str(result.records),
             }
         finally:
@@ -183,8 +183,8 @@ def summarize_research_report(
             try:
                 with trial.scope(current_user, "summary"):
                     summary = service.summarize_with_deepseek(report_id)
-                if trial.enabled() and not (summary or "").strip():
-                    raise HTTPException(status_code=503, detail="未生成有效摘要，请稍后再试。")
+                if not (summary or "").strip():
+                    raise HTTPException(status_code=503, detail="未生成有效目录导读，未写入新内容。")
             except ValueError:
                 raise HTTPException(
                     status_code=404, detail="Research report not found"

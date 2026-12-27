@@ -353,3 +353,31 @@ def test_news_time_conversion_respects_aware_clock_and_year_boundary():
     ):
         assert "2027-01-01 01:15 北京时间" in _render_news_line({"published_at": instant})
     assert "发布时间未知" in _render_news_line({})
+
+
+def test_sellside_metadata_requires_version_known_before_cutoff(digest_db):
+    from app.models.research_report import ResearchReport
+
+    before = WINDOW_START_UTC
+    cutoff = WINDOW_END_UTC
+    for title, day, created, fetched in [
+        ("已收录", REPORT_DATE, before, before),
+        ("近期", date(2026, 8, 2), before, before),
+        ("迟到", REPORT_DATE, cutoff, cutoff),
+        ("事后刷新", REPORT_DATE, before, cutoff),
+        ("异常时序", REPORT_DATE, cutoff, before),
+        ("未来", date(2026, 8, 4), before, before),
+        ("过期", date(2026, 8, 1), before, before),
+    ]:
+        digest_db.add(ResearchReport(
+            ts_code="600519.SH", name="标的", org_name="机构", publish_date=day, title=title,
+            created_at=created, fetched_at=fetched, summary="未核实结论", key_points=["事后生成"],
+        ))
+    digest_db.commit()
+    ctx = _ctx()
+    DigestDataCollector(digest_db)._collect_sellside(ctx)
+    assert [row["title"] for row in ctx.sellside] == ["已收录", "近期"]
+    assert all(row["report_id"] and "summary" not in row for row in ctx.sellside)
+    assert "未读取正文" in ctx.facts["sellside"]
+    assert "未核实结论" not in ctx.facts["sellside"]
+    assert "事后生成" not in ctx.facts["sellside"]

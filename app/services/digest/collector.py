@@ -555,13 +555,20 @@ class DigestDataCollector:
     # ------------------------------------------------------------------
 
     def _collect_sellside(self, ctx: DigestContext) -> None:
-        # publish_date 是 Date（无时刻）——窗口 24h 跨两个自然日，
-        # 取 >= start.date() 覆盖两日，按日期倒序限量。
+        # Only the publication day is known. The table overwrites metadata on
+        # refresh, so both first ingestion and the latest fetch must predate cutoff.
+        cutoff = ctx.window_end.astimezone(UTC)
         rows = (
             self.db.execute(
                 select(ResearchReport)
-                .where(ResearchReport.publish_date >= ctx.window_start.date())
-                .where(ResearchReport.publish_date <= ctx.window_end.date())
+                .where(
+                    ResearchReport.publish_date.between(
+                        ctx.window_start.astimezone(SHANGHAI).date(),
+                        ctx.window_end.astimezone(SHANGHAI).date(),
+                    ),
+                    ResearchReport.created_at < cutoff,
+                    ResearchReport.fetched_at < cutoff,
+                )
                 .order_by(ResearchReport.publish_date.desc(), ResearchReport.id.desc())
                 .limit(SELLSIDE_LIMIT)
             )
@@ -576,8 +583,7 @@ class DigestDataCollector:
                 "ts_code": r.ts_code,
                 "rating": r.rating,
                 "publish_date": r.publish_date.isoformat() if r.publish_date else None,
-                "summary": r.summary,
-                "key_points": r.key_points,
+                "report_id": r.id,
             }
             for r in rows
         ]
@@ -589,14 +595,9 @@ class DigestDataCollector:
                 f"{'，评级 ' + r['rating'] if r['rating'] else ''}，{r['publish_date']}）"
             )
             lines.append(head)
-            if r["summary"]:
-                lines.append(f"    摘要：{str(r['summary'])[:120]}")
-            elif r["key_points"]:
-                points = r["key_points"]
-                if isinstance(points, list):
-                    lines.append("    要点：" + "；".join(str(p)[:60] for p in points[:3]))
         ctx.facts["sellside"] = (
-            "\n".join(lines) if lines else "（窗口内无卖方研报）"
+            "券商研报目录（仅知发布日期，未读取正文，不推断预测或目标价）\n" + "\n".join(lines)
+            if lines else "（截至窗口结束无可核验的卖方研报目录）"
         )
 
 

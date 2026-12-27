@@ -14,6 +14,8 @@ called ``list()`` on that int.  The service now exposes a fetch-only
 from datetime import date
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from app.data.pipelines.research_reports import ResearchReportsPipeline
 from app.models.etf import ETFInfo
 from app.models.research_report import ResearchReport
@@ -157,8 +159,8 @@ def test_fetch_recent_report_rows_empty_universe(db_session):
 # ---------------------------------------------------------------------------
 
 _LLM_OK_JSON = (
-    '{"summary": "业绩超预期，上调盈利预测。", '
-    '"key_points": ["营收增长", "毛利率提升"], "target_price": 1800.0}'
+    '{"summary": "中信证券点评贵州茅台季报。", '
+    '"key_points": ["季报点评", "食品饮料"], "target_price": 1800.0}'
 )
 
 
@@ -215,11 +217,11 @@ def test_summarize_slow_call_result_kept(db_session, monkeypatch):
     service = ResearchReportService(db_session)
     summary = service.summarize_with_deepseek(report.id)
 
-    assert summary == "业绩超预期，上调盈利预测。"
+    assert summary == "中信证券点评贵州茅台季报。"
     db_session.refresh(report)
-    assert report.summary == "业绩超预期，上调盈利预测。"
-    assert report.key_points == ["营收增长", "毛利率提升"]
-    assert report.target_price == 1800.0
+    assert report.summary == "中信证券点评贵州茅台季报。"
+    assert report.key_points == ["季报点评", "食品饮料"]
+    assert report.target_price is None
     assert report.summary_attempts == 1
 
 
@@ -306,3 +308,73 @@ def test_report_batch_distinguishes_empty_and_refused_without_retry(db_session):
     assert job.run().success and job._log.status == "success"
     assert job._log.extra_data["symbols"]["empty"] == 3
     assert "stopped_http" not in job._log.extra_data["symbols"]
+
+
+@pytest.mark.parametrize("value", [None, {}, ["x"], "  ", "目标价为一百元", "预计增长12%"])
+def test_metadata_guide_rejects_invalid_claims(db_session, monkeypatch, value):
+    import json
+
+    report = _seed_report(db_session)
+    report.target_price = 123
+    db_session.commit()
+    provider = _FakeChatProvider(json.dumps({"summary": value, "target_price": 456}))
+    _patch_provider(monkeypatch, provider)
+    service = ResearchReportService(db_session)
+    assert service.summarize_pending_reports() == 0
+    db_session.refresh(report)
+    assert report.summary is None and report.target_price == 123
+    assert report.key_points is None and report.summary_attempts == 1
+
+
+def test_guide_reuses_cache_and_records_only_persisted_output(db_session, monkeypatch):
+    from app.services.llm import trial
+
+    report = _seed_report(db_session)
+    report.target_price = 123
+    db_session.commit()
+    provider = _FakeChatProvider(
+        '{"summary":"季报点评","key_points":[{}, "食品饮料","目标价上调","涨幅20%"],"target_price":456}'
+    )
+    _patch_provider(monkeypatch, provider)
+    monkeypatch.setattr(trial, "request_kind", lambda: "report_summary")
+    output = MagicMock()
+    monkeypatch.setattr(trial, "record_output", output)
+    service = ResearchReportService(db_session)
+    with patch("app.services.research_report_service.cache_delete") as invalidate:
+        assert service.summarize_pending_reports() == 1
+        invalidate.assert_called_once_with(f"research_reports:detail:{report.id}")
+    output.assert_called_once_with("report_summary", 1, 1)
+    assert service.summarize_with_deepseek(report.id) == "季报点评"
+    assert provider.calls == 1
+    db_session.refresh(report)
+    assert report.target_price == 123 and report.key_points == ["食品饮料"]
+
+
+def test_deferred_local_slot_does_not_exhaust_report(db_session, monkeypatch):
+    from app.services.llm import trial
+
+    report = _seed_report(db_session)
+    report.summary_attempts = 2
+    db_session.commit()
+    provider = _FakeChatProvider()
+    provider.chat = MagicMock(side_effect=trial.SlotDeferred(busy=True))
+    _patch_provider(monkeypatch, provider)
+    assert ResearchReportService(db_session).summarize_pending_reports() == 0
+    db_session.refresh(report)
+    assert report.summary_attempts == 2 and report.summary is None
+
+
+def test_guide_filter_blank_values_and_stable_sort(db_session):
+    for title, summary in [("空值", None), ("空白", " \n\t　"), ("有效", "季报")]:
+        row = _seed_report(db_session, title=title)
+        row.summary = summary
+        if summary == "季报":
+            row.target_price = 100
+    db_session.commit()
+    service = ResearchReportService(db_session)
+    assert service.list_reports(has_summary=True)["total"] == 1
+    empty = service.list_reports(has_summary=False)
+    assert empty["total"] == 2 and all(r["summary"] is None for r in empty["items"])
+    for direction in ("asc", "desc"):
+        rows = service.list_reports(sort_by="target_price", sort_dir=direction)["items"]
+        assert [r["title"] for r in rows] == ["有效", "空白", "空值"]
