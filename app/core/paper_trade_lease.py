@@ -17,20 +17,33 @@ class PaperLeaseLost(RuntimeError):
     """Stop the entire scheduled batch, even if there are more accounts."""
 
 
+class PaperBudgetExpired(RuntimeError):
+    """End a partial simulation without retrying it or claiming lock loss."""
+
+
 class PaperTradeLease:
     def __init__(self, lock: Lock):
         self._lock = lock
-        self._next_check = monotonic() + 300
+        now = monotonic()
+        self._next_check = now + 300
+        self._deadline = now + 1200
+
+    def check_budget(self) -> None:
+        # Cooperative cutoff across all accounts. Never interrupt a DB commit.
+        if monotonic() >= self._deadline:
+            raise PaperBudgetExpired("Scheduled simulation reached its 20 minute budget")
 
     def checkpoint(self, *, before_fill: bool = False) -> None:
         # No independent timer that could keep a stalled operation alive.
         # Every actual fill also checks ownership after external quote I/O.
+        self.check_budget()
         if not before_fill and monotonic() < self._next_check:
             return
         try:
             self._lock.reacquire()  # Redis compares the token and resets the TTL atomically.
         except RedisError as exc:
             raise PaperLeaseLost("Cannot confirm paper_trade_auto lock ownership") from exc
+        self.check_budget()
         self._next_check = monotonic() + 300
 
 

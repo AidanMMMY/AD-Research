@@ -22,7 +22,7 @@ from app.core import indicator_reservation
 from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
 from app.core.paper_progress import PaperRunProgress
-from app.core.paper_trade_lease import PaperLeaseLost, paper_trade_lease
+from app.core.paper_trade_lease import PaperBudgetExpired, PaperLeaseLost, paper_trade_lease
 from app.core.redis_client import get_redis_client, redis_lock
 from app.core.scheduler_activity import activity
 from app.data.pipelines.a_share import AShareETLPipeline
@@ -1816,7 +1816,7 @@ def run_paper_trade_auto():
                         lease.checkpoint()
                         service.progress = progress
                         service.auto_trade_from_signals(account_id, scheduler_lease=lease)
-                except PaperLeaseLost:
+                except (PaperLeaseLost, PaperBudgetExpired):
                     raise
                 except Exception as exc:
                     progress.counts["account_errors"] += 1

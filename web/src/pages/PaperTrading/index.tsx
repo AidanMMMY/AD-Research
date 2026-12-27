@@ -190,7 +190,7 @@ export default function PaperTrading() {
     if (!selectedAccountId || signalAccount !== selectedAccountId || autoTrade.isPending) return;
     try {
       const res = await autoTrade.mutateAsync({ accountId: selectedAccountId });
-      message.success(`自动交易完成，执行了 ${res.data.length} 笔订单`);
+      message.success(`本次模拟完成，执行了 ${res.data.length} 笔订单`);
     } catch {
       message.error('未能确认模拟执行结果，请先核对订单记录');
     } finally {
@@ -357,7 +357,7 @@ export default function PaperTrading() {
       <PageHeader
         eyebrow="交易"
         title="模拟交易"
-        description="仅供模拟复盘。报价保留原单位，跨币种金额未换汇，混合持仓的盈亏仅供参考。"
+        description="仅使用虚拟资金。每天北京时间 09:30 启动活跃账户的信号模拟，超时或缺价可跳过。跨币种金额未换汇，混合持仓的盈亏仅供参考。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
             创建账户
@@ -674,7 +674,7 @@ export default function PaperTrading() {
         confirmLoading={autoTrade.isPending}
       >
         <p>本次只更新模拟账户「{accounts.find(a=>a.id===signalAccount)?.name}」，不涉及真实资金。</p>
-        <p>定时任务也会处理信号。请先核对订单记录，重复执行可能重复成交。跨币种金额未换汇。</p>
+        <p>已成交或待处理的同一信号会跳过，不同信号可能涉及同一标的。请先核对模拟订单。跨币种金额未换汇。</p>
       </Modal>
       <Modal
         title="手动下单"

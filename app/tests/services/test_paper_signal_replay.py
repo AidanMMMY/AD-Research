@@ -311,3 +311,97 @@ def test_progress_output_unavailable_does_not_cancel_batch(replay, monkeypatch):
     with monitor.PaperRunProgress() as report:
         svc.progress = report
         assert len(svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())) == 1
+
+
+@pytest.mark.parametrize("expire_call", [1, 2])
+def test_scheduler_budget_stops_after_sizing_or_execution_without_filling(
+    replay, monkeypatch, capsys, expire_call
+):
+    from app.core import paper_trade_lease as jobs
+    from app.core.paper_progress import PaperRunProgress
+
+    svc, _, provider = replay
+    tick = [0.0]
+    monkeypatch.setattr(jobs, "monotonic", lambda: tick[0])
+
+    def slow_quote(codes):
+        if provider.fetch_realtime_quotes.call_count == expire_call:
+            tick[0] += 1200
+        return pd.DataFrame([{"etf_code": codes[0], "price": 10}])
+
+    provider.fetch_realtime_quotes.side_effect = slow_quote
+    svc.db.rollback()
+    with (
+        pytest.raises(jobs.PaperBudgetExpired),
+        jobs.paper_trade_lease() as lease,
+        PaperRunProgress() as report,
+    ):
+        svc.progress = report
+        svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)
+    assert '"state":"budget_exhausted"' in capsys.readouterr().out
+    assert provider.fetch_realtime_quotes.call_count == expire_call
+    assert not jobs.get_redis_client().exists("lock:paper_trade_auto")
+    assert svc.db.query(PaperTradeOrder).count() == 0
+    assert svc.get_account(1).cash == 1000
+
+
+@pytest.mark.parametrize("mode", ["missing", "unavailable", "ok", "expired", "manual"])
+def test_cn_full_market_snapshot_only_shared_for_scheduled_sizing(replay, monkeypatch, mode):
+    from app.services import paper_trading_service as paper
+
+    svc, sid, provider = replay
+    signal = svc.db.get(Signal, sid)
+    codes = ["510300.SH", "510500.SH"]
+    for code in codes:
+        svc.db.add(ETFInfo(code=code, name="Sim", market="A股", instrument_type="ETF"))
+    svc.db.flush()
+    signal.etf_code = codes[0]
+    svc.db.add(
+        Signal(
+            strategy_id=signal.strategy_id,
+            etf_code=codes[1],
+            signal_type="BUY",
+            strength=50,
+            trade_date=DAY,
+        )
+    )
+    svc.db.commit()
+    tick = [0.0]
+    monkeypatch.setattr(paper, "monotonic", lambda: tick[0])
+    stages = []
+    original = svc._read_quotes
+
+    def observe(requested, stage):
+        stages.append((requested, stage))
+        if stage == "execution":
+            tick[0] += 16 if mode == "expired" else 1
+        return original(requested, stage)
+
+    def quotes(requested):
+        if mode == "unavailable":
+            raise ValueError("provider unavailable")
+        return pd.DataFrame(
+            [
+                {"etf_code": c, "price": 11 if stages[-1][1] == "execution" else 10}
+                for c in requested
+                if mode != "missing" or c == codes[0]
+            ]
+        )
+
+    monkeypatch.setattr(svc, "_read_quotes", observe)
+    provider.fetch_realtime_quotes.side_effect = quotes
+    orders = svc.auto_trade_from_signals(
+        1, DAY, scheduler_lease=None if mode == "manual" else Mock()
+    )
+    sizing = [items for items, stage in stages if stage == "sizing"]
+    assert sizing == (
+        [[c] for c in codes] if mode == "manual" else [codes] * (2 if mode == "expired" else 1)
+    )
+    count = {"missing": 1, "unavailable": 0}.get(mode, 2)
+    assert len(orders) == count
+    assert [items for items, stage in stages if stage == "execution"] == [
+        [c] for c in codes[:count]
+    ]
+    if count:
+        assert orders[0].quantity == 5
+        assert orders[0].price == 11

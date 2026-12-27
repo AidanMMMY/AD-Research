@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from time import monotonic
 from uuid import uuid4
 
-from app.core.paper_trade_lease import PaperLeaseLost
+from app.core.paper_trade_lease import PaperBudgetExpired, PaperLeaseLost
 
 
 class PaperRunProgress:
@@ -23,7 +23,9 @@ class PaperRunProgress:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        if isinstance(exc, PaperLeaseLost):
+        if isinstance(exc, PaperBudgetExpired):
+            state = "budget_exhausted"
+        elif isinstance(exc, PaperLeaseLost):
             state = "lease_lost"
         elif exc_type:
             state = "failed"

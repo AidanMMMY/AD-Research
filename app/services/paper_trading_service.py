@@ -10,6 +10,7 @@ limit price is better than or equal to the market price.
 
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from sqlalchemy import exists
@@ -85,6 +86,11 @@ def _quote_prices(frame, codes: list[str]) -> dict[str, Decimal]:
 BASE_POSITION_PCT = Decimal("0.10")   # 10% baseline for a max-strength signal
 MAX_POSITION_PCT = Decimal("0.25")    # hard cap regardless of strength
 MIN_POSITION_PCT = Decimal("0.01")    # below this we skip the trade (rounding)
+
+
+def _sizing_fraction(strength: int | None) -> Decimal:
+    magnitude = abs(int(strength if strength is not None else 50))
+    return min(BASE_POSITION_PCT * (Decimal(magnitude) / Decimal("100")), MAX_POSITION_PCT)
 
 
 def _incompatible_auto_route(code: str, info: ETFInfo | None) -> bool:
@@ -326,6 +332,7 @@ class PaperTradingService:
 
         if _scheduler_lease is not None:
             self.db.rollback()  # Dedicated scheduler session, preflight reads only.
+            _scheduler_lease.check_budget()
 
         # 3. Get current market price (use market-specific provider)
         try:
@@ -478,35 +485,29 @@ class PaperTradingService:
     # Positions
     # ------------------------------------------------------------------
 
-    def _position_prices(self, codes: list[str]) -> dict[str, Decimal]:
-        # Enrich with live prices (group by market for provider selection)
+    def _position_prices(
+        self, codes: list[str], *, lease: "PaperTradeLease | None" = None
+    ) -> dict[str, Decimal]:
         quotes: dict[str, Decimal] = {}
-        try:
-            # Group codes by market
-            market_codes: dict[str, list[str]] = {}
-            for code in codes:
-                if code.endswith(".SH") or code.endswith(".SZ"):
-                    market = "cn"
-                elif code.endswith(".HK"):
-                    market = "hk"
-                elif code.endswith(".US"):
-                    market = "us"
-                else:
-                    market = "crypto"
-                market_codes.setdefault(market, []).append(code)
-
-            # Fetch quotes from each market's provider
-            for market, market_code_list in market_codes.items():
-                try:
-                    quotes.update(self._read_quotes(market_code_list, "valuation"))
-                except PaperTradingError:
-                    # Skip unavailable markets
-                    continue
-                except Exception:
-                    continue
-        except Exception:
-            pass
-
+        market_codes: dict[str, list[str]] = {}
+        for code in codes:
+            if code.endswith((".SH", ".SZ")):
+                market = "cn"
+            elif code.endswith(".HK"):
+                market = "hk"
+            elif code.endswith(".US"):
+                market = "us"
+            else:
+                market = "crypto"
+            market_codes.setdefault(market, []).append(code)
+        for group in market_codes.values():
+            if lease is not None:
+                lease.check_budget()
+            try:
+                quotes.update(self._read_quotes(group, "valuation"))
+            except Exception:
+                # Keep the stored valuation when this provider is unavailable.
+                continue
         return quotes
 
     def get_positions(self, account_id: int) -> list[PaperTradePosition]:
@@ -783,7 +784,9 @@ class PaperTradingService:
     # Auto-trade from signals
     # ------------------------------------------------------------------
 
-    def _auto_equity(self, account_id: int, owner_id: int, release_quote_reads: bool) -> Decimal:
+    def _auto_equity(
+        self, account_id: int, owner_id: int, lease: "PaperTradeLease | None"
+    ) -> Decimal:
         # Take a single consistent snapshot. Sizing must never dirty unrelated
         # positions or flush stale valuations before acquiring the account lock.
         pos = PaperTradePosition
@@ -794,11 +797,11 @@ class PaperTradingService:
             .filter(acct.id == account_id, acct.user_id == owner_id, acct.status == "active")
             .all()
         )
-        if release_quote_reads:
+        if lease is not None:
             self.db.rollback()
         if not rows:
             raise PaperTradingError("模拟账户已不可用")
-        prices = self._position_prices([r.instrument_code for r in rows if r.instrument_code])
+        prices = self._position_prices([r.instrument_code for r in rows if r.instrument_code], lease=lease)
         equity = rows[0].cash
         for row in rows:
             price = prices.get(row.instrument_code)
@@ -857,6 +860,18 @@ class PaperTradingService:
             progress.counts["selected"] += len(signals)
             progress.counts["excluded"] += len(signals) - len(candidates)
         del signals
+        # fund_etf_spot_em always loads the full market. Share only the sizing
+        # snapshot within this account, never valuation or execution prices.
+        cn_codes = {
+            code
+            for _, code, side, strength in candidates
+            if scheduler_lease is not None
+            and side == "BUY"
+            and code.endswith((".SH", ".SZ"))
+            and _sizing_fraction(strength) >= MIN_POSITION_PCT
+        }
+        cn_prices: dict[str, Decimal] = {}
+        cn_until = None
         for signal_id, code, side, raw_strength in candidates:
             if scheduler_lease is not None:
                 scheduler_lease.checkpoint()
@@ -865,16 +880,7 @@ class PaperTradingService:
                 progress.counts["visited"] += 1
             try:
                 if side == "BUY":
-                    # Scale position by signal strength (quant P0-8).
-                    # sizing = BASE_POSITION_PCT * (abs(strength) / 100),
-                    # capped at MAX_POSITION_PCT.  Strength defaults to
-                    # 50 (HOLD-strength) so an unscaled signal still
-                    # gets a meaningful allocation.
-                    strength = abs(int(raw_strength if raw_strength is not None else 50))
-                    strength_ratio = Decimal(strength) / Decimal("100")
-                    sizing_pct = BASE_POSITION_PCT * strength_ratio
-                    if sizing_pct > MAX_POSITION_PCT:
-                        sizing_pct = MAX_POSITION_PCT
+                    sizing_pct = _sizing_fraction(raw_strength)
                     if sizing_pct < MIN_POSITION_PCT:
                         if progress:
                             progress.counts["size_below_minimum"] += 1
@@ -883,12 +889,25 @@ class PaperTradingService:
 
                     if scheduler_lease is not None:
                         self.db.rollback()
-                    market_price = self._get_current_price(code)
+                    if code in cn_codes:
+                        if cn_until is None or monotonic() >= cn_until:
+                            try:
+                                cn_prices = self._read_quotes(sorted(cn_codes), "sizing")
+                            except Exception:
+                                cn_prices = {}
+                            cn_until = monotonic() + 15
+                        elif progress:
+                            progress.counts["sizing_snapshot_reuse"] += 1
+                        market_price = cn_prices.get(code)
+                    else:
+                        market_price = self._get_current_price(code)
+                    if scheduler_lease is not None:
+                        scheduler_lease.check_budget()
                     if market_price is None or market_price <= 0:
                         if progress:
                             progress.counts["missing_price"] += 1
                         continue
-                    equity = self._auto_equity(account_id, owner_id, scheduler_lease is not None)
+                    equity = self._auto_equity(account_id, owner_id, scheduler_lease)
                     quantity = equity * sizing_pct / market_price
                     # Round to reasonable precision (8 decimals for crypto)
                     quantity = quantity.quantize(Decimal("0.00000001"))
