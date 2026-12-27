@@ -709,6 +709,7 @@ class NewsWorkerStatus(BaseModel):
     last_reason: str | None = None
     last_fetched: int | None = None
     last_feeds: dict[str, int] | None = None
+    last_yahoo: dict[str, int] | None = None
     source_mapped: bool = False
     articles_24h: int
 
@@ -1059,6 +1060,16 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
     if status not in ("success", "failed", "running", "skipped", "partial"):
         status = "unknown"
 
+    yahoo = None
+    if job_id == "news_yahoo_5m" and isinstance(metadata.get("yahoo"), dict):
+        from dataclasses import fields
+
+        from app.services.news.sources.yahoo_rss import YahooPoll
+
+        stats = {f.name: metadata["yahoo"].get(f.name) for f in fields(YahooPoll)}
+        if all(type(n) is int and n >= 0 for n in stats.values()):
+            yahoo = stats
+
     error = last_run.error_msg
     if error:
         error = error[:200]
@@ -1071,6 +1082,7 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
         "source_mapped": job_id in _WORKER_JOB_TO_SOURCE,
         "last_reason": reason if isinstance(reason, str) and reason in _WORKER_REASONS else None,
         "last_feeds": feeds,
+        "last_yahoo": yahoo,
         "last_fetched": fetched if type(fetched) is int and fetched >= 0 else None,
         "last_status": status,
         "last_records": last_run.records_count,

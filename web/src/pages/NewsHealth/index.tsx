@@ -122,7 +122,8 @@ export default function NewsHealth() {
   const [needsAttention, setNeedsAttention] = useState(false);
   const keyword = workerQuery.trim().toLowerCase();
   const visibleWorkers = workers.filter(row =>
-    (!needsAttention || ['failed', 'partial', 'unknown', 'never_run'].includes(row.last_status)) &&
+    (!needsAttention || ['failed', 'partial', 'unknown', 'never_run'].includes(row.last_status)
+      || (row.last_status === 'skipped' && (row.last_yahoo?.cooldown_seconds || row.last_yahoo?.state_error))) &&
     (!keyword || (row.label + ' ' + row.name).toLowerCase().includes(keyword))
   );
   const workerTotal = workers.length;

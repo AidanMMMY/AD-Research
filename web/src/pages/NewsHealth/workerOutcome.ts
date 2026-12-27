@@ -13,6 +13,31 @@ const reasonLabels: Record<string, string> = {
 };
 
 export function workerOutcome(row: NewsWorkerStatus) {
+  if (row.last_yahoo) {
+    const poll = row.last_yahoo;
+    const reason = poll.http_status === 429 ? '限流 429'
+      : poll.http_status === 403 ? '拒绝访问 403'
+      : poll.http_status ? 'HTTP ' + poll.http_status : null;
+    if (!poll.attempted) {
+      if (poll.state_error) return '冷却状态不可用 · 本轮未请求';
+      return poll.cooldown_seconds
+        ? [reason, '冷却中', '本轮未请求'].filter(Boolean).join(' · ')
+        : '本轮无待查标的';
+    }
+    const fallback = poll.fallback_missing ? '未配置备用源'
+      : poll.fallback_errors ? '备用源异常'
+      : poll.fallback_attempted ? '备用源取回 ' + poll.fallback_articles + ' 条' : null;
+    return [
+      reason ?? ('已查 ' + poll.attempted + ' 个标的'),
+      !reason && poll.errors ? '异常 ' + poll.errors : null,
+      fallback,
+      poll.state_error ? '冷却未保存' : null,
+      poll.rejected_items ? '过滤无效条目 ' + poll.rejected_items + ' 条' : null,
+      poll.deferred ? '暂缓 ' + poll.deferred + ' 个标的' : null,
+      row.last_fetched != null && (!poll.errors || row.last_fetched) ? '候选 ' + row.last_fetched + ' 条' : null,
+      row.last_records != null && row.last_status !== 'failed' ? '写入 ' + row.last_records + ' 条' : null,
+    ].filter(Boolean).join(' · ');
+  }
   if (row.last_feeds) {
     const { attempted, errors, deferred } = row.last_feeds;
     if (!attempted && !deferred) return reasonLabels.no_due_feeds;

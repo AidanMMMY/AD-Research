@@ -272,6 +272,19 @@ export interface NewsWorkerStatus {
   source_mapped?: boolean;
   last_reason?: string | null;
   last_fetched?: number | null;
+  last_yahoo?: {
+    attempted: number;
+    errors: number;
+    deferred: number;
+    http_status: number;
+    cooldown_seconds: number;
+    fallback_missing: number;
+    fallback_attempted: number;
+    fallback_errors: number;
+    fallback_articles: number;
+    rejected_items: number;
+    state_error: number;
+  } | null;
   last_feeds?: { attempted: number; errors: number; deferred: number } | null;
   last_records: number | null;
   last_error: string | null;

@@ -345,9 +345,15 @@ class FinnhubProvider(DataProvider):
                     "to": to_date.isoformat(),
                 },
             )
-        except DataProviderError as exc:
-            print(f"[FinnhubProvider] Failed news for {code}: {exc}")
-            return []
+        except DataProviderError:
+            # Both callers distinguish provider failures from an empty window.
+            # Keep the upstream payload and request URL out of their logs.
+            raise DataProviderError("Finnhub company-news unavailable") from None
+
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise DataProviderError("Invalid Finnhub company-news response")
+
+        return []
 
         if not isinstance(data, list):
             return []

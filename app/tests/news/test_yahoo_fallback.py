@@ -10,7 +10,7 @@ about:
 1. 429 → fallback to Finnhub, articles come from Finnhub.
 2. 403 → same fallback path.
 3. No ``FINNHUB_API_KEY`` → fallback is silent; the ticker contributes
-   no articles but the rest of the batch still succeeds.
+   no articles, prior successes survive, remaining requests wait.
 4. Yahoo 200 → Finnhub is never called (no regression to the happy
    path).
 """
@@ -269,10 +269,10 @@ async def test_yahoo_429_without_finnhub_key_returns_empty_for_ticker(
 
 
 @pytest.mark.asyncio
-async def test_yahoo_429_no_key_does_not_break_other_tickers(
+async def test_yahoo_429_no_key_keeps_prior_tickers_and_defers_remaining(
     no_rate_limit, monkeypatch
 ):
-    """One ticker falling into the no-key fallback must not poison the batch."""
+    """Preserve earlier results while observing the endpoint refusal."""
     monkeypatch.setenv("FINNHUB_API_KEY", "")
     from app.config import get_settings
 
@@ -305,7 +305,8 @@ async def test_yahoo_429_no_key_does_not_break_other_tickers(
             client=client,
             rate_limiter=no_rate_limit,
         )
-        arts = await crawler.fetch(["AAPL", "TSLA"])
+        arts = await crawler.fetch(["TSLA", "AAPL", "MSFT"])
+        assert crawler.poll.attempted == 2 and crawler.poll.deferred == 1
     finally:
         get_settings.cache_clear()
         await client.aclose()

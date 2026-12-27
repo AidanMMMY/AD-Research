@@ -92,6 +92,19 @@ def _poll_cooldown(db, job_id: str) -> str | None:
 
 def _record_feed_health(row: ETLLog, result: dict) -> None:
     """A quiet feed is a successful observation. A refused request is not."""
+    if row.job_name == "news_yahoo_5m" and "yahoo" in result:
+        poll = result["yahoo"]
+        if not poll["attempted"]:
+            row.status = "skipped"
+        elif poll["errors"]:
+            row.status = (
+                "failed" if poll["errors"] == poll["attempted"] and not result["fetched"]
+                else "partial"
+            )
+        if poll["attempted"] and poll["http_status"]:
+            row.error_msg = f"HTTP {poll['http_status']}"
+        row.extra_data = {**row.extra_data, "yahoo": poll}
+        return
     if not (row.job_name.startswith("news_global_rss_") or row.job_name == "news_discovery_10m"):
         return
     if "attempted" not in result:
@@ -1409,14 +1422,19 @@ def run_arxiv_qfin_crawl() -> dict[str, int]:
 # ── US ──
 
 @_record_etl("news_yahoo_5m", fail_soft=True)
-def run_yahoo_crawl() -> dict[str, int]:
+def run_yahoo_crawl() -> dict[str, Any]:
+    from dataclasses import asdict
+
+    from app.core.redis_client import get_redis_client
     from app.services.news.sources.yahoo_rss import YahooFinanceCrawler
 
-    async def _go():
-        async with YahooFinanceCrawler() as c:
-            return await c.fetch(_DEFAULT_US_TICKERS)
-
-    return _crawl_and_store(_go())
+    crawler = YahooFinanceCrawler(state=get_redis_client())
+    articles = _run_async(crawler.fetch(_DEFAULT_US_TICKERS))
+    return {
+        "fetched": len(articles),
+        "written": _write_to_db(articles) if articles else 0,
+        "yahoo": asdict(crawler.poll),
+    }
 
 
 @_record_etl("news_cnbc_5m", fail_soft=True)
