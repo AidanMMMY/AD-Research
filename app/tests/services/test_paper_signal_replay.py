@@ -212,3 +212,102 @@ def test_lost_scheduler_lease_during_final_quote_cannot_fill_or_remove_new_lock(
     assert 0 < redis.ttl(key) <= 45
     assert svc.get_account(1).cash == 1000
     assert svc.db.query(PaperTradeOrder).count() == 0
+
+
+def test_run_progress_separates_invalid_sizing_from_fills_and_never_logs_symbols(replay, capsys):
+    import json
+
+    from app.core.paper_progress import PaperRunProgress
+
+    svc, _, provider = replay
+    svc.db.rollback()
+    with PaperRunProgress() as monitor:
+        svc.progress = monitor
+        assert len(svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())) == 1
+        svc.db.rollback()
+        provider.fetch_realtime_quotes.side_effect = TimeoutError("sensitive details")
+        assert svc.auto_trade_from_signals(2, DAY, scheduler_lease=Mock()) == []
+    reports = [
+        json.loads(line.split(" ", 1)[1])
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("[paper-progress] ")
+    ]
+    assert [item["state"] for item in reports] == ["started", "partial"]
+    assert reports[0]["run"] == reports[-1]["run"]
+    assert CODE not in str(reports) and "sensitive details" not in str(reports)
+    last = reports[-1]
+    assert last["counts"]["selected"] == 2
+    assert last["counts"]["filled"] == 1
+    assert last["counts"]["missing_price"] == 1
+    assert last["quotes"]["sizing.us"]["calls"] == 2
+    assert last["quotes"]["sizing.us"]["errors"] == 1
+    assert last["quotes"]["execution.us"]["priced"] == 1
+    assert provider.fetch_realtime_quotes.call_count == 3
+
+
+def test_progress_periodic_and_lease_loss_never_become_success(replay, monkeypatch, capsys):
+    import json
+
+    from app.core import paper_progress as monitor
+    from app.core.paper_trade_lease import PaperLeaseLost
+
+    svc, _, provider = replay
+    tick = [0.0]
+    monkeypatch.setattr(monitor, "monotonic", lambda: tick[0])
+
+    def delayed(codes):
+        tick[0] += 32
+        return pd.DataFrame([{"etf_code": codes[0], "price": 10}])
+
+    provider.fetch_realtime_quotes.side_effect = delayed
+    lease = Mock()
+    lease.checkpoint.side_effect = [None, PaperLeaseLost("sensitive")]
+    svc.db.rollback()
+    with pytest.raises(PaperLeaseLost), monitor.PaperRunProgress() as reporter:
+        svc.progress = reporter
+        svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)
+    reports = [
+        json.loads(line.split(" ", 1)[1])
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("[paper-progress] ")
+    ]
+    assert [item["state"] for item in reports] == ["started", "running", "lease_lost"]
+    assert reports[-1]["quotes"]["execution.us"]["ms"] == 32000
+    assert not reports[-1]["counts"].get("filled")
+    assert not svc.db.query(PaperTradeOrder).count()
+
+
+def test_partial_valuation_and_no_order_are_distinct_from_execution(replay, capsys):
+    import json
+
+    from app.core.paper_progress import PaperRunProgress
+
+    svc, _, provider = replay
+    svc.place_order(1, CODE, "BUY", Decimal(1))
+    assert "[paper-progress]" not in capsys.readouterr().out
+    svc.db.rollback()
+    provider.fetch_realtime_quotes.side_effect = [
+        pd.DataFrame([{"etf_code": CODE, "price": 10}]),
+        pd.DataFrame(),
+        pd.DataFrame([{"etf_code": CODE, "price": 10}]),
+    ]
+    with PaperRunProgress() as report:
+        svc.progress = report
+        assert len(svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())) == 1
+    final = json.loads(capsys.readouterr().out.splitlines()[-1].split(" ", 1)[1])
+    assert final["state"] == "partial"
+    assert final["counts"]["filled"] == 1
+    assert final["quotes"]["valuation.us"]["missing"] == 1
+    assert not final["quotes"]["valuation.us"]["errors"]
+    assert final["quotes"]["execution.us"]["priced"] == 1
+
+
+def test_progress_output_unavailable_does_not_cancel_batch(replay, monkeypatch):
+    from app.core import paper_progress as monitor
+
+    svc, _, _ = replay
+    svc.db.rollback()
+    monkeypatch.setattr(monitor, "print", Mock(side_effect=BrokenPipeError()), raising=False)
+    with monitor.PaperRunProgress() as report:
+        svc.progress = report
+        assert len(svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())) == 1

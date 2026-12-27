@@ -25,6 +25,7 @@ from app.services.backtest_market import instrument_profile
 from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 
 if TYPE_CHECKING:
+    from app.core.paper_progress import PaperRunProgress
     from app.core.paper_trade_lease import PaperTradeLease
     from app.data.providers.base import DataProvider
 
@@ -122,7 +123,22 @@ class PaperTradingService:
 
     def __init__(self, db: Session):
         self.db = db
+        self.progress: PaperRunProgress | None = None
         self._providers: dict[str, DataProvider] = {}
+
+    def _read_quotes(self, codes: list[str], stage: str) -> dict[str, Decimal]:
+        observer = self.progress
+        start = observer.start_quote() if observer else 0.0
+        prices = None
+        try:
+            provider = self._get_provider(codes[0])
+            prices = _quote_prices(provider.fetch_realtime_quotes(codes), codes)
+            return prices
+        finally:
+            if observer:
+                observer.quote(
+                    stage, codes[0], len(codes), None if prices is None else len(prices), start
+                )
 
     def _get_provider_for_code(self, instrument_code: str) -> "DataProvider":
         """Select the appropriate provider based on instrument code suffix.
@@ -313,9 +329,7 @@ class PaperTradingService:
 
         # 3. Get current market price (use market-specific provider)
         try:
-            provider = self._get_provider(instrument_code)
-            quotes_df = provider.fetch_realtime_quotes([instrument_code])
-            market_price = _quote_prices(quotes_df, [instrument_code]).get(instrument_code)
+            market_price = self._read_quotes([instrument_code], "execution").get(instrument_code)
             if market_price is None:
                 raise PaperTradingError("未取得该标的唯一有效的报价，本次模拟委托未成交")
         except PaperTradingError:
@@ -484,9 +498,7 @@ class PaperTradingService:
             # Fetch quotes from each market's provider
             for market, market_code_list in market_codes.items():
                 try:
-                    provider = self._get_provider(market_code_list[0])
-                    quotes_df = provider.fetch_realtime_quotes(market_code_list)
-                    quotes.update(_quote_prices(quotes_df, market_code_list))
+                    quotes.update(self._read_quotes(market_code_list, "valuation"))
                 except PaperTradingError:
                     # Skip unavailable markets
                     continue
@@ -840,10 +852,17 @@ class PaperTradingService:
             for sig, info in signals
             if sig.id not in invalid and not _incompatible_auto_route(sig.etf_code, info)
         ]
+        progress = self.progress
+        if progress:
+            progress.counts["selected"] += len(signals)
+            progress.counts["excluded"] += len(signals) - len(candidates)
         del signals
         for signal_id, code, side, raw_strength in candidates:
             if scheduler_lease is not None:
                 scheduler_lease.checkpoint()
+            if progress:
+                progress.tick()
+                progress.counts["visited"] += 1
             try:
                 if side == "BUY":
                     # Scale position by signal strength (quant P0-8).
@@ -857,6 +876,8 @@ class PaperTradingService:
                     if sizing_pct > MAX_POSITION_PCT:
                         sizing_pct = MAX_POSITION_PCT
                     if sizing_pct < MIN_POSITION_PCT:
+                        if progress:
+                            progress.counts["size_below_minimum"] += 1
                         # Below 1% — rounding/fees would dominate. Skip.
                         continue
 
@@ -864,12 +885,16 @@ class PaperTradingService:
                         self.db.rollback()
                     market_price = self._get_current_price(code)
                     if market_price is None or market_price <= 0:
+                        if progress:
+                            progress.counts["missing_price"] += 1
                         continue
                     equity = self._auto_equity(account_id, owner_id, scheduler_lease is not None)
                     quantity = equity * sizing_pct / market_price
                     # Round to reasonable precision (8 decimals for crypto)
                     quantity = quantity.quantize(Decimal("0.00000001"))
                     if quantity <= 0:
+                        if progress:
+                            progress.counts["zero_quantity"] += 1
                         continue
                     order = self.place_order(
                         account_id,
@@ -879,7 +904,6 @@ class PaperTradingService:
                         signal_id=signal_id,
                         _scheduler_lease=scheduler_lease,
                     )
-                    orders.append(order)
 
                 elif side == "SELL":
                     position = (
@@ -892,6 +916,8 @@ class PaperTradingService:
                         .first()
                     )
                     if position is None:
+                        if progress:
+                            progress.counts["no_position"] += 1
                         continue
                     order = self.place_order(
                         account_id,
@@ -901,8 +927,14 @@ class PaperTradingService:
                         signal_id=signal_id,
                         _scheduler_lease=scheduler_lease,
                     )
-                    orders.append(order)
+                else:
+                    continue
+                orders.append(order)
+                if progress:
+                    progress.counts["filled"] += 1
             except PaperTradingError:
+                if progress:
+                    progress.counts["declined"] += 1
                 # Skip signals that can't be executed (e.g. insufficient funds)
                 continue
 
@@ -939,9 +971,7 @@ class PaperTradingService:
     def _get_current_price(self, instrument_code: str) -> Decimal | None:
         """Fetch the latest price for a single instrument using market-specific provider."""
         try:
-            provider = self._get_provider(instrument_code)
-            quotes_df = provider.fetch_realtime_quotes([instrument_code])
-            return _quote_prices(quotes_df, [instrument_code]).get(instrument_code)
+            return self._read_quotes([instrument_code], "sizing").get(instrument_code)
         except PaperTradingError:
             return None
         except Exception:

@@ -21,6 +21,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.core import indicator_reservation
 from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
+from app.core.paper_progress import PaperRunProgress
 from app.core.paper_trade_lease import PaperLeaseLost, paper_trade_lease
 from app.core.redis_client import get_redis_client, redis_lock
 from app.core.scheduler_activity import activity
@@ -389,7 +390,7 @@ def _record_loop_failure(job_name: str, context: str, exc: BaseException | None 
 
     Args:
         job_name: 调度 job 名（如 ``paper_trade_auto``），用作日志与计数器维度。
-        context: 失败项的上下文（如 ``account:11`` / ``etf:510300.SH``）。
+        context: 失败项的上下文（如 ``account_error:TimeoutError`` / ``etf:510300.SH``）。
         exc: 捕获到的异常（None 时仅记 warning 文案）。
     """
     logger = logging.getLogger(__name__)
@@ -1799,34 +1800,29 @@ def run_paper_trade_auto():
         if lease is None:
             print("⚠️ [SCHEDULER_WARN] Paper trade auto skipped: lock in use")
             return
-        # Fetch account IDs in a short session; each account trades in its own
-        # session so a long-running trade does not hold a connection.
-        with SessionLocal() as db:
-            from app.services.paper_trading_service import PaperTradingService
+        with PaperRunProgress() as progress:
+            # Fetch account IDs in a short session; each account trades in its own
+            # session so a long-running trade does not hold a connection.
+            with SessionLocal() as db:
+                from app.services.paper_trading_service import PaperTradingService
 
-            service = PaperTradingService(db)
-            account_ids = [acct.id for acct in service.get_accounts()]
+                service = PaperTradingService(db)
+                account_ids = [acct.id for acct in service.get_accounts()]
 
-        total_orders = 0
-        for account_id in account_ids:
-            try:
-                with SessionLocal() as db:
-                    service = PaperTradingService(db)
-                    lease.checkpoint()
-                    orders = service.auto_trade_from_signals(account_id, scheduler_lease=lease)
-                    total_orders += len(orders)
-            except PaperLeaseLost:
-                raise
-            except Exception as exc:
-                # P1-3（20261025 survey）：原先 ``except Exception: continue``
-                # 零日志零计数——单账户失败（行情超时 / 配额 / 下架币）完全
-                # 不可观测。改为 warning 日志 + 带日期的 Redis 失败计数器。
-                _record_loop_failure("paper_trade_auto", f"account:{account_id}", exc)
-                continue
-        print(
-            f"[Scheduler] Paper trade auto: {total_orders} orders "
-            f"across {len(account_ids)} accounts"
-        )
+            for account_id in account_ids:
+                try:
+                    with SessionLocal() as db:
+                        service = PaperTradingService(db)
+                        lease.checkpoint()
+                        service.progress = progress
+                        service.auto_trade_from_signals(account_id, scheduler_lease=lease)
+                except PaperLeaseLost:
+                    raise
+                except Exception as exc:
+                    progress.counts["account_errors"] += 1
+                    # Keep the existing dated failure counter, never log the account
+                    # identifier, exception message, provider payload or order details.
+                    _record_loop_failure("paper_trade_auto", f"account_error:{type(exc).__name__}")
 
 
 def _close_scores_ready(day: date) -> bool:

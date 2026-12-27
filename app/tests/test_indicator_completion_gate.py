@@ -519,7 +519,7 @@ def test_stuck_cleanup_adj_factor_backfill_4h_threshold(gate_db):
 # ---------------------------------------------------------------------------
 
 
-def test_paper_trade_auto_failure_logged_and_counted(gate_db, monkeypatch, caplog):
+def test_paper_trade_auto_failure_logged_and_counted(gate_db, monkeypatch, caplog, capsys):
     import app.services.paper_trading_service as pts
 
     class _FakePTS:
@@ -542,7 +542,13 @@ def test_paper_trade_auto_failure_logged_and_counted(gate_db, monkeypatch, caplo
 
     key = f"ad:scheduler:loop_failure:paper_trade_auto:{date.today().isoformat()}"
     assert int(get_redis_client().get(key) or 0) == 1
-    assert any("account:11" in r.getMessage() for r in caplog.records), "失败日志必须带账户上下文"
+    assert "account_error:RuntimeError" in caplog.text
+    assert "account:11" not in caplog.text
+    assert "quote timeout" not in caplog.text
+    summary = capsys.readouterr().out
+    assert '"state":"partial"' in summary
+    assert '"account_errors":1' in summary
+    assert "quote timeout" not in summary and "account:11" not in summary
 
 
 def test_signal_generation_per_item_failure_counted(gate_db, monkeypatch):
