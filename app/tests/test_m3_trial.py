@@ -610,3 +610,64 @@ def test_workflow_breakdown_legacy_events_separate_http_and_output():
     assert stats["ok"] == 1 and stats["invalid_http_200"] == 2
     assert stats["invalid_finish"] == {"length": 1, "unknown": 1}
     assert stats["writes"] is None and "private" not in str(stats)
+
+
+def test_subsecond_pause_defers_before_translation_selection(subscription, gate, monkeypatch):
+    from app.models.etl import ETLLog
+    from app.services.news import batch_translation, scheduler_jobs
+
+    monkeypatch.setattr(batch_translation, "run_batch", lambda: pytest.fail("selected during pause"))
+    key = trial.PREFIX + "pause"
+    gate.set(key, "plan", px=420)
+    assert gate.ttl(key) == 0 and gate.exists(key)
+    assert trial.state() == {"available": False, "state": "quota", "retry_after": 1}
+    assert trial.report()["pause_seconds"] == 1
+    scheduler_jobs.run_multilingual_translation()
+    row = subscription.query(ETLLog).one()
+    assert row.status == "skipped" and row.extra_data["reason"] == "subscription_cooldown"
+    assert not gate.exists(trial.PREFIX + "attempts", trial.PREFIX + "events")
+    assert 0 < gate.pttl(key) <= 420
+    gate.delete(key)
+    assert trial.state() == {}
+
+
+def test_non_expiring_pause_does_not_show_ready(gate):
+    gate.set(trial.PREFIX + "pause", "upstream")
+    assert trial.state() == {"available": False, "state": "unknown"}
+    assert trial.report()["pause_seconds"] is None
+
+
+@pytest.mark.parametrize(
+    ("event", "status", "reason", "calls"),
+    [
+        ("pause", "skipped", "subscription_cooldown", 0),
+        ("digest", "skipped", "generation_busy", 0),
+        ("upstream", "failed", "BatchRejected", 1),
+        ("control", "failed", "TrialPaused", 0),
+    ],
+)
+def test_translation_race_is_not_an_upstream_attempt(
+    subscription, gate, monkeypatch, event, status, reason, calls
+):
+    from app.models.etl import ETLLog
+    from app.services.news import batch_translation, scheduler_jobs
+
+    def submit():
+        if event == "pause":
+            gate.set(trial.PREFIX + "pause", "upstream", ex=90)
+        elif event == "digest":
+            gate.set("lock:daily_digest", "1", ex=2)
+        elif event == "control":
+            raise trial.TrialPaused("untrusted detail")
+        with trial.reservation():
+            reject = RuntimeError("untrusted detail")
+            reject.status_code = 422
+            raise reject
+
+    monkeypatch.setattr(batch_translation, "run_batch", submit)
+    scheduler_jobs.run_multilingual_translation()
+    row = subscription.query(ETLLog).one()
+    assert (row.status, row.records_count) == (status, 0)
+    assert (row.error_msg or row.extra_data["reason"]) == reason
+    assert gate.llen(trial.PREFIX + "events") == calls
+    assert gate.zcard(trial.PREFIX + "attempts") == calls

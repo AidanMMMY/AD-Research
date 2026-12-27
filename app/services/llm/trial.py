@@ -34,6 +34,14 @@ class TrialPaused(RuntimeError):
     """Safe for application logs. Upstream exception bodies must not escape."""
 
 
+class SlotDeferred(TrialPaused):
+    """The local gate declined a slot before making any provider request."""
+
+    def __init__(self, *, busy: bool):
+        self.reason = "busy" if busy else "cooldown"
+        super().__init__("M3 busy" if busy else "M3 cooling down")
+
+
 class BatchRejected(TrialPaused):
     """A translation request returned 422. No attribution to a particular article."""
 
@@ -366,19 +374,19 @@ def reservation():
     try:
         r = get_redis_client()
         if r.exists(PREFIX + "pause"):
-            raise TrialPaused("M3 cooling down")
+            raise SlotDeferred(busy=False)
         # A scheduled digest may wait for the current operation to finish.
         lock = r.lock(
             PREFIX + "inflight", timeout=150, blocking_timeout=75 if kind in REVIEWS or kind == "digest" else 3
         )
         if not lock.acquire(blocking=kind not in OPTIONAL):
-            raise TrialPaused("M3 busy")
+            raise SlotDeferred(busy=True)
         try:
             if r.exists(PREFIX + "pause"):
-                raise TrialPaused("M3 cooling down")
+                raise SlotDeferred(busy=False)
             if (kind in WORKFLOWS - {"digest"} and not (kind in REVIEWS and _IN_DIGEST.get())
                     and r.exists("lock:daily_digest")):
-                raise TrialPaused("M3 busy")
+                raise SlotDeferred(busy=True)
             _record_attempt(r)
             event = {"at": int(time.time()), "kind": kind}
             try:
@@ -413,17 +421,22 @@ def reservation():
             lock.release()
     except TrialPaused as exc:
         if event is None:
-            _blocked(
-                {
-                    "M3 busy": "busy",
-                    "M3 cooling down": "cooldown",
-                }.get(str(exc), "usage_check")
-            )
+            _blocked(exc.reason if isinstance(exc, SlotDeferred) else "usage_check")
         raise
     except Exception:
         if event is None:
             _blocked("control")
         raise TrialPaused("M3 control unavailable") from None
+
+
+def pause_seconds(redis, key: str) -> int | None:
+    """Match the reservation's EXISTS check even when Redis TTL rounds to zero."""
+    ms = redis.pttl(key)
+    if ms == -2:
+        return 0
+    if ms < 0:
+        return None  # Existing key without an expiry. Do not advertise readiness.
+    return max(1, (ms + 999) // 1000)
 
 
 def state():
@@ -434,7 +447,9 @@ def state():
         return ark_state()
     try:
         r = get_redis_client()
-        ttl = r.ttl(PREFIX + "pause")
+        ttl = pause_seconds(r, PREFIX + "pause")
+        if ttl is None:
+            return {"available": False, "state": "unknown"}
         if ttl > 0:
             reason = r.get(PREFIX + "pause")
             status = {"plan": "quota", "account": "auth"}.get(reason, "cooldown")
@@ -508,7 +523,7 @@ def report():
     result = {
         "utc": datetime.now(UTC).isoformat(),
         "enabled": enabled(),
-        "pause_seconds": max(0, r.ttl(PREFIX + "pause")),
+        "pause_seconds": pause_seconds(r, PREFIX + "pause"),
         "latest": samples[:1],
         "recent": events[:8],
         "writes": writes[:12],

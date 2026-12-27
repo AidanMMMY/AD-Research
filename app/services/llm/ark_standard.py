@@ -55,7 +55,9 @@ def state():
         return {"available": False, "state": "unconfigured"}
     try:
         r = get_redis_client()
-        ttl = r.ttl(PREFIX + "pause")
+        ttl = trial.pause_seconds(r, PREFIX + "pause")
+        if ttl is None:
+            return {"available": False, "state": "unknown"}
         if ttl > 0:
             return {"available": False, "state": "cooldown", "retry_after": ttl}
         for key, cap in zip(ledger(), (min(limit, 100 * CENT), limit), strict=True):

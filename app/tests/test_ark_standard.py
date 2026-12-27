@@ -230,3 +230,14 @@ def test_personal_business_writeback(monkeypatch, ledger, db_session, kind):
             db.refresh(saved)
             assert saved.summary == "测试摘要" and saved.content == "测试正文"
     assert ledger.hget(ark.ledger()[0], "attempts") == "1"
+
+
+def test_ark_readiness_respects_a_live_subsecond_pause(ledger):
+    key = ark.PREFIX + "pause"
+    ledger.set(key, "1", px=420)
+    assert ledger.ttl(key) == 0 and ledger.exists(key)
+    assert ark.state() == {"available": False, "state": "cooldown", "retry_after": 1}
+    ledger.persist(key)
+    assert ark.state() == {"available": False, "state": "unknown"}
+    ledger.delete(key)
+    assert ark.state() == {}

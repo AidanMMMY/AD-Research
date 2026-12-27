@@ -1592,7 +1592,12 @@ def run_multilingual_translation():
     with trial.scheduled("news_translate") as ready:
         if not ready:
             return {"skipped": True, "skip_reason": trial.deferral_reason(), "written": 0}
-        return run_batch()
+        try:
+            return run_batch()
+        except trial.SlotDeferred as exc:
+            # A competing request can start after the initial readiness check.
+            reason = "generation_busy" if exc.reason == "busy" else "subscription_cooldown"
+            return {"skipped": True, "skip_reason": reason, "written": 0}
 
 
 @_record_etl("news_translate_10m", fail_soft=True)
