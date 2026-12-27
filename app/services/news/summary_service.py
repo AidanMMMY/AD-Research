@@ -9,18 +9,16 @@ call.
 
 Design notes
 ------------
-* **Language-agnostic**: unlike the translation pipeline there is NO
-  Chinese gate. A summary is not a title restated — a Chinese headline
-  still gets a digest line, so the drain job feeds every language.
+* **Language**: every input language is eligible. Outputs must pass
+  Chinese script, format and title-echo checks before storage or reuse.
 * **Source of truth**: prefers ``full_content`` over ``body`` (same
   rationale as ``translation_service._pick_source``), truncated to a
   small input cap — a one-line summary does not need the full 30k-char
   body, and smaller inputs keep the per-call token cost low.
 * **Caching**: ``summary_zh`` doubles as the "did we already summarize
   this" sentinel; the drain job only selects rows where it is NULL.
-* **Failure modes**: provider unavailable / timeout / 429 all return
-  ``None`` and leave the row untouched so the next drain tick retries —
-  mirrors the translation service's fail-safe contract.
+* **Failures**: local slot deferrals do not consume article attempts.
+  The drain counts model failures and rejected summaries separately.
 """
 
 from __future__ import annotations
@@ -32,10 +30,13 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.services.news._model_loader import NewsArticle
+from app.services.news.summary_quality import MAX_SUMMARY_CHARS as MAX_SUMMARY_CHARS
+from app.services.news.summary_quality import shorten_summary, usable_summary
 from app.services.news.translation_service import (
     _NO_KEY_HINT,
     _strip_think_tags,
 )
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -43,11 +44,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Prompt
 # ---------------------------------------------------------------------------
-
-# Hard output cap enforced client-side as well (``_enforce_shape``) — the
-# prompt asks for ≤80 字 but models occasionally overshoot, and the feed
-# renders this as a single line.
-MAX_SUMMARY_CHARS = 80
 
 _SUMMARY_SYSTEM = (
     "你是一名严谨的金融资讯编辑。请根据用户提供的资讯标题与正文，输出一句话中文摘要。\n"
@@ -85,8 +81,9 @@ def _truncate_input(text: str) -> str:
 
 def _pick_source(article: NewsArticle) -> str | None:
     """Pick the best source text: ``full_content`` → ``body`` → ``summary``."""
-    for text in (article.full_content, article.body, article.summary):
-        if text and text.strip():
+    full = article.full_content if article.ai_cleanup_status != "failed" else None
+    for text in (full, article.body, article.summary):
+        if text and text.strip() and text.strip() != (article.title or "").strip():
             return text
     return None
 
@@ -95,9 +92,8 @@ def _enforce_shape(text: str) -> str:
     """Force the LLM output into the single-line ≤80-char contract.
 
     Strips think tags (already done by the caller), takes the first
-    non-empty line, drops decorative quotes / prefixes, and hard-cuts at
-    ``MAX_SUMMARY_CHARS`` with an ellipsis so a chatty model can never
-    break the one-line feed layout.
+    non-empty line and drops decorative quotes / prefixes. Prefer a
+    clause break to splitting a date, currency amount or percentage.
     """
     line = ""
     for candidate in text.strip().splitlines():
@@ -109,11 +105,9 @@ def _enforce_shape(text: str) -> str:
     # sometimes emit anyway.
     for prefix in ("摘要：", "摘要:", "总结：", "总结:"):
         if line.startswith(prefix):
-            line = line[len(prefix):].strip()
+            line = line[len(prefix) :].strip()
     line = line.strip("“”\"'")
-    if len(line) > MAX_SUMMARY_CHARS:
-        line = line[: MAX_SUMMARY_CHARS - 1].rstrip("，。、；,.; ") + "…"
-    return line
+    return shorten_summary(line)
 
 
 # ---------------------------------------------------------------------------
@@ -140,19 +134,27 @@ class NewsSummaryService:
         Returns ``{article_id, skipped, reason?, summary?}`` —
         ``skipped=True`` (with ``reason``) for missing rows, cached rows
         (unless ``force``), articles with no usable source text, or an
-        unavailable / failing provider. Never raises: it runs inside the
-        drain job where a single bad row must not abort the batch.
+        unavailable / failing provider. Local slot deferrals propagate so the drain
+        can distinguish contention from a failed article.
         """
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return {"article_id": article_id, "skipped": True, "reason": "not_found"}
+
+        if article.source in LINK_ONLY_SOURCES:
+            return {"article_id": article_id, "skipped": True, "reason": "link_only"}
 
         if article.summary_zh and not force:
             return {
                 "article_id": article_id,
                 "skipped": True,
                 "reason": "cached",
-                "summary": article.summary_zh,
+                "summary": usable_summary(
+                    article.summary_zh,
+                    source=article.source,
+                    title=article.title,
+                    title_zh=article.title_zh,
+                ),
             }
 
         if not article.title or not article.title.strip():
@@ -186,12 +188,17 @@ class NewsSummaryService:
             self._record_attempt_outcome(article, succeeded=False)
             return {"article_id": article_id, "skipped": True, "reason": "llm_failed"}
 
-        summary = _enforce_shape(content)
+        summary = usable_summary(
+            _enforce_shape(content),
+            source=article.source,
+            title=article.title,
+            title_zh=article.title_zh,
+        )
         if not summary:
             self._record_attempt_outcome(article, succeeded=False)
-            return {"article_id": article_id, "skipped": True, "reason": "empty_output"}
+            return {"article_id": article_id, "skipped": True, "reason": "invalid_summary"}
 
-        article.summary_zh = summary[:500]
+        article.summary_zh = summary
         self._record_attempt_outcome(article, succeeded=True)
         self.db.commit()
         return {
@@ -218,9 +225,7 @@ class NewsSummaryService:
                 article.summary_attempts = (article.summary_attempts or 0) + 1
                 self.db.commit()
         except Exception as exc:  # pragma: no cover - defensive
-            logger.info(
-                "summary_attempts update failed for %s: %s", article.id, exc
-            )
+            logger.info("summary_attempts update failed for %s: %s", article.id, type(exc).__name__)
             self.db.rollback()
 
     # ---- LLM helpers ----------------------------------------------------
@@ -263,6 +268,8 @@ class NewsSummaryService:
                     logger.info("News summary LLM: no API key configured, skipping")
                     return None, None
                 return content.strip(), None
+            except trial.SlotDeferred:
+                raise
             except Exception as exc:
                 msg = str(exc).lower()
                 is_429 = "429" in msg or "rate" in msg
@@ -270,6 +277,6 @@ class NewsSummaryService:
                     logger.warning("News summary LLM 429; retrying in 2s")
                     time.sleep(2.0)
                     continue
-                logger.warning("News summary LLM call failed: %s", exc)
+                logger.warning("News summary LLM call failed: %s", type(exc).__name__)
                 return None, None
         return None, None

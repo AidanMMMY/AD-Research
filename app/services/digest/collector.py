@@ -47,6 +47,7 @@ from app.services.digest.context import DigestContext
 # NewsArticle 必须经 _model_loader 导入（见该模块 docstring）。
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.evidence import trusted_link
+from app.services.news.summary_quality import usable_summary
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
@@ -630,7 +631,9 @@ def _render_news_line(r: dict[str, Any], with_market: bool = True) -> str:
             published = published.replace(tzinfo=UTC)
         date_txt = published.astimezone(SHANGHAI).strftime("%Y-%m-%d %H:%M 北京时间")
     market_txt = f"{r.get('market')}/" if with_market and r.get("market") else ""
-    summary = r.get("summary_zh")
+    summary = usable_summary(
+        r.get("summary_zh"), source=r.get("source"), title=r.get("title"), title_zh=r.get("title_zh")
+    )
     summary_txt = f"——{str(summary)[:80]}" if summary else ""
     return (
         f"{title}（{market_txt}{r.get('source') or '—'}{senti}，{date_txt}）"

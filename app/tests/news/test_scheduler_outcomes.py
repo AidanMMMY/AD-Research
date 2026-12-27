@@ -195,3 +195,31 @@ def test_multilingual_etl_counts_fields_without_copying_model_payload(db_session
         "titles": 1, "bodies": 1, "fields_missing": 1, "fields_rejected": 2,
         "rejected_numbers": 2, "duplicate_keys": 0,
     }
+
+
+@pytest.mark.parametrize(
+    ("field", "label", "writes"),
+    [
+        ("invalid_summary", "摘要未通过中文与格式检查", 0),
+        ("model_failure", "摘要生成未返回有效内容", 1),
+        ("processing_error", "摘要处理异常", 0),
+    ],
+)
+def test_summary_empty_and_partial_outputs_are_visible(
+    monkeypatch, db_session, field, label, writes
+):
+    from app.services.news import scheduler_summarize_news as summary
+
+    monkeypatch.delenv("M3_TRIAL_USER_ID", raising=False)
+    monkeypatch.setattr(
+        summary, "run_summarize_pending",
+        lambda: {"fetched": writes + 1, "written": writes, "skipped": 1, field: 1,
+                 "untrusted": "private-example"},
+    )
+    jobs.run_summarize_pending_job()
+    row = db_session.query(ETLLog).one()
+    assert row.status == ("partial" if writes else "failed")
+    assert row.records_count == writes and row.extra_data[field] == 1
+    assert "untrusted" not in row.extra_data
+    status = news._worker_status_row(db_session, "news_summarize_10m", "")
+    assert status["last_error"] == label

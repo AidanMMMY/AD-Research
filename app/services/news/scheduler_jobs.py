@@ -218,6 +218,13 @@ def _record_etl(
                     if isinstance(result, dict):
                         counts = {k: result[k] for k in ("fetched", "skip_count", "rejected_marketing")
                                   if type(result.get(k)) is int and result[k] >= 0}
+                        if job_id == "news_summarize_10m":
+                            for field in ("processing_error", "model_failure", "invalid_summary"):
+                                value = result.get(field)
+                                if type(value) is int and value > 0:
+                                    counts[field] = value
+                                    log_row.status = "partial" if records else "failed"
+                                    log_row.error_msg = log_row.error_msg or field
                         if job_id == "news_translate_multilingual_1m":
                             for field in (
                                 "titles", "bodies", "titles_requested", "bodies_requested",
@@ -1635,7 +1642,11 @@ def run_summarize_pending_job() -> dict[str, Any]:
     with trial.scheduled("news_summary") as ready:
         if not ready:
             return {"skipped": True, "skip_reason": trial.deferral_reason(), "written": 0}
-        result = dict(run_summarize_pending())
+        try:
+            result = dict(run_summarize_pending())
+        except trial.SlotDeferred as exc:
+            reason = "generation_busy" if exc.reason == "busy" else "subscription_cooldown"
+            return {"skipped": True, "skip_reason": reason, "written": 0}
         trial.record_output("news_summary", result.get("fetched", 0), result.get("written", 0))
     if result.get("reason") == "provider_unavailable":
         return {"skipped": True, "skip_reason": "provider_unavailable", "written": 0}

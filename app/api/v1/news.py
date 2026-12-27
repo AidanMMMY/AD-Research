@@ -44,6 +44,7 @@ from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
 from app.services.news.observations import SOURCE_TO_JOB as _SOURCE_TO_JOB
+from app.services.news.summary_quality import usable_summary
 from app.services.news.translation_service import (
     NewsTranslationService,
     TranslationChangedError,
@@ -237,7 +238,10 @@ def _article_to_dict(
         # ``news_summarize_10m`` drain job; ≥3-importance rows, all
         # languages). ``None`` until the job reaches the row. The feed
         # renders it as a single digest line under the title when present.
-        "summary_zh": article.summary_zh,
+        "summary_zh": usable_summary(
+            article.summary_zh, source=article.source, title=article.title,
+            title_zh=article.title_zh,
+        ),
         "summary": None if compact else article.summary,
         # 2026-08-08 功能审计：以下 5 个字段模型有列但序列化遗漏，前端
         # NewsCard / News/detail 按必填读取，导致重要性星级、事件分类、
@@ -1122,6 +1126,12 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
             yahoo = stats
 
     error = _health_error(last_run.error_msg)
+    if job_id == "news_summarize_10m":
+        error = {
+            "processing_error": "摘要处理异常",
+            "model_failure": "摘要生成未返回有效内容",
+            "invalid_summary": "摘要未通过中文与格式检查",
+        }.get(last_run.error_msg, error)
 
     return {
         "name": job_id,
@@ -1545,7 +1555,10 @@ def event_signals(
                 "published_at": _iso_utc(article.published_at),
                 "link_only": link_only,
                 "summary": None if link_only else article.summary,
-                "summary_zh": None if link_only else article.summary_zh,
+                "summary_zh": usable_summary(
+                    article.summary_zh, source=article.source, title=article.title,
+                    title_zh=article.title_zh,
+                ),
                 "symbols": symbols_by_article.get(article.id, []),
                 "signal_direction": direction,
                 "signal_strength": article.importance * 20,

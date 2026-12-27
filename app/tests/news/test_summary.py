@@ -119,10 +119,13 @@ def _patch_provider(summary_text: str = "美联储降息25个基点至4.00%-4.25
     fake_provider = MagicMock()
     fake_provider.is_available = True
     fake_provider.chat.return_value = summary_text
-    return patch(
-        "app.services.llm.get_llm_provider",
-        return_value=fake_provider,
-    ), fake_provider
+    return (
+        patch(
+            "app.services.llm.get_llm_provider",
+            return_value=fake_provider,
+        ),
+        fake_provider,
+    )
 
 
 class _UnavailableProvider:
@@ -387,3 +390,173 @@ class TestSummarySerialization:
         resp = api_client.get(f"/api/v1/news/{article.id}")
         assert resp.status_code == 200
         assert resp.json()["summary_zh"] is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "기준금리를 인하했습니다.",
+        "Fed left rates unchanged.",
+        "本季收入为 1,23…",
+        "日銀は金利を据え置きました。",
+        "美联储宣布降息25个基点。",
+        "摘要：美联储 调降 利率。",
+        "<think>内部推理未结束",
+        "更多详见 https://example.invalid",
+        '{"summary":"美国公布就业数据"}',
+        "市场" * 38 + "123.456亿美元。",
+    ],
+)
+def test_unusable_summary_does_not_count_as_a_write(news_db, text):
+    from app.services.news.summary_service import NewsSummaryService
+
+    article = _make_article(news_db)
+    article.title_zh = "美联储调降利率"
+    news_db.commit()
+    ctx, provider = _patch_provider(text)
+    with ctx:
+        result = NewsSummaryService(news_db).summarize(article.id)
+    assert result["skipped"] and "summary" not in result
+    assert article.summary_zh is None and article.summary_attempts == 1
+    assert provider.chat.call_count == 1
+
+
+def test_long_summary_does_not_split_a_financial_figure(news_db):
+    from app.services.news.summary_service import NewsSummaryService
+
+    article = _make_article(news_db)
+    clause = "ACME 的 AI 业务本季收入同比增长 20%"
+    ctx, _ = _patch_provider(clause + "，" + "市场" * 25 + "1,234.56 亿美元。")
+    with ctx:
+        result = NewsSummaryService(news_db).summarize(article.id)
+    assert result["summary"] == clause + "…"
+
+
+def test_unusable_cache_is_not_replayed_or_overwritten(news_db, api_client):
+    from app.services.digest.collector import _render_news_line
+    from app.services.news.summary_service import NewsSummaryService
+
+    article = _make_article(news_db)
+    bad = "세계 경제 동향"
+    article.summary_zh = bad
+    article.summary = "Original source excerpt"
+    news_db.commit()
+    ctx, provider = _patch_provider()
+    with ctx:
+        cached = NewsSummaryService(news_db).summarize(article.id)
+        item = api_client.get("/api/v1/news").json()["items"][0]
+        detail = api_client.get(f"/api/v1/news/{article.id}").json()
+    assert cached["skipped"] and not cached.get("summary")
+    assert item["summary_zh"] is None and detail["summary_zh"] is None
+    assert detail["summary"] == article.summary
+    assert bad not in _render_news_line({"title": article.title, "summary_zh": bad})
+    provider.chat.assert_not_called()
+    news_db.refresh(article)
+    assert article.summary_zh == bad and article.summary_attempts == 0
+
+
+def test_summary_queue_skips_ineligible_rows_before_limit(news_db):
+    from app.services.news.scheduler_summarize_news import _pending_summary_ids
+    from app.services.news.summary_service import NewsSummaryService
+    from app.services.news.world_feeds import LINK_ONLY_SOURCES
+
+    valid = _make_article(news_db, source_id="valid", body=None)
+    valid.summary = "Source excerpt"
+    for key, body in [("none", None), ("blank", "   "), ("echo", valid.title)]:
+        _make_article(news_db, source_id=key, body=body, importance=5)
+    linked = _make_article(news_db, source_id="link", importance=5)
+    linked.source = next(iter(LINK_ONLY_SOURCES))
+    news_db.commit()
+    assert _pending_summary_ids(news_db, 1) == [valid.id]
+    ctx, provider = _patch_provider()
+    with ctx:
+        result = NewsSummaryService(news_db).summarize(linked.id, force=True)
+    assert result["reason"] == "link_only" and linked.summary_attempts == 0
+    provider.chat.assert_not_called()
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_summary_slot_race_never_counts_against_article(news_db, busy):
+    from app.services.llm import trial
+    from app.services.news import scheduler_jobs
+
+    article = _make_article(news_db)
+    ctx, provider = _patch_provider()
+    provider.chat.side_effect = trial.SlotDeferred(busy=busy)
+    wrapper = MagicMock(wraps=news_db)
+    wrapper.close = lambda: None
+    with patch("app.core.database.SessionLocal", return_value=wrapper), ctx:
+        result = scheduler_jobs.run_summarize_pending_job.__wrapped__()
+    assert result["skipped"] and result["written"] == 0
+    assert result["skip_reason"] == ("generation_busy" if busy else "subscription_cooldown")
+    assert not article.summary_attempts and not article.summary_zh
+    assert provider.chat.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("returned", "field"),
+    [
+        ("거래소가 개장했습니다", "invalid_summary"),
+        ("", "model_failure"),
+    ],
+)
+def test_drain_distinguishes_quality_from_model_failure(news_db, returned, field):
+    article = _make_article(news_db)
+    _, provider = _patch_provider(returned)
+    result = TestSummarizeDrain()._run_drain(news_db, provider)
+    assert result["written"] == 0 and result[field] == 1
+    assert article.summary_attempts == 1
+
+
+def test_summary_does_not_use_failed_cleanup(news_db):
+    from app.services.news.scheduler_summarize_news import _pending_summary_ids
+    from app.services.news.summary_service import NewsSummaryService
+
+    row = _make_article(news_db, body=None)
+    row.ai_cleanup_status = "failed"
+    row.full_content = "not a reliable source"
+    news_db.commit()
+    assert _pending_summary_ids(news_db, 1) == []
+    row.summary = "reliable excerpt"
+    news_db.commit()
+    assert _pending_summary_ids(news_db, 1) == [row.id]
+    ctx, provider = _patch_provider()
+    with ctx:
+        assert not NewsSummaryService(news_db).summarize(row.id)["skipped"]
+    prompt = provider.chat.call_args.kwargs["messages"][0]["content"]
+    assert row.summary in prompt and row.full_content not in prompt
+
+
+def test_summary_audit_counts_once_per_window_and_keeps_text_private(news_db):
+    from datetime import timedelta
+
+    from app.services.news.summary_service import _MAX_SUMMARY_ATTEMPTS
+    from app.services.news.world_feeds import LINK_ONLY_SOURCES
+    from scripts.audit_summary_coverage import STATES, audit
+
+    now = datetime(2026, 12, 27, 5, tzinfo=UTC)
+    rows = {
+        state: _make_article(news_db, source_id=state, title="private headline")
+        for state in (*STATES, "future", "expired")
+    }
+    for row in rows.values():
+        row.published_at = now
+        row.sentiment_processed_at = now
+    rows["future"].published_at = now + timedelta(seconds=1)
+    rows["expired"].published_at = now - timedelta(hours=24, seconds=1)
+    rows["link_only"].source = next(iter(LINK_ONLY_SOURCES))
+    rows["duplicate"].duplicate_of = rows["cache_usable"].id
+    rows["no_valid_rating"].sentiment_processed_at = None
+    rows["below_threshold"].importance = 1
+    rows["no_input"].body = None
+    rows["cache_rejected"].summary_zh = "private text"
+    rows["cache_usable"].summary_zh = "有效中文摘要。"
+    rows["cache_usable"].published_at = now - timedelta(hours=24)
+    rows["attempts_exhausted"].summary_attempts = _MAX_SUMMARY_ATTEMPTS
+    rows["missing"].published_at = now - timedelta(hours=5)
+    news_db.commit()
+    result = audit(news_db, now)
+    assert result["hours"][24] == dict.fromkeys(STATES, 1)
+    assert sum(result["hours"][5].values()) == len(STATES) - 1
+    assert sum(result["hours"][1].values()) == len(STATES) - 2
+    assert "private" not in str(result) and "有效中文摘要" not in str(result)
