@@ -708,3 +708,4 @@ def _log_etl(
     )
     db.add(log)
     db.commit()
+    db.info[("indicator_status", job_name)] = status

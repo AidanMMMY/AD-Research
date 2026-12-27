@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import indicator_reservation
 from app.core.celery_app import celery_app
 from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client
@@ -19,7 +20,6 @@ from app.data.indicators.calculator import (
     etl_job_name_for_market,
 )
 from app.models.etf import ETFIndicator, ETFInfo
-from app.models.etl import ETLLog
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,8 @@ def write_indicator_completion_marker(
     target_date: date,
     status: str,
     error: BaseException | str | None = None,
+    reservation: str | None = None,
+    full_history: bool = False,
 ) -> dict:
     """Write the Redis completion marker for one indicator run.
 
@@ -103,15 +105,26 @@ def write_indicator_completion_marker(
             "market": market_filter if market_filter else "ALL",
             "universe_count": universe,
             "indicator_rows": rows,
-            "coverage": (rows / universe) if universe > 0 else 1.0,
+            "coverage": (rows / universe) if universe > 0 else 0.0,
         }
         if error is not None:
             payload["error"] = str(error)[:500]
-        get_redis_client().set(
-            indicator_done_key(market_filter, target_date),
-            json.dumps(payload),
-            ex=INDICATOR_DONE_TTL_SECONDS,
-        )
+        client = get_redis_client()
+        key = indicator_done_key(market_filter, target_date)
+        if market_filter == "A股":
+            if not indicator_reservation.finish(
+                client,
+                target_date,
+                full_history,
+                reservation,
+                key,
+                json.dumps(payload),
+                INDICATOR_DONE_TTL_SECONDS,
+            ):
+                logger.warning("Indicator reservation changed for %s; skipped marker", target_date)
+                return {}
+        else:
+            client.set(key, json.dumps(payload), ex=INDICATOR_DONE_TTL_SECONDS)
         logger.info(
             "indicator completion marker written: market=%s date=%s status=%s "
             "coverage=%s (%d/%d)",
@@ -134,26 +147,6 @@ def write_indicator_completion_marker(
     return payload
 
 
-def _latest_etl_status(db: Session, market_filter: str | None) -> str | None:
-    """Read back the terminal status of the run we just executed.
-
-    ``batch_calculate_indicators`` 只在收尾时写终态 ETLLog 行（success /
-    partial）；读最新一行即可拿到 partial 语义。查不到（例如 batch 被
-    monkeypatch / 极早返回）则返回 None，由调用方按 success 处理。
-    """
-    try:
-        row = (
-            db.query(ETLLog)
-            .filter(ETLLog.job_name == etl_job_name_for_market(market_filter))
-            .order_by(ETLLog.created_at.desc())
-            .first()
-        )
-        return row.status if row else None
-    except Exception:
-        logger.exception("Failed to read back ETLLog status for market=%s", market_filter)
-        return None
-
-
 def _write_completion_marker_for_run(
     db: Session,
     *,
@@ -163,6 +156,8 @@ def _write_completion_marker_for_run(
     code_prefix: str | list[str] | None,
     status_override: str | None = None,
     error: BaseException | str | None = None,
+    reservation: str | None = None,
+    full_history: bool = False,
 ) -> None:
     """Dispatch marker writing for one ``calculate_indicators`` invocation.
 
@@ -186,31 +181,21 @@ def _write_completion_marker_for_run(
             instrument_type_filter,
         )
         return
-    status = status_override or _latest_etl_status(db, market_filter) or "success"
+    # Never infer this invocation's status from the last market-wide log:
+    # another shard or a prior day's retry may have committed it.
+    job = etl_job_name_for_market(market_filter)
+    status = status_override or db.info.get(("indicator_status", job))
+    if not status:
+        status = "unknown" if reservation else "success"
     write_indicator_completion_marker(
         db,
         market_filter=market_filter,
         target_date=target_date,
         status=status,
         error=error,
+        reservation=reservation,
+        full_history=full_history,
     )
-
-
-def _release_indicator_date_lock(target_date: date | None, full_history: bool) -> None:
-    """释放调度器预定的指标日期锁（2026-08-08 循环/断点审计）。
-
-    调度侧 ``_acquire_indicator_date_lock`` 只预定不释放；若任务失败，
-    17:00 兜底会连续多日被同一把锁挡住。任务成功或最终失败后在此释放。
-    """
-    if target_date is None:
-        return
-    try:
-        client = get_redis_client()
-        lock_key = f"ad_research:indicator:a_share:{target_date.isoformat()}" f":fh={full_history}"
-        client.delete(lock_key)
-    except Exception:
-        # 释放失败不阻塞任务结果上报；锁有 6h TTL 兜底。
-        pass
 
 
 def _parse_date(value: date | str | None) -> date | None:
@@ -236,6 +221,7 @@ def calculate_indicators(
     market_filter: str = "A股",
     instrument_type_filter: str | None = None,
     code_prefix: str | list[str] | None = None,
+    reservation: str | None = None,
 ) -> int:
     """Calculate technical/risk indicators for all active instruments in a market.
 
@@ -260,12 +246,22 @@ def calculate_indicators(
 
     成功 / 最终失败都会写 Redis 完成标记（P0-1，见模块头注释）：下游
     评分 / 信号以标记为准判断指标集完整性，而不是依赖调度器早已释放的
-    ``daily_pipeline`` 锁。中间态重试不写标记——此时结论未定，残留旧
-    标记（或无标记）会让下游继续等待，语义正确。
+    ``daily_pipeline`` 锁。调度任务领取时令同日旧标记失效。中间重试保留预约，不发布完成标记。
     """
     effective_date = _parse_date(target_date)
     db = SessionLocal()
     try:
+        if reservation is not None and (
+            market_filter != "A股"
+            or effective_date is None
+            or instrument_type_filter is not None
+            or code_prefix is not None
+            or not indicator_reservation.owns(
+                get_redis_client(), effective_date, full_history, reservation
+            )
+        ):
+            logger.warning("Ignoring obsolete indicator delivery for %s", effective_date)
+            return 0
         count = batch_calculate_indicators(
             db,
             target_date=effective_date,
@@ -274,21 +270,22 @@ def calculate_indicators(
             instrument_type_filter=instrument_type_filter,
             code_prefix=code_prefix,
         )
-        # 成功即释放调度侧日期锁，让 17:00 兜底 / 次日主跑不受残留锁阻塞。
-        _release_indicator_date_lock(effective_date, full_history)
         _write_completion_marker_for_run(
             db,
             target_date=effective_date,
             market_filter=market_filter,
             instrument_type_filter=instrument_type_filter,
             code_prefix=code_prefix,
+            reservation=reservation,
+            full_history=full_history,
+            status_override="empty" if reservation and not count else None,
         )
         return count
     except Exception as exc:
         if self.request.retries >= self.max_retries:
             # 重试耗尽（最终失败）：释放锁，避免后续兜底被永久挡住；
             # 并写 failed 完成标记，让下游门控明确拒绝（绝不静默）。
-            _release_indicator_date_lock(effective_date, full_history)
+            db.rollback()
             _write_completion_marker_for_run(
                 db,
                 target_date=effective_date,
@@ -296,6 +293,8 @@ def calculate_indicators(
                 instrument_type_filter=instrument_type_filter,
                 code_prefix=code_prefix,
                 status_override="failed",
+                reservation=reservation,
+                full_history=full_history,
                 error=exc,
             )
         # Retry on transient DB/lock errors; permanent errors will raise after

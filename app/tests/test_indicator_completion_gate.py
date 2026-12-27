@@ -599,3 +599,195 @@ def test_weekly_pool_report_failure_counted(gate_db, monkeypatch):
 
     key = f"ad:scheduler:loop_failure:weekly_pool_reports:{date.today().isoformat()}"
     assert int(get_redis_client().get(key) or 0) == 1
+
+
+def test_new_run_invalidates_prior_date_marker_before_dispatch(gate_db, monkeypatch):
+    _seed_a_share_universe(gate_db)
+    redis = get_redis_client()
+    indicator_tasks.write_indicator_completion_marker(
+        gate_db, market_filter="A股", target_date=TARGET, status="success"
+    )
+    assert sched.check_indicator_completion("A股", TARGET)[0]
+    sent = []
+    monkeypatch.setattr(indicator_tasks.calculate_indicators, "delay", lambda **kw: sent.append(kw))
+    sched.run_indicator_calculation(TARGET)
+    assert len(sent) == 1
+    assert not sched.check_indicator_completion("A股", TARGET)[0]
+    assert redis.get(_marker_key("A股", TARGET)) is None
+    sched.run_a_share_indicator_fallback(TARGET)
+    assert len(sent) == 1
+
+    def completed(db, **kwargs):
+        from app.data.indicators.calculator import _log_etl, etl_job_name_for_market
+
+        _log_etl(db, etl_job_name_for_market("A股"), "success", 10, datetime.now(UTC), None)
+        return 10
+
+    monkeypatch.setattr(indicator_tasks, "batch_calculate_indicators", completed)
+    assert indicator_tasks.calculate_indicators(**sent[0]) == 10
+    assert sched.check_indicator_completion("A股", TARGET)[0]
+    sched.run_a_share_indicator_fallback(TARGET)
+    assert len(sent) == 2
+    assert not sched.check_indicator_completion("A股", TARGET)[0]
+
+
+def test_other_market_and_partial_runs_cannot_release_a_share_reservation(gate_db, monkeypatch):
+    _seed_a_share_universe(gate_db)
+    assert sched._acquire_indicator_date_lock(TARGET, False)
+    monkeypatch.setattr(indicator_tasks, "batch_calculate_indicators", lambda db, **kw: 1)
+    for args in ({"market_filter": "US"}, {"code_prefix": "5"}, {"instrument_type_filter": "ETF"}):
+        indicator_tasks.calculate_indicators(target_date=TARGET, **args)
+        assert not sched._acquire_indicator_date_lock(TARGET, False)
+        assert not sched.check_indicator_completion("A股", TARGET)[0]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"universe_count": 0, "indicator_rows": 0},
+        {"indicator_rows": 11},
+        {"indicator_rows": True},
+        {"target_date": "2020-01-01"},
+        {"market": "US"},
+    ],
+)
+def test_gate_rejects_invalid_or_mismatched_marker(gate_db, patch):
+    _seed_a_share_universe(gate_db)
+    payload = indicator_tasks.write_indicator_completion_marker(
+        gate_db, market_filter="A股", target_date=TARGET, status="success"
+    )
+    get_redis_client().set(_marker_key("A股", TARGET), json.dumps({**payload, **patch}))
+    assert not sched.check_indicator_completion("A股", TARGET)[0]
+
+
+def test_failure_to_dispatch_does_not_restore_a_stale_success(gate_db, monkeypatch):
+    _seed_a_share_universe(gate_db)
+    indicator_tasks.write_indicator_completion_marker(
+        gate_db, market_filter="A股", target_date=TARGET, status="success"
+    )
+    orphan = []
+
+    def disconnected(**kwargs):
+        orphan.append(kwargs)
+        raise OSError("dispatch disconnected")
+
+    monkeypatch.setattr(indicator_tasks.calculate_indicators, "delay", disconnected)
+    with pytest.raises(OSError):
+        sched.run_indicator_calculation(TARGET)
+    assert not sched.check_indicator_completion("A股", TARGET)[0]
+    owner = sched._acquire_indicator_date_lock(TARGET, False)
+    assert owner
+    monkeypatch.setattr(
+        indicator_tasks,
+        "batch_calculate_indicators",
+        lambda *_a, **_kw: pytest.fail("obsolete delivery ran"),
+    )
+    assert indicator_tasks.calculate_indicators(**orphan[0]) == 0
+    assert not sched._acquire_indicator_date_lock(TARGET, False)
+    assert not sched.check_indicator_completion("A股", TARGET)[0]
+
+
+def test_date_owner_cannot_publish_after_expiry_or_release_a_new_job(gate_db):
+    from app.core.indicator_reservation import owns
+
+    _seed_a_share_universe(gate_db)
+    client = get_redis_client()
+    first = sched._acquire_indicator_date_lock(TARGET, False)
+    assert first
+    assert not sched._acquire_indicator_date_lock(TARGET, True)
+    client.delete(f"ad_research:indicator:a_share:{TARGET}:fh=False")
+    second = sched._acquire_indicator_date_lock(TARGET, True)
+    assert second and first != second
+    for reservation in [first, None]:
+        indicator_tasks.write_indicator_completion_marker(
+            gate_db,
+            market_filter="A股",
+            target_date=TARGET,
+            status="success",
+            reservation=reservation,
+        )
+        assert owns(client, TARGET, True, second)
+        assert not sched.check_indicator_completion("A股", TARGET)[0]
+    indicator_tasks.write_indicator_completion_marker(
+        gate_db,
+        market_filter="A股",
+        target_date=TARGET,
+        status="partial",
+        reservation=second,
+        full_history=True,
+    )
+    assert sched.check_indicator_completion("A股", TARGET)[0]
+
+
+@pytest.mark.parametrize("count", [0, 10])
+def test_scheduled_run_needs_its_own_record_and_positive_output(gate_db, monkeypatch, count):
+    from app.data.indicators.calculator import _log_etl, etl_job_name_for_market
+
+    _seed_a_share_universe(gate_db)
+    _log_etl(gate_db, etl_job_name_for_market("A股"), "success", 10, datetime.now(UTC), None)
+    owner = sched._acquire_indicator_date_lock(TARGET, False)
+    monkeypatch.setattr(indicator_tasks, "batch_calculate_indicators", lambda db, **kw: count)
+    indicator_tasks.calculate_indicators(target_date=TARGET, reservation=owner)
+    assert not sched.check_indicator_completion("A股", TARGET)[0]
+    assert sched._acquire_indicator_date_lock(TARGET, False)
+
+
+@pytest.mark.parametrize("job", ["score_calculation", "signal_generation"])
+def test_gate_rechecked_after_pipeline_lock_wait(gate_db, monkeypatch, job):
+    from contextlib import contextmanager
+
+    _pin_retry_clock_to_morning(monkeypatch)
+    _seed_a_share_universe(gate_db)
+    indicator_tasks.write_indicator_completion_marker(
+        gate_db, market_filter="A股", target_date=TARGET, status="success"
+    )
+    fake = _FakeScheduler()
+    monkeypatch.setattr(sched, "scheduler", fake)
+
+    @contextmanager
+    def delayed_lock(*args, **kw):
+        assert sched._acquire_indicator_date_lock(TARGET, False)
+        yield True
+
+    monkeypatch.setattr(sched, "redis_lock", delayed_lock)
+    monkeypatch.setattr(sched, f"_run_{job}_locked", lambda *args: pytest.fail("should wait"))
+    getattr(sched, f"run_{job}")()
+    assert list(fake.jobs) == [f"indicator_gate_retry:{job}:{TARGET}"]
+
+
+def test_reserved_retry_keeps_the_date_until_terminal_failure(gate_db, monkeypatch):
+    from app.core.indicator_reservation import owns
+
+    _seed_a_share_universe(gate_db)
+    owner = sched._acquire_indicator_date_lock(TARGET, False)
+
+    def transient(db, **kw):
+        raise RuntimeError("temporary failure")
+
+    task = indicator_tasks.calculate_indicators
+    monkeypatch.setattr(indicator_tasks, "batch_calculate_indicators", transient)
+    for retries in (0, task.max_retries):
+        task.push_request(retries=retries)
+        try:
+            with pytest.raises(RuntimeError):
+                task(target_date=TARGET, reservation=owner)
+        finally:
+            task.pop_request()
+        assert not sched.check_indicator_completion("A股", TARGET)[0]
+        assert owns(get_redis_client(), TARGET, False, owner) == (retries == 0)
+    data = json.loads(get_redis_client().get(_marker_key("A股", TARGET)))
+    assert data["status"] == "failed"
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_existing_refresh_with_previous_success_is_not_ready(gate_db, full):
+    """Reproduce a legacy dispatcher leaving yesterday's same-date marker in Redis."""
+    _seed_a_share_universe(gate_db)
+    indicator_tasks.write_indicator_completion_marker(
+        gate_db, market_filter="A股", target_date=TARGET, status="success"
+    )
+    client = get_redis_client()
+    client.set(f"ad_research:indicator:a_share:{TARGET}:fh={full}", "1", ex=21600)
+    ready, reason = sched.check_indicator_completion("A股", TARGET)
+    assert not ready and "reserved" in reason
+    assert client.exists(_marker_key("A股", TARGET))

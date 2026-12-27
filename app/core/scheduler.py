@@ -18,6 +18,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from app.core import indicator_reservation
 from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
 from app.core.redis_client import get_redis_client, redis_lock
@@ -230,17 +231,40 @@ def _resolve_a_share_target_date(
     return latest
 
 
-def _acquire_indicator_date_lock(target_date: date, full_history: bool) -> bool:
-    """以日期维度获取 Redis 锁，防止同一日期的指标任务被重复调度。
+def _acquire_indicator_date_lock(target_date: date, full_history: bool) -> str | None:
+    """Return this dispatch's owner ID or None if either history mode is busy."""
+    return indicator_reservation.reserve(
+        get_redis_client(), target_date, full_history, indicator_done_key("A股", target_date)
+    )
 
-    锁的 TTL 设为 6 小时，覆盖指标任务最长运行时间（soft 4h / hard 6h）；
-    任务成功或最终失败会主动释放（见 app/tasks/indicator.py）。TTL 从 12h
-    缩短（2026-08-08 循环/断点审计：旧值在任务失败后让 17:00 兜底连续
-    多日被挡）。
-    """
-    client = get_redis_client()
-    lock_key = f"ad_research:indicator:a_share:{target_date.isoformat()}" f":fh={full_history}"
-    return client.set(lock_key, "1", nx=True, ex=6 * 3600) is True
+
+def _dispatch_a_share_indicators(day: date, full_history: bool) -> bool:
+    owner = _acquire_indicator_date_lock(day, full_history)
+    if not owner:
+        return False
+    try:
+        calculate_indicators.delay(
+            target_date=day.isoformat(),
+            full_history=full_history,
+            market_filter="A股",
+            reservation=owner,
+        )
+    except Exception:
+        # Only discard our own reservation. A delayed broker delivery may
+        # still arrive, so the worker also checks ownership before starting.
+        indicator_reservation.finish(
+            get_redis_client(),
+            day,
+            full_history,
+            owner,
+            indicator_done_key("A股", day),
+            json.dumps(
+                {"status": "dispatch_failed", "market": "A股", "target_date": day.isoformat()}
+            ),
+            indicator_reservation.RESERVATION_SECONDS,
+        )
+        raise
+    return True
 
 
 def _lock_names_for_job(job_name: str) -> list[str]:
@@ -777,18 +801,13 @@ def run_indicator_calculation(target_date: date | None = None, full_history: boo
             return
 
         # Avoid duplicate dispatch for the same date (08:00 main run vs 17:00 fallback).
-        if not _acquire_indicator_date_lock(effective_date, full_history):
+        if not _dispatch_a_share_indicators(effective_date, full_history):
             print(
                 f"⚠️ [SCHEDULER_WARN] A-share indicator calculation skipped: "
                 f"task for {effective_date} (full_history={full_history}) is already running or reserved"
             )
             return
 
-        calculate_indicators.delay(
-            target_date=effective_date.isoformat(),
-            full_history=full_history,
-            market_filter="A股",
-        )
         print(
             f"[Scheduler] A-share indicator calculation task submitted "
             f"(target={effective_date}, full_history={full_history})"
@@ -838,18 +857,13 @@ def run_a_share_indicator_fallback(target_date: date | None = None):
             return
 
         # Avoid duplicate dispatch for the same date (17:00 fallback vs 08:00 main run).
-        if not _acquire_indicator_date_lock(effective_date, False):
+        if not _dispatch_a_share_indicators(effective_date, False):
             print(
                 f"⚠️ [SCHEDULER_WARN] A-share indicator fallback skipped: "
                 f"task for {effective_date} is already running or reserved"
             )
             return
 
-        calculate_indicators.delay(
-            target_date=effective_date.isoformat(),
-            full_history=False,
-            market_filter="A股",
-        )
         print(
             f"[Scheduler] A-share indicator fallback task submitted " f"(target={effective_date})"
         )
@@ -890,7 +904,13 @@ def check_indicator_completion(market: str, target_date: date) -> tuple[bool, st
     logger = logging.getLogger(__name__)
     key = indicator_done_key(market, target_date)
     try:
-        raw = get_redis_client().get(key)
+        client = get_redis_client()
+        if market == "A股":
+            raw, reserved = indicator_reservation.snapshot(client, target_date, key)
+            if reserved:
+                return False, f"indicator refresh reserved or running for {market} {target_date}"
+        else:
+            raw = client.get(key)
     except Exception:
         logger.exception("[indicator-gate] failed to read completion marker %s", key)
         return False, f"redis error reading {key}"
@@ -903,20 +923,24 @@ def check_indicator_completion(market: str, target_date: date) -> tuple[bool, st
         payload = json.loads(raw)
     except (TypeError, ValueError):
         return False, f"completion marker corrupt: {key}"
-    status = payload.get("status")
-    # partial = 个别标的失败但覆盖率达标（覆盖率检查兜底质量）；
-    # failed / 其他状态一律不放行。
-    if status not in ("success", "partial"):
-        return False, (
-            f"indicator task status={status!r} for {market} {target_date} "
-            f"(error={payload.get('error')})"
-        )
-    try:
-        universe = int(payload.get("universe_count") or 0)
-        rows = int(payload.get("indicator_rows") or 0)
-    except (TypeError, ValueError):
-        return False, f"completion marker has non-numeric counts: {key}"
-    coverage = (rows / universe) if universe > 0 else 1.0
+    if (
+        not isinstance(payload, dict)
+        or payload.get("market") != market
+        or (payload.get("target_date") != target_date.isoformat())
+    ):
+        return False, f"completion marker scope mismatch: {key}"
+    if payload.get("status") not in ("success", "partial"):
+        return False, f"indicator task has no valid completion for {market} {target_date}"
+    universe = payload.get("universe_count")
+    rows = payload.get("indicator_rows")
+    if (
+        type(universe) is not int
+        or type(rows) is not int
+        or not 0 <= rows <= universe
+        or not universe
+    ):
+        return False, f"completion marker has invalid counts: {key}"
+    coverage = rows / universe
     if coverage < INDICATOR_MIN_COVERAGE:
         return False, (
             f"indicator coverage {rows}/{universe} = {coverage:.1%} < "
@@ -1066,6 +1090,17 @@ def run_score_calculation(
                     attempt=attempt,
                     retry_fn=partial(run_score_calculation, None, attempt + 1, require_close=require_close),
                 )
+            return
+        # A same-day refresh can be dispatched while we wait for the pipeline.
+        if gated_date is not None and not check_indicator_completion("A股", gated_date)[0]:
+            _schedule_indicator_gate_retry(
+                job_label="score_calculation",
+                target_date=gated_date,
+                attempt=attempt,
+                retry_fn=partial(
+                    run_score_calculation, None, attempt + 1, require_close=require_close
+                ),
+            )
             return
         return _run_score_calculation_locked(target_date)
 
@@ -1860,8 +1895,20 @@ def run_signal_generation(
     with redis_lock(
         _LOCK_DAILY_PIPELINE, expire_seconds=expire_seconds, wait_timeout=1800
     ) as acquired:
-        if not acquired:
-            print("⚠️ [SCHEDULER_WARN] Signal generation skipped: could not acquire pipeline lock")
+        if not acquired or (
+            target_date is None and not check_indicator_completion("A股", gated_date)[0]
+        ):
+            if target_date is None:
+                _schedule_indicator_gate_retry(
+                    job_label="signal_generation",
+                    target_date=gated_date,
+                    attempt=attempt,
+                    retry_fn=partial(
+                        run_signal_generation, None, attempt + 1, require_close=require_close
+                    ),
+                )
+            else:
+                logger.warning("Signal generation could not acquire the pipeline lock")
             return
 
         return _run_signal_generation_locked(active_strategies, etfs, target_date)
