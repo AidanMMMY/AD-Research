@@ -1,0 +1,214 @@
+"""Orders linked to a signal must be idempotent per simulated account."""
+
+from datetime import date
+from decimal import Decimal
+from unittest.mock import Mock
+
+import pandas as pd
+import pytest
+
+from app.models.etf import ETFInfo
+from app.models.etl import Signal, StrategyConfig
+from app.models.trading import PaperTradeAccount, PaperTradeOrder, PaperTradePosition
+from app.services.paper_trading_service import PaperTradingError, PaperTradingService
+
+DAY = date(2026, 12, 27)
+CODE = "ACME.US"
+
+
+@pytest.fixture
+def replay(db_session, monkeypatch):
+    db = db_session
+    db.add(ETFInfo(code=CODE, name="Sim", market="US", instrument_type="STOCK"))
+    strategy = StrategyConfig(user_id=1, name="test", strategy_type="rsi")
+    db.add(strategy)
+    for uid in (1, 2):
+        db.add(PaperTradeAccount(id=uid, user_id=uid, name="test", cash=1000))
+    db.flush()
+    signal = Signal(
+        strategy_id=strategy.id, etf_code=CODE, signal_type="BUY", strength=50, trade_date=DAY
+    )
+    db.add(signal)
+    db.commit()
+    provider = Mock()
+    provider.fetch_realtime_quotes.return_value = pd.DataFrame([{"etf_code": CODE, "price": 10}])
+    monkeypatch.setattr(PaperTradingService, "_get_provider", lambda *_: provider)
+    return PaperTradingService(db), signal.id, provider
+
+
+def test_api_then_scheduler_same_signal_has_no_duplicate_quote_or_fill(replay):
+    svc, sid, provider = replay
+    svc.place_order(1, CODE, "BUY", Decimal(1), signal_id=sid)
+    provider.reset_mock()
+    assert not svc.auto_trade_from_signals(1, DAY)
+    with pytest.raises(PaperTradingError, match="信号"):
+        svc.place_order(1, CODE, "BUY", Decimal(1), signal_id=sid)
+    provider.fetch_realtime_quotes.assert_not_called()
+    assert svc.get_account(1).cash == 990
+    assert len(svc.auto_trade_from_signals(2, DAY)) == 1
+    assert svc.get_account(2).cash == 950
+    assert svc.db.query(PaperTradeOrder).count() == 2
+
+
+@pytest.mark.parametrize("status,expected", [("pending", 0), ("cancelled", 1), ("rejected", 1)])
+def test_eligible_after_unfilled_terminal_state_only(replay, status, expected):
+    svc, sid, provider = replay
+    svc.db.add(
+        PaperTradeOrder(
+            account_id=1,
+            instrument_code=CODE,
+            order_type="BUY",
+            quantity=1,
+            status=status,
+            signal_id=sid,
+        )
+    )
+    svc.db.commit()
+    assert len(svc.auto_trade_from_signals(1, DAY)) == expected
+    if not expected:
+        provider.fetch_realtime_quotes.assert_not_called()
+
+
+def test_recheck_signal_visibility_after_quote(replay):
+    svc, sid, provider = replay
+
+    def withdraw(_):
+        svc.db.get(Signal, sid).user_id = 2
+        svc.db.commit()
+        return pd.DataFrame([{"etf_code": CODE, "price": 5}])
+
+    provider.fetch_realtime_quotes.side_effect = withdraw
+    with pytest.raises(PaperTradingError, match="Signal unavailable"):
+        svc.place_order(1, CODE, "BUY", Decimal(1), signal_id=sid)
+    assert svc.get_account(1).cash == 1000
+    assert not svc.db.query(PaperTradeOrder).count()
+
+
+def test_rejecting_sale_does_not_leave_empty_position_or_block_next_order(replay):
+    svc, _, _ = replay
+    with pytest.raises(PaperTradingError, match="Insufficient position"):
+        svc.place_order(1, CODE, "SELL", Decimal(1))
+    assert svc.db.query(PaperTradePosition).count() == 0
+    svc.place_order(1, CODE, "BUY", Decimal(1))
+    svc.place_order(1, CODE, "BUY", Decimal(1))
+    assert svc.db.query(PaperTradeOrder).count() == 2
+    assert svc.db.query(PaperTradePosition).one().quantity == 2
+
+
+def test_scheduler_waits_on_quotes_outside_database_and_skips_unpriceable_assets(replay):
+    svc, _, provider = replay
+    svc.place_order(1, CODE, "BUY", Decimal(1))
+    state = []
+
+    def quote(codes):
+        state.append((codes, svc.db.in_transaction()))
+        return pd.DataFrame([{"etf_code": CODE, "price": 10}])
+
+    svc.db.rollback()
+    provider.fetch_realtime_quotes.side_effect = quote
+    orders = svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())
+    assert len(orders) == 1
+    assert orders[0].quantity == 5
+    assert state == [([CODE], False)] * 3
+    assert not svc.db.dirty
+
+    svc.place_order(2, CODE, "BUY", Decimal(1))
+    svc.db.rollback()
+    provider.reset_mock()
+    provider.fetch_realtime_quotes.side_effect = TimeoutError()
+    assert not svc.auto_trade_from_signals(2, DAY, scheduler_lease=Mock())
+    provider.fetch_realtime_quotes.assert_called_once_with([CODE])
+    assert not svc.db.in_transaction()
+
+
+def test_scheduler_cannot_discard_work_from_an_existing_session(replay):
+    svc, sid, provider = replay
+    svc.db.get(Signal, sid).strength = 10
+    with pytest.raises(RuntimeError, match="fresh"):
+        svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())
+    provider.fetch_realtime_quotes.assert_not_called()
+    assert svc.db.get(Signal, sid).strength == 10
+
+
+def test_recheck_stale_account_balance_and_position_before_fill(replay):
+    svc, _, provider = replay
+    svc.place_order(1, CODE, "BUY", Decimal(1))
+    account = svc.get_account(1)
+    position = svc.db.query(PaperTradePosition).one()
+    assert account.cash == 990 and position.quantity == 1
+
+    # Simulate a newer database state without refreshing the identity map.
+    svc.db.query(PaperTradeAccount).filter_by(id=1).update({"cash": 5}, synchronize_session=False)
+    svc.db.query(PaperTradePosition).filter_by(account_id=1).update(
+        {"quantity": 0}, synchronize_session=False
+    )
+    assert account.cash == 990 and position.quantity == 1
+    with pytest.raises(PaperTradingError, match="Insufficient cash"):
+        svc.place_order(1, CODE, "BUY", Decimal(1))
+    with pytest.raises(PaperTradingError, match="Insufficient position"):
+        svc.place_order(1, CODE, "SELL", Decimal(1))
+    assert svc.db.query(PaperTradeOrder).count() == 1
+    assert provider.fetch_realtime_quotes.call_count == 3
+
+
+def test_scheduler_sell_releases_reads_and_rechecks_account(replay):
+    svc, sid, provider = replay
+    svc.place_order(1, CODE, "BUY", Decimal(1))
+    svc.db.get(Signal, sid).signal_type = "SELL"
+    svc.db.commit()
+    calls = []
+
+    def quote(codes):
+        calls.append((codes, svc.db.in_transaction()))
+        svc.db.get(PaperTradeAccount, 1).status = "archived"
+        svc.db.commit()
+        return pd.DataFrame([{"etf_code": CODE, "price": 10}])
+
+    provider.fetch_realtime_quotes.side_effect = quote
+    assert not svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())
+    assert calls == [([CODE], False)]
+    assert svc.db.query(PaperTradePosition).one().quantity == 1
+    assert svc.db.query(PaperTradeOrder).count() == 1
+
+
+def test_scheduled_progress_renews_own_lock_only(monkeypatch):
+    from app.core import paper_trade_lease as jobs
+
+    redis = jobs.get_redis_client()
+    key = "lock:paper_trade_auto"
+    tick = [10.0]
+    monkeypatch.setattr(jobs, "monotonic", lambda: tick[0])
+    with jobs.paper_trade_lease() as lease:
+        assert lease is not None
+        assert not redis.set(key, "other", ex=5, nx=True)
+        redis.expire(key, 20)
+        tick[0] += 290
+        lease.checkpoint()
+        assert redis.ttl(key) <= 20
+        tick[0] += 11
+        lease.checkpoint()
+        assert 1795 <= redis.ttl(key) <= 1800
+    assert not redis.exists(key)
+
+
+def test_lost_scheduler_lease_during_final_quote_cannot_fill_or_remove_new_lock(replay):
+    from app.core import paper_trade_lease as jobs
+
+    svc, _, provider = replay
+    redis = jobs.get_redis_client()
+    key = "lock:paper_trade_auto"
+    quotes = pd.DataFrame([{"etf_code": CODE, "price": 10}])
+
+    def late_quote(_):
+        if provider.fetch_realtime_quotes.call_count == 2:
+            redis.set(key, "replacement", ex=45)
+        return quotes
+
+    svc.db.rollback()
+    provider.fetch_realtime_quotes.side_effect = late_quote
+    with jobs.paper_trade_lease() as lease, pytest.raises(jobs.PaperLeaseLost):
+        svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)
+    assert redis.get(key) == "replacement"
+    assert 0 < redis.ttl(key) <= 45
+    assert svc.get_account(1).cash == 1000
+    assert svc.db.query(PaperTradeOrder).count() == 0

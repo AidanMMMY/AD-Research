@@ -12,17 +12,20 @@ from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
+from sqlalchemy import exists
 from sqlalchemy.orm import Session
 
 from app.data.providers.akshare_provider import AkshareProvider
 from app.data.providers.binance_provider import BinanceProvider
 from app.data.providers.yfinance_provider import YFinanceProvider
 from app.models.etf import ETFInfo
+from app.models.etl import Signal
 from app.models.trading import PaperTradeAccount, PaperTradeOrder, PaperTradePosition
 from app.services.backtest_market import instrument_profile
 from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 
 if TYPE_CHECKING:
+    from app.core.paper_trade_lease import PaperTradeLease
     from app.data.providers.base import DataProvider
 
 
@@ -235,6 +238,35 @@ class PaperTradingService:
     # Order placement
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _already_applied(account_id: int, signal_id):
+        return exists().where(
+            PaperTradeOrder.account_id == account_id,
+            PaperTradeOrder.signal_id == signal_id,
+            PaperTradeOrder.status.in_(("filled", "pending")),
+        )
+
+    def _check_signal(
+        self, account: PaperTradeAccount, signal_id: int, code: str, side: str, *, locked: bool
+    ) -> None:
+        query = (
+            self.db.query(Signal, ETFInfo)
+            .join(ETFInfo, Signal.etf_code == ETFInfo.code)
+            .filter(
+                Signal.id == signal_id,
+                Signal.etf_code == code,
+                Signal.signal_type == side,
+                visible_signal_scope(account.user_id),
+            )
+        )
+        if locked:
+            query = query.with_for_update(read=True, of=Signal).populate_existing()
+        linked = query.first()
+        if linked is None or invalid_crypto_signal_ids(self.db, [linked]):
+            raise PaperTradingError("Signal unavailable for this order")
+        if self.db.query(self._already_applied(account.id, signal_id)).scalar():
+            raise PaperTradingError("该账户已处理此信号，或有待处理的关联委托")
+
     def place_order(
         self,
         account_id: int,
@@ -243,6 +275,8 @@ class PaperTradingService:
         quantity: Decimal,
         price: Decimal | None = None,
         signal_id: int | None = None,
+        *,
+        _scheduler_lease: "PaperTradeLease | None" = None,
     ) -> PaperTradeOrder:
         """Place and immediately execute a simulated order.
 
@@ -261,22 +295,9 @@ class PaperTradingService:
         if not account:
             raise PaperTradingError(f"Account {account_id} not found or archived")
 
+        owner_id = account.user_id
         if signal_id is not None:
-            from app.models.etl import Signal
-
-            linked = (
-                self.db.query(Signal, ETFInfo)
-                .join(ETFInfo, Signal.etf_code == ETFInfo.code)
-                .filter(
-                    Signal.id == signal_id,
-                    Signal.etf_code == instrument_code,
-                    Signal.signal_type == order_type,
-                    visible_signal_scope(account.user_id),
-                )
-                .first()
-            )
-            if linked is None or invalid_crypto_signal_ids(self.db, [linked]):
-                raise PaperTradingError("Signal unavailable for this order")
+            self._check_signal(account, signal_id, instrument_code, order_type, locked=False)
 
         # 2. Validate instrument
         instrument = (
@@ -286,6 +307,9 @@ class PaperTradingService:
         )
         if not instrument:
             raise PaperTradingError(f"Instrument {instrument_code} not found")
+
+        if _scheduler_lease is not None:
+            self.db.rollback()  # Dedicated scheduler session, preflight reads only.
 
         # 3. Get current market price (use market-specific provider)
         try:
@@ -298,6 +322,9 @@ class PaperTradingService:
             raise
         except Exception as exc:
             raise PaperTradingError("暂时无法获取行情，本次模拟委托未成交") from exc
+
+        if _scheduler_lease is not None:
+            _scheduler_lease.checkpoint(before_fill=True)
 
         # 4. Check limit price
         if price is not None:
@@ -318,6 +345,42 @@ class PaperTradingService:
         # Cash and position market value use NUMERIC(18,4), unlike order quantities.
         if not Decimal("0.0001") <= notional < Decimal("1e14"):
             raise PaperTradingError("模拟成交金额须在 0.0001 至 100 万亿之间（不含上限）")
+        # Never hold the account lock while waiting for the quote. Re-read
+        # balances after any concurrent commit, then check this signal in a
+        # separate statement under the same lock (PostgreSQL READ COMMITTED).
+        # A rejected fill rolls back its savepoint and releases the row lock.
+        with self.db.begin_nested():
+            current = (
+                self.db.query(PaperTradeAccount)
+                .filter_by(id=account_id, user_id=owner_id, status="active")
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+            if current is None:
+                raise PaperTradingError("模拟账户已不可用")
+            if signal_id is not None:
+                self._check_signal(current, signal_id, instrument_code, order_type, locked=True)
+            order = self._fill_order(
+                current, instrument, order_type, quantity, execution_price, signal_id, notional
+            )
+        self.db.commit()
+        self.db.refresh(order)
+        return order
+
+    def _fill_order(
+        self,
+        account: PaperTradeAccount,
+        instrument: ETFInfo,
+        order_type: str,
+        quantity: Decimal,
+        execution_price: Decimal,
+        signal_id: int | None,
+        notional: Decimal,
+    ) -> PaperTradeOrder:
+        """Apply one simulated fill while holding the account row lock."""
+        account_id = account.id
+        instrument_code = instrument.code
         if order_type == "BUY":
             if account.cash < notional:
                 raise PaperTradingError(
@@ -380,8 +443,6 @@ class PaperTradingService:
             position.unrealized_pnl = position.quantity * (execution_price - position.avg_cost)
         self.db.add(position)
 
-        self.db.commit()
-        self.db.refresh(order)
         return order
 
     def cancel_order(self, order_id: int, *, account_id: int) -> bool:
@@ -403,28 +464,7 @@ class PaperTradingService:
     # Positions
     # ------------------------------------------------------------------
 
-    def get_positions(self, account_id: int) -> list[PaperTradePosition]:
-        """Return positions with quantity > 0, enriched with instrument name."""
-        positions = (
-            self.db.query(PaperTradePosition)
-            .filter(
-                PaperTradePosition.account_id == account_id,
-                PaperTradePosition.quantity > 0,
-            )
-            .all()
-        )
-
-        # Enrich with instrument names
-        codes = [p.instrument_code for p in positions]
-        instruments = {}
-        if codes:
-            rows = (
-                self.db.query(ETFInfo.code, ETFInfo.name)
-                .filter(ETFInfo.code.in_(codes))
-                .all()
-            )
-            instruments = {r.code: r.name for r in rows}
-
+    def _position_prices(self, codes: list[str]) -> dict[str, Decimal]:
         # Enrich with live prices (group by market for provider selection)
         quotes: dict[str, Decimal] = {}
         try:
@@ -455,6 +495,31 @@ class PaperTradingService:
         except Exception:
             pass
 
+        return quotes
+
+    def get_positions(self, account_id: int) -> list[PaperTradePosition]:
+        """Return positions with quantity > 0, enriched with instrument name."""
+        positions = (
+            self.db.query(PaperTradePosition)
+            .filter(
+                PaperTradePosition.account_id == account_id,
+                PaperTradePosition.quantity > 0,
+            )
+            .all()
+        )
+
+        # Enrich with instrument names
+        codes = [p.instrument_code for p in positions]
+        instruments = {}
+        if codes:
+            rows = (
+                self.db.query(ETFInfo.code, ETFInfo.name)
+                .filter(ETFInfo.code.in_(codes))
+                .all()
+            )
+            instruments = {r.code: r.name for r in rows}
+
+        quotes = self._position_prices(codes)
         for pos in positions:
             pos.instrument_name = instruments.get(pos.instrument_code)
             current_price = quotes.get(pos.instrument_code)
@@ -706,19 +771,44 @@ class PaperTradingService:
     # Auto-trade from signals
     # ------------------------------------------------------------------
 
+    def _auto_equity(self, account_id: int, owner_id: int, release_quote_reads: bool) -> Decimal:
+        # Take a single consistent snapshot. Sizing must never dirty unrelated
+        # positions or flush stale valuations before acquiring the account lock.
+        pos = PaperTradePosition
+        acct = PaperTradeAccount
+        rows = (
+            self.db.query(acct.cash, pos.instrument_code, pos.quantity, pos.market_value)
+            .outerjoin(pos, (pos.account_id == acct.id) & (pos.quantity > 0))
+            .filter(acct.id == account_id, acct.user_id == owner_id, acct.status == "active")
+            .all()
+        )
+        if release_quote_reads:
+            self.db.rollback()
+        if not rows:
+            raise PaperTradingError("模拟账户已不可用")
+        prices = self._position_prices([r.instrument_code for r in rows if r.instrument_code])
+        equity = rows[0].cash
+        for row in rows:
+            price = prices.get(row.instrument_code)
+            equity += row.quantity * price if price is not None else row.market_value or 0
+        return equity
+
     def auto_trade_from_signals(
         self,
         account_id: int,
         trade_date: date | None = None,
+        *,
+        scheduler_lease: "PaperTradeLease | None" = None,
     ) -> list[PaperTradeOrder]:
         """Execute shared and owner-specific BUY/SELL signals on the given date.
 
         Signals are looked up from the ``signal`` table.  Each BUY allocates
-        a fixed percentage of available cash (default 10%).  Each SELL closes
-        the full position.
+        a strength-weighted fraction of equity. Each SELL closes the full
+        position. Only the scheduler owns a fresh per-account session and
+        can end its read transactions before waiting for external quotes.
         """
-        from app.models.etl import Signal
-
+        if scheduler_lease is not None and self.db.in_transaction():
+            raise RuntimeError("Quote read release requires a fresh scheduler session")
         if trade_date is None:
             trade_date = date.today()
 
@@ -731,27 +821,37 @@ class PaperTradingService:
             .outerjoin(ETFInfo, Signal.etf_code == ETFInfo.code)
             .filter(
                 Signal.trade_date == trade_date,
+                ~self._already_applied(account_id, Signal.id),
                 Signal.signal_type.in_(("BUY", "SELL")),
                 visible_signal_scope(account.user_id),
             )
-            .order_by(Signal.created_at.asc())
+            .order_by(Signal.created_at.asc(), Signal.id.asc())
             .all()
         )
 
         orders: list[PaperTradeOrder] = []
 
         invalid = invalid_crypto_signal_ids(self.db, signals)
-        for sig, info in signals:
-            if sig.id in invalid or _incompatible_auto_route(sig.etf_code, info):
-                continue
+        owner_id = account.user_id
+        # Do not dereference expired ORM instances on each iteration after
+        # a rollback or a successful fill commits the previous transaction.
+        candidates = [
+            (sig.id, sig.etf_code, sig.signal_type, sig.strength)
+            for sig, info in signals
+            if sig.id not in invalid and not _incompatible_auto_route(sig.etf_code, info)
+        ]
+        del signals
+        for signal_id, code, side, raw_strength in candidates:
+            if scheduler_lease is not None:
+                scheduler_lease.checkpoint()
             try:
-                if sig.signal_type == "BUY":
+                if side == "BUY":
                     # Scale position by signal strength (quant P0-8).
                     # sizing = BASE_POSITION_PCT * (abs(strength) / 100),
                     # capped at MAX_POSITION_PCT.  Strength defaults to
                     # 50 (HOLD-strength) so an unscaled signal still
                     # gets a meaningful allocation.
-                    strength = abs(int(sig.strength if sig.strength is not None else 50))
+                    strength = abs(int(raw_strength if raw_strength is not None else 50))
                     strength_ratio = Decimal(strength) / Decimal("100")
                     sizing_pct = BASE_POSITION_PCT * strength_ratio
                     if sizing_pct > MAX_POSITION_PCT:
@@ -760,29 +860,33 @@ class PaperTradingService:
                         # Below 1% — rounding/fees would dominate. Skip.
                         continue
 
-                    positions = self.get_positions(account_id)
-                    total_mv = sum((p.market_value or 0) for p in positions)
-                    equity = account.cash + total_mv
-                    allocation = equity * sizing_pct
-                    market_price = self._get_current_price(sig.etf_code)
+                    if scheduler_lease is not None:
+                        self.db.rollback()
+                    market_price = self._get_current_price(code)
                     if market_price is None or market_price <= 0:
                         continue
-                    quantity = allocation / market_price
+                    equity = self._auto_equity(account_id, owner_id, scheduler_lease is not None)
+                    quantity = equity * sizing_pct / market_price
                     # Round to reasonable precision (8 decimals for crypto)
                     quantity = quantity.quantize(Decimal("0.00000001"))
                     if quantity <= 0:
                         continue
                     order = self.place_order(
-                        account_id, sig.etf_code, "BUY", quantity, signal_id=sig.id
+                        account_id,
+                        code,
+                        "BUY",
+                        quantity,
+                        signal_id=signal_id,
+                        _scheduler_lease=scheduler_lease,
                     )
                     orders.append(order)
 
-                elif sig.signal_type == "SELL":
+                elif side == "SELL":
                     position = (
                         self.db.query(PaperTradePosition)
                         .filter(
                             PaperTradePosition.account_id == account_id,
-                            PaperTradePosition.instrument_code == sig.etf_code,
+                            PaperTradePosition.instrument_code == code,
                             PaperTradePosition.quantity > 0,
                         )
                         .first()
@@ -791,10 +895,11 @@ class PaperTradingService:
                         continue
                     order = self.place_order(
                         account_id,
-                        sig.etf_code,
+                        code,
                         "SELL",
                         position.quantity,
-                        signal_id=sig.id,
+                        signal_id=signal_id,
+                        _scheduler_lease=scheduler_lease,
                     )
                     orders.append(order)
             except PaperTradingError:
@@ -817,6 +922,7 @@ class PaperTradingService:
                 PaperTradePosition.account_id == account_id,
                 PaperTradePosition.instrument_code == instrument_code,
             )
+            .populate_existing()
             .first()
         )
         if position is None:

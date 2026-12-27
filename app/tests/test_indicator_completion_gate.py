@@ -529,7 +529,8 @@ def test_paper_trade_auto_failure_logged_and_counted(gate_db, monkeypatch, caplo
         def get_accounts(self):
             return [SimpleNamespace(id=11), SimpleNamespace(id=12)]
 
-        def auto_trade_from_signals(self, account_id):
+        def auto_trade_from_signals(self, account_id, *, scheduler_lease):
+            assert scheduler_lease is not None
             if account_id == 11:
                 raise RuntimeError("quote timeout")
             return []
@@ -860,3 +861,21 @@ def test_signal_rechecks_close_after_waiting(gate_db, monkeypatch, change):
         if change == "explicit":
             assert list(dates) == [TARGET, TARGET]
             assert list(checks) == [True, True]
+
+
+def test_paper_lease_loss_stops_before_next_account(gate_db, monkeypatch):
+    from app.services.paper_trading_service import PaperTradingService
+
+    seen = []
+
+    def lose_lease(self, account_id, *, scheduler_lease):
+        seen.append(account_id)
+        raise sched.PaperLeaseLost()
+
+    monkeypatch.setattr(
+        PaperTradingService, "get_accounts", lambda _: [SimpleNamespace(id=i) for i in (1, 2)]
+    )
+    monkeypatch.setattr(PaperTradingService, "auto_trade_from_signals", lose_lease)
+    with pytest.raises(sched.PaperLeaseLost):
+        sched.run_paper_trade_auto()
+    assert seen == [1]

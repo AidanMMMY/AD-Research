@@ -21,6 +21,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.core import indicator_reservation
 from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
+from app.core.paper_trade_lease import PaperLeaseLost, paper_trade_lease
 from app.core.redis_client import get_redis_client, redis_lock
 from app.core.scheduler_activity import activity
 from app.data.pipelines.a_share import AShareETLPipeline
@@ -1794,8 +1795,8 @@ def run_paper_trade_auto():
             )
             return
 
-    with redis_lock("paper_trade_auto", expire_seconds=1800, wait_timeout=600) as acquired:
-        if not acquired:
+    with paper_trade_lease() as lease:
+        if lease is None:
             print("⚠️ [SCHEDULER_WARN] Paper trade auto skipped: lock in use")
             return
         # Fetch account IDs in a short session; each account trades in its own
@@ -1811,8 +1812,11 @@ def run_paper_trade_auto():
             try:
                 with SessionLocal() as db:
                     service = PaperTradingService(db)
-                    orders = service.auto_trade_from_signals(account_id)
+                    lease.checkpoint()
+                    orders = service.auto_trade_from_signals(account_id, scheduler_lease=lease)
                     total_orders += len(orders)
+            except PaperLeaseLost:
+                raise
             except Exception as exc:
                 # P1-3（20261025 survey）：原先 ``except Exception: continue``
                 # 零日志零计数——单账户失败（行情超时 / 配额 / 下架币）完全
