@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.core.redis_client import get_redis_client
-from app.services.news.rss_backoff import cooldown
+from app.services.news.rss_backoff import defer
 from app.services.news.sources.global_rss_batch import _Feed, _world_links
 from app.services.news.world_feeds import FIELD_FEEDS, feed_enabled
 
@@ -90,7 +90,7 @@ async def scan(slot, *, client, state, write, feeds=FIELD_FEEDS, pause=1):
             if code in (401, 403, 404, 410, 429, 451, 503) or exc.response.headers.get(
                 "retry-after"
             ):
-                state.set(host, "1", ex=cooldown(exc.response))
+                defer(state, host, exc.response)
         except Exception as exc:
             errors += 1
             status["result"] = "oversized" if counts["oversized"] else type(exc).__name__

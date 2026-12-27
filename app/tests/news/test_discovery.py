@@ -6,7 +6,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.services.news import discovery
+from app.services.news import discovery, rss_backoff
 from app.services.news._model_loader import NewsArticle
 from app.services.news.normalizer import NewsNormalizer
 from app.services.news.sources.global_rss_batch import GLOBAL_RSS_FEEDS
@@ -99,7 +99,7 @@ async def test_discovery_backoff(monkeypatch):
             )
             == 1
         )
-    assert discovery.cooldown(httpx.Response(429, headers={"Retry-After": "7200"})) == 7200
+    assert rss_backoff.cooldown(httpx.Response(429, headers={"Retry-After": "7200"})) == 7200
 
 
 async def _observe(monkeypatch, xml, *, inserted=0):

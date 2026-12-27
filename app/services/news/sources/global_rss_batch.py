@@ -50,7 +50,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.services.news.crawler.types import RawArticle
-from app.services.news.rss_backoff import cooldown
+from app.services.news.rss_backoff import defer
 from app.services.news.sources.rss_common import parse_rss_items
 from app.services.news.world_feeds import (
     ARTICLE_HOSTS,
@@ -395,7 +395,7 @@ class GlobalRssBatchCrawler:
                         # A missing path says nothing about sibling feeds.
                         key = feed_key if code in (404, 410) else host_key
                         try:
-                            self._state.set(key, "1", ex=cooldown(exc.response))
+                            defer(self._state, key, exc.response)
                         except Exception:
                             logger.warning("RSS backoff unavailable for %s", source)
                 except (TimeoutError, httpx.TimeoutException):
