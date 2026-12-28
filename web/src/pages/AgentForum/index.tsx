@@ -106,7 +106,14 @@ function Forum({identity}:{identity:string}){
   const q=useQuery({
     queryKey:['forum',identity,page,focus],
     queryFn:async()=> (await client.get<Board>('/agent-forum',{params:{page,focus}})).data,
-    refetchInterval:(query)=>query.state.data?.topics.some(t=>t.running&&!t.expired)?4000:false,
+    refetchInterval:({state:{data}})=>{
+      if(data?.topics.some(t=>t.running&&!t.expired)) return 4000;
+      if(!data?.owner || !data.day) return false;
+      const nextDay = Date.parse(data.day+'T00:00:00+08:00') + 86400000;
+      const remaining = nextDay - Date.now();
+      return remaining>0 && remaining<=86400000 ? remaining+1000 : false;
+    },
+    refetchOnWindowFocus:'always',
     retry:false, gcTime:0, staleTime:0, refetchOnMount:"always",
   });
   const mutation=useMutation({

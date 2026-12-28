@@ -757,6 +757,17 @@ export default function AppLayout() {
               }}
               overlayClassName="account-preferences"
               menu={{
+                onKeyDownCapture: event => {
+                  // Ant Menu focuses the containing item. Its nested radios do not get arrows.
+                  if (!(event.target instanceof HTMLElement) ||
+                      !event.target.matches('.account-theme-choice')) return;
+                  if (!['ArrowLeft','ArrowRight','Enter',' '].includes(event.key)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const modes: Theme[] = ['light','dark','system'];
+                  const offset = event.key === 'ArrowLeft' ? modes.length - 1 : 1;
+                  setTheme(modes[(modes.indexOf(theme) + offset) % modes.length]);
+                },
                 items: [
                   {
                     key: 'mode',
@@ -834,9 +845,13 @@ export default function AppLayout() {
                     children: [
                       {
                         key: 'pref-theme',
+                        className: 'account-theme-choice',
                         label: (
                           <div role="presentation" onClick={e=>e.stopPropagation()} className="app-layout__user-menu-mode">
                             <div className="app-layout__user-menu-label">外观主题</div>
+                            <span className="ad-sr-only" aria-live="polite">
+                              当前{{light:'浅色',dark:'深色',system:'跟随系统'}[theme]}，左右方向键切换
+                            </span>
                             <ThemeToggle theme={theme} effectiveTheme={effectiveTheme}
                               systemPreference={systemPreference} onChange={setTheme} />
                           </div>
