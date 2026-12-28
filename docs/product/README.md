@@ -61,3 +61,7 @@
 - [全球信源、观察手记与公司证据](world-research.md)
 
 - [资金与板块的口径和操作链路](capital-workspace.md)
+
+## 2026-12-28 晚间交接
+
+[任务与功能架构、验收台账](information-architecture.md) · [A 股及美股选股专题样刊与复现方法](discovery-editions.md)
