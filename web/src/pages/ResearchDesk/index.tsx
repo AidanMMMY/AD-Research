@@ -37,7 +37,7 @@ function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => voi
       {item.due && <Tag color="gold">到期核对</Tag>}
       <span><CalendarOutlined /> {item.archived ? '已归档' : item.due_on + ' 核对'}</span>
     </header>
-    <div className="rd-body">
+    <div className="rd-body" data-archived={item.archived}>
       <div>
         <small>原始判断 · {item.created_on}</small>
         <h2>{item.thesis}</h2>
@@ -102,6 +102,7 @@ function DeskWorkspace() {
   const symbol = params.get('symbol')?.trim().toUpperCase() ?? '';
   const focused = params.get('case');
   const [search, setSearch] = useState('');
+  const [browsing, setBrowsing] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const setTab = (value: string) => {
@@ -144,6 +145,7 @@ function DeskWorkspace() {
     if (action.path === '/cases') {
       setDialog(null);
       setSearch('');
+      setBrowsing(false);
       setParams(result.data?.id ? {case:String(result.data.id)} : {}, {replace:true});
     } else {
       close();
@@ -178,8 +180,9 @@ function DeskWorkspace() {
   }
   const selected = matches.find(c => String(c.id) === focused) ?? matches[0];
   const choose = (id: number) => {
+    setBrowsing(false);
     setParams({view:tab, case:String(id)}, {replace:true});
-    if (window.innerWidth <= 900) {
+    if ((list.current?.parentElement?.clientWidth ?? Infinity) <= 830) {
       requestAnimationFrame(() => {
         detail.current?.focus({preventScroll:true});
         detail.current?.scrollIntoView?.({block:'start'});
@@ -214,19 +217,14 @@ function DeskWorkspace() {
   };
   const emailAllowed = data.email_available || data.email_enabled;
   return <PageShell className="rf-work rd-page" maxWidth="wide">
-    <PageHeader title="研究跟踪"
+    <PageHeader title="研究跟踪" description={tab === 'inbox' ? '先独立回答，再对照好友的原始判断。' :
+      active.length ? '新披露 ' + active.filter(c=>c.changed).length + ' · 到期 ' + active.filter(c=>c.due).length + ' · 同一判断只列一次，待核对项优先。' : '记录判断，约定核对日期，跟踪新披露。'}
       extra={<div className="rd-actions">
         <Button onClick={() => open({kind:'mail'})}>邮件提醒 · {data.email_enabled ? '开' : '关'}</Button>
         <Button onClick={() => open({kind:'new'}, true)}>跟踪经营目标</Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => open({kind:'new'})}>记录判断</Button>
       </div>} />
-    {tab !== 'inbox' && active.length > 0 && <div className="rf-strip" aria-label="复核优先级">
-      <span>报告更新 <b>{active.filter(c=>c.changed).length}</b></span>
-      <span>到期核对 <b>{active.filter(c=>c.due).length}</b></span>
-      <span>待处理判断去重 <b>{pending.length}</b></span>
-      {pending.length > 0 && <Button size="small" onClick={()=>setTab('pending')}>优先核对</Button>}
-    </div>}
-    <nav className="rd-tabs" aria-label="研究记录">
+    <div className="rd-tabs" role="group" aria-label="研究记录">
       <Segmented options={[
         {label:'跟踪中 ' + active.length, value:'active'},
         {label:'待核对 ' + pending.length, value:'pending'},
@@ -234,8 +232,11 @@ function DeskWorkspace() {
         {label:'好友讨论' + (unanswered ? ' · ' + unanswered : ''), value:'inbox'},
       ]} value={tab} onChange={setTab} />
       {tab !== 'inbox' && <Input placeholder="搜索代码、判断或反证" aria-label="搜索研究记录" allowClear
-        value={search} onChange={e => setSearch(e.target.value)} />}
-    </nav>
+        value={search} onChange={e => {
+          setSearch(e.target.value);
+          setBrowsing(true);
+        }} />}
+    </div>
     {focused && !target && <Alert type="info" message="该记录不存在或无权查看，当前展示你的研究清单。" />}
     {tab === 'inbox' ? (data.incoming.length ? data.incoming.map(invite => <article key={invite.id} className="rd-card">
       <small>{invite.sender} 邀请你 · {invite.symbol}</small><h2>{invite.question}</h2>
@@ -245,9 +246,9 @@ function DeskWorkspace() {
       <footer>{!invite.answer && <Button type="primary" onClick={() => open({kind:'reply',invite})}>独立回答</Button>}
         <Button onClick={() => open({kind:'revoke',id:invite.id})}>退出讨论</Button></footer>
     </article>) : <p>暂无收到的邀请。你可以在自己的跟踪卡片上请一位好友独立判断。</p>)
-    : selected ? <div className="rd-layout">
+    : selected ? <div className="rd-layout" data-reading={!browsing && String(selected.id) === focused}>
       <div className="rd-list" ref={list} role="group" aria-label="判断清单">
-        {matches.map(c => <button type="button" key={c.id} aria-pressed={c.id === selected.id}
+        {matches.map(c => <button type="button" key={c.id} data-id={c.id} aria-pressed={c.id === selected.id}
           onClick={() => choose(c.id)}>
           <strong>{c.symbol}</strong>
           <em data-alert={c.changed || c.due}>{c.archived ? '已归档' :
@@ -256,11 +257,12 @@ function DeskWorkspace() {
         </button>)}
       </div>
       <div className="rd-detail" ref={detail} tabIndex={-1}>
-        <CaseCard key={selected.id} item={selected} open={open} />
         <Button type="link" className="rd-back" onClick={() => {
-          list.current?.scrollIntoView?.({block:'start'});
-          list.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
-        }}>↑ 返回判断清单</Button>
+          const id = selected.id;
+          setParams(tab === 'active' ? {} : {view:tab}, {replace:true});
+          requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[data-id="' + id + '"]')?.focus());
+        }}>← 返回判断清单</Button>
+        <CaseCard key={selected.id} item={selected} open={open} />
       </div>
     </div> : needle ? <p>没有匹配的记录。<Button type="link" onClick={() => setSearch('')}>清空搜索</Button></p>
       : <article className="rd-card">

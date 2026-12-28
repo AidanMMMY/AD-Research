@@ -158,7 +158,7 @@ function QuoteRows({rows,span}:{rows:RowVm[];span:number}) {
     return <Link key={row.code} className="gm-line gm-quote" state={{fromList:'/global'}}
       to={'/global/'+encodeURIComponent(row.code)}>
       <span className="gm-name"><strong>{row.name}</strong>
-        <small><span className="gm-inline-date">{date} · </span>{source}{units && ' · '+units}</small>
+        <small>{source}{units && ' · '+units}</small>
       </span>
       <span className="gm-date">{date}</span>
       <span className="gm-base" title={row.baseDate || undefined}>{formatValue(row.previous,row.unit,row.code)}</span>
@@ -431,10 +431,10 @@ export default function GlobalMarkets() {
           </div>
         </section>}
         {!!compactGroups.length && <section className="gm-unit gm-macro" aria-labelledby="gm-macro-title">
-          <div className="gm-heading"><h2 id="gm-macro-title">跨市场指标 <small>{compactGroups.reduce((n,g)=>n+g.rows.length,0)}</small></h2></div>
+          <div className="gm-heading"><h2 id="gm-macro-title">{sector === 'all' ? '跨市场指标' : CATEGORY_LABELS[sector]} <small>{compactGroups.reduce((n,g)=>n+g.rows.length,0)}</small></h2></div>
           <QuoteHeader span={span}/>
           {compactGroups.map(g=><div key={g.key} className="gm-group">
-            <h3>{g.label}</h3>
+            {sector === 'all' && <h3>{g.label}</h3>}
             <QuoteRows rows={g.rows} span={span}/>
           </div>)}
         </section>}

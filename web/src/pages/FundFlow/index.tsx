@@ -252,6 +252,9 @@ export default function FundFlowPage() {
   }, isSignal);
   const signalRows = useMemo(() => signalQuery.data?.items ?? [],[signalQuery.data]);
   const signalLoading = signalQuery.isLoading;
+  const missingMain = signalRows.filter(r => r.main_net_inflow == null).length;
+  const missingFinance = signalRows.filter(r => r.margin_net_change == null).length;
+  const lowCoverage = signalRows.filter(r => (r.score_breakdown?.coverage ?? 1) < 0.5).length;
 
   // 移动端信号行点击 → 速览 BottomSheet（细分在移动端原本不可达：
   // 桌面靠 expandable 行展开 ScoreBreakdown，移动列表没有展开交互，
@@ -324,9 +327,10 @@ export default function FundFlowPage() {
       key: 'composite_score',
       width: 152,
 
-      render: (v: number) => {
+      render: (v: number, record) => {
         const cls = scoreClass(v);
         return (
+          <>
           <span className="fund-flow__score-cell">
             <span className="flow-gauge" aria-hidden><i style={{width:Math.min(50,Math.abs(v)/2)+'%',left:(v<0?50-Math.min(50,Math.abs(v)/2):50)+'%',background:v<0?'var(--color-fall)':'var(--color-rise)'}}/></span>
             <span className={`fund-flow__score-cell__chip fund-flow__score-cell__chip--${cls}`}>
@@ -334,6 +338,9 @@ export default function FundFlowPage() {
               {v.toFixed(1)}
             </span>
           </span>
+          {record.score_breakdown?.coverage != null &&
+            <small className="flow-weight">有效权重 {(record.score_breakdown.coverage * 100).toFixed(0)}%</small>}
+          </>
         );
       },
     },
@@ -748,6 +755,8 @@ export default function FundFlowPage() {
         </div>
       </div>
       <div className="mobile-list-item__tags">
+        {record.score_breakdown?.coverage != null &&
+          <span className="mobile-list-item__meta">有效权重 {(record.score_breakdown.coverage * 100).toFixed(0)}%</span>}
         {record.margin_net_change != null && (
           <span className="mobile-list-item__meta">
             融资 {moneyCell(record.margin_net_change)}
@@ -948,7 +957,15 @@ export default function FundFlowPage() {
             <CapitalLink to={capitalPath('microstructure',session,'lhb')}>核对龙虎榜</CapitalLink>
           </div>
         </div>
+        {!active.isError && detailDate && market?.trade_date && detailDate !== market.trade_date &&
+          <p className="capital-caption">明细为 {detailDate}，大盘汇总为 {market.trade_date}。请选择相同交易日再对照。</p>}
         {isSignal ? <section aria-label="资金信号榜">
+        {!signalQuery.isError && signalRows.length > 0 && (missingMain + missingFinance + lowCoverage > 0) &&
+          <p className="capital-caption" role="status">本页 {signalRows.length} 条中，{[
+            missingMain ? missingMain + ' 条缺主力净流入' : '',
+            missingFinance ? missingFinance + ' 条缺融资变化' : '',
+            lowCoverage ? lowCoverage + ' 条有效权重不足一半' : '',
+          ].filter(Boolean).join('，')}。缺项不贡献分数，低分不一定代表资金流出。</p>}
         <div className="capital-tools">
           <Segmented options={[{label:'高分优先',value:'desc'},{label:'低分优先',value:'asc'}]} value={signalOrder}
             onChange={score => update({score,signalPage:null})}/>
@@ -1278,7 +1295,7 @@ export default function FundFlowPage() {
                         <ExperimentOutlined /> 交易所公开披露
                       </div>
                       <div className="fund-flow__source-desc">
-                        新口径融资余额对比前一交易日。大宗成交折价记负、溢价记正，平价或折溢率缺失不计分。方向为估算，源单位待核。
+                        融资变化仅覆盖沪市，需当日和前一交易日均有余额。龙虎榜和大宗交易只覆盖发生对应事件且数据可核验的标的。大宗成交折价记负、溢价记正，平价或折溢率缺失不计分。方向为估算，源单位待核。
                       </div>
                     </div>
                     <div className="fund-flow__source">
@@ -1287,7 +1304,7 @@ export default function FundFlowPage() {
                       </div>
                       <div className="fund-flow__source-desc">
                         资金流 + 融资变化 + 龙虎榜 + 股东户数 + AH 溢价 + 大宗交易
-                        按因子加权，分数范围为 −100 至 +100。仅列示有原始观测的分项。导出仅含当前页。
+                        按因子加权，分数范围为 −100 至 +100。有效权重是有观测值的因子权重之和，缺项不重新分配权重。AH 溢价因缺少可比的折算价格，当前暂停采集。导出仅含当前页。
                       </div>
                     </div>
                   </div>

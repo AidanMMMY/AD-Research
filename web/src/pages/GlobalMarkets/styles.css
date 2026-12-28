@@ -1,5 +1,8 @@
 .gm-motion .quote-page { container: quotes / inline-size; }
 .gm-board {
+  /* A quote keeps its rhythm when groups, events, and filters change. */
+  --gm-row: 56px;
+  --gm-list-size: 14;
   display: grid;
   align-items: start;
   grid-template-columns: minmax(0, 1fr);
@@ -35,11 +38,10 @@
   color: var(--accent);
 }
 .gm-board :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.gm-scroll { overflow-y: auto; scrollbar-gutter: stable; max-height: 784px; scrollbar-width: thin; }
+.gm-scroll { overflow-y: auto; scrollbar-gutter: stable; max-height: calc(var(--gm-row) * var(--gm-list-size)); scrollbar-width: thin; }
 .gm-indices:has(.gm-scroll) .gm-legend { scrollbar-gutter: stable; overflow: hidden; scrollbar-width: thin; }
 .gm-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 21% 18% 21%;
   align-items: center;
   gap: 10px;
   text-align: right;
@@ -57,11 +59,11 @@
   font-weight: 500;
 }
 .gm-legend { background: var(--bg-hover); border-radius: 5px; }
-.gm-group h3 { padding-inline: 6px; font-size: 13px; color: var(--text-primary); font-weight: 600; border-block-end: 1px solid var(--border-default); }
+.gm-group h3 { line-height: calc(var(--gm-row) / 2 - 1px); padding-inline: 6px; font-size: 13px; color: var(--text-primary); font-weight: 600; border-block-end: 1px solid var(--border-default); }
 .gm-board a.gm-quote {
   font-size: 14px;
   color: var(--text-primary);
-  min-height: 56px;
+  min-height: var(--gm-row);
   padding-block: 5px;
   line-height: 1.4;
   text-decoration: none;
@@ -101,9 +103,8 @@
   overflow-wrap: anywhere;
 }
 .gm-story small { display: block; overflow-wrap: anywhere; }
-@container series (width >= 520px) {
+@container series (width >= 546px) {
   .gm-line { grid-template-columns: minmax(0, 1fr) 85px 17% 14% 17%; }
-  .gm-inline-date { display: none; }
   .gm-date { display: block; }
 }
 @container series (width >= 828px) {
@@ -111,13 +112,7 @@
   .gm-base { display: block; }
   .gm-quote .gm-value { font-size: 16px; }
 }
-@container series (width >= 470px) {
-  .gm-macro a.gm-quote { padding-block: 3px; }
-  .gm-macro a.gm-quote { min-height: 42px; }
-}
 @container series (width >= 750px) {
-  .gm-macro .gm-name small { display: inline; margin-left: 8px; }
-  .gm-macro a.gm-quote { min-height: 37px; }
   .gm-events ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
   .gm-events li { border-top: 1px solid var(--border-default); }
   .gm-events li a { grid-template-columns: 1fr; gap: 3px; }
@@ -126,56 +121,55 @@
   .gm-events li time, .gm-events .gm-story small { grid-area: 1 / 1; }
   .gm-events .gm-story small { padding-left: 98px; }
 }
-@container series (width < 470px) {
-  .gm-line { padding-inline: 0; gap: 4px; grid-template-columns: minmax(0, 1fr) 23% 19% 15%; }
-  .gm-line .quote-move, .gm-line .gm-value { font-size: 13px; }
-  .gm-name strong { font-size: 13px; }
-  .gm-name small, .gm-legend { font-size: 12px; }
+@container series (width < 546px) {
+  .gm-line {
+    padding-inline: 0;
+    gap: 0 5px;
+    grid-template-columns: minmax(0, 1fr) max(80px, 23%) max(70px, 19%) 15%;
+  }
+  .gm-line .quote-move, .gm-line .gm-value, .gm-name strong { font-size: 13px; }
+  .gm-name small, .gm-legend, .gm-line .gm-date { font-size: 12px; }
+  .gm-quote > :is(.gm-name, .gm-delta, .gm-chart) { grid-row: 1 / 3; }
+  .gm-quote .gm-value { grid-area: 1 / 2; align-self: end; }
+  .gm-quote .gm-date { display: block; grid-area: 2 / 2; align-self: start; }
+  .gm-quote .gm-delta { grid-column: 3; }
+  .gm-quote .gm-chart { grid-column: 4; }
   .gm-events li a { grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
+}
+@container quotes (width < 362px) {
+  .gm-board { --gm-row: 68px; }
+}
+@container series (width < 362px) {
+  .gm-line { grid-template-columns: minmax(0, 1fr) 76px 68px 47px; gap: 0 3px; }
 }
 @container quotes (width >= 1080px) {
   .gm-board:not(:has(> :only-child)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .gm-complete { grid-template-rows: max-content 1fr; }
-  .gm-complete .gm-indices { grid-row: span 2; }
-  .gm-complete .gm-events { grid-column: 2; }
-  .gm-complete .gm-indices:has(.gm-scroll) {
-    contain: size;
-    display: grid;
-    grid-template-rows: 48px 28px minmax(0, 1fr);
-    align-self: stretch;
-    min-height: 540px;
-    max-height: 1220px;
-  }
-  .gm-complete .gm-scroll { container: indices / size; max-height: none; }
-  .gm-complete .gm-scroll a.gm-quote {
-    min-height: max(52px, calc(100cqh / var(--visible-quotes, 9)));
-  }
+  /* 12 indicators + four half-row section headings align with 14 indices.
+     Keep events independent so headlines never stretch or clip quote rows. */
+  .gm-complete .gm-events { grid-column: 1 / -1; }
 }
-@container quotes (width >= 2120px) {
-  .quote-page .lens-heat { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+@container series (width >= 1200px) {
+  .gm-events ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+/* Let the last row share the available width when the index set changes. */
+.gm-motion .lens-heat { display: flex; flex-wrap: wrap; --gm-columns: 6; }
+.gm-motion .lens-heat a { box-sizing: border-box; padding-inline: 7px; flex: 1 0 calc(100% / var(--gm-columns) - 6px); }
+.gm-motion .lens-heat small { font-size: 12px; }
+@container quotes (width < 840px) {
+  .gm-motion .lens-heat a { padding: 8px 5px; }
+  .gm-motion .lens-heat strong { font-size: 15px; }
+}
+@container quotes (width < 650px) {
+  .gm-motion .lens-heat { --gm-columns: 5; }
+}
+@container quotes (width >= 1160px) {
+  .gm-motion .lens-heat { --gm-columns: 9; }
+}
+@container quotes (width >= 2200px) {
+  .gm-motion .lens-heat { --gm-columns: 17; }
 }
 @media (width <= 767px) {
   .gm-unit { border: 0; border-radius: 0; background: transparent; padding-inline: 0; }
-  .gm-scroll { max-height: 448px; }
+  .gm-board { --gm-list-size: 8; }
   .gm-heading button, .gm-heading a { min-height: 44px; display: inline-flex; align-items: center; }
-}
-
-/* Show whole rows at the natural height of the macro and events column. */
-@container indices (height >= 580px) {
-  .gm-scroll a { --visible-quotes: 10; }
-}
-@container indices (height >= 640px) {
-  .gm-scroll a { --visible-quotes: 11; }
-}
-@container indices (height >= 700px) {
-  .gm-scroll a { --visible-quotes: 12; }
-}
-@container indices (height >= 760px) {
-  .gm-scroll a { --visible-quotes: 13; }
-}
-@container indices (height >= 820px) {
-  .gm-scroll a { --visible-quotes: 14; }
-}
-@container indices (height >= 900px) {
-  .gm-scroll a { --visible-quotes: 15; }
 }

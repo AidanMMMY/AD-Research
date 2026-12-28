@@ -68,3 +68,31 @@ it('keeps events available when the series response is empty and shows no placeh
   expect(await screen.findByText('央行公告')).toBeVisible();
   expect(container.querySelectorAll('.gm-quote')).toHaveLength(0);
 });
+
+it('keeps the same quote metadata and event feed across overview, expanded and single groups', async () => {
+  feed.mockResolvedValue({data:result});
+  const {container}=view();
+  await screen.findByRole('link',{name:/央行公告/});
+  const byCode=(code:string)=>container.querySelector('a.gm-quote[href="/global/'+code+'"]');
+  const change=(name:string | RegExp)=>fireEvent.click(screen.getByRole('button',{name}));
+  const index=byCode('global_sp500')?.textContent;
+  const rate=byCode('us_dgs10')?.textContent;
+  expect(index).toContain('test · 指数');
+  expect(rate).toContain('fred');
+  expect(byCode('us_dgs10')?.querySelector('.gm-date')).toHaveTextContent('2026-12-25');
+  change(/展开全部/);
+  expect(byCode('global_sp500')?.textContent).toEqual(index);
+  change('主要指数');
+  expect(byCode('global_sp500')?.textContent).toEqual(index);
+  expect(byCode('us_dgs10')).toBeNull();
+  change('美债利率');
+  expect(screen.getByRole('heading',{name:/美债利率/})).toBeVisible();
+  expect(byCode('us_dgs10')?.textContent).toEqual(rate);
+  expect(byCode('global_sp500')).toBeNull();
+  change('全景');
+  expect(byCode('global_sp500')?.textContent).toEqual(index);
+  expect(byCode('us_dgs10')?.textContent).toEqual(rate);
+  expect(screen.getByRole('link',{name:/央行公告/})).toBeVisible();
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(feed).toHaveBeenCalledTimes(1);
+});

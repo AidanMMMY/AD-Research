@@ -78,12 +78,12 @@
 .rd-page .page-header { margin-bottom: 0; }
 .rd-tabs { justify-content: space-between; }
 .rd-tabs .ant-input-affix-wrapper { max-width: 310px; }
-.rd-layout { display: grid; grid-template-columns: clamp(260px, 30%, 440px) minmax(0, 1fr); border-block: 1px solid var(--border-default); }
+.rd-layout { display: grid; grid-template-columns: clamp(260px, 30%, 440px) minmax(0, 1fr); align-items: start; gap: var(--data-gap, 16px); }
 .rd-list, .rd-detail { min-width: 0; scroll-margin-top: 66px; }
-.rd-list { border-right: 1px solid var(--border-default); max-height: 66dvh; overflow-y: auto; }
+.rd-list { max-height: clamp(320px, 60dvh, 760px); overflow-y: auto; }
 .rd-list button {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   width: 100%;
   text-align: left;
   align-items: baseline;
@@ -106,7 +106,23 @@
 .rd-list em[data-alert="true"], .rd-picker .ant-btn[aria-pressed="true"] { color: var(--accent); }
 .rd-list span, .rd-list strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-list span { grid-column: 1 / -1; font-size: 14px; color: var(--text-secondary); }
-.rd-detail .rd-card { padding: 18px; border: none; border-radius: 0; }
+.rd-detail .rd-card, .rd-list {
+  border-radius: 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-default);
+}
+.rd-list button:last-child { border: 0; }
+.rd-body > *, .rd-layout > * { min-width: 0; overflow-wrap: anywhere; }
+.rd-body[data-archived="true"] { grid-template-columns: minmax(0, 1fr); }
+.rd-detail .rd-card { padding: clamp(16px, 1.5vw, 24px); }
+.rd-detail .rd-body { line-height: 1.55; }
+.rd-detail .rd-card header { padding-bottom: 14px; border-bottom: 1px solid var(--border-default); }
+.rd-detail .rd-card h2 { max-width: 38em; text-wrap: pretty; }
+.rd-detail aside a { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 30px; }
+.rd-detail a:not(:hover, :focus-visible) { text-decoration: none; }
+.rd-detail .rd-card aside strong { font-weight: 600; }
+.rd-page .rd-coverage { display: block; }
+.rd-detail .rd-card footer small { white-space: nowrap; }
 .rd-detail .rd-back { display: none; }
 .rd-detail .rd-card header { gap: 6px; }
 .rd-detail .ant-tag { margin: 0; }
@@ -116,9 +132,14 @@
 }
 @container research (width <= 830px) {
   .rd-layout { grid-template-columns: minmax(0, 1fr); }
-  .rd-list { max-height: 28dvh; border-right: none; }
-  .rd-detail .rd-card { background: transparent; padding: 15px 0; gap: 12px; }
-  .rd-detail .rd-back { display: block; margin: 0 auto; }
+  .rd-list { max-height: none; overflow: clip; }
+  .rd-layout[data-reading="true"] .rd-list, .rd-layout[data-reading="false"] .rd-detail { display: none; }
+  .rd-layout[data-reading="false"] .rd-list [aria-pressed] { background: transparent; box-shadow: none; }
+  .rd-layout .rd-list button { padding: 14px; gap: 6px 8px; }
+  .rd-list span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .rd-tabs .ant-segmented-group { flex-wrap: wrap; }
+  .rd-detail .rd-card { padding: 14px; gap: 12px; }
+  .rd-detail .rd-back { display: block; margin-bottom: 6px; padding-inline: 0; }
   .rd-tabs .ant-input-affix-wrapper { max-width: none; }
   .rd-tabs .ant-segmented { width: 100%; }
   .rd-tabs .ant-segmented-group { justify-content: space-between; }
