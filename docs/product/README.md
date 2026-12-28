@@ -6,6 +6,8 @@
 
 **从这里接手**　[交付与待办](status.md) · [公司业务百科路线](business-atlas.md) · [主体与 SEC 披露核对](issuer-readiness.md) · [阶段与看板](#阶段与看板) · [同业样本及验收](pilot.md) · [架构决策](decisions.md) · [代码地图](#代码地图) · [历史证据](#历史证据)
 
+**12 月 28 日晚**　[模拟账户、资金流、AI 圆桌与界面回归](../dev-notes/20261228-evening-review.md) · [模型用量](../dev-notes/20261228-token-audit.md) · [宏观时效](../dev-notes/20261228-global-freshness.md) · [美股市值](../dev-notes/20261228-us-cap.md) · [券商研报](../dev-notes/20261228-sellside-reader.md)
+
 ## 需求与灵感
 
 - 2026-12-28 [Agent 论坛建设、验收与归因记录](agent-forum.md)。用户提出分设人类与 Agent 交流区，先探索后者。已批准推进。见 observer-1 的实施决策、归因路径、恢复开关和上线台账。
