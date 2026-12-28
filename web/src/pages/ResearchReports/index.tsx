@@ -1,11 +1,13 @@
+import LocalPdf from './LocalPdf';
+import './reader.css';
 import { ResearchLinks, Retry } from '@/components/workflow/ResearchTools';
 import { useAuthStore } from '@/stores/auth';
 import { useSearchParams } from 'react-router-dom';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
   Table, Input, Select, Button, Space, message, Modal, Popconfirm,
-  Descriptions, Typography, Pagination,
+  Pagination,
 } from 'antd';
 import type { TableProps } from 'antd/es/table';
 import { SearchOutlined, ReloadOutlined, ThunderboltOutlined, FileTextOutlined } from '@ant-design/icons';
@@ -153,8 +155,6 @@ const RESEARCH_REPORTS_PAGE_STYLE = `
   }
 }
 `;
-
-const { Title, Paragraph } = Typography;
 
 function GuidePreview({report}:{report:ResearchReportOut}) {
   const preview = report.summary?.trim() || report.key_points?.map(point=>point.trim()).filter(Boolean).join(' · ');
@@ -308,6 +308,16 @@ export default function ResearchReports() {
     sortBy === field ? (sortDir === 'asc' ? ('ascend' as const) : ('descend' as const)) : null;
 
   const items = data?.items ?? [];
+  const index = items.findIndex(item => item.id === detailId);
+  const heading = useRef<HTMLDivElement>(null);
+  const turnTo = (id: number) => {
+    const wrap = heading.current?.closest('.research-reports-detail-modal-wrap');
+    if (wrap) wrap.scrollTop = 0;
+    heading.current?.focus({preventScroll: true});
+    setDetailId(id);
+  };
+  const previous = items[index - 1];
+  const next = index >= 0 ? items[index + 1] : undefined;
   const showLegacyPrice = sortBy === 'target_price' || items.some(item => item.target_price != null);
   const columns = [
     {
@@ -622,10 +632,10 @@ export default function ResearchReports() {
 
       <Modal
         open={detailOpen}
-        title={detail?.title ?? '研报详情'}
+        title={<div className="sellside-title" ref={heading} tabIndex={-1} aria-live="polite">{detail?.title ?? '研报详情'}</div>}
         onCancel={handleCloseDetail}
         afterClose={() => setDetailAnchor(null)}
-        width={isMobile ? '100%' : 720}
+        width={isMobile ? '100%' : 820}
         className="research-reports-detail-modal"
         wrapClassName="research-reports-detail-modal-wrap"
         style={
@@ -637,7 +647,12 @@ export default function ResearchReports() {
             : undefined
         }
         footer={[
-          detail && !detail.summary ? (
+          index >= 0 && <nav key="turn" className="sellside-turn" aria-label="本页研报">
+            <Button disabled={!previous} onClick={() => previous && turnTo(previous.id)}>上一篇</Button>
+            <span>本页 {index + 1} / {items.length}</span>
+            <Button disabled={!next} onClick={() => next && turnTo(next.id)}>下一篇</Button>
+          </nav>,
+          detail && !detail.summary && !detail.key_points?.length ? (
             <Button
               key="summarize"
               type="primary"
@@ -653,58 +668,43 @@ export default function ResearchReports() {
           </Button>,
         ].filter(Boolean)}
       >
-        {detail && <ResearchLinks symbol={detail.ts_code} omit="券商研报" />}
         {detailFailed ? <Retry label="研报详情" onRetry={retryDetail} /> : detailLoading || !detail ? (
           <LoadingBlock size="sm" />
         ) : (
-          <>
-            <Descriptions column={isMobile ? 1 : 2} bordered size="small">
-              <Descriptions.Item label="证券代码">{detail.ts_code}</Descriptions.Item>
-              <Descriptions.Item label="简称">{detail.name}</Descriptions.Item>
-              <Descriptions.Item label="机构">{detail.org_name}</Descriptions.Item>
-              <Descriptions.Item label="行业">{detail.industry ?? NULL_PLACEHOLDER}</Descriptions.Item>
-              <Descriptions.Item label="发布日期">{detail.publish_date}</Descriptions.Item>
-              <Descriptions.Item label="评级">
-                {detail.rating ? <ThemeTag variant={ratingVariant(detail.rating)}>{detail.rating}</ThemeTag> : NULL_PLACEHOLDER}
-              </Descriptions.Item>
-              {detail.target_price != null && (
-                <Descriptions.Item label="历史目标价（未核验）">{formatPrice(detail.target_price)}</Descriptions.Item>
-              )}
-              {detail.current_price_at_publish != null && (
-                <Descriptions.Item label="发布时价格">
-                  {formatPrice(detail.current_price_at_publish)}
-                </Descriptions.Item>
-              )}
-              <Descriptions.Item label="PDF" span={2}>
-                {validPdfLink(detail.pdf_url) ? (
-                  <a href={detail.pdf_url} target="_blank" rel="noreferrer">
-                    打开研报原文 ↗
-                  </a>
-                ) : (
-                  '暂无可用原文链接'
-                )}
-              </Descriptions.Item>
-            </Descriptions>
-
-            <Title level={5}>AI 目录导读</Title>
-            <Paragraph type="secondary">
-              {detail.summary
+          <article key={detail.id} className="sellside-reader">
+            <header className="sellside-byline">
+              <strong>{detail.org_name || '机构未提供'}</strong>
+              <time>{detail.publish_date}</time>
+              <span>{detail.name} · {detail.ts_code}</span>
+              {detail.industry && <span>{detail.industry}</span>}
+              {detail.rating && <ThemeTag variant={ratingVariant(detail.rating)}>{detail.rating}</ThemeTag>}
+            </header>
+            <div className="sellside-actions">
+              {validPdfLink(detail.pdf_url) ? (
+                <Button type="primary" href={detail.pdf_url} target="_blank" rel="noopener noreferrer">
+                  打开研报原文 ↗
+                </Button>
+              ) : <strong>暂无可用原文链接</strong>}
+              <span>本站仅收录目录{detail.summary || detail.key_points?.length ? '与导读' : ''}，未存原文</span>
+            </div>
+            <section>
+              <h3>AI 目录导读</h3>
+              {detail.summary && <p>{detail.summary}</p>}
+              {!!detail.key_points?.length && <ol>
+                {detail.key_points.map((point, i) => <li key={i}>{point}</li>)}
+              </ol>}
+              <small>{detail.summary || detail.key_points?.length
                 ? '导读与要点未经原文核验，请勿直接引用为券商观点。'
-                : '仅根据标题、机构和评级等目录信息生成，不读取 PDF 正文。'}
-            </Paragraph>
-            {detail.summary && <Paragraph>{detail.summary}</Paragraph>}
-
-            {detail.summary && detail.key_points && detail.key_points.length > 0 ? (
-              <>
-                <Title level={5}>导读要点</Title>
-                <ul>
-                  {detail.key_points.map((p, i) => (
-                    <li key={i}>{p}</li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-          </>
+                : '暂无导读。生成时仅使用标题、机构和评级等目录信息，不读取 PDF 正文。'}</small>
+            </section>
+            {(detail.target_price != null || detail.current_price_at_publish != null) &&
+              <dl className="sellside-byline">
+                {detail.target_price != null && <><dt>历史目标价（未核验）</dt><dd>{formatPrice(detail.target_price)}</dd></>}
+                {detail.current_price_at_publish != null && <><dt>发布时价格</dt><dd>{formatPrice(detail.current_price_at_publish)}</dd></>}
+              </dl>}
+            <LocalPdf />
+            <ResearchLinks symbol={detail.ts_code} omit="券商研报" separate />
+          </article>
         )}
       </Modal>
     </PageShell>

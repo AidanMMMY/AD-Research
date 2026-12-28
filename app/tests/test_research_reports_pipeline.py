@@ -378,3 +378,19 @@ def test_guide_filter_blank_values_and_stable_sort(db_session):
     for direction in ("asc", "desc"):
         rows = service.list_reports(sort_by="target_price", sort_dir=direction)["items"]
         assert [r["title"] for r in rows] == ["有效", "空白", "空值"]
+
+
+def test_schema_ambiguity_stays_failed_and_never_logs_field_values(db_session, caplog):
+    _seed_active_ashare_stocks(db_session, ("600519.SH", "000001.SZ", "600002.SH"))
+    job = ResearchReportsPipeline(db_session)
+    upstream = MagicMock()
+    job.provider._ak = upstream
+    upstream.stock_research_report_em.side_effect = [
+        KeyError("infoCode"), KeyError("do-not-store"), None,
+    ]
+    job.run()
+    stats = job._log.extra_data["symbols"]
+    assert stats["failed"] == 2 and stats["empty"] == 1
+    assert stats["missing_info_code"] == stats["missing_other_field"] == 1
+    assert "do-not-store" not in str(stats) + caplog.text
+    assert upstream.stock_research_report_em.call_count == 3

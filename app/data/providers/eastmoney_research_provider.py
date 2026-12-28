@@ -111,6 +111,7 @@ class EastMoneyResearchProvider:
         self._ak = None  # populated on first use
         self.last_batch: dict[str, int] = {}
         self._failure: int | None = None
+        self._schema_issue: str | None = None
 
     def _get_ak(self):
         if self._ak is None:
@@ -128,12 +129,19 @@ class EastMoneyResearchProvider:
         the pipeline can keep running for other stocks.
         """
         self._failure = None
+        self._schema_issue = None
         try:
             ak = self._get_ak()
             df = ak.stock_research_report_em(symbol=symbol)
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             self._failure = status if isinstance(status, int) else 0
+            if isinstance(exc, KeyError):
+                # Empty upstream data and a malformed result can both surface as
+                # KeyError in AkShare. Neither proves the issuer has no coverage.
+                self._schema_issue = (
+                    "missing_info_code" if exc.args == ("infoCode",) else "missing_other_field"
+                )
             logger.warning(
                 "Research report fetch failed (%s, http=%d)", type(exc).__name__, self._failure
             )
@@ -155,6 +163,8 @@ class EastMoneyResearchProvider:
             records = self.fetch_for_stock(code)
             if self._failure is not None:
                 stats["failed"] += 1
+                if self._schema_issue:
+                    stats[self._schema_issue] = stats.get(self._schema_issue, 0) + 1
                 if self._failure in (401, 403, 429):
                     stats["stopped_http"] = self._failure
                     break

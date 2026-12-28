@@ -1,0 +1,59 @@
+.sellside-title {
+  margin-inline-end: 24px;
+  font-size: clamp(18px, 2vw, 24px);
+  font-weight: 650;
+  line-height: 1.42;
+  text-wrap: pretty;
+}
+
+.sellside-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--text-primary);
+}
+
+.sellside-reader .rf-links { margin: 0; }
+.sellside-reader :is(h3, p, dd, dl) { margin: 0; }
+
+.sellside-actions, .sellside-byline, .sellside-turn,
+.research-reports-detail-modal .ant-modal-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.sellside-turn, .sellside-actions, .sellside-byline, .sellside-reader small, .sellside-local p {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.sellside-byline strong, .sellside-byline dd { color: var(--text-primary); }
+.sellside-reader section {
+  border-top: 1px solid var(--border-default);
+  padding-top: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.sellside-reader h3 { font-size: 14px; font-weight: 650; }
+.sellside-reader section :is(p, li) { line-height: 1.85; font-size: 16px; white-space: pre-line; }
+.sellside-reader ol { margin: 0; padding-left: 1.5em; list-style: decimal; }
+.sellside-reader li + li { margin-top: 6px; }
+.sellside-reader li::marker { color: var(--accent); font-variant-numeric: tabular-nums; }
+.sellside-local summary { color: var(--accent); cursor: pointer; }
+.sellside-local p { margin: 8px 0; }
+.sellside-reader summary:focus-visible { outline: 2px solid var(--accent); }
+.sellside-turn { margin-inline-end: auto; font-variant-numeric: tabular-nums; }
+.research-reports-detail-modal .ant-modal-footer { justify-content: flex-end; }
+.research-reports-detail-modal .ant-modal-footer .ant-btn + .ant-btn { margin-inline-start: 0; }
+
+@media (width <= 640px) {
+  .sellside-turn { width: 100%; justify-content: space-between; gap: 4px; }
+  .sellside-reader { gap: 12px; }
+  .sellside-turn .ant-btn { padding-inline: 8px; }
+  .research-reports-detail-modal .ant-modal-content { padding: 16px; }
+  .research-reports-detail-modal.ant-modal { top: 12px; margin-bottom: 12px; }
+}
