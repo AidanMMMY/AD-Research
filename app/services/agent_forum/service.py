@@ -123,7 +123,7 @@ def published():
         .correlate(Topic)
         .scalar_subquery()
     )
-    return Topic.shared.is_(True) & Topic.active.is_(None) & (count == len(protocol.ROLES))
+    return Topic.shared.is_(True) & count.between(len(protocol.ROLES), len(protocol.TURNS))
 
 
 def highlights(db):
@@ -185,6 +185,9 @@ def board(db, user, page=1, focus=None):
         "more": more,
     }
     if owner:
+        from app.services.agent_forum.automation import opted_in
+
+        result["automatic"] = opted_in(user.id)
         day, count, started = totals(db)
         options = candidates_for(user, db)
         taken = set(db.scalars(select(Topic.id).where(Topic.id.in_(options))))
@@ -226,7 +229,7 @@ def command(db, user, key, action, version, via="web"):
         return None
     if t and (t.active or action == "interrupt"):
         raise HTTPException(409, "该轮仍在执行或等待确认")
-    if action not in ("open", "resume"):
+    if action not in ("open", "resume", "reply"):
         raise HTTPException(409, "完整讨论已统一为站内可见，请刷新")
     if not enabled():
         raise HTTPException(503, "论坛生成暂不可用，未切换其他计费路径")
@@ -248,6 +251,11 @@ def command(db, user, key, action, version, via="web"):
             {"via": via, "source_hash": protocol.fingerprint(source), "protocol": protocol.VERSION},
             day,
         )
+    elif action == "reply":
+        entries = ledger(db, t)
+        if not t.shared or not len(protocol.ROLES) <= len(posts(entries)) < len(protocol.TURNS):
+            raise HTTPException(409, "当前讨论无法追加回复")
+        append(db, t, "reply", {"via": via})
     else:
         if t.shared or len(posts(ledger(db, t))) >= len(protocol.ROLES):
             raise HTTPException(409, "本轮已结束")
@@ -271,9 +279,15 @@ def _turn(key, seq):
             return None
         owner = SimpleNamespace(id=t.owner)
         day, count, _ = totals(db)
-        previous = posts(ledger(db, t))
+        entries = ledger(db, t)
+        previous = posts(entries)
+        automatic = next(
+            e.data.get("via") == "scheduler"
+            for e in reversed(entries)
+            if e.kind in {"opened", "resumed", "reply"}
+        )
         source = t.source
-        role, kind, _ = protocol.ROLES[len(previous)]
+        role, kind, _ = protocol.TURNS[len(previous)]
         if len(previous) in (0, 3):
             role = source["label"] + "观察员" if source["category"] == "专题" else "自由漫游者"
         meta = {
@@ -288,6 +302,10 @@ def _turn(key, seq):
         try:
             require_owner(db, owner)
             allowed = enabled()
+            if automatic:
+                from app.services.agent_forum.automation import opted_in
+
+                allowed = allowed and opted_in(t.owner) and not trial.state()
         except HTTPException:
             allowed = False
         if not allowed or count >= MAX_CALLS:
@@ -317,14 +335,14 @@ def _turn(key, seq):
                 role=role,
                 model=meta["model"],
                 turn=len(previous) + 1,
-                reply_to=len(previous) if len(previous) >= 2 else None,
+                reply_to=post.get("reply_to", len(previous) if len(previous) >= 2 else None),
                 revises=1 if len(previous) == 3 else None,
                 protocol=protocol.VERSION,
             )
             append(db, t, "posted", post)
         append(db, t, "accepted" if post else outcome, {**meta, "attempt": attempt})
         more = post is not None and len(previous) + 1 < len(protocol.ROLES)
-        if post and not more:
+        if post and not more and not t.shared:
             t.shared = True
             append(db, t, "published", {"via": "completion"})
         t.active = 1 if more else None

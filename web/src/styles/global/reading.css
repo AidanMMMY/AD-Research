@@ -210,3 +210,18 @@
 
 .app-layout .ant-select .ant-select-selection-placeholder,
 .app-layout .ant-picker-input input::placeholder { color: var(--text-secondary); }
+
+.ws-nav .roundtable-item:not([aria-current], :hover) {
+  background: linear-gradient(100deg, var(--accent-soft), transparent);
+  font-weight: 600;
+}
+.ws-nav .roundtable-item::after {
+  content: "";
+  margin-left: auto;
+  width: 16px;
+  height: 10px;
+  border: 1px solid currentcolor;
+  border-radius: 50%;
+  transform: rotate(-32deg);
+  background: radial-gradient(circle, currentcolor 1.5px, transparent 2px);
+}

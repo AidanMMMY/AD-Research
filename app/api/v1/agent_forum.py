@@ -3,7 +3,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -17,7 +17,7 @@ class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern="^[a-f0-9]{32}$")
     version: int = Field(ge=0)
-    action: Literal["open", "resume", "interrupt"]
+    action: Literal["open", "resume", "interrupt", "reply"]
 
 
 @router.get("/highlights")
@@ -53,3 +53,19 @@ def update_forum(
     if seq:
         tasks.add_task(service.run, req.id, seq)
     return {"id": req.id, "started": bool(seq)}
+
+
+class Automation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+@router.put("/automation")
+def set_automation(
+    req: Automation,
+    db: Session = Depends(get_db),
+    user: UserResponse = Depends(get_current_user),
+):
+    from app.services.agent_forum.automation import configure
+
+    return configure(db, user, req.enabled)

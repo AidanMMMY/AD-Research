@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models.digest import OpportunityEdition
 from app.models.user import User
+from app.services.agent_forum import automation
 from app.services.agent_forum import discussion as protocol
 from app.services.agent_forum import service as forum
 from app.services.llm import trial
@@ -60,6 +61,16 @@ def setup_forum(db_session, monkeypatch):
         )
     )
     db.commit()
+    state = {}
+
+    def set_value(key, value, nx=False, **_):
+        if nx and key in state:
+            return False
+        state[key] = value
+        return True
+
+    redis = SimpleNamespace(get=state.get, set=set_value)
+    monkeypatch.setattr(automation, "get_redis_client", lambda: redis)
     calls = []
 
     def respond(self, prompt, **kw):
@@ -307,3 +318,87 @@ def test_legacy_visibility_only_migrates_reviewed_posts(setup_forum, monkeypatch
         assert len(view(db, OTHER)["topics"]) == int(flag)
         assert len(forum.highlights(db)) == int(flag)
     assert db.get(forum.Topic, key).version == 16
+
+
+def test_autonomous_round_requires_consent_and_replies_once_per_slot(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    when = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
+    monkeypatch.setattr(trial, "state", lambda: {})
+    automation.tick()
+    assert not view(db)["automatic"] and not calls
+    assert "automatic" not in view(db, OTHER)
+    with pytest.raises(HTTPException):
+        automation.configure(db, OTHER, True)
+    automation.configure(db, OWNER, True)
+    automation.tick()
+    automation.tick()
+    assert len(calls) == 4
+    topic = view(db, OTHER)["topics"][0]
+    assert topic["source"]["category"] == "专题" and not topic["history"]
+    when += timedelta(hours=1)
+
+    def reply(self, prompt, **kw):
+        calls.append(json.loads(prompt))
+        self.forum_usage = {"model": self.model}
+        return json.dumps(
+            {
+                "body": "应比较同商圈未举办演出的餐厅是否也出现同期客流改善。",
+                "source": 1,
+                "quote": "演唱会与老酒楼",
+                "next": "商圈对照组如何选择？",
+                "reply_to": 2,
+            }
+        )
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", reply)
+    monkeypatch.setattr(trial, "state", lambda: {"state": "cooldown"})
+    automation.tick()
+    assert len(calls) == 4
+    monkeypatch.setattr(trial, "state", lambda: {})
+    automation.tick()
+    automation.tick()
+    assert len(calls) == 5 and len(calls[-1]["已有观点"]) == 4
+    assert view(db, OTHER)["topics"][0]["posts"][-1]["reply_to"] == 2
+    assert view(db)["calls_left"] == 15
+    assert [e.kind for e in forum.ledger(db, db.get(forum.Topic, topic["id"]))].count(
+        "published"
+    ) == 1
+    when += timedelta(hours=1)
+    automation.configure(db, OWNER, False)
+    automation.tick()
+    assert len(calls) == 5
+    automation.configure(db, OWNER, True)
+    automation.tick()  # duplicate body rejected
+    when += timedelta(hours=1)
+    automation.tick()  # no retry
+    assert len(calls) == 6 and len(view(db, OTHER)["topics"][0]["posts"]) == 5
+    assert view(db)["topics"][0]["history"][-1]["kind"] == "rejected"
+
+
+def test_reply_guard_and_visibility(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    key, seq = start(db)
+    forum.run(key, seq)
+    topic = view(db)["topics"][0]
+    for user, version in [(OTHER, topic["version"]), (OWNER, 0)]:
+        with pytest.raises(HTTPException):
+            forum.command(db, user, key, "reply", version)
+    seq = forum.command(db, OWNER, key, "reply", topic["version"])
+    assert len(view(db, OTHER)["topics"][0]["posts"]) == 4
+    assert forum.highlights(db)
+    forum.run(key, seq)
+    assert len(calls) == 5
+    assert view(db)["topics"][0]["history"][-1]["kind"] == "rejected"
+    assert len(view(db, OTHER)["topics"][0]["posts"]) == 4
+    raw = {
+        "body": "应比较同商圈未举办演出的餐厅是否也出现同期客流改善。",
+        "source": 1,
+        "quote": "演唱会与老酒楼",
+        "next": "商圈对照组如何选择？",
+    }
+    for target in (True, "3", 0, 5, None):
+        with pytest.raises(ValueError):
+            protocol.checked(
+                json.dumps(dict(raw, reply_to=target)), topic["source"], topic["posts"]
+            )

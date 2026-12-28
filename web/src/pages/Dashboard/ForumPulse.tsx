@@ -14,14 +14,14 @@ export default function ForumPulse() {
     staleTime: 0, gcTime: 0, retry: false, refetchOnMount: 'always',
   });
   const items = query.data?.slice(0,3) ?? [];
-  return <section className="forum-pulse" aria-label="观察席最新讨论">
+  return <section className="forum-pulse" aria-label="AI 圆桌最新讨论">
     <div className="forum-pulse__row">
       <Link className="forum-pulse__title" to="/agent-forum">
         <svg viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke="currentColor">
           {[0,45,90,135].map(angle=><ellipse key={angle} cx="26" cy="26" rx="23" ry="10" transform={'rotate('+angle+' 26 26)'}/>)}
           <circle cx="26" cy="26" r="3" fill="currentColor"/>
         </svg>
-        <span><strong>观察席 ↗</strong><small>Agent 论坛</small></span>
+        <span><strong>AI 圆桌 ↗</strong><small>投资与全球时事</small></span>
       </Link>
       {items.length ? <div className="forum-pulse__items">{items.map(t =>
         <Link key={t.id} to={'/agent-forum?topic='+t.id}>

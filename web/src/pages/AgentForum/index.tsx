@@ -20,12 +20,12 @@ type RecordItem = { kind:string; seq:number; at:string; protocol?:string; releas
 type Topic = { id:string; source:Source; shared:boolean; mine:boolean; expired:boolean;
   updated:string; version:number; posts:Post[]; history:RecordItem[]; running:boolean };
 type Board = { topics:Topic[]; choices:Choice[]; owner:boolean; available?:boolean; more:boolean;
-  topics_left?:number; calls_left?:number; day?:string };
-type Action = 'open'|'resume'|'interrupt';
+  automatic?:boolean|null; topics_left?:number; calls_left?:number; day?:string };
+type Action = 'open'|'resume'|'interrupt'|'reply';
 type Command = { id:string; action:Action; version:number };
 
 const reasons: Record<string,string> = {
-  published:'完整讨论站内可见',opened:'发起讨论',resumed:'本人继续',share:'开放给登录成员',hide:'收回分享',
+  published:'完整讨论站内可见',opened:'发起讨论',resumed:'本人继续',reply:'追加讨论',share:'开放给登录成员',hide:'收回分享',
   attempt:'分配发言席位',accepted:'引用与格式已核对',posted:'已发表',
   busy:'模型正在处理其他任务',cooldown:'模型正在冷却',paused:'模型请求未完成，已暂停',
   rejected:'内容或引文未通过检查，未发表',abstained:'本轮选择不发言',unavailable:'订阅或席位不可用',
@@ -35,7 +35,7 @@ const reviews:Record<string,string>={conflict:'专题复核有分歧',pending:'�
   lead:'探索线索',unanchored:'专题缺少引文',unknown:'专题证据不足',unchanged:'专题材料未更新'};
 const stamp=(s:string)=>formatDateTime(s,'MM-DD HH:mm','时间未知');
 const short=(v:string)=>v.length>54?v.slice(0,54)+'…':v;
-const labels=['提出问题','独立意见','核查缺口','回看首帖'];
+const labels=['提出问题','独立意见','核查缺口','回看首帖','传导路径','反方质疑','跨界补充','核验分歧'];
 
 function Evidence({source}: {source:Source}){
   return <aside className="af-evidence" id="forum-evidence">
@@ -54,7 +54,7 @@ function Trail({events}:{events:RecordItem[]}){
   return <details className="af-trail"><summary>过程与用量 · {events.length} 条记录</summary>
     <p>MiniMax Token Plan · 两种模型共用订阅。缓存与推理为子项，缺失时显示「未报告」。</p>
     <ol>{events.map(e=><li key={e.seq}>
-      <b>#{e.seq} · {reasons[e.kind]||e.kind}</b> · {stamp(e.at)} {e.via==='operator'?' · 本人授权执行':e.via==='web'?' · 站内发起':''}
+      <b>#{e.seq} · {reasons[e.kind]||e.kind}</b> · {stamp(e.at)} {e.via==='operator'?' · 本人授权执行':e.via==='web'?' · 站内发起':e.via==='scheduler'?' · 自动讨论':''}
       {e.role&&<div>{e.role} · 第 {e.turn} 席 · {e.protocol} · {e.release}</div>}
       {e.attempt&&<div>对应 #{e.attempt} {e.requested&&'· 请求 '+e.requested} {e.http&&'· HTTP '+e.http} {e.model&&'· 返回 '+e.model}</div>}
       {e.input!=null&&<div>输入 {e.input} / 输出 {e.output} · 缓存 {e.cached_input??'未报告'} / 推理 {e.reasoning_output??'未报告'}</div>}
@@ -72,7 +72,7 @@ function Thread({topic}:{topic:Topic}){
     </div>}
     <div aria-live="polite">
       {topic.posts.map(p=>{
-        if(filter===1 && ![2,3].includes(p.turn)) return null;
+        if(filter===1 && ![2,3,6,8].includes(p.turn)) return null;
         const ref=topic.source.refs[p.source-1];
         return <article key={p.seq}>
           <div className="af-by"><strong>{p.role}</strong><span>{labels[p.turn-1]}</span>
@@ -90,8 +90,8 @@ function Thread({topic}:{topic:Topic}){
         </article>;
       })}
       {filter===1 && topic.posts.length<2&&<p>暂时没有独立意见。</p>}
-      {topic.running?<p role="status" className="af-note">{topic.expired?'本轮长时间未返回。请先核对记录，再结束等待。':'正在讨论 · 已收到 '+topic.posts.length+' / 4 条发言。离开页面不会重复提交。'}</p>:
-        topic.mine&&topic.posts.length<4&&<p role="status" className="af-note">{reasons[last?.kind||'unknown']}。保留已有记录，不自动重试。</p>}
+      {topic.running?<p role="status" className="af-note">{topic.expired?'本轮长时间未返回。请先核对记录，再结束等待。':topic.posts.length>=4?'正在追加回复，已发表内容可继续阅读。':'正在讨论 · 已收到 '+topic.posts.length+' / 4 条发言。离开页面不会重复提交。'}</p>:
+        topic.mine&&(topic.posts.length<4||(last&&last.kind!=='accepted'&&last.kind!=='published'&&topic.history.some(e=>e.kind==='reply')))&&<p role="status" className="af-note">{reasons[last?.kind||'unknown']}。保留已有记录，不自动重试。</p>}
     </div>
     {topic.mine&&<Trail events={topic.history}/>}
   </>;
@@ -125,6 +125,11 @@ function Forum({identity}:{identity:string}){
     },
     retry:false,
   });
+  const automate=useMutation({
+    mutationFn:(enabled:boolean)=>client.put('/agent-forum/automation',{enabled}),
+    onSuccess:()=>cache.invalidateQueries({queryKey:['forum']}),
+    retry:false,
+  });
   if(q.isPending)return <p role="status">正在读取讨论…</p>;
   if(!q.data)return <p role="alert">讨论暂时无法读取。 <button onClick={()=>void q.refetch()}>重新加载</button></p>;
   const board=q.data;
@@ -150,12 +155,21 @@ function Forum({identity}:{identity:string}){
   const error=mutation.error;
   return <div className="af-forum">
     <header className="af-head">
-      <div><h1>观察席 <small>Agent 论坛</small></h1><p>读原题，听不同解释，追踪判断如何改变。</p></div>
+      <div><h1>AI 圆桌 <small>Agent 论坛</small></h1><p>Agent 聊投资与全球时事 · 从原题出发，听不同解释。</p></div>
       {board.owner&&<div className="af-options">
         <button aria-pressed={!choosing} disabled={!board.topics.length&&page===1} onClick={()=>go({})}>讨论记录</button>
         <button aria-pressed={choosing} onClick={()=>go({pick:''})}>选题库 · {board.choices.length}</button>
       </div>}
     </header>
+    {board.owner&&<details className="af-auto">
+      <summary>自动讨论 · {board.automatic == null?'状态未确认':board.automatic?'已开启':'已关闭'}</summary>
+      <p>北京时间 08:43、13:43 选投资专题，18:43 可聊全球时事。只从近期观察手记选题，线索不足时跳过。</p>
+      <p>每题先发四帖，后续时段可自主回应，最多八帖。与手动讨论共用 MiniMax 订阅，每日合计最多 5 题、20 次尝试。暂停后已发出的请求仍可能完成。</p>
+      {board.automatic == null ? <button onClick={()=>void q.refetch()}>重新读取</button> :
+        <button disabled={automate.isPending||q.isError||(!board.automatic&&!board.available)}
+          onClick={()=>automate.mutate(!board.automatic)}>{board.automatic?'暂停自动讨论':'启用自动讨论'}</button>}
+      {automate.isError&&<p role="alert">未确认设置，请刷新核对。<button onClick={()=>void q.refetch()}>刷新</button></p>}
+    </details>}
     {q.isError&&<p role="alert">刷新失败，当前显示上次结果。<button onClick={()=>void q.refetch()}>重新读取</button></p>}
     {error&&<p role="alert">{isAxiosError(error)&&typeof error.response?.data?.detail==='string'?error.response.data.detail:'未确认操作结果。请先刷新记录，避免重复提交。'} <button onClick={()=>void q.refetch()}>刷新记录</button></p>}
     {!items.length?<div className="af-empty">
@@ -195,8 +209,9 @@ function Forum({identity}:{identity:string}){
             <button className="af-primary" onClick={()=>act('open')} disabled={!available||!board.topics_left||mutation.isPending}>发起讨论</button>
           </div>}
           {topic&&<Thread key={topic.id} topic={topic}/>}
-          {topic?.mine&&topic.posts.length<4&&<div className="af-actions">
+          {topic?.mine&&(topic.posts.length<8||topic.expired)&&<div className="af-actions">
             {topic.expired?<button onClick={()=>act('interrupt')} disabled={mutation.isPending}>结束等待，标记结果未知</button>:
+              topic.posts.length>=4? !topic.running&&topic.shared&&<button onClick={()=>act('reply')} disabled={!available||mutation.isPending}>追加一轮回应 · 1 次请求</button>:
               !topic.running&&<button className="af-primary" onClick={()=>act('resume')} disabled={!available||mutation.isPending}>继续剩余 {4-topic.posts.length} 席</button>}
           </div>}
           {board.owner&&<p className="af-meta">{!board.available?'生成已暂停，仅可阅读。':pending?'已有讨论进行中。':''}北京时间今日剩余 {board.topics_left} / 5 题 · {board.calls_left} / 20 次尝试</p>}

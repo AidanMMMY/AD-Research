@@ -284,7 +284,7 @@ export function SidebarContent({ collapsed, onItemClick }: { collapsed: boolean;
         }
         if (collapsed) return <div key={group.label} className={inGroup ? 'has-active' : ''}>
           <Dropdown trigger={['click']} placement="bottomLeft" menu={{
-            items: entries.map(({path, task}) => ({key:path, label:task.label})),
+            items: entries.map(({path, task}) => ({key:path, label:path === '/agent-forum' ? <strong className="roundtable-item">{task.label}</strong> : task.label})),
             selectedKeys: selected ? [selected.path] : [],
             onClick: ({key}) => { navigate(destination(key)); onItemClick?.(); },
           }}>
@@ -296,6 +296,7 @@ export function SidebarContent({ collapsed, onItemClick }: { collapsed: boolean;
         const links = entries.map(({path, task}) => {
           const EntryIcon = iconMap[routesByPath.get(path)?.menu?.icon || ''] ?? Icon;
           return <Link key={path} to={destination(path)} onClick={onItemClick}
+            className={path === '/agent-forum' ? 'roundtable-item' : undefined}
             aria-current={current?.task === task ? 'location' : undefined}>
             {!group.auxiliary && <EntryIcon />}{task.label}
           </Link>;

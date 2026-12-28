@@ -180,7 +180,7 @@ export const routes: RouteConfig[] = [
   { path: '/pools', element: wrap(PoolList), auth: true, menu: { name: '标的池管理', icon: 'AppstoreOutlined', group: 'screen' } },
   { path: '/pools/:id', element: wrap(PoolDetail), auth: true },
   // === 资讯与研究 ===
-  { path: '/agent-forum', element: wrap(AgentForum), auth: true, menu: { name: '观察席', icon: 'CommentOutlined', group: 'research' } },
+  { path: '/agent-forum', element: wrap(AgentForum), auth: true, menu: { name: 'AI 圆桌', icon: 'CommentOutlined', group: 'research' } },
   { path: '/research-desk', element: wrap(ResearchDesk), auth: true, menu: { name: '研究跟踪', icon: 'ExperimentOutlined', group: 'home' } },
   { path: '/filing-changes', element: wrap(FilingChanges), auth: true, menu: { name: '报告变化对比', icon: 'FileTextOutlined', group: 'research' } },
   { path: '/scenarios', element: wrap(Scenarios), auth: true, menu: { name: '情景分析', icon: 'FundOutlined', group: 'research' } },
@@ -207,7 +207,7 @@ export const routes: RouteConfig[] = [
   { path: '/backtests/:id', element: wrap(BacktestDetail), auth: true },
   { path: '/signals', element: wrap(SignalDashboard), auth: true, menu: { name: '交易信号', icon: 'ThunderboltOutlined', group: 'quant' } },
   // === 交易 ===
-  // 2026-08-02 IA 调整：模拟交易仅支持 USDT 加密合约，菜单 label 明示范围
+  // Simulated fills use multiple quote sources and one unconverted ledger.
   { path: '/paper-trading', element: wrap(PaperTrading), auth: true, menu: { name: '模拟交易', label: '模拟交易', icon: 'DollarOutlined', group: 'trade' } },
   { path: '/live-trading', element: wrap(TradingPanel), auth: true, admin: true },
   // Portfolio Center (P1) — aggregation page reachable from the Dashboard

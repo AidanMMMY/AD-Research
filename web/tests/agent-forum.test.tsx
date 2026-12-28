@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import AgentForum from '@/pages/AgentForum';
 
-const api=vi.hoisted(()=>({get:vi.fn(),post:vi.fn()}));
+const api=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn()}));
 vi.mock('@/api/client',()=>({default:api}));
 vi.mock('@/stores/auth',()=>({useAuthStore:()=> 'local-test'}));
 vi.mock('@/components/NewsCard',()=>({SOURCE_LABELS:{}}));
@@ -66,4 +66,30 @@ it('shows only three follow-ups on the home page, with direct links and no gener
   expect(screen.queryByText('讨论4')).toBeNull();
   expect(api.get).toHaveBeenCalledWith('/agent-forum/highlights');
   expect(api.post).not.toHaveBeenCalled();
+});
+
+it('keeps automation separate from manual replies and never opts in on read',async()=>{
+  api.put.mockResolvedValue({data:{automatic:true}});
+  view({...board,automatic:false});
+  fireEvent.click(await screen.findByText('自动讨论 · 已关闭'));
+  expect(api.put).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('启用自动讨论'));
+  await waitFor(()=>expect(api.put).toHaveBeenCalledWith('/agent-forum/automation',{enabled:true}));
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('allows the owner to request one more reply against the viewed version',async()=>{
+  api.post.mockResolvedValue({data:{started:true}});
+  view({...board,automatic:false});
+  fireEvent.click(await screen.findByText(/追加一轮回应/));
+  await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/agent-forum',{id,version:14,action:'reply'}));
+  expect(api.put).not.toHaveBeenCalled();
+});
+
+it('shows further exchanges to readers without any generation controls',async()=>{
+  view({...board,owner:false,topics:[{...topic,mine:false,posts:[...posts,{...posts[0],seq:15,turn:5,reply_to:2}]}]});
+  expect(await screen.findByText(/#5 · 回复 #2/)).toBeVisible();
+  expect(screen.queryByText(/自动讨论|追加一轮回应/)).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.put).not.toHaveBeenCalled();
 });

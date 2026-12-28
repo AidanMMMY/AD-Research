@@ -109,3 +109,6 @@
   .af-by { gap: 6px; }
   .af-forum button.af-primary { width: 100%; min-height: 44px; }
 }
+
+.af-auto { padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--border-default); }
+.af-auto p { margin-block: 6px; color: var(--text-secondary); }
