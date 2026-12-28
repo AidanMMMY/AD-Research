@@ -6,6 +6,7 @@ import {
 } from 'antd';
 import './styles.css';
 import PageShell from '@/components/PageShell';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 import FilterToolbar from '@/components/FilterToolbar';
 import Panel from '@/components/Panel';
@@ -206,6 +207,7 @@ export default function BacktestList() {
           </Button>
         }
       />
+      <StrategyGuide topic="backtests" />
 
       {(strategyIdParam || strategyTypeParam) && <div className="rf-strip">
         <span>当前策略 · {strategyIdParam ? strategyNameById.get(strategyIdParam) || '#'+strategyIdParam : strategyTypeParam}</span>
@@ -326,6 +328,7 @@ export default function BacktestList() {
 
       <Modal
         title="新建回测"
+        okText="运行回测"
         open={isModalOpen}
         onCancel={closeCreateModal}
         onOk={() => form.submit()}
@@ -359,13 +362,13 @@ export default function BacktestList() {
           <Form.Item name="initial_capital" label="初始资金" initialValue={100000}>
             <InputNumber className="ad-form-input--full" min={10000} step={10000} />
           </Form.Item>
-          <Form.Item name="commission_rate" label="交易成本（单边，默认千1）" initialValue={0.001}>
+          <Form.Item name="commission_rate" label="交易成本（单边，0.001 即 0.1%）" initialValue={0.001}>
             <InputNumber className="ad-form-input--full" min={0} max={0.5} step={0.0005} precision={4} />
           </Form.Item>
-          <Form.Item name="slippage_rate" label="滑点（单边，默认千1）" initialValue={0.001}>
+          <Form.Item name="slippage_rate" label="滑点（单边，0.001 即 0.1%）" initialValue={0.001}>
             <InputNumber className="ad-form-input--full" min={0} max={0.5} step={0.0005} precision={4} />
           </Form.Item>
-          <Form.Item name="position_size" label="仓位比例（0-1，默认全仓）" initialValue={1.0}>
+          <Form.Item name="position_size" label="仓位比例（0.5 为半仓，1 为全仓）" initialValue={1.0}>
             <InputNumber className="ad-form-input--full" min={0} max={1} step={0.05} precision={2} />
           </Form.Item>
         </Form>

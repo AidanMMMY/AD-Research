@@ -8,6 +8,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import PageShell from '@/components/PageShell';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
 import EmptyState from '@/components/EmptyState';
@@ -38,12 +39,12 @@ interface LiveAccountRow {
   isEnabled: boolean;
 }
 
-/** Format a number as USDT with appropriate precision. */
-function fmtUSD(v: number | null | undefined): string {
+/** Simulation aggregates raw prices across markets without FX conversion. */
+function fmtPaperAmount(v: number | null | undefined): string {
   if (v == null) return '-';
   if (Math.abs(v) >= 1000)
-    return `$${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-  return `$${v.toFixed(2)}`;
+    return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return v.toFixed(2);
 }
 
 /** 模拟账户状态枚举 → 中文 + ThemeTag variant（审计 P1：不再裸英文） */
@@ -117,12 +118,12 @@ export default function Portfolio() {
       },
     },
     {
-      title: '当前权益 (USDT)',
+      title: '模拟权益（未换汇）',
       dataIndex: 'equity',
       width: 140,
       align: 'right' as const,
       sorter: (a, b) => (a.equity ?? -Infinity) - (b.equity ?? -Infinity),
-      render: (v: number) => fmtUSD(v),
+      render: (v: number) => fmtPaperAmount(v),
     },
     {
       title: '收益率',
@@ -172,9 +173,9 @@ export default function Portfolio() {
       <PageHeader
         eyebrow="投资组合"
         title="账户概览"
-        description={isAdmin ? "查看模拟账户权益和真实账户配置。" : "查看加密资产模拟账户，跟踪权益与盈亏。"}
-        tutorial="从账户列表进入模拟交易，核对持仓和盈亏。"
+        description={isAdmin ? "模拟权益按原币数值汇总，未换汇。真实账户配置另列。" : "模拟权益按原币数值汇总，混合持仓的收益不能视为单一币种回报。"}
       />
+      <StrategyGuide topic="portfolio" />
 
       {/* 区块 1：模拟账户列表 */}
       <Panel variant="default" padding="md">

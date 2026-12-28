@@ -5,6 +5,7 @@ import {
 } from 'antd';
 import './styles.css';
 import PageShell from '@/components/PageShell';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 
 import Panel from '@/components/Panel';
@@ -206,7 +207,7 @@ export default function StrategyList() {
       <PageHeader
         eyebrow="策略"
         title="策略管理"
-        description="创建和管理交易策略，配置策略参数与启用状态"
+        description="保存模板参数，用不同的策略配置比较历史表现。"
         extra={
           <Space>
             <Button icon={<BookOutlined />} onClick={() => navigate('/strategy-library')}>
@@ -218,6 +219,7 @@ export default function StrategyList() {
           </Space>
         }
       />
+      <StrategyGuide topic="strategies" />
 
       <div className="rf-strip"><LocalFilter label="搜索策略配置" value={term} onChange={setTerm} />
         <span>匹配 {visible.length} / {strategies.length} 个配置</span></div>
@@ -316,6 +318,7 @@ export default function StrategyList() {
 
       <Modal
         title="新建策略"
+        okText="保存策略"
         open={isModalOpen}
         onCancel={() => { setIsModalOpen(false); setSelectedTemplate(null); form.resetFields(); }}
         onOk={() => form.submit()}

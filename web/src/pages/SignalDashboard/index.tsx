@@ -10,6 +10,7 @@ import {
   MinusOutlined,
 } from '@ant-design/icons';
 import PageShell from '@/components/PageShell';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
 import FilterToolbar from '@/components/FilterToolbar';
@@ -17,7 +18,6 @@ import EmptyState from '@/components/EmptyState';
 import ThemeTag, { ThemeTagVariant } from '@/components/ThemeTag';
 import InstrumentCodeTag from '@/components/InstrumentCodeTag';
 import HelpTrigger from '@/components/HelpTrigger';
-import ContextHint from '@/components/ContextHint';
 import LoadingBlock from '@/components/LoadingBlock';
 import DataFreshnessHint, { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
 import SignalDetailDrawer from '@/components/SignalDetailDrawer';
@@ -234,6 +234,7 @@ export default function SignalDashboard() {
         description="在最近 50 条信号中筛选，点击行可核对行情日期与入库时间。"
         extra={<DataFreshnessHint at={signals ? dataUpdatedAt : undefined} prefix="上次刷新" />}
       />
+      <StrategyGuide topic="signals" />
 
       <div className="phase5c-kpi-strip phase5c-kpi-strip--cols-3">
         {[
@@ -272,17 +273,6 @@ export default function SignalDashboard() {
             </Space>
           }
         >
-          <ContextHint
-            hintId="signal-dashboard-table"
-            title="信号怎么读"
-            placement="top"
-            trigger="click"
-            content={
-              <>
-                行情截至指策略使用的最后一根日线日期。强度达到 70 的信号会高亮，分值不代表获利概率。
-              </>
-            }
-          >
             <FilterToolbar total={signals?.items ? filteredItems.length : undefined} className="signal-dashboard__toolbar">
               <Row gutter={[12, 12]}>
                 <Col xs={12} sm={8} md={6}>
@@ -306,7 +296,6 @@ export default function SignalDashboard() {
                 </Col>
               </Row>
             </FilterToolbar>
-          </ContextHint>
 
           <CandidateBar rows={filteredItems.map(s=>({code:s.etf_code,name:s.etf_name}))} />
           {filteredItems.length > 0 && (

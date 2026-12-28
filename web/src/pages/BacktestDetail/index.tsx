@@ -5,6 +5,7 @@ import { Statistic, Table, Tabs, Alert, Button } from 'antd';
 import { ArrowUpOutlined, ArrowDownOutlined, ExperimentOutlined } from '@ant-design/icons';
 import Panel from '@/components/Panel';
 import LoadingBlock from '@/components/LoadingBlock';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 import PageShell from '@/components/PageShell';
 import ResponsiveGrid from '@/components/ResponsiveGrid';
@@ -338,15 +339,9 @@ export default function BacktestDetail() {
             data.created_at ? `创建于 ${formatDateTime(data.created_at)}` : null,
           ].filter(Boolean).join(' · ')
         }
-        tutorial={
-          <span>
-            先看顶部 4 个核心指标（总收益 / 夏普 / 最大回撤 / 胜率），再切到"净值曲线"看策略随时间的平稳度。
-            关注是否有连续回撤期，这往往比最终收益更能预测未来表现。
-          </span>
-        }
-
         extra={<HelpTrigger tooltip="AI 解释回测指标" onClick={handleOpenHelp} />}
       />
+      <StrategyGuide topic="result" />
 
       <div className="rf-links">
         <Button onClick={()=>navigate('/backtests')}>回测列表</Button>

@@ -6,6 +6,7 @@ import {
 import { BookOutlined, ExperimentOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import './styles.css';
 import PageShell from '@/components/PageShell';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 import EmptyState from '@/components/EmptyState';
 import StrategyCard from '@/components/StrategyCard';
@@ -123,19 +124,13 @@ export default function StrategyLibrary() {
         eyebrow="策略"
         title="策略库"
         description="先按策略类型选择模板，保存参数后再选择回测区间。"
-        tutorial={
-          <span>
-            顶部选择"策略家族"快速定位相似策略；展开卡片可看到默认参数与适用市场环境。
-            选好模板后用"创建配置"跳到策略管理页面。
-          </span>
-        }
-        tutorialForce
         extra={
           <Button icon={<BookOutlined />} onClick={() => navigate('/strategies')}>
             策略管理
           </Button>
         }
       />
+      <StrategyGuide topic="library" />
 
       <Tabs
         activeKey={activeFamily}
@@ -177,6 +172,7 @@ export default function StrategyLibrary() {
           <ExperimentOutlined />
           创建策略配置：{selectedStrategy?.name}
         </Space>}
+        okText="保存配置"
         open={createModalOpen}
         onCancel={() => { setCreateModalOpen(false); createForm.resetFields(); }}
         onOk={() => createForm.submit()}
@@ -207,6 +203,7 @@ export default function StrategyLibrary() {
           <ThunderboltOutlined />
           运行策略：{selectedStrategy?.name}
         </Space>}
+        okText="试算信号"
         open={runModalOpen}
         onCancel={() => { setRunModalOpen(false); runForm.resetFields(); setRunCodes([]); }}
         onOk={() => runForm.submit()}
@@ -219,7 +216,7 @@ export default function StrategyLibrary() {
           <Form.Item name="strategy_type" hidden>
             <Input />
           </Form.Item>
-          <Form.Item label="选择标的" required>
+          <Form.Item label="选择标的" required extra="这里只试算信号数量，不会保存策略配置或触发模拟成交。">
             <InstrumentSelector
               value={runCodes}
               onChange={setRunCodes}

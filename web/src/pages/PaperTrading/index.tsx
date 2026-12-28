@@ -24,6 +24,7 @@ import {
   MoreOutlined,
 } from '@ant-design/icons';
 import PageShell from '@/components/PageShell';
+import StrategyGuide from '@/components/workflow/StrategyGuide';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
 import LoadingBlock from '@/components/LoadingBlock';
@@ -33,7 +34,6 @@ import ThemeTag from '@/components/ThemeTag';
 import HelpPopover from '@/components/HelpPopover';
 import { useSettingsStore } from '@/stores/settings';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import ContextHint from '@/components/ContextHint';
 import {
   usePaperAccounts,
   usePaperAccount,
@@ -357,17 +357,15 @@ export default function PaperTrading() {
       <PageHeader
         eyebrow="交易"
         title="模拟交易"
-        description="仅使用虚拟资金。每天北京时间 09:30 启动活跃账户的信号模拟，超时或缺价可跳过。跨币种金额未换汇，混合持仓的盈亏仅供参考。"
+        description="仅使用虚拟资金。每天北京时间 09:30 启动活跃账户的信号模拟，超时或缺价可跳过。不同币种的价格直接计入同一余额，混合收益不能视为单一币种回报。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
             创建账户
           </Button>
         }
       />
+      <StrategyGuide topic="paper" />
 
-      {/* Skip the ContextHint when there are no accounts yet — the empty
-          state already tells the user to create one, and the hint's
-          inline-flex anchor would shrink-wrap the empty card to the left. */}
       {accountsFailed ? <Retry label="模拟账户" onRetry={reloadAccounts} /> : accountsLoading ? <p role="status">读取账户中…</p> : accounts.length === 0 ? (
         <div className="phase5c-account-selector" data-onboard="paper-account">
           <EmptyState
@@ -381,18 +379,6 @@ export default function PaperTrading() {
           />
         </div>
       ) : (
-        <ContextHint
-          hintId="paper-trading-intro"
-          title="模拟成交与复盘"
-          placement="bottom"
-          content={
-            <>
-              定时任务会尝试处理活跃模拟账户的信号。手动执行前请核对订单记录，避免重复模拟成交。
-            </>
-          }
-        >
-          {/* 桌面去卡片化（2026-07-29）：账户选择与下单/同步/自动交易/
-              归档操作合并为一行工具栏，原「操作」小节整段退场。 */}
           <div className="phase5c-account-selector paper-account-bar" data-onboard="paper-account">
             {accountsLoading ? (
               <LoadingBlock size="sm" />
@@ -512,7 +498,6 @@ export default function PaperTrading() {
               </>
             )}
           </div>
-        </ContextHint>
       )}
 
       {selectedAccountId && (
@@ -521,7 +506,7 @@ export default function PaperTrading() {
               Panel — hairline 分隔的指标行，tabular-nums 大数字，
               卡片容器退场。Panel 间距统一走 .ad-panel+.ad-panel 兄弟规则，
               不再叠加 phase5c-section 的 margin-bottom。 */}
-          <Panel title={account?.currency ? '账户概览 · 记账单位 ' + account.currency : '账户概览'}>
+          <Panel title={account?.currency ? '账户概览 · 账本标记 ' + account.currency + '（未换汇）' : '账户概览'}>
             {positions?.some(row=>row.current_price == null) && (
               <p role="status">部分持仓暂无有效报价，汇总可能沿用上次估值。</p>
             )}
@@ -634,6 +619,7 @@ export default function PaperTrading() {
 
       <Modal
         title="创建模拟账户"
+        okText="创建模拟账户"
         open={createModalOpen}
         onCancel={() => setCreateModalOpen(false)}
         onOk={() => createForm.submit()}
@@ -652,11 +638,12 @@ export default function PaperTrading() {
             label="账户名称"
             rules={[{ required: true, message: '请输入账户名称' }]}
           >
-            <Input placeholder="例如：我的 BTC 策略" />
+            <Input placeholder="例如：趋势策略练习" />
           </Form.Item>
           <Form.Item
             name="initial_balance"
-            label="初始资金 (USDT)"
+            label="初始模拟资金"
+            extra="USDT 是默认账本标记。可模拟多个市场，成交按报价原值扣减或增加余额，不做汇率换算。活跃账户每天 09:30（北京时间）参与信号模拟。"
             rules={[{ required: true, message: '请输入初始资金' }]}
           >
             <InputNumber min={100} max={10000000} className="phase5c-form-input--full" />
@@ -674,10 +661,12 @@ export default function PaperTrading() {
         confirmLoading={autoTrade.isPending}
       >
         <p>本次只更新模拟账户「{accounts.find(a=>a.id===signalAccount)?.name}」，不涉及真实资金。</p>
+        <p>将尝试处理当日符合条件的信号，忽略看板筛选。买入按强度分配，卖出会尝试清空该标的模拟持仓。</p>
         <p>已成交或待处理的同一信号会跳过，不同信号可能涉及同一标的。请先核对模拟订单。跨币种金额未换汇。</p>
       </Modal>
       <Modal
         title="手动下单"
+        okText="提交模拟委托"
         open={orderModalOpen}
         onCancel={() => setOrderModalOpen(false)}
         onOk={() => orderForm.submit()}
@@ -694,6 +683,7 @@ export default function PaperTrading() {
           <Form.Item
             name="instrument_code"
             label="标的代码"
+            extra="美股证券用 .US，沪深目前仅有 ETF 报价。港股暂不支持。请勿用 .US 后缀代指数字货币。"
             rules={[{ required: true, whitespace: true, max: 20, message: '请输入不超过 20 个字符的标的代码' }]}
           >
             <Input placeholder="输入标的库中的完整代码" />
@@ -717,7 +707,8 @@ export default function PaperTrading() {
           >
             <Input inputMode="decimal" autoComplete="off" />
           </Form.Item>
-          <Form.Item name="price" label="限价（留空使用市价）" rules={[orderNumber]}>
+          <Form.Item name="price" label="限价（留空使用市价）" rules={[orderNumber]}
+            extra="仅检查本次报价。满足限价时按填写的限价模拟成交，未满足时不会挂单等待。">
             <Input inputMode="decimal" autoComplete="off" placeholder="市价" />
           </Form.Item>
         </Form>
