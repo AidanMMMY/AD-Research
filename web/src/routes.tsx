@@ -49,6 +49,7 @@ const NotificationLogs = lazy(() => import('./pages/NotificationLogs'));
 const PaperTrading = lazy(() => import('./pages/PaperTrading'));
 const TradingPanel = lazy(() => import('./pages/TradingPanel'));
 const Portfolio = lazy(() => import('./pages/Portfolio'));
+const Intelligence = lazy(() => import('./pages/News/Intelligence'));
 const NewsFeed = lazy(() => import('./pages/News'));
 const NewsDetail = lazy(() => import('./pages/News/detail'));
 const NewsHealth = lazy(() => import('./pages/NewsHealth'));
@@ -185,6 +186,7 @@ export const routes: RouteConfig[] = [
   { path: '/filing-changes', element: wrap(FilingChanges), auth: true, menu: { name: '报告变化对比', icon: 'FileTextOutlined', group: 'research' } },
   { path: '/scenarios', element: wrap(Scenarios), auth: true, menu: { name: '情景分析', icon: 'FundOutlined', group: 'research' } },
   { path: '/news', element: wrap(NewsFeed), auth: true, menu: { name: '资讯', icon: 'ReadOutlined', group: 'research' } },
+  { path: '/intelligence', element: wrap(Intelligence), auth: true, menu: { name: 'AI 速读', icon: 'ReadOutlined', group: 'research' } },
   { path: '/news/:id', element: wrap(NewsDetail), auth: true },
   // 每日夜间 AI 综合研报（B6, 2026-08-02）：晨读主入口，支持 ?date=YYYY-MM-DD 直达
   { path: '/digest', element: wrap(Digest), auth: true, menu: { name: '研究简报', icon: 'ReadOutlined', group: 'research' } },

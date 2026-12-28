@@ -497,6 +497,13 @@ def get_market_events(db: Session = Depends(get_db)) -> dict:
     return market_events(db)
 
 
+@router.get("/reading-desk")
+def get_reading_desk(db: Session = Depends(get_db)) -> dict:
+    from app.services.news.reading import reading_desk
+
+    return reading_desk(db)
+
+
 @router.get("/briefing")
 def get_briefing(db: Session = Depends(get_db), limit: int = Query(16, ge=1, le=100)) -> dict:
     """Latest 24 hours, with distinct model, title rule and chronological labels."""

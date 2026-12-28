@@ -32,10 +32,6 @@ const DIFFICULTY_OPTIONS: { key: '' | LearningDifficulty; label: string }[] = [
  * shared ``NewsCard`` / ``NewsPreview`` from the /news page.
  * Ordering is server-side (importance first) — we render as-is.
  *
- * Resilience: the ``/learning/*`` endpoints may 404 while the backend
- * is still rolling out. Both queries use ``retry: 1`` and the feed
- * renders a friendly "准备中" empty state instead of an error banner,
- * so the page never breaks on empty / missing data.
  */
 export default function KnowledgeFeed() {
   const navigate = useNavigate();
@@ -83,7 +79,7 @@ export default function KnowledgeFeed() {
     hasNextPage,
     isFetchingNextPage,
     isLoading,
-    isError,
+    isError, refetch,
   } = useInfiniteQuery({
     queryKey: ['learning-feed', topic, difficulty],
     initialPageParam: 1,
@@ -186,11 +182,8 @@ export default function KnowledgeFeed() {
       </div>
 
       {isError ? (
-        /* API still rolling out (404) or backend down — stay calm. */
-        <EmptyState
-          title="知识库内容准备中"
-          description="主题文章流正在接入，稍后回来即可看到按主题组织的深度文章。"
-        />
+        <EmptyState title="深度阅读加载失败" description="当前无法获取文章，请稍后重试。"
+          action={<Button onClick={()=>void refetch()}>重试</Button>} />
       ) : isLoading ? (
         <div className="ad-p-5">
           <LoadingBlock size="lg" />

@@ -348,6 +348,12 @@ export default function InstrumentDetail() {
       <div className="symbol-nav">
         {backButton}
         {instrument.venue_as_of && <a href="https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs" target="_blank" rel="noreferrer">交易所目录说明 ↗</a>}
+        {instrument.instrument_type === 'STOCK' && /^\d{6}\.(SH|SZ)$/.test(instrument.code) && <>
+          <Link to={'/cninfo-reports?symbol='+instrument.code}>查公司资料</Link>
+          <Link to={'/filing-changes?symbol='+instrument.code}>核对财报变化</Link>
+        </>}
+        {['600779.SH','603369.SH','603589.SH'].includes(instrument.code) &&
+          <Link to={'/cninfo-reports?peers=liquor-2025&issuer='+instrument.code}>主营业务与同业对照 →</Link>}
         {['601633.SH','002594.SZ'].includes(instrument.code) &&
           <Link to={'/cninfo-reports?peers=auto-2025&metric=sales&issuer='+instrument.code}>年报与海外销售 →</Link>}
         <Link to={'/comparison?codes=' + encodeURIComponent(instrument.code)}>收益对比</Link>

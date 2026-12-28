@@ -428,3 +428,20 @@
   .desk-greeting p { margin-top: 3px; font-size: 13px; }
   .desk-header > span { font-size: 12px; }
 }
+
+.desk-edition {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0,1fr));
+  align-items: center;
+  gap: 16px;
+  padding-block: 16px;
+  border-block: 1px solid var(--border-default);
+}
+.desk-edition strong { color: var(--section-ink); font-size: 16px; }
+.desk-edition a { padding-left: 16px; border-left: 1px solid var(--border-default); color: var(--text-primary); font-weight: 600; line-height: 1.5; }
+.desk-edition small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 450; margin-bottom: 3px; }
+.desk-edition a:hover { color: var(--accent); }
+@media (width <= 1000px) {
+  .desk-edition { grid-template-columns: 1fr; gap: 12px; }
+  .desk-edition a { padding-left: 0; border: 0; }
+}

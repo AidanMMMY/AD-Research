@@ -33,7 +33,7 @@ export default function AIChat() {
   const [searchParams, setSearchParams] = useSearchParams();
   const symbolFromUrl = safeSymbol(searchParams.get('symbol'));
   const [term,setTerm] = useState('');
-  const showDraft = Boolean(symbolFromUrl);
+  const showDraft = Boolean(symbolFromUrl) || searchParams.get('review') === '1';
   const openSheet = useAIChatSheetStore((s) => s.openSheet);
   const controller = useAIChatController();
   const {
@@ -166,7 +166,7 @@ export default function AIChat() {
             showBack={isMobile}
             onBack={() => { setActiveSession(null);
               const next = new URLSearchParams(searchParams);
-              next.delete('symbol');
+              next.delete('symbol'); next.delete('review');
               setSearchParams(next, {replace:true}); }}
           />
         )}

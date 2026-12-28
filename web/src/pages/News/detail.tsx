@@ -1,3 +1,4 @@
+import ReviewDraft from '@/components/ReviewDraft';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -199,6 +200,9 @@ function Story({item}: {item: NewsArticle}) {
             void cache.invalidateQueries({queryKey:['news-detail',id]});
           }}>刷新内容</Button>
         </> : '翻译暂不可用，已保留原文。'}</p>}
+      {!item.link_only && item.title_zh?.trim() && item.title_zh !== item.title &&
+        <ReviewDraft label="核对标题译文" question="核对原题和译题的主体、语气、否定、数字、单位与时间。逐点列出偏差并给出修订。"
+          evidence={[item.title, item.title_zh]} />}
       <ArticleSignals item={item} />
       {originalUrl(item.url) && <a className="press-original" href={item.url} target="_blank" rel="noopener noreferrer">到来源网站阅读原文 ↗</a>}
     </article>

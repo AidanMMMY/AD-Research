@@ -1,3 +1,4 @@
+import ReviewDraft from '@/components/ReviewDraft';
 import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Input, Space, Tag } from 'antd';
@@ -184,6 +185,10 @@ export default function FilingChanges() {
                 <Evidence year={data.previous?.fiscal_year} text={change.before} />
                 <Evidence year={data.current?.fiscal_year} text={change.after} />
               </div>
+              <ReviewDraft label="质疑这处变化" question="这处差异能支持什么判断？先核对两期的时间、单位、口径与修订，再列替代解释及需要回查的证据。单侧未匹配不能认定新增或取消。"
+                evidence={([['基期', data.previous, change.before], ['本期', data.current, change.after]] as const)
+                  .map(([periodLabel, source, quote]) => [periodLabel, symbol, source?.title, source?.published,
+                    source?.announcement_id, source?.limited ? '可能截断' : '仅摘录', quote || '未匹配'].join(' · '))} />
             </article>)}
         </Panel>}
       </>}

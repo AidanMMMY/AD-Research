@@ -595,7 +595,7 @@ export default function NewsFeed() {
     <PageShell maxWidth="full" className="market-news">
       <header className="wire-tools">
         <div className="wire-switch">
-          <h1>资讯</h1>
+          <h1>最新资讯</h1>
           <Input allowClear prefix={<SearchOutlined />} placeholder="搜索标题、摘要或原文" aria-label="搜索资讯"
             value={searchInput} maxLength={200} onChange={e => setSearchInput(e.target.value)} />
           <Button disabled={fieldViews.includes(market)} aria-pressed={watchlistMode} type={watchlistMode ? 'primary' : 'default'} onClick={() => {

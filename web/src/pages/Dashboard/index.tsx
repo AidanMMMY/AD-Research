@@ -280,6 +280,12 @@ export default function Dashboard() {
         <Rankings />
         <Flow />
       </div>
+      <nav aria-label="本期看点" className="desk-edition">
+        <strong>本期看点</strong>
+        <Link to="/intelligence"><small>过去 24 小时 · AI 速读</small>两篇报道，说的是同一件事吗？ ↗</Link>
+        <Link to="/intelligence?view=deep"><small>近 90 天 · 深度阅读</small>沿着一个主题读下去 ↗</Link>
+        <Link to="/cninfo-reports?peers=liquor-2025"><small>2025 年报 · 白酒三家公司</small>渠道扩张，回款跟上了吗？ ↗</Link>
+      </nav>
       <ForumPulse />
       <Coverage />
     </div>

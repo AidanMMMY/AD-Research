@@ -20,7 +20,7 @@ export const primary: WorkspaceGroup[] = [
   {label: '市场', short:'市场', icon:'CompassOutlined', tasks:[
     {label:'全球速览', paths:['/global','/macro','/futures','/crypto']},
     {label:'资金与板块', paths:['/fund-flow','/sector-rotation','/microstructure']},
-    {label:'资讯', paths:['/news','/digest','/sentiment','/search-trends','/listing-preview']},
+    {label:'情报中心', paths:['/news','/intelligence','/digest','/sentiment','/search-trends','/listing-preview']},
   ]},
   {label:'发现', short:'发现', icon:'FilterOutlined', tasks:[
     {label:'标的库', paths:['/instruments']},

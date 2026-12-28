@@ -17,7 +17,7 @@ it.each(['user','admin'] as const)('keeps the same pages in both navigation mode
   const {container,rerender} = render(sidebar(false));
   expect(container.querySelectorAll('.ws-group a')).toHaveLength(13);
   const market = [...container.querySelectorAll('.ws-group')[1].querySelectorAll('a')].map(a => a.textContent);
-  expect(market).toEqual(['全球速览','资金与板块','资讯']);
+  expect(market).toEqual(['全球速览','资金与板块','情报中心']);
   expect(container.querySelector('.ws-group a[aria-current]')?.getAttribute('href')).toBe('/news');
   expect(container.querySelector('.ws-nav a[href="/digest"]')).toBeNull();
   expect(!!container.querySelector('a[href="/admin/users"]')).toBe(role==='admin');
@@ -59,12 +59,12 @@ it('keeps page destinations as links with a current page, keyboard focus and URL
     <SectionLinks admin={false} />
   </MemoryRouter>);
   const links = screen.getAllByRole('link');
-  expect(links).toHaveLength(5);
+  expect(links).toHaveLength(6);
   expect(screen.queryByRole('tab')).toBeNull();
-  expect(links[1]).toHaveAttribute('aria-current','page');
-  expect(links[1]).toHaveAttribute('href','/digest?date=2026-12-25#news');
-  links[1].focus();
-  for (const [key, index] of [['End',4],['ArrowLeft',3],['Home',0],['ArrowRight',1]] as const) {
+  expect(links[2]).toHaveAttribute('aria-current','page');
+  expect(links[2]).toHaveAttribute('href','/digest?date=2026-12-25#news');
+  links[2].focus();
+  for (const [key, index] of [['End',5],['ArrowLeft',4],['Home',0],['ArrowRight',1]] as const) {
     fireEvent.keyDown(document.activeElement!, {key});
     expect(links[index]).toHaveFocus();
   }

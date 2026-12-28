@@ -74,3 +74,29 @@ def test_rated_stories_are_not_limited_to_48_or_padded(db_session):
     items = dashboard_briefing(db_session, NOW, limit=100)["items"]
     assert len(items) == 67
     assert all(i["kind"] == "rated" for i in items)
+
+
+def test_cached_reading_desk_filters_and_links(db_session):
+    from app.services.news.reading import reading_desk
+    from app.services.news.world_feeds import LINK_ONLY_SOURCES
+
+    digest = "货运量下降，仍需核对基数。"
+    db_session.add_all([
+        story(1, "Freight", 24, summary_zh=digest),
+        story(2, "Freight", 25, summary_zh=digest),
+        story(3, "提前", -1, summary_zh=digest),
+        story(4, "标题", summary_zh="标题。"),
+        story(5, "未生成"),
+        story(6, "新闻", duplicate_of=1, summary_zh=digest),
+        story(7, "索引", source=next(iter(LINK_ONLY_SOURCES)), summary_zh=digest),
+        story(8, "标题二", summary_zh="EUR/USD -1%"),
+        story(9, "Cost", title_zh="成本", summary_zh="成本增长。"),
+        story(10, "COST ", title_zh="成本", summary_zh="成本增长。"),
+    ])
+    db_session.flush()
+    result = reading_desk(db_session, NOW)
+    assert [a["id"] for a in result["items"]] == [10, 1]
+    assert result["items"][1]["published_at"] == result["start"]
+    assert result["items"][0]["summary_zh"] == "成本增长。"
+    assert "full_content" not in result["items"][0]
+    assert result["limited"] is False
