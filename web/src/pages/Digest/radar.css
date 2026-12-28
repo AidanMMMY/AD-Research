@@ -131,3 +131,8 @@
   margin-inline-end: 8px; border: 1px solid var(--border-default); border-radius: 6px;
 }
 .review-brief button:is(:hover,:focus-visible) { border-color: var(--accent); }
+
+.review-extra {
+  border-inline-start: 2px solid var(--accent); margin-block: 12px;
+  padding-inline-start: 12px; color: var(--text-primary); overflow-wrap: anywhere;
+}

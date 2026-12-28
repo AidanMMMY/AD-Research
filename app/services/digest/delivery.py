@@ -86,7 +86,9 @@ def _approved(db, row):
         if meta.get("archive") or meta.get("truncated") or not meta.get("topics"):
             return False
     review = meta.get("review", {})
-    return review.get("status") == "passed" and not review.get("coverage_gap")
+    from app.services.digest.kimi_review import approved
+
+    return approved(review)
 
 
 def _send(settings, address, period, cutoff):
@@ -94,10 +96,10 @@ def _send(settings, address, period, cutoff):
     url = f"https://www.alloyresearch.net/digest?{query}"
     label = LABELS[period]
     subject = f"AlloyResearch · {label}已发布 · {cutoff}"
-    text = f"{label}已通过两轮复核。请登录查看证据、数据缺口及适用范围。\n{url}"
+    text = f"{label}已通过发布复核。请登录查看证据、数据缺口及适用范围。\n{url}"
     html = f"""<div lang="zh-CN" style="max-width:540px;margin:auto;padding:32px;color:#182139;background:#f5f7fb">
     <strong>AlloyResearch</strong> &nbsp; / &nbsp; {cutoff}<h2>{label}已发布</h2>
-    <p>本期已通过两轮复核。请登录查看证据、数据缺口及适用范围。</p>
+    <p>本期已通过发布复核。请登录查看证据、数据缺口及适用范围。</p>
     <p><a style="display:inline-block;padding:12px 22px;background:#16233d;color:white;border-radius:8px" href="{escape(url)}">阅读本期 →</a></p>
     <small>仅供研究参考。若非本人账户，请忽略此邮件。</small></div>"""
     msg = mail._build_message(settings, address, subject, html, text)

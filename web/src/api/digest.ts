@@ -141,6 +141,11 @@ export interface RadarTopic {
 
 export type Period = 'week'|'month'|'quarter';
 export interface Review {
+  dual_status?: 'held' | 'passed';
+  third?: {
+    status: 'passed' | 'held' | 'pending'; model?: string; at?: string; reason?: string;
+    checks?: { key: string; status: string; quote: string; reason: string }[];
+  };
   status: 'passed'|'held'|'pending'|'insufficient'|'restricted'|'off';
   stage?: 'prepare'|'evidence'|'review';
   reason?: string;

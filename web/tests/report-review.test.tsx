@@ -91,3 +91,16 @@ it('offers a blind, local review with a single selected draft, no reviewer advic
   view.rerender(<RadarVerdict item="T1" review={{...review,checks:review.checks.concat(review.checks)}} material={material}/>);
   expect(view.container.querySelector('textarea')).toBeNull();
 });
+
+it('shows an independent objection and does not turn missing or held judgments into approval',()=>{
+  const checks=[{key:'T1',status:'pass',quote:'原始销售数据',finding:'独立审核',reason:'原文核实'}];
+  const extra={status:'held' as const,model:'kimi-k3.1-pro',checks:[{key:'T1',status:'conflict',quote:'累计出口',reason:'出口与交付不等价'}]};
+  const review={status:'held' as const,checks,total:1,third:extra};
+  const v=render(<RadarVerdict item="T1" review={review}/>);
+  expect(screen.getByText(/第三审有分歧/)).toBeVisible();
+  expect(screen.queryByText(/三轮通过/)).toBeNull();
+  v.rerender(<ReviewTrail review={{...review,status:'pending',third:{status:'pending',reason:'budget'}}}/>);
+  expect(screen.getByText(/剩余预算不足/)).toBeInTheDocument();
+  v.rerender(<ReviewTrail review={{...review,status:'passed',third:{...extra,status:'passed',checks:[]}}}/>);
+  expect(screen.getByText(/核对记录不完整/)).toBeInTheDocument();
+});

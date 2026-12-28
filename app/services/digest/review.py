@@ -4,6 +4,7 @@ import json
 import os
 import re
 
+from app.services.digest import kimi_review
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -200,7 +201,7 @@ def verify(rows, *, specialist=False, shared_news=None):
     }
 
 
-def review_radar(payload):
+def review_radar(payload, *, existing=None):
     rows = []
     for i, topic in enumerate(payload["topics"], 1):
         public = [e for e in topic["evidence"] if e["source"] not in LINK_ONLY_SOURCES]
@@ -262,7 +263,10 @@ def review_radar(payload):
                 payload["headline"] + " " + payload["summary"],
             )
         )
-    review = verify(rows)
+    review = existing if existing is not None else verify(rows)
+    if not payload.get("archive") and kimi_review.enabled():
+        issue = f"{payload['period']} · 北京时间 {payload['cutoff']} 00:00 前"
+        review = kimi_review.apply(review, rows, issue)
     if payload["truncated"] or payload["days"] < payload["calendar_days"]:
         review["coverage_gap"] = True
     return review
@@ -293,4 +297,5 @@ def review_daily(ctx, result):
         rows.append((spec.key, f"截至 {ctx.window_end.isoformat()}\n" + facts, body))
     rows.append(("summary", result.content_md, result.summary_md))
     news = ctx.facts.get("news") or ""
-    return verify(rows, shared_news="news " + news if len(news) > 1000 else None)
+    dual = verify(rows, shared_news="news " + news if len(news) > 1000 else None)
+    return kimi_review.apply(dual, rows, "day · " + ctx.window_end.isoformat())

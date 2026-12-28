@@ -51,7 +51,7 @@ def correct_issue(db):
     if (
         datetime.now(SHANGHAI).date() == ISSUE
         and not payload.get("archive")
-        and payload["review"]["status"] == "passed"
+        and review.kimi_review.approved(payload["review"])
         and not payload["review"].get("coverage_gap")
     ):
         delivery.enqueue(db, "week", ISSUE)

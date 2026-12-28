@@ -373,6 +373,7 @@ def publish_edition(
     if not payload["scanned"]:
         return {"skipped": True, "skip_reason": "no_source_data", "written": 0}
     from app.services.digest.delivery import enqueue
+    from app.services.digest.kimi_review import approved
     from app.services.digest.review import review_radar
 
     db.rollback()  # Snapshot is self-contained. Do not hold a DB connection across inference.
@@ -383,7 +384,7 @@ def publish_edition(
         if (
             not archive
             and cutoff == instant.astimezone(SHANGHAI).date()
-            and payload["review"]["status"] == "passed"
+            and approved(payload["review"])
             and payload["topics"]
             and not payload["review"].get("coverage_gap")
             and not payload["truncated"]

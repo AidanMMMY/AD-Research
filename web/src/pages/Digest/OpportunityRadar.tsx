@@ -39,6 +39,36 @@ function checkedItem(review: Review, item: string) {
   return check;
 }
 
+function thirdConclusion(review: Review, key: string) {
+  const third = review.third;
+  if (!third || third.status === 'pending' || third.model !== 'kimi-k3.1-pro') return;
+  const rows = third.checks?.filter(x=>x.key===key);
+  if (rows?.length !== 1 || !rows[0].reason || !rows[0].quote) return;
+  return rows[0];
+}
+
+function itemSummary(review:Review, item:Check) {
+  if (!review.third || item.status !== 'pass') return checkLabel(item);
+  const extra = thirdConclusion(review,item.key);
+  if (!extra) return '第三审待核';
+  return extra.status==='pass'?'三轮通过':extra.status==='conflict'?'第三审有分歧':'第三审证据不足';
+}
+
+function ThirdEvidence({review, id}:{review: Review; id:string}) {
+  const row = thirdConclusion(review,id);
+  if (!row) return null;
+  return <div className="review-extra">
+    <strong>Kimi 独立三审 · {row.status==='pass'?'通过':row.status==='conflict'?'有分歧':'证据不足'}</strong>
+    <blockquote>{row.quote}</blockquote><p>{row.reason}</p>
+  </div>;
+}
+
+const waitNotes: Record<string,string> = {
+  rate:'上游限流', budget:'当日或当月剩余预算不足', window:'跨日结算保护', cooldown:'调用冷却中',
+  truncated:'输出被截断', format:'返回条目或引文未通过校验', in_flight:'等待回执',
+  configuration:'配置或预算台账不可用', upstream:'上游拒绝请求', unconfirmed:'未取得有效回执',
+};
+
 export function RadarVerdict({ review, item, scope, material }: { material?: Material; review?: Review; item: string; scope?: string[] }) {
   if (!review || review.status === 'off') return null;
   const check = checkedItem(review, item);
@@ -51,18 +81,21 @@ export function RadarVerdict({ review, item, scope, material }: { material?: Mat
   // Older editions may mix unrelated subjects in the overview materials.
   // A model objection is not an editorial correction of the report.
   const unclear = item === 'OVERVIEW' && !scope?.length;
-  const passed = check.status === 'pass';
-  return <div className="radar-verdict" data-verdict={check.status}>
-    {!passed && <p><strong>{name} · {checkLabel(check)}</strong>{' '}
-      {unclear ? '旧版未单列主线材料，复核意见可能涉及其他主题。' : '模型意见 · ' + check.reason}
+  const extra = thirdConclusion(review, item);
+  const passed = check.status === 'pass' && (!review.third || extra?.status === 'pass');
+  const thirdIssue = check.status === 'pass' && !passed;
+  return <div className="radar-verdict" data-verdict={thirdIssue ? extra?.status ?? 'pending' : check.status}>
+    {!passed && <p><strong>{name} · {itemSummary(review,check)}</strong>{' '}
+      {unclear ? '旧版未单列主线材料，复核意见可能涉及其他主题。' : thirdIssue ? extra?.reason : '模型意见 · ' + check.reason}
     </p>}
     <details>
-      <summary>{passed ? name + ' · 材料核对通过' : '查看核对依据'}</summary>
+      <summary>{passed ? name + ' · ' + itemSummary(review,check) : '查看核对依据'}</summary>
       {!!scope?.length && <p>主线取材 · {scope.join('、')}</p>}
       <blockquote>{check.quote}</blockquote>
       <p>初核 · {check.finding}</p>
+      <ThirdEvidence review={review} id={item}/>
       {material && !unclear && <ReviewBrief key={material.cutoff+item} material={material} quote={check.quote} label={name} />}
-      {(passed || unclear) && <p>模型复核 · {check.reason}</p>}
+      {(passed || unclear || thirdIssue) && <p>模型复核 · {check.reason}</p>}
     </details>
   </div>;
 }
@@ -78,31 +111,38 @@ function jumpToCheck(key: string) {
 export function ReviewTrail({review, index, material}:{material?:(key:string)=>Material|undefined; review?:Review; index?:Record<string,string>}) {
   if (!review || review.status === 'off') return null;
   const checks = review.checks || [];
+  const allPassed = (c: Check | undefined) => c?.status === 'pass' && (!review.third || thirdConclusion(review,c.key)?.status === 'pass');
   const passed = index
-    ? Object.keys(index).filter(key => checkedItem(review, key)?.status === 'pass').length
-    : checks.filter(c => c.status === 'pass').length;
-  const inconsistent = !!index && review.status === 'passed' &&
-    (!review.total || passed !== review.total || passed !== Object.keys(index).length || passed !== checks.length);
-  const label = {passed:'两轮复核通过', held:'存在争议 · 待核', pending:'复核未完成', insufficient:'证据不足', restricted:'材料使用受限'}[review.status];
+    ? Object.keys(index).filter(key => allPassed(checkedItem(review, key))).length
+    : checks.filter(allPassed).length;
+  const inconsistent = (!!index || !!review.third) && review.status === 'passed' &&
+    (!review.total || passed !== review.total || (index && passed !== Object.keys(index).length) || passed !== checks.length);
+  const label = {passed:review.third?'三轮复核通过':'两轮复核通过', held:'存在争议 · 待核', pending:'复核未完成', insufficient:'证据不足', restricted:'材料使用受限'}[review.status];
   return <details className="review-trail" data-ok={review.status==='passed' && !inconsistent}>
     <summary>{inconsistent ? '核对记录不完整' : label} {review.total ? ' · ' + passed + ' / ' + review.total + ' 项通过' : ''}</summary>
-    {review.status === 'pending' && <p>
+    {review.status === 'pending' && !review.third && <p>
       {reviewInterruption(review)}。
       {checks.length > 0 && '以下仅列出已完成核对的项目。'}
     </p>}
-    <p>先独立提取证据，再对照稿件。两轮使用同一批资料，无法替代独立来源。</p>
+    {review.third ? <p>第三审 · Kimi K3.1 Pro · {review.third.status==='pending'
+      ? '待核 · '+(waitNotes[review.third.reason || ''] || '尚未完成')
+      : review.third.status==='passed'?'已通过':'有分歧或证据不足'}
+      {review.third.at && ' · '+stamp(review.third.at)+' 北京时间'}<br/>
+      仅对照原料和稿件，未提供前两轮意见。三轮共用资料，仍需核对来源。</p>
+      : <p>先独立提取证据，再对照稿件。两轮使用同一批资料，无法替代独立来源。</p>}
     {!!review.models?.length && <small>{review.models.join(' → ')}</small>}
     {index && <div className="radar-review-index">
       {Object.entries(index).map(([key, title]) => {
         const item = checkedItem(review, key);
         return <button key={key} type="button" onClick={() => jumpToCheck(key)}>
-          <span>{title}</span><strong>{item ? checkLabel(item) : '待核'} →</strong>
+          <span>{title}</span><strong>{item ? itemSummary(review,item) : '待核'} →</strong>
         </button>;
       })}
     </div>}
     {!index && checks.map(c=><div key={c.key}>
-      <strong>{labels[c.key] || c.key} · {c.status==='pass'?'通过':c.status==='conflict'?'冲突':'证据不足'}</strong>
+      <strong>{labels[c.key] || c.key} · {review.third ? itemSummary(review,c) : c.status==='pass'?'通过':c.status==='conflict'?'冲突':'证据不足'}</strong>
       <blockquote>{c.quote}</blockquote><p>初核 · {c.finding}</p><p>复核 · {c.reason}</p>
+      <ThirdEvidence review={review} id={c.key}/>
       {material && checkedItem(review, c.key) && (() => {
         const m = material(c.key);
         return m && <ReviewBrief key={m.cutoff+c.key} material={m} quote={c.quote} label={labels[c.key] || c.key} />;

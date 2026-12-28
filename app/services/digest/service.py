@@ -266,7 +266,7 @@ class DailyDigestService:
             digest = DailyDigest(report_date=target)
             self.db.add(digest)
         verdict = meta.get("review", {})
-        approved = verdict.get("status") == "passed" and result.status == "success"
+        approved = review.kimi_review.approved(verdict) and result.status == "success"
         if gaps or (verdict and not approved):
             result.status = "partial"
         digest.started_at = started

@@ -157,6 +157,7 @@ services:
       MINIMAX_SUBSCRIPTION_TRANSLATE_MODEL: ${MINIMAX_SUBSCRIPTION_TRANSLATE_MODEL:-MiniMax-M3.1-Flash}
       MINIMAX_SUBSCRIPTION_NEWS_TRANSLATE_KO_MODEL: ${MINIMAX_SUBSCRIPTION_NEWS_TRANSLATE_KO_MODEL:-DeepSeek-Flash}
       RESEARCH_NOTEBOOKS: ${RESEARCH_NOTEBOOKS:-1}
+      REPORT_KIMI_ENABLED: ${REPORT_KIMI_ENABLED:-0}
       REPORT_DUAL_REVIEW: ${REPORT_DUAL_REVIEW:-1}
       PRODUCT_UPDATES_ENABLED: ${PRODUCT_UPDATES_ENABLED:-1}
       FORUM_GLM_FREE: ${FORUM_GLM_FREE:-1}
@@ -198,6 +199,9 @@ services:
       redis:
         condition: service_healthy
     volumes:
+      # Only the primary scheduler can access the isolated paid reviewer.
+      - /data/alloy-research/kimi-review/credential:/run/secrets/report-kimi:ro
+      - /data/alloy-research/kimi-review/state:/var/lib/alloy-review
       - web_dist:/app/web/dist
       - cninfo_pdfs:/data/alloy-research/cninfo_pdfs
       - reports_data:/app/reports
