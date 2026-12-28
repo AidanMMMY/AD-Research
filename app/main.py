@@ -85,7 +85,9 @@ def _resolve_git_sha() -> str:
     """Return the current git short SHA, or 'unknown' when unavailable."""
     env_sha = os.environ.get("GIT_SHA", "").strip()
     if env_sha:
-        return env_sha[:7]
+        # Git chooses an unambiguous prefix which can grow with the repository.
+        # The rollout checks the exact image tag, including every prefix digit.
+        return env_sha
 
     try:
         out = subprocess.check_output(

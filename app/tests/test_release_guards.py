@@ -9,6 +9,14 @@ import pytest
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy" / "aliyun-ecs"
 
 
+@pytest.mark.parametrize("revision", ["de98c78", "f21c2fbb", "123456789abc", "a" * 40])
+def test_build_identity_matches_exact_rollout_tag(monkeypatch, revision):
+    from app.main import _resolve_git_sha
+
+    monkeypatch.setenv("GIT_SHA", f" {revision}\n")
+    assert _resolve_git_sha() == revision
+
+
 @pytest.fixture
 def check(tmp_path):
     docker = tmp_path / "docker"

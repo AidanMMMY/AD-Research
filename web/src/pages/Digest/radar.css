@@ -118,3 +118,16 @@
 }
 .radar-review-index strong { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
 .radar-review-index button:is(:focus-visible,:hover) { background: var(--bg-elevated); text-decoration: underline; }
+
+.review-brief { margin-block: 10px; color: var(--text-secondary); font-size: 14px; }
+.review-brief summary { cursor: pointer; color: var(--accent); }
+.review-brief textarea {
+  display: block; box-sizing: border-box; width: 100%; min-width: 0; margin-block: 8px; padding: 10px;
+  border-radius: 8px; border: 1px solid var(--border-default); resize: vertical;
+  background: var(--bg-elevated); color: var(--text-primary); font: inherit; line-height: 1.65;
+}
+.review-brief button {
+  color: var(--text-primary); background: var(--card-bg); cursor: pointer; padding: 7px 10px;
+  margin-inline-end: 8px; border: 1px solid var(--border-default); border-radius: 6px;
+}
+.review-brief button:is(:hover,:focus-visible) { border-color: var(--accent); }

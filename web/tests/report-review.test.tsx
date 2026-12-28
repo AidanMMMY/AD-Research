@@ -78,3 +78,16 @@ it('does not certify an incomplete edition in the review index', () => {
   fireEvent.click(screen.getByText(/核对记录不完整/));
   expect(screen.getByRole('button',{name:/主线.*待核/})).toBeVisible();
 });
+
+it('offers a blind, local review with a single selected draft, no reviewer advice or contacts',()=>{
+  const review = {status:'held' as const,checks:[{key:'T1',status:'conflict',quote:'出口记录',reason:'不该带走',finding:'也不应带走'}]};
+  const material = {cutoff:'2026-12-27',draft:'交付增长 test@example.org',sources:['公开报道']};
+  const view = render(<RadarVerdict review={review} item="T1" material={material}/>);
+  const text = (view.container.querySelector('textarea') as HTMLTextAreaElement).value;
+  for(const value of ['交付增长','出口记录','公开报道',material.cutoff]) expect(text).toContain(value);
+  expect(text).not.toMatch(/带走|example.org/);
+  view.rerender(<RadarVerdict item="T1" review={{...review,status:'restricted'}} material={material}/>);
+  expect(view.container.querySelector('textarea')).toBeNull();
+  view.rerender(<RadarVerdict item="T1" review={{...review,checks:review.checks.concat(review.checks)}} material={material}/>);
+  expect(view.container.querySelector('textarea')).toBeNull();
+});

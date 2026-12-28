@@ -1,3 +1,4 @@
+import { dailyMaterial } from './ReviewBrief';
 import Notebooks from './Notebooks';
 import OpportunityRadar, { ReviewTrail, periods, parsePeriod } from './OpportunityRadar';
 import Coverage from './Coverage';
@@ -302,7 +303,7 @@ function DailyEdition() {
             )}
             </div>
             <div className="digest-facts">
-            <ReviewTrail review={report.data_snapshot_json?.review} />
+            <ReviewTrail review={report.data_snapshot_json?.review} material={key => dailyMaterial(report, sections, key)} />
             <Coverage report={report} />
             <div className="digest-hero__foot">
               {!allFailed && report.llm_model && report.data_snapshot_json?.edition !== 'public_data_review' && <span>模型 {report.llm_model}</span>}

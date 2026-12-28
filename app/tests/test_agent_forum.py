@@ -184,6 +184,10 @@ def test_bad_or_empty_is_never_a_post(setup_forum, monkeypatch, output):
     assert not forum.highlights(db) and not forum.board(db, OTHER, focus=key)["topics"]
     assert view(db)["calls_left"] == 19
     assert t["history"][-1]["kind"] == ("abstained" if "pass" in output else "rejected")
+    if "pass" not in output:
+        expected = {"": "json", "null": "object", "{}": "source"}.get(output, "quote")
+        assert t["history"][-1]["validation"] == expected
+        assert "并不存在" not in json.dumps(t["history"], ensure_ascii=False)
 
 
 def test_durable_resume_and_expiry(setup_forum, monkeypatch):

@@ -1,3 +1,4 @@
+import { ReviewBrief, type Material } from './ReviewBrief';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getRadar, DIGEST_STALE_TIME, type Period, type Review } from '@/api/digest';
@@ -38,7 +39,7 @@ function checkedItem(review: Review, item: string) {
   return check;
 }
 
-export function RadarVerdict({ review, item, scope }: { review?: Review; item: string; scope?: string[] }) {
+export function RadarVerdict({ review, item, scope, material }: { material?: Material; review?: Review; item: string; scope?: string[] }) {
   if (!review || review.status === 'off') return null;
   const check = checkedItem(review, item);
   const name = item === 'OVERVIEW' ? '主线' : item;
@@ -60,6 +61,7 @@ export function RadarVerdict({ review, item, scope }: { review?: Review; item: s
       {!!scope?.length && <p>主线取材 · {scope.join('、')}</p>}
       <blockquote>{check.quote}</blockquote>
       <p>初核 · {check.finding}</p>
+      {material && !unclear && <ReviewBrief key={material.cutoff+item} material={material} quote={check.quote} label={name} />}
       {(passed || unclear) && <p>模型复核 · {check.reason}</p>}
     </details>
   </div>;
@@ -73,7 +75,7 @@ function jumpToCheck(key: string) {
   target.focus({preventScroll:true});
 }
 
-export function ReviewTrail({review, index}:{review?:Review; index?:Record<string,string>}) {
+export function ReviewTrail({review, index, material}:{material?:(key:string)=>Material|undefined; review?:Review; index?:Record<string,string>}) {
   if (!review || review.status === 'off') return null;
   const checks = review.checks || [];
   const passed = index
@@ -101,6 +103,10 @@ export function ReviewTrail({review, index}:{review?:Review; index?:Record<strin
     {!index && checks.map(c=><div key={c.key}>
       <strong>{labels[c.key] || c.key} · {c.status==='pass'?'通过':c.status==='conflict'?'冲突':'证据不足'}</strong>
       <blockquote>{c.quote}</blockquote><p>初核 · {c.finding}</p><p>复核 · {c.reason}</p>
+      {material && checkedItem(review, c.key) && (() => {
+        const m = material(c.key);
+        return m && <ReviewBrief key={m.cutoff+c.key} material={m} quote={c.quote} label={labels[c.key] || c.key} />;
+      })()}
     </div>)}
   </details>;
 }
@@ -116,6 +122,11 @@ export default function OpportunityRadar({period}:{period:Period}) {
   });
   const r=q.data?.edition;
   const editionKey = r ? [period, r.cutoff, original, q.data?.created_at].join('/') : undefined;
+  const brief = (draft:string, sources:string[]) => r && !original && !r.correction && r.review?.status !== 'restricted'
+    ? {cutoff:(r.archive ? '事后重建 · ' : '') + r.start + ' 至北京时间 ' + r.cutoff + ' 00:00 前', draft, sources}
+    : undefined;
+  const evidence = (t: NonNullable<typeof r>['topics'][number]) => t.evidence.map(e=>
+    [source(e.source), e.published, e.title, e.note?.basis].filter(Boolean).join(' · '));
   const { root, remember } = useRadarReturn(editionKey);
   const checkIndex: Record<string, string> = {};
   if (r?.topics.length) checkIndex.OVERVIEW = '本期主线';
@@ -145,7 +156,8 @@ export default function OpportunityRadar({period}:{period:Period}) {
           <div id="radar-OVERVIEW" tabIndex={-1}>
             <div className="digest-hero__meta"><span>{r.archive?'事后重建':'本期快照'} · 北京时间</span><span>{r.start} 至 {r.cutoff} 00:00 前</span></div>
             <h1 className="digest-hero__title">{r.headline}</h1>
-            {r.topics.length > 0 && <RadarVerdict review={r.review} item="OVERVIEW" scope={r.overview_keys} />}
+            {r.topics.length > 0 && <RadarVerdict review={r.review} item="OVERVIEW" scope={r.overview_keys}
+              material={brief(r.headline+' '+r.summary, r.topics.filter(t=>r.overview_keys?.includes(t.key)).flatMap(evidence))} />}
             <p className="radar-lead">{r.summary}</p>
             <div className="digest-hero__foot">原题筛选与编辑规则整理 · 保存于 {stamp(q.data?.created_at)}</div>
             {r.archive && <p>仅纳入截止前发布并收录的记录。原文后续修订和当时的去重状态无法完整还原。</p>}
@@ -169,7 +181,7 @@ export default function OpportunityRadar({period}:{period:Period}) {
         </div>
         {r.lookback.map((p,i)=><details className="radar-past" id={'radar-P'+(i+1)} tabIndex={-1} key={editionKey + p.key}>
           <summary>P{i+1} · {p.key} · {p.new.length?'有新标题，待核实进展':'未发现不同原题，仍待核实'}</summary>
-          {p.new.length > 0 && <RadarVerdict review={r.review} item={'P'+(i+1)} />}
+          {p.new.length > 0 && <RadarVerdict review={r.review} item={'P'+(i+1)} material={brief(p.question+' '+p.risk,['上期 · '+p.prior,...p.new])} />}
           <p>{p.question} {p.risk}</p><p>上期 · {p.prior}</p>
           {p.new.map((headline,j)=><p key={p.ids[j]}><Link to={'/news/'+p.ids[j]} state={fromReport} data-radar-link={'P'+i+'-'+p.ids[j]} onClick={remember}>本期 · {headline}</Link></p>)}
         </details>)}
@@ -183,7 +195,8 @@ export default function OpportunityRadar({period}:{period:Period}) {
             <div className="radar-buckets">{t.trend.map((n,j)=><span key={j} data-active={!!n}>{r.buckets[j].slice(5)}<b>{n}</b></span>)}</div>
           </div>
           <div>
-            <RadarVerdict review={r.review} item={'T'+(i+1)} />
+            <RadarVerdict review={r.review} item={'T'+(i+1)}
+              material={brief([t.key,t.question,t.risk,...t.evidence.map(e=>e.note?.text)].filter(Boolean).join(' / '),evidence(t))} />
             <h3>{t.question}</h3><p>{t.risk}</p>
             {t.evidence.map(e=>e.note && <p key={e.id}>{e.note.text} <a href={e.note.url} target="_blank" rel="noopener noreferrer">{e.note.label} ↗</a></p>)}
             {period==='quarter' && <p>披露核对 · {t.symbol ? <Link to={'/cninfo-reports?symbol='+t.symbol}>{t.filing?t.filing.day+' '+t.filing.title:'窗口内未核到可用定期报告'} →</Link>:'暂无可靠发行人映射'}
