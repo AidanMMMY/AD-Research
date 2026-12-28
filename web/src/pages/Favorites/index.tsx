@@ -328,7 +328,7 @@ export default function Favorites() {
       <PageShell maxWidth="wide">
         <PageHeader
           eyebrow="研究工具"
-          title="我的自选股"
+          title="我的自选"
           description="管理你关注的标的，用于快速跟踪行情、收益和相关新闻。"
         />
         <Panel variant="default" padding="lg">
@@ -346,14 +346,14 @@ export default function Favorites() {
       <PageShell maxWidth="wide">
         <PageHeader
           eyebrow="研究工具"
-          title="我的自选股"
+          title="我的自选"
           description="管理你关注的标的，用于快速跟踪行情、收益和相关新闻。"
         />
         <Panel variant="default" padding="lg">
           <EmptyState
             icon={<StarFilled className="ad-icon-accent fav-empty-icon" />}
-            title="还没有自选股"
-            description="在标的详情页或评分榜单中点击 ★ 即可加入自选。这里会汇总你的关注列表，并自动跟踪收盘行情与相关新闻。"
+            title="还没有自选标的"
+            description="在标的库或详情页加入自选后，可在这里查看行情、比较收益或打开自选资讯。"
             action={
               <Space size="middle" wrap>
                 <Button
@@ -387,7 +387,7 @@ export default function Favorites() {
     <PageShell maxWidth="wide" className="quote-page">
       <PageHeader
         eyebrow="WATCHLIST  /  个人观察"
-        title="我的自选股"
+        title="我的自选"
         description={`共 ${count} 只 · ${isConnected ? '行情已连接' : '日线快照'} · 价格以各标的最近交易日为准`}
         extra={
           <Space>
@@ -429,7 +429,10 @@ export default function Favorites() {
         <div className="lens-intro">{isMobile ? <span>{isConnected ? '行情已连接' : '日线快照'} · 共 {count} 只</span> : <div><small>WATCHLIST / 当前范围</small>
           <h2>自选动态 <strong>{scope.length}</strong></h2>
           <p>按最近日涨跌幅统计，待更新的标的不计入平盘。</p></div>}
-          <Link className="lens-jump" to="/research-desk">研究跟踪 ↗</Link>
+          <Space wrap>
+            <Link className="lens-jump" to="/news?watchlist=1">全部自选资讯 ↗</Link>
+            <Link className="lens-jump" to="/research-desk">研究跟踪 ↗</Link>
+          </Space>
         </div>
         <div className="lens-bar">{counts.slice(1).map(({ label,value }) => <i key={label} style={{flex: value}} />)}</div>
         <div className="lens-switch lens-counts">{counts.map(({label,value}) =>
@@ -458,7 +461,7 @@ export default function Favorites() {
         </select>
         <button onClick={() => narrow(defaults)}>重置</button>
       </div>
-      <SectionHeading title={'跟踪清单 · ' + visible.length} action={<Space size="middle">
+      <SectionHeading title={'自选行情 · ' + visible.length} action={<Space size="middle">
         {compareLink}
         {isMobile && <Button type="text" onClick={() => {setPicking(!picking); setSelectedRowKeys([]);}}>
           {picking ? '取消' : '选股对比'}

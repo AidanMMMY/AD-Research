@@ -1,4 +1,4 @@
-import type { ScreenFilters } from '@/types/screen';
+import type { ScreenFilters, ScreenPreset } from '@/types/screen';
 
 export const defaultFilters: ScreenFilters = { sort_by: 'composite_score', sort_order: 'desc' };
 const numericFields = {
@@ -12,8 +12,33 @@ const numericFields = {
   score_min: '评分 ≥', score_max: '评分 ≤', template_id: '模板 #',
 };
 
-const sortFields = ['composite_score', 'rsi14', 'return_1m', 'return_3m', 'return_1y'];
+export const sortLabels: Record<string, string> = {
+  composite_score: '评分', rsi14: 'RSI', sharpe_1y: '夏普', volatility_20d: '波动率',
+  return_1m: '1 月收益', return_3m: '3 月收益', return_1y: '1 年收益',
+};
+const sortFields = Object.keys(sortLabels);
 const numericKeys = Object.keys(numericFields) as (keyof typeof numericFields)[];
+
+// PresetItem carries the actual thresholds and ordering. Never silently drop a
+// constraint if an older server omits metadata or adds an unsupported field.
+export function expandPreset(preset?: ScreenPreset & {
+  filters?: Record<string, unknown>;
+  sort_by?: string;
+  sort_order?: string;
+}): ScreenFilters | undefined {
+  if (!preset?.filters || !preset.sort_by || !sortFields.includes(preset.sort_by) ||
+    (preset.sort_order !== 'asc' && preset.sort_order !== 'desc')) return;
+  const entries = Object.entries(preset.filters);
+  if (!entries.length) return;
+  const params = new URLSearchParams({ sort_by: preset.sort_by, sort_order: preset.sort_order });
+  for (const [key, value] of entries) {
+    if (key === 'market' || key === 'category') {
+      if (typeof value !== 'string' || !value.trim()) return;
+    } else if (!Object.prototype.hasOwnProperty.call(numericFields, key) || !Number.isFinite(value)) return;
+    params.set(key, String(value));
+  }
+  return readFilters(params);
+}
 
 export function readFilters(params: URLSearchParams): ScreenFilters {
   // The API applies a preset instead of all individual filters and ordering.

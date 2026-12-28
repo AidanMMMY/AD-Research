@@ -1,4 +1,4 @@
-import { ReturnSummary } from '@/components/workflow/Analysis';
+import { commonEndpoint, ReturnSummary } from '@/components/workflow/Analysis';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Radio, Space } from 'antd';
@@ -80,13 +80,15 @@ export default function ReturnComparison() {
     return [{ name: name && name !== code ? `${code} ${name}` : code, prices }];
   });
   const comparison = compareReturns(instruments, mode);
+  const onlyBase = mode === 'normalized' && comparison &&
+    commonEndpoint(comparison.dates, comparison.series) === 0;
   const pending = queries.some(q => q.isPending);
 
   return (
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="收益对比"
-        description="按相同起点比较累计涨跌，或切换至各自交易日涨跌。"
+        description="原币未复权收盘价，不含分红再投资。拆并股和汇率变化可能影响解读。"
       />
       {excluded.length > 0 && <p role="status">收益对比限 10 项，未纳入计算 · {excluded.join('、')}</p>}
       <Panel title="标的与区间" variant="default">
@@ -169,7 +171,9 @@ export default function ReturnComparison() {
               {mode === 'normalized' ? '以已加载标的首个共同报价日为起点' : '与各自上一有效报价日比较'}
               {pending && '（加载中，比较区间可能变化）'}
             </p>
-            {!pending && <ReturnSummary {...comparison} daily={mode==='percentage'} />}
+            {!pending && (onlyBase
+              ? <p className="rf-note" role="status">仅起点有共同报价，缺少可比期末。起点归零不代表区间涨跌为零，请扩大时间范围或调整标的。</p>
+              : <ReturnSummary {...comparison} daily={mode==='percentage'} />)}
             <div className="return-comparison__chart" data-reduced-motion={reducedMotion ? 'true' : undefined}>
               <ReturnCurve {...comparison} reducedMotion={reducedMotion} />
             </div>

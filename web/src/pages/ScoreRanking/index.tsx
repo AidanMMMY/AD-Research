@@ -343,7 +343,8 @@ export default function ScoreRanking() {
           />
 
           <details className="ad-text-small score-method">
-            <summary>各市场最新评分 · 前 50 项 · 排名口径</summary>
+            <summary>独立榜单 · 仅排序前 50 项 · 排名口径</summary>
+            本榜不沿用条件筛选的指标阈值，也不限于对比清单中的标的。
             当前范围排名不含加密资产。原始排名取自同模板的评分批次，可能包含加密资产。
             各市场分别取最新评分交易日，排序仅作用于本榜展示的前 50 项。
           </details>

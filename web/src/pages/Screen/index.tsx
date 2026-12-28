@@ -10,7 +10,7 @@ import { useInstrumentMarkets } from '@/hooks/useInstrumentList';
 import { useInstrumentLink } from '@/hooks/useInstrumentLink';
 import type { ScreenFilters } from '@/types/screen';
 import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
-import { defaultFilters, describeFilters, filterParams, readFilters } from './filters';
+import { defaultFilters, describeFilters, expandPreset, filterParams, readFilters, sortLabels } from './filters';
 import { useScreenStore } from '@/stores/screen';
 import { useAIHelp } from '@/hooks/useAIHelp';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -69,28 +69,31 @@ function MinMaxPair({
 }: MinMaxPairProps) {
   const suffix = unit ? ` (${unit})` : '';
   return (
-    <Space.Compact className="ad-w-full">
-      <InputNumber
-        aria-label={`${label}最小${suffix}`}
-        placeholder={`${label} 最小${suffix}`}
-        style={{ width: '50%' }}
-        step={step}
-        min={min}
-        max={max}
-        value={valueMin ?? null}
-        onChange={(v) => onMinChange(v ?? undefined)}
-      />
-      <InputNumber
-        aria-label={`${label}最大${suffix}`}
-        placeholder={`${label} 最大${suffix}`}
-        style={{ width: '50%' }}
-        step={step}
-        min={min}
-        max={max}
-        value={valueMax ?? null}
-        onChange={(v) => onMaxChange(v ?? undefined)}
-      />
-    </Space.Compact>
+    <div role="group" aria-label={label + suffix}>
+      <div className="ad-filter-label">{label}{suffix}</div>
+      <Space.Compact className="ad-w-full">
+        <InputNumber
+          aria-label={`${label}最小${suffix}`}
+          placeholder="最小"
+          style={{ width: '50%' }}
+          step={step}
+          min={min}
+          max={max}
+          value={valueMin ?? null}
+          onChange={(v) => onMinChange(v ?? undefined)}
+        />
+        <InputNumber
+          aria-label={`${label}最大${suffix}`}
+          placeholder="最大"
+          style={{ width: '50%' }}
+          step={step}
+          min={min}
+          max={max}
+          value={valueMax ?? null}
+          onChange={(v) => onMaxChange(v ?? undefined)}
+        />
+      </Space.Compact>
+    </div>
   );
 }
 
@@ -103,22 +106,30 @@ export default function Screen() {
   const mode = useSettingsStore((s) => s.mode);
   const { saved, save } = useScreenStore();
   const linked = searchParams.size > 0;
-  const filters = useMemo(() => linked ? readFilters(searchParams) : saved ?? defaultFilters,
+  const request = useMemo(() => linked ? readFilters(searchParams) : saved ?? defaultFilters,
     [linked, searchParams, saved]);
-  const preset = filters.preset ?? null;
+  const preset = request.preset;
+  const presetsQuery = useScreenPresets();
+  const presets = presetsQuery.data;
+  const definition = presets?.find(item => item.key === preset);
+  // Keep published preset links and pagination intact. Editing materializes
+  // the server definition because the preset endpoint ignores all overrides.
+  const filters = preset ? expandPreset(definition) ?? request : request;
+  const locked = !!filters.preset;
   const pageNumber = Number(searchParams.get('page'));
   const page = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1;
   const size = Number(searchParams.get('limit'));
   const pageSize = [20, 50, 100, 200].includes(size) ? size : 50;
   const setPage = (nextPage: number, limit = pageSize) => {
-    setSearchParams(filterParams(filters, nextPage, limit), { replace: true, state: location.state });
+    setSearchParams(filterParams(request, nextPage, limit), { replace: true, state: location.state });
   };
   const setFilters = (next: ScreenFilters, origin = '当前选择', debounce = false) => {
     save(next);
     setSearchParams(filterParams(next, 1, pageSize), { replace: true, state: { origin, debounce } });
   };
   const setFilter = <K extends keyof ScreenFilters>(key: K, value: ScreenFilters[K]) => {
-    const next = { ...(preset ? defaultFilters : filters), [key]: value };
+    if (locked) return;
+    const next = { ...filters, [key]: value };
     if (key === 'market') delete next.category;
     setFilters(next, '当前选择', key.endsWith('_min') || key.endsWith('_max'));
   };
@@ -126,16 +137,15 @@ export default function Screen() {
   const applyPreset = (key: string | null) => setFilters(key ? { preset: key } : defaultFilters);
 
   // Render explicit parameters on the first request. Defer only manual number entry.
-  const debounced = useDebounce(filters, 250);
-  const pendingInput = location.state?.debounce && debounced !== filters;
+  const debounced = useDebounce(request, 250);
+  const pendingInput = location.state?.debounce && debounced !== request;
   const resultsQuery = useScreenResults({
-    ...filters, offset: (page - 1) * pageSize, limit: pageSize,
+    ...request, offset: (page - 1) * pageSize, limit: pageSize,
   }, !pendingInput);
   const results = readableData(resultsQuery);
   const { dataUpdatedAt: resultsUpdatedAt, isFetching: resultsFetching } = resultsQuery;
   const isLoading = pendingInput || resultsQuery.isLoading;
   const { openInstrument } = useInstrumentLink(!!results, filters.template_id);
-  const { data: presets } = useScreenPresets();
   const { data: categories } = useScreenCategories({ market: filters.market });
   const { data: markets } = useInstrumentMarkets();
   const { data: scoreTemplates } = useScoreTemplates();
@@ -149,7 +159,7 @@ export default function Screen() {
     open({
       pageType: 'screen',
       pageTitle: '全市场筛选器',
-      contextData: buildScreenContext(filters, preset, results),
+      contextData: buildScreenContext(filters, preset ?? null, results),
       quickQuestions: getQuickQuestions('screen'),
     });
   };
@@ -163,34 +173,38 @@ export default function Screen() {
   const sortOrderFor = (field: string): 'ascend' | 'descend' | null =>
     filters.sort_by === field ? (filters.sort_order === 'asc' ? 'ascend' : 'descend') : null;
 
+  const sortResults = (sortBy: string, sortOrder: 'asc' | 'desc') => {
+    if (locked || (sortBy === filters.sort_by && sortOrder === filters.sort_order)) return;
+    setFilters({ ...filters, sort_by: sortBy, sort_order: sortOrder });
+  };
   const handleTableChange: TableProps<any>['onChange'] = (_pagination, _tableFilters, sorter, extra) => {
     if (extra.action !== 'sort') return;
     const s = Array.isArray(sorter) ? sorter[0] : sorter;
     const sortBy = s?.order ? String(s.field) : 'composite_score';
     const sortOrder = s?.order === 'ascend' ? 'asc' : 'desc';
-    if (sortBy === filters.sort_by && sortOrder === filters.sort_order) return;
-    setFilters({ ...(preset ? {} : filters), sort_by: sortBy, sort_order: sortOrder });
+    sortResults(sortBy, sortOrder);
   };
 
   const columns: ColumnsType<any> = [
     { title: '代码', dataIndex: 'code', width: 100, fixed: 'left', render: (v: string, r: any) => <InstrumentCodeTag code={v} name={r.name} name_zh={r.name_zh} /> },
+    { title: '指标交易日', dataIndex: 'trade_date', width: 115, responsive: ['md'], render: value => value ?? '—' },
     { title: '分类', dataIndex: 'category', width: 100, responsive: ['md'], render: (v: string) => v ? <span className="ad-table-text-secondary">{v}</span> : '-' },
-    { title: <HelpPopover termKey="composite_score_filter" mode={mode}>评分</HelpPopover>, dataIndex: 'composite_score', width: 80, sorter: true, sortOrder: sortOrderFor('composite_score'), render: (v: number) => <span className="font-mono ad-table-accent">{v?.toFixed(1)}</span> },
-    { title: <HelpPopover termKey="rsi14" mode={mode}>RSI</HelpPopover>, dataIndex: 'rsi14', width: 70, responsive: ['md'], sorter: true, sortOrder: sortOrderFor('rsi14'), render: (v: number) => <span className="font-mono ad-table-mono">{v?.toFixed(1)}</span> },
-    { title: <HelpPopover termKey="sharpe_1y" mode={mode}>夏普</HelpPopover>, dataIndex: 'sharpe_1y', width: 80, responsive: ['md'], render: (v: number) => <span className="font-mono ad-table-mono">{v?.toFixed(2)}</span> },
-    { title: <HelpPopover termKey="return_1m" mode={mode}>1月</HelpPopover>, dataIndex: 'return_1m', width: 100, sorter: true, sortOrder: sortOrderFor('return_1m'), render: (v: number) => <ReturnTag value={v} /> },
-    { title: <HelpPopover termKey="return_3m" mode={mode}>3月</HelpPopover>, dataIndex: 'return_3m', width: 100, responsive: ['md'], sorter: true, sortOrder: sortOrderFor('return_3m'), render: (v: number) => <ReturnTag value={v} /> },
-    { title: <HelpPopover termKey="return_1y" mode={mode}>1年</HelpPopover>, dataIndex: 'return_1y', width: 100, responsive: ['md'], sorter: true, sortOrder: sortOrderFor('return_1y'), render: (v: number) => <ReturnTag value={v} /> },
-    { title: <HelpPopover termKey="volatility_20d" mode={mode}>波动率</HelpPopover>, dataIndex: 'volatility_20d', width: 90, responsive: ['md'], render: (v: number) => v != null ? <span className="font-mono ad-table-mono">{(v * 100).toFixed(1)}%</span> : '-' },
+    { title: <HelpPopover termKey="composite_score_filter" mode={mode}>评分</HelpPopover>, dataIndex: 'composite_score', width: 80, sorter: !locked, sortOrder: sortOrderFor('composite_score'), render: (v: number) => <span className="font-mono ad-table-accent">{v?.toFixed(1) ?? '—'}</span> },
+    { title: <HelpPopover termKey="rsi14" mode={mode}>RSI</HelpPopover>, dataIndex: 'rsi14', width: 70, responsive: ['md'], sorter: !locked, sortOrder: sortOrderFor('rsi14'), render: (v: number) => <span className="font-mono ad-table-mono">{v?.toFixed(1) ?? '—'}</span> },
+    { title: <HelpPopover termKey="sharpe_1y" mode={mode}>夏普</HelpPopover>, dataIndex: 'sharpe_1y', sorter: !locked, sortOrder: sortOrderFor('sharpe_1y'), width: 80, responsive: ['md'], render: (v: number) => <span className="font-mono ad-table-mono">{v?.toFixed(2) ?? '—'}</span> },
+    { title: <HelpPopover termKey="return_1m" mode={mode}>1月</HelpPopover>, dataIndex: 'return_1m', width: 100, sorter: !locked, sortOrder: sortOrderFor('return_1m'), render: (v: number) => <ReturnTag value={v} /> },
+    { title: <HelpPopover termKey="return_3m" mode={mode}>3月</HelpPopover>, dataIndex: 'return_3m', width: 100, responsive: ['md'], sorter: !locked, sortOrder: sortOrderFor('return_3m'), render: (v: number) => <ReturnTag value={v} /> },
+    { title: <HelpPopover termKey="return_1y" mode={mode}>1年</HelpPopover>, dataIndex: 'return_1y', width: 100, responsive: ['md'], sorter: !locked, sortOrder: sortOrderFor('return_1y'), render: (v: number) => <ReturnTag value={v} /> },
+    { title: <HelpPopover termKey="volatility_20d" mode={mode}>波动率</HelpPopover>, dataIndex: 'volatility_20d', sorter: !locked, sortOrder: sortOrderFor('volatility_20d'), width: 90, responsive: ['md'], render: (v: number) => v != null ? <span className="font-mono ad-table-mono">{(v * 100).toFixed(1)}%</span> : '-' },
   ];
 
   // Active filter count for the mobile 筛选 badge (P3): every set
-  // filter except sort keys, plus an applied preset.
+  // threshold counts once.
   const activeFilterCount =
     Object.entries(filters).filter(
       ([k, v]) =>
         v !== undefined && v !== '' && k !== 'sort_by' && k !== 'sort_order' && k !== 'limit' && k !== 'preset',
-    ).length + (preset ? 1 : 0);
+    ).length + (locked ? 1 : 0);
 
   // Shared filter sections (presets + detailed groups) — inside the
   // 筛选条件 Panel on desktop, inside the BottomSheet on mobile. Kept as
@@ -228,7 +242,7 @@ export default function Screen() {
             side of this header row (was FilterToolbar's floating meta, which
             wrapped onto the 基础 group row and looked like it belonged to
             that group). */}
-        <section className="screen-filter-section" aria-label="详细筛选">
+        {!locked && <section className="screen-filter-section" aria-label="详细筛选">
           <div className="screen-filter-section__header">
             <div className="screen-filter-section__title-group">
               <span className="screen-filter-section__title">详细筛选</span>
@@ -424,7 +438,7 @@ export default function Screen() {
                 </Row>
               </div>
             </div>
-        </section>
+        </section>}
     </>
   );
 
@@ -458,7 +472,7 @@ export default function Screen() {
       <PageHeader
         eyebrow="全市场"
         title="全市场筛选器"
-        description={isMobile ? undefined : "按评分、风险、收益、夏普等多维条件筛选全市场标的"}
+        description={isMobile ? undefined : "按各标的最新指标筛选，排序覆盖全部匹配结果。评分交易日请在评分排名核对。"}
         extra={
           <Space size="middle">
             <LastUpdated prefix="结果刷新于" at={results ? resultsUpdatedAt : undefined} loading={resultsFetching && !results} />
@@ -468,10 +482,28 @@ export default function Screen() {
       />
       <Space wrap className="ad-mb-3">
         <span className="ad-text-small">
-          {linked ? location.state?.origin ?? '链接条件' : saved ? '上次条件' : '默认条件'} · {preset
-            ? `预设 ${presets?.find(p => p.key === preset)?.name ?? preset}（调整条件或排序将退出预设）`
-            : describeFilters(filters)}
+          {linked ? location.state?.origin ?? '链接条件' : saved ? '上次条件' : '默认条件'}
+          {preset && ` · 预设 ${definition?.name ?? preset}`}
+          {!locked && ` · ${describeFilters(filters)}`}
+          {locked && (presetsQuery.isLoading ? ' · 正在读取条件' : ' · 无法核对条件，暂不可编辑或排序')}
+          {preset === 'liquidity_sufficient' && ' · 仅按波动率与收益筛选，不代表实际成交能力'}
         </span>
+        {locked && !presetsQuery.isLoading && (
+          <Button size="small" loading={presetsQuery.isFetching} onClick={() => void presetsQuery.refetch()}>重试读取预设</Button>
+        )}
+        {!locked && isMobile && (
+          <Select aria-label="结果排序"
+            value={`${filters.sort_by}:${filters.sort_order}`}
+            options={Object.entries(sortLabels).flatMap(([key, label]) => [
+              { value: `${key}:desc`, label: `${label}降序` },
+              { value: `${key}:asc`, label: `${label}升序` },
+            ])}
+            onChange={value => {
+              const [field, order] = value.split(':');
+              sortResults(field, order === 'asc' ? 'asc' : 'desc');
+            }}
+          />
+        )}
         {linked && saved && !location.state?.origin && (
           <Button size="small" onClick={() => setFilters(saved, '上次条件')}>沿用上次条件</Button>
         )}
@@ -517,8 +549,8 @@ export default function Screen() {
                 filename={`screen-${
                   [filters.market, filters.category, preset].filter(Boolean).join('-') || 'all'
                 }`}
-                headers={['code', 'name', 'category', 'composite_score', 'rsi14', 'sharpe_1y', 'return_1m', 'return_3m', 'return_1y', 'volatility_20d']}
-                successPrefix="已导出筛选结果"
+                headers={['code', 'name', 'category', 'trade_date', 'composite_score', 'rsi14', 'sharpe_1y', 'return_1m', 'return_3m', 'return_1y', 'volatility_20d']}
+                successPrefix="已导出本页筛选结果"
               />
             ) : undefined
           }
@@ -572,6 +604,7 @@ export default function Screen() {
                     </div>
                   </div>
                   <div className="mobile-list-item__tags">
+                    <span className="mobile-list-item__meta">指标 {record.trade_date ?? '日期未知'}</span>
                     {record.category && (
                       <span className="mobile-list-item__meta">{record.category}</span>
                     )}
