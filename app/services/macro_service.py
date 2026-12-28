@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
@@ -106,9 +107,10 @@ class MacroDataService:
             select(
                 MacroIndicator.code,
                 MacroIndicator.region,
+                MacroIndicator.source, MacroIndicator.unit,
                 func.max(MacroIndicator.period).label("latest_period"),
             )
-            .group_by(MacroIndicator.code, MacroIndicator.region)
+            .group_by(MacroIndicator.code, MacroIndicator.region, MacroIndicator.source, MacroIndicator.unit)
         )
         if region:
             latest_period_subq = latest_period_subq.where(MacroIndicator.region == region)
@@ -120,16 +122,18 @@ class MacroDataService:
                 latest_period_subq,
                 (MacroIndicator.code == latest_period_subq.c.code)
                 & (MacroIndicator.region == latest_period_subq.c.region)
+                & (MacroIndicator.source == latest_period_subq.c.source)
+                & (MacroIndicator.unit == latest_period_subq.c.unit)
                 & (MacroIndicator.period == latest_period_subq.c.latest_period),
             )
         )
         latest_rows = {
-            (r.code, r.region): r for r in self.db.execute(latest_stmt).scalars().all()
+            (r.code, r.region, r.source, r.unit): r for r in self.db.execute(latest_stmt).scalars().all()
         }
 
         result: list[dict[str, Any]] = []
         for code, region_v, name_zh, name_en, unit, source in rows:
-            latest = latest_rows.get((code, region_v))
+            latest = latest_rows.get((code, region_v, source, unit))
             result.append(
                 {
                     "code": code,
@@ -159,22 +163,15 @@ class MacroDataService:
         """
         ranked = select(
             MacroIndicator,
-            func.dense_rank()
-            .over(
-                partition_by=[MacroIndicator.code, MacroIndicator.region],
-                order_by=desc(MacroIndicator.period),
-            )
-            .label("period_rank"),
             func.row_number()
             .over(
                 partition_by=[
-                    MacroIndicator.code,
-                    MacroIndicator.region,
-                    MacroIndicator.period,
+                    MacroIndicator.code, MacroIndicator.region,
+                    MacroIndicator.source, MacroIndicator.unit,
                 ],
-                order_by=desc(MacroIndicator.source),
+                order_by=desc(MacroIndicator.period),
             )
-            .label("source_rank"),
+            .label("period_rank"),
         )
         if region:
             ranked = ranked.where(MacroIndicator.region == region)
@@ -183,8 +180,7 @@ class MacroDataService:
         stmt = (
             select(ranked)
             .where(ranked.c.period_rank <= 2)
-            .where(ranked.c.source_rank == 1)
-            .order_by(ranked.c.code, ranked.c.period.desc())
+            .order_by(ranked.c.code, ranked.c.period.desc(), ranked.c.source.desc())
         )
         rows = self.db.execute(stmt).mappings().all()
 
@@ -198,7 +194,9 @@ class MacroDataService:
         for key in sorted(by_code):
             group = sorted(by_code[key], key=lambda r: r["period"], reverse=True)
             latest = group[0]
-            prev = group[1] if len(group) > 1 else None
+            # Prior observations from another provider can represent a different instrument.
+            prev = next((r for r in group[1:] if r["source"] == latest["source"]
+                         and r["unit"] == latest["unit"]), None)
             prev_value = prev["value"] if prev else None
             change_pct = None
             if (
@@ -253,28 +251,18 @@ class MacroDataService:
         start_date: date | None = None,
         end_date: date | None = None,
         limit: int = 500,
+        source: str | None = None,
+        region: str | None = None,
     ) -> dict[str, Any] | None:
-        """Return the time-series for any upserted (code, region) — pure DB lookup.
-
-        Used by the API as the fallback path when a code is not in the
-        static FRED registry (e.g. ``global_hsi`` upserted by the
-        yfinance/akshare global-indices job).  Returns None if no
-        observations exist for the code at all.
-
-        Picks one row per ``period`` (preferring the highest ``source``
-        alphabetically as a stable tie-breaker) so multiple sources
-        for the same code do not duplicate points on the chart.
-        """
-        from sqlalchemy import select
-
-        # Identify the (region, source) pairs that have data for this
-        # code so we can pick the right one to display.
-        first_row = (
-            self.db.query(MacroIndicator)
-            .filter(MacroIndicator.code == code)
-            .order_by(MacroIndicator.period.desc())
-            .first()
-        )
+        """Read a single source, region and unit. Never substitute a missing selection."""
+        candidates = self.db.query(MacroIndicator).filter(MacroIndicator.code == code)
+        if source:
+            candidates = candidates.filter(MacroIndicator.source == source)
+        if region:
+            candidates = candidates.filter(MacroIndicator.region == region)
+        first_row = candidates.order_by(
+            MacroIndicator.period.desc(), MacroIndicator.source.desc(), MacroIndicator.region
+        ).first()
         if first_row is None:
             return None
 
@@ -283,6 +271,7 @@ class MacroDataService:
             .where(MacroIndicator.code == code)
             .where(MacroIndicator.region == first_row.region)
             .where(MacroIndicator.source == first_row.source)
+            .where(MacroIndicator.unit == first_row.unit)
         )
         if start_date:
             stmt = stmt.where(MacroIndicator.period >= start_date)
@@ -415,6 +404,7 @@ def _to_latest(
         source=row["source"],
         period=period_date,
         fetched_at=fetched_at_dt,
+        code=row["code"],
     )
     return {
         "code": row["code"],
@@ -436,23 +426,29 @@ def _compute_freshness_hint(
     source: str | None,
     period: date | None,
     fetched_at: datetime | None,
+    code: str = "",
 ) -> str | None:
-    """Return a localized "why is this stale" hint for FRED-sourced rows.
-
-    The dashboard and /macro tiles use this string to badge tiles whose
-    period is older than ``today - 1 day`` so readers understand why a
-    FRED weekly FX rate hasn't updated since last Friday.
-    """
-    if not source or period is None:
+    """Conservative observation-age checks. Re-fetching old records does not refresh them."""
+    if not source or not period:
         return None
-    if source.lower() != "fred":
+    days = (datetime.now(ZoneInfo("Asia/Shanghai")).date() - period).days
+    if source.lower() == "akshare":
+        if code.startswith("shibor_"):
+            threshold = 14
+        elif code == "gdp_yoy":
+            threshold = 160
+        elif code in {"cpi_yoy", "cpi_mom", "ppi_yoy", "m2_yoy", "pmi_manufacturing"}:
+            threshold = 75
+        else:
+            return None  # Event-driven policy rates have no fixed publication interval.
+    elif source.lower() == "fred" and code in {
+        "global_usdjpy", "global_dxy", "usd_cny", "usd_eur",
+        "global_wti", "global_brent", "global_sp500", "global_nasdaq", "global_dow",
+        "us_vix", "us_dgs2", "us_dgs10", "us_dgs30",
+    }:
+        threshold = 14
+    else:
         return None
-    today = date.today()
-    lag_days = (today - period).days
-    if lag_days <= 1:
+    if days <= threshold:
         return None
-    days = "7+" if lag_days >= 7 else str(lag_days)
-    return (
-        f"FRED 数据为 H.10 周度发布，约延迟 1 天；当前最新期 {period.isoformat()}"
-        f"（滞后 {days} 天）。"
-    )
+    return f"最近记录 {period.isoformat()}，距今 {days} 天，已超过 {threshold} 天复核阈值。仅作历史参考。"

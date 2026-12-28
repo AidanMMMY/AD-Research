@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +15,7 @@ class PaperAccountCreate(BaseModel):
     """Request body to create a new paper-trade account."""
 
     name: str = Field(..., max_length=100, description="Account label")
+    currency: Literal["USD", "CNY", "USDT"] = "USD"
     initial_balance: Decimal = Field(
         default=Decimal("10000"), ge=100, description="Starting USDT balance"
     )
@@ -28,6 +30,7 @@ class PaperAccountOut(BaseModel):
     name: str
     initial_balance: Decimal
     cash: Decimal
+    scheduled_since: datetime | None = None
     currency: str
     status: str
     created_at: datetime | None = None

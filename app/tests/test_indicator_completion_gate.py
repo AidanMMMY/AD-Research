@@ -526,7 +526,7 @@ def test_paper_trade_auto_failure_logged_and_counted(gate_db, monkeypatch, caplo
         def __init__(self, db):
             pass
 
-        def get_accounts(self):
+        def scheduled_accounts(self):
             return [SimpleNamespace(id=11), SimpleNamespace(id=12)]
 
         def auto_trade_from_signals(self, account_id, *, scheduler_lease):
@@ -879,7 +879,7 @@ def test_paper_lease_loss_stops_before_next_account(gate_db, monkeypatch):
         raise sched.PaperLeaseLost()
 
     monkeypatch.setattr(
-        PaperTradingService, "get_accounts", lambda _: [SimpleNamespace(id=i) for i in (1, 2)]
+        PaperTradingService, "scheduled_accounts", lambda _: [SimpleNamespace(id=i) for i in (1, 2)]
     )
     monkeypatch.setattr(PaperTradingService, "auto_trade_from_signals", lose_lease)
     with pytest.raises(sched.PaperLeaseLost):

@@ -42,6 +42,7 @@ class PaperTradeAccount(Base):
     id = Column(Integer, primary_key=True, autoincrement=True, comment="Auto-increment account ID")
     user_id = Column(Integer, nullable=False, comment="Owner user ID")
     name = Column(String(100), nullable=False, comment="Human-readable account label")
+    scheduled_since = Column(DateTime(timezone=True), nullable=True)
     initial_balance = Column(DECIMAL(18, 4), nullable=False, default=10000, comment="Starting USDT balance")
     cash = Column(DECIMAL(18, 4), nullable=False, comment="Available USDT cash")
     currency = Column(String(10), nullable=False, default="USDT", comment="Quote currency")

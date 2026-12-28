@@ -24,7 +24,7 @@ export const primary: WorkspaceGroup[] = [
   ]},
   {label:'发现', short:'发现', icon:'FilterOutlined', tasks:[
     {label:'标的库', paths:['/instruments']},
-    {label:'筛选与排名', paths:['/screen','/scores']},
+    {label:'筛选与排名', paths:['/screen','/scores','/discovery-editions']},
     {label:'多标的分析', paths:['/comparison','/correlation','/holdings-overlap']},
   ]},
   {label:'研究', short:'研究', icon:'ReadOutlined', tasks:[
@@ -73,10 +73,43 @@ export const sectionTitles: Record<string,string> = {
   '/filing-changes':'变化对比', '/holdings-overlap':'持仓重叠', '/sentiment':'市场情绪',
 };
 
+// The desk uses ?symbol= for a new draft. Existing cases travel with a
+// distinct code and ID, never a thesis, private assumptions or a return URL.
+export function deskSelection(id: number, code: string, view: string) {
+  return new URLSearchParams({ view, case: String(id), case_code: code });
+}
+
+function researchPath(target: string, current: string, query: URLSearchParams) {
+  const fromDesk = current === '/research-desk';
+  const id = query.get(fromDesk ? 'case' : 'from_case');
+  const code = query.get(fromDesk ? 'case_code' : 'symbol');
+  const view = query.get(fromDesk ? 'view' : 'from_view');
+  const carry = new URLSearchParams();
+  const origin = id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) &&
+    code && /^[A-Za-z0-9^][A-Za-z0-9._^-]{0,31}$/.test(code);
+  if (origin) {
+    const tab = view === 'archived' || view === 'pending' ? view : 'active';
+    if (target === '/research-desk') return target + '?' + deskSelection(Number(id), code, tab);
+    carry.set('symbol', code);
+    carry.set('from_case', id);
+    carry.set('from_view', tab);
+  } else if (target !== '/research-desk' && query.get('symbol')) {
+    carry.set('symbol', query.get('symbol')!);
+  }
+  return target + (carry.size ? '?' + carry : '');
+}
+
 export function relatedPath(target: string, current: string, query: URLSearchParams) {
   const carry = new URLSearchParams();
   const from = taskFor(current)?.task;
   if (!from?.paths.includes(target)) return target;
+  if (from.paths.includes('/research-desk')) return researchPath(target, current, query);
+  if (target === '/discovery-editions' || current === '/discovery-editions') {
+    const value = query.get('market');
+    if (value === 'US' || value === 'us') return target + '?market=' + (target === '/scores' ? 'us' : 'US');
+    if (value === 'A股' || value === 'cn_a') return target + '?market=' + (target === '/scores' ? 'cn_a' : 'A股');
+    return target;
+  }
   if (from.paths.includes('/fund-flow')) {
     const date = query.get('date');
     const nonTrading = current === '/microstructure' && ['releases','hsgt'].includes(query.get('tab') || '');
@@ -85,7 +118,6 @@ export function relatedPath(target: string, current: string, query: URLSearchPar
   const keys = from.paths.includes('/comparison') ? ['codes']
     : from.paths.includes('/cninfo-reports') && target !== '/sec-filings' ? ['symbol','type']
     : from.paths.includes('/screen') ? ['market','template_id']
-    : from.paths.includes('/research-desk') && target !== '/research-desk' ? ['symbol']
     : [];
   for (const key of keys) {
     const value = query.get(key);

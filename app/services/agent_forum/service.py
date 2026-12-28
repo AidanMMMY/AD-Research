@@ -123,7 +123,7 @@ def published():
         .correlate(Topic)
         .scalar_subquery()
     )
-    return Topic.shared.is_(True) & count.between(len(protocol.ROLES), len(protocol.TURNS))
+    return Topic.shared.is_(True) & (count >= len(protocol.ROLES))
 
 
 def highlights(db):
@@ -145,7 +145,8 @@ def highlights(db):
             "id": t.id,
             "title": t.source["question"],
             "label": t.source["label"],
-            "next": questions[t.id]["next"],
+            "next": questions[t.id]["next"] or questions[t.id]["body"][:100],
+            **({"comment": True} if not questions[t.id]["next"] else {}),
         }
         for t in rows
     ]
@@ -178,6 +179,7 @@ def board(db, user, page=1, focus=None):
             groups[entry.topic].append(entry)
     result = {
         "owner": owner,
+        "free_glm": protocol.public_tools.glm_enabled(),
         "topics": [
             read_topic(t, user, [e for e in groups[t.id] if e.seq <= t.version]) for t in rows
         ],
@@ -253,7 +255,7 @@ def command(db, user, key, action, version, via="web"):
         )
     elif action == "reply":
         entries = ledger(db, t)
-        if not t.shared or not len(protocol.ROLES) <= len(posts(entries)) < len(protocol.TURNS):
+        if not t.shared or len(posts(entries)) < len(protocol.ROLES):
             raise HTTPException(409, "当前讨论无法追加回复")
         append(db, t, "reply", {"via": via})
     else:
@@ -287,7 +289,20 @@ def _turn(key, seq):
             if e.kind in {"opened", "resumed", "reply"}
         )
         source = t.source
-        role, kind, _ = protocol.TURNS[len(previous)]
+        seat = protocol.speaker(len(previous), [key, seq])
+        role, kind, _ = seat
+        choices = []
+        snapshots = []
+        if automatic and len(previous) >= len(protocol.ROLES):
+            from app.services.agent_forum.automation import eligible
+
+            for candidate, history in eligible(db, owner):
+                if candidate.id != key:
+                    snapshots.append((candidate.id, candidate.version))
+                    choices.append((candidate.source, history))
+                if len(choices) >= 2:
+                    break
+        free = protocol.public_tools.glm_enabled() and (len(previous) == 1 or role == "跨界观察员")
         if len(previous) in (0, 3):
             role = source["label"] + "观察员" if source["category"] == "专题" else "自由漫游者"
         meta = {
@@ -296,7 +311,7 @@ def _turn(key, seq):
             "workflow": kind,
             "protocol": protocol.VERSION,
             "release": os.getenv("GIT_SHA", "unknown")[:40],
-            "plan": "MiniMax Token Plan",
+            "plan": "GLM free API" if free else "MiniMax Token Plan",
             "blind": len(previous) == 1,
         }
         try:
@@ -319,7 +334,7 @@ def _turn(key, seq):
     # No SQL transaction is held during a network call.
     post = None
     try:
-        outcome, post = protocol.speak(owner, source, previous, meta)
+        outcome, post = protocol.speak(owner, source, previous, meta, seat, choices)
     except trial.SlotDeferred as exc:
         outcome = exc.reason
     except trial.TrialPaused:
@@ -330,6 +345,26 @@ def _turn(key, seq):
         t = db.scalar(select(Topic).filter_by(id=key).with_for_update())
         if not t or t.version != attempt or not t.active:
             return None
+        # A single leased attempt may select another public thread. Commit the
+        # handoff and post together, never spend a second attempt on routing.
+        chosen = post.pop("_thread", 1) if post else 1
+        if chosen != 1:
+            dest, version = snapshots[chosen - 2]
+            target = db.scalar(
+                select(Topic).filter_by(id=dest, owner=t.owner, shared=True).with_for_update()
+            )
+            if not target or target.version != version or target.active:
+                post, outcome = None, "rejected"
+            else:
+                previous = choices[chosen - 2][1]
+                meta["turn"] = len(previous) + 1
+                append(db, t, "redirected", {**meta, "attempt": attempt, "destination": dest})
+                t.active = None
+                t = target
+                append(
+                    db, t, "reply", {"via": "scheduler", "from_topic": key, "from_attempt": attempt}
+                )
+                meta["origin"] = key
         if post:
             post.update(
                 role=role,

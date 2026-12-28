@@ -11,6 +11,15 @@ from app.models.etl import StrategyConfig
 from app.strategies.base import StrategyRegistry
 
 
+class InvalidStrategyConfig(ValueError):
+    """The requested configuration cannot be saved or run."""
+
+
+def _require_registered(strategy_type: str) -> None:
+    if StrategyRegistry.get(strategy_type) is None:
+        raise InvalidStrategyConfig("未注册的策略类型，请从策略库选择可用的模板")
+
+
 class StrategyService:
     """Service for strategy configuration management."""
 
@@ -62,18 +71,11 @@ class StrategyService:
         strategy_type: str,
         params: dict[str, Any],
         is_active: bool = True,
-        user_id: int | None = None,
+        *,
+        user_id: int,
     ) -> dict[str, Any]:
         """Create a new strategy configuration."""
-        # Validate that strategy_type is registered. Prevents users from
-        # saving zombie configs that silently fail at runtime (see P0 review).
-        from app.strategies.base import StrategyRegistry
-        available = list(StrategyRegistry.list_all().keys())
-        if strategy_type not in available:
-            raise ValueError(
-                f"未注册的策略类型: {strategy_type!r}。"
-                f"可用类型: {', '.join(sorted(available))}"
-            )
+        _require_registered(strategy_type)
         strategy = StrategyConfig(
             user_id=user_id,
             name=name,
@@ -85,7 +87,7 @@ class StrategyService:
         self.db.add(strategy)
         self.db.commit()
         self.db.refresh(strategy)
-        return self.get_strategy(strategy.id)
+        return self.get_strategy(strategy.id, user_id=user_id)
 
     def update_strategy(self, strategy_id: int, user_id: int, **kwargs) -> dict[str, Any] | None:
         """Update a strategy configuration."""
@@ -95,12 +97,17 @@ class StrategyService:
         ).first()
         if not strategy:
             return None
+        # Validate the entire patch before mutating a persistent object.
+        if any(key != "description" and value is None for key, value in kwargs.items()):
+            raise InvalidStrategyConfig("名称、类型、参数和启用状态不能为 null")
+        if "strategy_type" in kwargs:
+            _require_registered(kwargs["strategy_type"])
         for key, value in kwargs.items():
-            if hasattr(strategy, key):
+            if key in {"name", "description", "strategy_type", "params", "is_active"}:
                 setattr(strategy, key, value)
         self.db.commit()
         self.db.refresh(strategy)
-        return self.get_strategy(strategy.id)
+        return self.get_strategy(strategy.id, user_id=user_id)
 
     def delete_strategy(self, strategy_id: int, user_id: int) -> bool:
         """Delete a strategy configuration."""

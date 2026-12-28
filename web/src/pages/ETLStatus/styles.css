@@ -6,27 +6,10 @@
 
 /* ---- Mobile (≤767px): table → hairline row-list (direction A) ---- */
 @media (max-width: 767px) {
-  /* Filter controls become a single-row horizontal scroller. */
   .etl-status__filters .filter-toolbar__filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    width: 100%;
-  }
-  .etl-status__filters .filter-toolbar__filters::-webkit-scrollbar {
-    display: none;
-  }
-  .etl-status__filters .filter-toolbar__filters > * {
-    flex: 0 0 auto;
-  }
-  .etl-status__filters .ant-input-affix-wrapper,
-  .etl-status__filters .admin-filter-input {
-    min-width: 180px;
-  }
-  .etl-status__filters .ant-select,
-  .etl-status__filters .admin-filter-select {
-    min-width: 130px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(106px, 35%);
+    align-items: center;
   }
 
   .etl-mrow__main {

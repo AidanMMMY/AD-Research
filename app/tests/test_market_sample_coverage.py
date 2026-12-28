@@ -156,3 +156,13 @@ def test_isolate_only_legacy_quote_signature_and_matching_scores(db_session):
         MarketFundFlowPipeline(db_session, DAY)._aggregate_individual(DAY, ".SZ")["main_net_inflow"]
         == 6
     )
+
+
+def test_sparse_market_rerun_preserves_prior_dated_observation(db_session):
+    from app.models.fund_flow import MarketFundFlow
+
+    job = MarketFundFlowPipeline(db_session, target_date=DAY)
+    row = {"trade_date": DAY, "market": "ALL", "source": "akshare"}
+    assert job._upsert_market([{**row, "main_net_inflow": 3}]) == 1
+    assert job._upsert_market([row]) == 0
+    assert db_session.query(MarketFundFlow).one().main_net_inflow == 3

@@ -198,6 +198,7 @@ class MiniMaxProvider(LLMProvider):
             event["requested"] = self.model
         compact = (is_m3 or self.model == _RATING_MODEL) and event.get("kind") in {
             "research",
+            "chat",
             "summary",
             "translate",
             "article",

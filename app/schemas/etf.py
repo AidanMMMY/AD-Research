@@ -21,6 +21,17 @@ class ETFInfoBase(BaseModel):
     status: str = "active"
 
 
+class USProfile(BaseModel):
+    source: Literal["yfinance"]
+    kind: Literal["COMMON", "ADS"]
+    issuer: str
+    observed_at: datetime
+    quote_at: datetime
+    price_usd: float
+    shares_outstanding: int | None = None
+    market_cap_usd: int | None = None
+
+
 class ETFInfoResponse(ETFInfoBase):
     model_config = ConfigDict(from_attributes=True)
     created_at: datetime | None = None
@@ -31,6 +42,7 @@ class ETFInfoResponse(ETFInfoBase):
     sector: str | None = None
     industry: str | None = None
     market_cap: float | None = None
+    us_profile: USProfile | None = None
     country: str | None = None
     # A-share listing market (上海/深圳/北京) and board (主板/创业板/科创板/北交所).
     # Both fields are nullable; only populated for A-share instruments.

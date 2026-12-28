@@ -128,6 +128,7 @@ export interface EtfListParams {
 }
 
 export interface SignalListParams {
+  guard_ranking?: boolean;
   page?: number;
   page_size?: number;
   trade_date?: string;
@@ -137,7 +138,13 @@ export interface SignalListParams {
 
 /** Backend list endpoints wrap rows in an envelope `{items, total, ...}`. */
 export type EtfCoverage = { shares: number; estimates: number; premiums: number };
-export type ListEnvelope<T> = T[] | { items: T[]; total?: number; coverage?: EtfCoverage };
+export type ListEnvelope<T> = T[] | {
+  items: T[];
+  total?: number;
+  coverage?: EtfCoverage;
+  signal_coverage?: Record<'main' | 'margin' | 'shareholder' | 'lhb' | 'block', number>;
+  ranking_paused?: boolean;
+};
 
 /** Unwrap a list endpoint body into a plain row array, tolerating both shapes. */
 function unwrapList<T>(data: ListEnvelope<T> | null | undefined): T[] {
@@ -231,6 +238,8 @@ export function useFlowPage<T, P extends object>(
       return {
         items, total: Array.isArray(data) ? items.length : data.total ?? items.length,
         coverage: Array.isArray(data) ? undefined : data.coverage,
+        signalCoverage: Array.isArray(data) ? undefined : data.signal_coverage,
+        rankingPaused: !Array.isArray(data) && data.ranking_paused,
       };
     },
     enabled,

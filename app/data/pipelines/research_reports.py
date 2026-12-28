@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.data.providers.eastmoney_research_provider import EastMoneyResearchProvider
+from app.data.providers.sellside_directory import supplement
 from app.services.research_report_service import ResearchReportService
 
 logger = logging.getLogger(__name__)
@@ -56,12 +57,21 @@ class ResearchReportsPipeline(ETLPipeline):
             records = self.extract()
             upserts = self.transform(records)
             written = self.load(upserts)
+            extra = supplement(self.db)
+            written += extra.get("inserted", 0)
             result.records = written
+            if extra["status"] not in {"success", "disabled", "already_attempted", "not_due"}:
+                result.warnings.append("supplemental directory: " + extra["status"])
+            if self.service.conflict_count:
+                result.warnings.append("incompatible report keys withheld")
             stats = self.provider.last_batch
             if self._log is not None:
-                self._log.extra_data = {"symbols": stats, "raw_rows": len(records)}
+                self._log.extra_data = {
+                    "symbols": stats, "raw_rows": len(records),
+                    "withheld": self.service.conflict_count, "report_rc": extra,
+                }
             # Do not retry an entire batch of up to 200 source lookups.
-            if stats.get("failed") and stats["failed"] == stats["attempted"]:
+            if not written and stats.get("failed") and stats["failed"] == stats["attempted"]:
                 result.error = result.defer_retry = "all_attempted_symbols_failed"
                 self._update_log(status="failed", records=written, error=result.error)
                 return result

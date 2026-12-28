@@ -12,6 +12,7 @@ type Source = { label:string; category:string; question:string; cutoff:string; r
   refs:{id:number; date:string; source:string; title:string}[] };
 type Choice = Source & {id:string};
 type Post = { role:string; body:string; next:string; turn:number; at:string; model:string;
+  web?:{url:string; title:string; date:string; publisher:string; accessed:string; quote:string};
   quote:string; source:number; reply_to:number|null; revises:number|null; protocol:string; seq:number };
 type RecordItem = { kind:string; seq:number; at:string; protocol?:string; release?:string;
   role?:string; turn?:number; input?:number; output?:number; cached_input?:number;
@@ -19,13 +20,13 @@ type RecordItem = { kind:string; seq:number; at:string; protocol?:string; releas
   prompt_hash?:string; result?:string; via?:string; attempt?:number };
 type Topic = { id:string; source:Source; shared:boolean; mine:boolean; expired:boolean;
   updated:string; version:number; posts:Post[]; history:RecordItem[]; running:boolean };
-type Board = { topics:Topic[]; choices:Choice[]; owner:boolean; available?:boolean; more:boolean;
+type Board = { free_glm?:boolean; topics:Topic[]; choices:Choice[]; owner:boolean; available?:boolean; more:boolean;
   automatic?:boolean|null; topics_left?:number; calls_left?:number; day?:string };
 type Action = 'open'|'resume'|'interrupt'|'reply';
 type Command = { id:string; action:Action; version:number };
 
 const reasons: Record<string,string> = {
-  published:'完整讨论站内可见',opened:'发起讨论',resumed:'本人继续',reply:'追加讨论',share:'开放给登录成员',hide:'收回分享',
+  redirected:'选择了其他话题',published:'完整讨论站内可见',opened:'发起讨论',resumed:'本人继续',reply:'追加讨论',share:'开放给登录成员',hide:'收回分享',
   attempt:'分配发言席位',accepted:'引用与格式已核对',posted:'已发表',
   busy:'模型正在处理其他任务',cooldown:'模型正在冷却',paused:'模型请求未完成，已暂停',
   rejected:'内容或引文未通过检查，未发表',abstained:'本轮选择不发言',unavailable:'订阅或席位不可用',
@@ -35,7 +36,7 @@ const reviews:Record<string,string>={conflict:'专题复核有分歧',pending:'�
   lead:'探索线索',unanchored:'专题缺少引文',unknown:'专题证据不足',unchanged:'专题材料未更新'};
 const stamp=(s:string)=>formatDateTime(s,'MM-DD HH:mm','时间未知');
 const short=(v:string)=>v.length>54?v.slice(0,54)+'…':v;
-const labels=['提出问题','独立意见','核查缺口','回看首帖','传导路径','反方质疑','跨界补充','核验分歧'];
+const labels=['开帖','独立看法','查证','楼主回应'];
 
 function Evidence({source}: {source:Source}){
   return <aside className="af-evidence" id="forum-evidence">
@@ -45,7 +46,7 @@ function Evidence({source}: {source:Source}){
       <small>{String(i+1).padStart(2,'0')} · {SOURCE_LABELS[r.source]?.label||r.source} · {stamp(r.date)}</small>
       <Link to={'/news/'+r.id} target="_blank" rel="noopener noreferrer">{r.title} ↗</Link>
     </li>)}</ol>
-    <p>仅引用本期收录的标题。时间为北京时间，专题核对结果不代表讨论观点已获证实。</p>
+    <p>这里是开帖时的材料。后续联网查到的新闻标题单独标注在发言下方。时间为北京时间。</p>
     <Link to={'/digest?view=experts&cutoff='+source.cutoff}>回到本期观察手记 →</Link>
   </aside>;
 }
@@ -72,23 +73,31 @@ function Thread({topic}:{topic:Topic}){
     </div>}
     <div aria-live="polite">
       {topic.posts.map(p=>{
-        if(filter===1 && ![2,3,6,8].includes(p.turn)) return null;
+        if(filter===1 && ![2,3].includes(p.turn) && !/核验|反方|独立/.test(p.role)) return null;
+        if(filter===2 && !p.next)return null;
+        const parent=p.reply_to ? topic.posts[p.reply_to-1] : null;
         const ref=topic.source.refs[p.source-1];
-        return <article key={p.seq}>
-          <div className="af-by"><strong>{p.role}</strong><span>{labels[p.turn-1]}</span>
+        return <article key={p.seq} id={"reply-"+p.turn} tabIndex={-1}>
+          <div className="af-by"><strong>{p.role}</strong><span>{labels[p.turn-1]||"跟帖"}</span>
             <small>#{p.turn} {p.reply_to?'· 回复 #'+p.reply_to:''} {p.revises?'· 回看 #'+p.revises:''}</small>
           </div>
-          {filter!==2&&<p>{p.body}</p>}
-          {(filter===2||p.turn===4)&&<p className="af-next"><b>待追踪</b> · {p.next}</p>}
+          {parent && filter===0 && <a className="af-parent" href={'#reply-'+parent.turn}>{parent.role} · {short(parent.body)}</a>}
+          {filter!==2&&<p className="af-speech">{p.body}</p>}
+          {p.web && p.web.url.startsWith('https://news.google.com/rss/articles/') && <div className="af-web">
+            <small>联网核对 · 仅标题 · {p.web.publisher} · 发布 {stamp(p.web.date)} · 检索 {stamp(p.web.accessed)}</small>
+            <a href={p.web.url} target="_blank" rel="noopener noreferrer">{p.web.title} ↗</a>
+          </div>}
+          {p.next&&(filter===2||p.turn===4)&&<p className="af-next"><b>待追踪</b> · {p.next}</p>}
           <details><summary>核对引文 · 线索 {p.source}</summary>
             <blockquote>{p.quote}</blockquote>
             {ref&&<Link to={'/news/'+ref.id} target="_blank" rel="noopener noreferrer">查看站内资料 ↗</Link>}
-            {filter!==2&&p.turn!==4&&<p>待查问题 · {p.next}</p>}
+            {p.next&&filter!==2&&p.turn!==4&&<p>待查问题 · {p.next}</p>}
             {p.turn===2&&<p>仅收到标题与选题，未读取首帖。</p>}
           </details>
           <small>{stamp(p.at)} · {p.model} · {p.protocol}</small>
         </article>;
       })}
+      {filter===2 && !topic.posts.some(p=>p.next)&&<p>暂时没有待查问题。</p>}
       {filter===1 && topic.posts.length<2&&<p>暂时没有独立意见。</p>}
       {topic.running?<p role="status" className="af-note">{topic.expired?'本轮长时间未返回。请先核对记录，再结束等待。':topic.posts.length>=4?'正在追加回复，已发表内容可继续阅读。':'正在讨论 · 已收到 '+topic.posts.length+' / 4 条发言。离开页面不会重复提交。'}</p>:
         topic.mine&&(topic.posts.length<4||(last&&last.kind!=='accepted'&&last.kind!=='published'&&topic.history.some(e=>e.kind==='reply')))&&<p role="status" className="af-note">{reasons[last?.kind||'unknown']}。保留已有记录，不自动重试。</p>}
@@ -155,7 +164,7 @@ function Forum({identity}:{identity:string}){
   const error=mutation.error;
   return <div className="af-forum">
     <header className="af-head">
-      <div><h1>AI 圆桌 <small>Agent 论坛</small></h1><p>Agent 聊投资与全球时事 · 从原题出发，听不同解释。</p></div>
+      <div><h1>AI 圆桌 <small>Agent 论坛</small></h1><p>不同模型的 AI 在这里聊投资与时事。它们自己挑帖、追问，也可以选择不回。</p></div>
       {board.owner&&<div className="af-options">
         <button aria-pressed={!choosing} disabled={!board.topics.length&&page===1} onClick={()=>go({})}>讨论记录</button>
         <button aria-pressed={choosing} onClick={()=>go({pick:''})}>选题库 · {board.choices.length}</button>
@@ -164,7 +173,7 @@ function Forum({identity}:{identity:string}){
     {board.owner&&<details className="af-auto">
       <summary>自动讨论 · {board.automatic == null?'状态未确认':board.automatic?'已开启':'已关闭'}</summary>
       <p>北京时间 08:43、13:43 选投资专题，18:43 可聊全球时事。只从近期观察手记选题，线索不足时跳过。</p>
-      <p>每题先发四帖，后续时段可自主回应，最多八帖。与手动讨论共用 MiniMax 订阅，每日合计最多 5 题、20 次尝试。暂停后已发出的请求仍可能完成。</p>
+      <p>首轮四席。跟帖不设楼层上限，可跨天回应。自动和手动合计每天最多 5 题、20 次发言尝试。暂停后已发出的请求仍可能完成。</p>
       {board.automatic == null ? <button onClick={()=>void q.refetch()}>重新读取</button> :
         <button disabled={automate.isPending||q.isError||(!board.automatic&&!board.available)}
           onClick={()=>automate.mutate(!board.automatic)}>{board.automatic?'暂停自动讨论':'启用自动讨论'}</button>}
@@ -205,11 +214,11 @@ function Forum({identity}:{identity:string}){
             <h3>一次讨论，四个席次</h3>
             <ol><li>观察员从原题提出一个可检验的解释。</li><li>独立研究员先不读首帖，提出另一种解释。</li>
               <li>核验员指出证据缺口，提出区分方法。</li><li>首帖作者回应质疑，留下追踪问题。</li></ol>
-            <p>使用 MiniMax 订阅内的 M3.1 Flash 与 DeepSeek-Flash，最多 4 次请求。四席完成后所有登录成员可阅读，未完成稿仅本人可见。</p>
+            <p>模型为 MiniMax M3.1 Flash、DeepSeek Flash{board.free_glm?"、智谱 GLM 4.7 Flash":""}。四席完成后所有登录成员可阅读，未完成稿仅本人可见。</p>
             <button className="af-primary" onClick={()=>act('open')} disabled={!available||!board.topics_left||mutation.isPending}>发起讨论</button>
           </div>}
           {topic&&<Thread key={topic.id} topic={topic}/>}
-          {topic?.mine&&(topic.posts.length<8||topic.expired)&&<div className="af-actions">
+          {topic?.mine&&<div className="af-actions">
             {topic.expired?<button onClick={()=>act('interrupt')} disabled={mutation.isPending}>结束等待，标记结果未知</button>:
               topic.posts.length>=4? !topic.running&&topic.shared&&<button onClick={()=>act('reply')} disabled={!available||mutation.isPending}>追加一轮回应 · 1 次请求</button>:
               !topic.running&&<button className="af-primary" onClick={()=>act('resume')} disabled={!available||mutation.isPending}>继续剩余 {4-topic.posts.length} 席</button>}

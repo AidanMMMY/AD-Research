@@ -56,6 +56,7 @@ def list_accounts(
                 initial_balance=acct.initial_balance,
                 cash=acct.cash,
                 currency=acct.currency,
+                scheduled_since=getattr(acct, "scheduled_since", None),
                 status=acct.status,
                 created_at=acct.created_at,
                 total_value=total_value,
@@ -72,9 +73,10 @@ def create_account(
     current_user=Depends(get_current_user),
     service: PaperTradingService = Depends(get_paper_trading_service),
 ):
-    """Create a new paper-trade account with an initial USDT balance."""
+    """Create a new paper-trade account with an initial virtual balance."""
     account = service.create_account(
         name=data.name,
+        currency=data.currency,
         initial_balance=data.initial_balance,
         user_id=current_user.id,
     )
@@ -84,12 +86,26 @@ def create_account(
         initial_balance=account.initial_balance,
         cash=account.cash,
         currency=account.currency,
+        scheduled_since=getattr(account, "scheduled_since", None),
         status=account.status,
         created_at=account.created_at,
         total_value=account.cash,
         total_pnl=Decimal("0"),
         pnl_pct=Decimal("0"),
     )
+
+
+@router.put("/accounts/{account_id}/schedule")
+def set_schedule(
+    account_id: int,
+    enabled: bool,
+    current_user=Depends(get_current_user),
+    service: PaperTradingService = Depends(get_paper_trading_service),
+):
+    account = service.set_schedule(account_id, current_user.id, enabled)
+    if not account:
+        raise HTTPException(404, "未找到可用账户")
+    return {"enabled": account.scheduled_since is not None}
 
 
 @router.get("/accounts/{account_id}", response_model=PaperAccountOut)
@@ -114,6 +130,7 @@ def get_account(
         initial_balance=account.initial_balance,
         cash=account.cash,
         currency=account.currency,
+        scheduled_since=getattr(account, "scheduled_since", None),
         status=account.status,
         created_at=account.created_at,
         total_value=pnl["total_equity"] if pnl else None,

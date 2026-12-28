@@ -27,6 +27,16 @@ export interface InstrumentInfo {
   sector?: string;
   industry?: string;
   market_cap?: number;
+  us_profile?: {
+    source: 'yfinance';
+    kind: 'COMMON' | 'ADS';
+    issuer: string;
+    observed_at: string;
+    quote_at: string;
+    price_usd: number;
+    shares_outstanding?: number | null;
+    market_cap_usd?: number | null;
+  } | null;
   country?: string;
   /** A-share listing market (上海/深圳/北京) — null for non-A-share instruments. */
   listing_market?: string | null;

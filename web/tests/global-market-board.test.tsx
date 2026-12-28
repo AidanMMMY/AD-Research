@@ -34,10 +34,10 @@ it('keeps point-in-time changes independent of trend and reuses the same event c
   expect(await screen.findByRole('link',{name:/央行公告/})).toHaveAttribute('href','/news/1');
   expect(screen.getByText('12-26 07:33')).toBeInTheDocument();
   expect(screen.getByText('央行 · wire')).toBeInTheDocument();
-  expect(container.querySelector('a[href="/global/us_dgs10"] .quote-move')).toHaveTextContent('-5.0bp');
+  expect(container.querySelector('a[href="/global/us_dgs10?source=fred"] .quote-move')).toHaveTextContent('-5.0bp');
   expect(container.querySelector('.gm-indices .quote-move')).toHaveTextContent('-0.93%');
   fireEvent.click(screen.getByRole('button',{name:'近 5 期'}));
-  expect(container.querySelector('a[href="/global/us_dgs10"] .quote-move')).toHaveTextContent('+35.0bp');
+  expect(container.querySelector('a[href="/global/us_dgs10?source=fred"] .quote-move')).toHaveTextContent('+35.0bp');
   expect(container.querySelector('.gm-indices .quote-move')).toHaveTextContent('+7.00%');
   expect(container.querySelector('.gm-indices [data-testid=trend]')).toHaveTextContent('5,5.1,5.2,5.3,5.4,5.35');
   expect(container.querySelector('.gm-indices [data-testid=trend]')).toHaveAttribute('data-color','var(--text-secondary)');
@@ -73,7 +73,7 @@ it('keeps the same quote metadata and event feed across overview, expanded and s
   feed.mockResolvedValue({data:result});
   const {container}=view();
   await screen.findByRole('link',{name:/央行公告/});
-  const byCode=(code:string)=>container.querySelector('a.gm-quote[href="/global/'+code+'"]');
+  const byCode=(code:string)=>container.querySelector('a.gm-quote[href^="/global/'+code+'"]');
   const change=(name:string | RegExp)=>fireEvent.click(screen.getByRole('button',{name}));
   const index=byCode('global_sp500')?.textContent;
   const rate=byCode('us_dgs10')?.textContent;

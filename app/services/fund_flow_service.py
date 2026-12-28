@@ -323,6 +323,7 @@ def list_signals(
     min_score: float | None = None,
     max_score: float | None = None,
     sort: str = "-composite_score",
+    guard_ranking: bool = False,
 ) -> dict[str, Any]:
     page = max(1, page)
     page_size = max(1, min(100, page_size))
@@ -351,7 +352,14 @@ def list_signals(
     # Quarantine legacy 920xxx.SH rows without rewriting historical evidence.
     verified_code = ~FlowSignal.ts_code.like("920___.SH")
     stmt = stmt.where(~suspect, verified_code)
-    count_stmt = select(func.count(FlowSignal.id)).where(~suspect, verified_code)
+    count_stmt = select(
+        func.count(FlowSignal.id),
+        func.count(FlowSignal.main_net_inflow),
+        func.count(FlowSignal.margin_net_change),
+        func.count(FlowSignal.shareholder_count_change),
+        func.count(FlowSignal.lhb_net_buy),
+        func.count(FlowSignal.block_trade_net),
+    ).where(~suspect, verified_code)
 
     if ts_code:
         stmt = stmt.where(FlowSignal.ts_code == ts_code)
@@ -366,12 +374,20 @@ def list_signals(
         stmt = stmt.where(FlowSignal.composite_score <= max_score)
         count_stmt = count_stmt.where(FlowSignal.composite_score <= max_score)
 
+    # Same filters as the list, across every page. Zero is a valid measured amount.
+    total, main, margin, shareholder, lhb, block = db.execute(count_stmt).one()
+    unranked = bool(
+        guard_ranking and total and not main and not margin
+        and not ts_code and sort_col is FlowSignal.composite_score
+    )
+    if unranked:
+        # Without either broad input, only sparse event evidence remains.
+        sort_col, sort_dir = FlowSignal.ts_code, "asc"
     stmt = stmt.order_by(
         (sort_col.desc() if sort_dir == "desc" else sort_col.asc()).nulls_last(),
         FlowSignal.ts_code,
         FlowSignal.trade_date.desc(),
     )
-    total = db.execute(count_stmt).scalar() or 0
     rows = db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).all()
     # Link only this result page, using the complete exchange code and trading date.
     # An absent key is different from a disclosure without a usable daily value.
@@ -399,6 +415,11 @@ def list_signals(
     return {
         "items": items,
         "total": int(total),
+        "signal_coverage": {
+            "main": main, "margin": margin, "shareholder": shareholder,
+            "lhb": lhb, "block": block,
+        },
+        "ranking_paused": unranked,
         "page": page,
         "page_size": page_size,
     }

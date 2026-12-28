@@ -17,13 +17,16 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
 )
+from sqlalchemy.orm import deferred
 
 from app.core.database import Base
 
@@ -96,4 +99,29 @@ class ResearchReport(Base):
         # ts_code, org_name, industry, publish_date. Do NOT re-declare them
         # here — duplicate Index() objects with the same name would clash
         # with the auto-generated ones during Base.metadata.create_all.
+    )
+
+
+class ResearchReportCopy(Base):
+    """Owner-only, separately imported PDF and page text. Never joined by public queries."""
+
+    __tablename__ = "research_report_copies"
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    report_id = Column(Integer, ForeignKey("research_reports.id", ondelete="RESTRICT"), nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    source_ref = Column(String(128), nullable=False)
+    license_ref = Column(String(128), nullable=False)
+    version = Column(String(64), nullable=False)
+    extractor = Column(String(48), nullable=False)
+    file_bytes = deferred(Column(LargeBinary, nullable=False))
+    pages = deferred(Column(JSON, nullable=False))
+    page_count = Column(Integer, nullable=False)
+    blank_count = Column(Integer, nullable=False)
+    imported_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "report_id", "sha256", name="uq_report_copy_owner_report_hash"),
     )

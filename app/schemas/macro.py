@@ -22,6 +22,7 @@ class MacroIndicatorItem(BaseModel):
 class MacroIndicatorLatestItem(MacroIndicatorItem):
     """Indicator metadata plus the most recent observation."""
 
+    freshness_hint: str | None = None
     period: date | None = Field(None, description="Latest observation date")
     value: float | None = Field(None, description="Latest observation value")
     fetched_at: datetime | None = Field(None, description="When this row was last upserted")

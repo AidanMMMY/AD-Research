@@ -105,8 +105,11 @@ class MarketFundFlowPipeline(ETLPipeline):
                 }
             if missing or missing_total:
                 result.warnings.append("incomplete market flow observations")
+            if self.target_date not in target_dates:
+                result.warnings.append(f"target date absent; latest returned {max(target_dates)}")
             self._update_log(
-                status="partial" if missing or missing_total else "success", records=total
+                status="partial" if result.warnings else "success", records=total,
+                error=" / ".join(result.warnings) or None,
             )
             logger.info(
                 "MarketFundFlowPipeline: upserted %d rows (all=%d, derived=%d)",
@@ -242,6 +245,7 @@ class MarketFundFlowPipeline(ETLPipeline):
         excluded = insert(MarketFundFlow).excluded
         stmt = stmt.on_conflict_do_update(
             index_elements=["trade_date", "market"],
+            where=excluded.main_net_inflow.is_not(None) | MarketFundFlow.main_net_inflow.is_(None),
             set_={
                 "close_price": excluded.close_price,
                 "pct_change": excluded.pct_change,
@@ -255,5 +259,4 @@ class MarketFundFlowPipeline(ETLPipeline):
                 "source": excluded.source,
             },
         )
-        self.db.execute(stmt)
-        return len(records)
+        return len(self.db.execute(stmt.returning(MarketFundFlow.trade_date)).all())

@@ -17,7 +17,7 @@ from app.services.paper_trading_service import PaperTradingError, PaperTradingSe
 def paper(db_session, monkeypatch):
     service = PaperTradingService(db_session)
     db_session.add_all(
-        [ETFInfo(code=c, name=c, market="US", instrument_type="STOCK") for c in ("A.US", "B.US")]
+        [ETFInfo(code=c, name=c, market="US", currency="USD", instrument_type="STOCK") for c in ("A.US", "B.US")]
     )
     account = service.create_account("isolated", Decimal("1000"), user_id=1)
     provider = Mock()

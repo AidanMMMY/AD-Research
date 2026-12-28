@@ -74,3 +74,26 @@ it('requires an explicit admin decision for upstream collection', async () => {
   expect(api.post).toHaveBeenCalledWith('/research-reports/refresh');
   expect(api.post).toHaveBeenCalledTimes(1);
 });
+
+it('opens owner-only pages explicitly, pins the selected version and clears it on revocation', async () => {
+  show('user', '已存导读');
+  fireEvent.click(await screen.findByText('样本公司季报点评'));
+  const dialog = within(await screen.findByRole('dialog'));
+  const open = await dialog.findByText('查询个人归档');
+  expect(api.get.mock.calls.filter(([path]) => path.includes('/private-copy'))).toHaveLength(0);
+  const data = {copy_id:33, source_ref:'broker-test', extractor:'test', sha256:'abc',
+    version:'v1', pages:2, page:1, content:'原件第一页', blank_pages:1};
+  api.get.mockResolvedValueOnce({data});
+  fireEvent.click(open);
+  expect(await dialog.findByText('原件第一页')).toBeInTheDocument();
+  api.get.mockResolvedValueOnce({data:{...data,page:2,content:''}});
+  fireEvent.click(dialog.getByRole('button',{name:'下一页'}));
+  expect(await dialog.findByText(/本页未提取到文字/)).toBeInTheDocument();
+  expect(api.get).toHaveBeenLastCalledWith('/research-reports/17/private-copy',
+    expect.objectContaining({params:{page:2,copy_id:33}}));
+  api.get.mockRejectedValueOnce({isAxiosError:true,response:{status:404}});
+  fireEvent.click(dialog.getByRole('button',{name:'上一页'}));
+  expect(await dialog.findByText(/当前账号没有可用的授权原件/)).toBeInTheDocument();
+  expect(dialog.queryByText('下载存档 PDF')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});

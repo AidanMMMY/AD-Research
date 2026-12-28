@@ -15,7 +15,7 @@ from app.schemas.strategy import (
     StrategyUpdate,
 )
 from app.services.strategy_engine import run_strategy_on_universe
-from app.services.strategy_service import StrategyService
+from app.services.strategy_service import InvalidStrategyConfig, StrategyService
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -89,14 +89,17 @@ def create_strategy(
     service: StrategyService = Depends(get_strategy_service),
 ):
     """Create a new strategy."""
-    return service.create_strategy(
-        name=data.name,
-        description=data.description or "",
-        strategy_type=data.strategy_type,
-        params=data.params,
-        is_active=data.is_active,
-        user_id=current_user.id,
-    )
+    try:
+        return service.create_strategy(
+            name=data.name,
+            description=data.description or "",
+            strategy_type=data.strategy_type,
+            params=data.params,
+            is_active=data.is_active,
+            user_id=current_user.id,
+        )
+    except InvalidStrategyConfig as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/{strategy_id}", response_model=StrategyResponse)
@@ -121,7 +124,10 @@ def update_strategy(
 ):
     """Update a strategy."""
     update_data = data.model_dump(exclude_unset=True)
-    strategy = service.update_strategy(strategy_id, user_id=current_user.id, **update_data)
+    try:
+        strategy = service.update_strategy(strategy_id, user_id=current_user.id, **update_data)
+    except InvalidStrategyConfig as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not strategy:
         raise HTTPException(status_code=404, detail="Strategy not found")
     return strategy

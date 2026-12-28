@@ -1,4 +1,5 @@
 import LocalPdf from './LocalPdf';
+import PrivateCopy from './PrivateCopy';
 import './reader.css';
 import { ResearchLinks, Retry } from '@/components/workflow/ResearchTools';
 import { useAuthStore } from '@/stores/auth';
@@ -340,6 +341,7 @@ export default function ResearchReports() {
             <span className="tabular-nums">{record.ts_code}</span>
             <span>{record.name}</span>
             {record.industry && <span>{record.industry}</span>}
+            {record.source === 'tushare_report_rc' && <span>Tushare 盈利预测目录</span>}
           </div>
         </>
       ),
@@ -580,6 +582,7 @@ export default function ResearchReports() {
                       <span className="tabular-nums">{it.ts_code}</span>
                       <span>{it.name}</span>
                       <span>{it.org_name}</span>
+                      {it.source === 'tushare_report_rc' && <span>Tushare 盈利预测目录</span>}
                       <span className="tabular-nums">{it.publish_date ?? NULL_PLACEHOLDER}</span>
                     </div>
                     <GuidePreview report={it}/>
@@ -685,8 +688,10 @@ export default function ResearchReports() {
                   打开研报原文 ↗
                 </Button>
               ) : <strong>暂无可用原文链接</strong>}
-              <span>本站仅收录目录{detail.summary || detail.key_points?.length ? '与导读' : ''}，未存原文</span>
+              <span>目录来源 · {detail.source === 'eastmoney' ? '东方财富' :
+                detail.source === 'tushare_report_rc' ? 'Tushare 盈利预测' + (detail.pdf_url ? ' · 原文链接来自东方财富' : '') : detail.source}</span>
             </div>
+            {detailOpen && <PrivateCopy reportId={detail.id}/>}
             <section>
               <h3>AI 目录导读</h3>
               {detail.summary && <p>{detail.summary}</p>}

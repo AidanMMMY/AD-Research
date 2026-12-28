@@ -118,7 +118,7 @@ def _seed_backtest_result(
     return br
 
 
-def _provider(price: float, code: str = "BTC.US") -> MagicMock:
+def _provider(price: float, code: str = "BTCUSDT") -> MagicMock:
     """Build a BinanceProvider mock that returns ``price`` for every quote."""
     df = pd.DataFrame(
         [
@@ -392,7 +392,7 @@ def test_p2_5_paper_trading_pnl_summary_does_not_call_update_market_values(db_se
     needed either).
     """
     svc = PaperTradingService(db_session)
-    account = svc.create_account("P25", Decimal("10000"), user_id=1)
+    account = svc.create_account("P25", Decimal("10000"), user_id=1, currency="USDT")
 
     with patch.object(svc, "update_market_values") as mock_update, patch.object(
         PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0)
@@ -408,21 +408,21 @@ def test_p2_5_paper_trading_pnl_summary_one_batched_quote_call(db_session, crypt
     not once per position.
     """
     svc = PaperTradingService(db_session)
-    account = svc.create_account("P25B", Decimal("100000"), user_id=1)
+    account = svc.create_account("P25B", Decimal("100000"), user_id=1, currency="USDT")
 
-    # Open positions on both BTC.US and ETH.US so the symbol set is plural
+    # Open positions on both BTCUSDT and ETHUSDT so the symbol set is plural
     with patch.object(PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0)):
-        svc.place_order(account.id, "BTC.US", "BUY", Decimal("0.5"))
-    with patch.object(PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0, "ETH.US")):
-        svc.place_order(account.id, "ETH.US", "BUY", Decimal("1.0"))
+        svc.place_order(account.id, "BTCUSDT", "BUY", Decimal("0.5"))
+    with patch.object(PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0, "ETHUSDT")):
+        svc.place_order(account.id, "ETHUSDT", "BUY", Decimal("1.0"))
     # After the two BUYs, both positions have avg_cost = 100.
 
     # Build a provider mock that returns different prices per symbol
     quotes_df = pd.DataFrame(
         [
-            {"etf_code": "BTC.US", "price": 110.0, "price_change_pct": 0.0,
+            {"etf_code": "BTCUSDT", "price": 110.0, "price_change_pct": 0.0,
              "high": 110.0, "low": 110.0, "volume": 0, "amount": 0},
-            {"etf_code": "ETH.US", "price": 220.0, "price_change_pct": 0.0,
+            {"etf_code": "ETHUSDT", "price": 220.0, "price_change_pct": 0.0,
              "high": 220.0, "low": 220.0, "volume": 0, "amount": 0},
         ]
     )
@@ -436,7 +436,7 @@ def test_p2_5_paper_trading_pnl_summary_one_batched_quote_call(db_session, crypt
     assert multi_mock.fetch_realtime_quotes.call_count == 1
     call_args, _ = multi_mock.fetch_realtime_quotes.call_args
     symbols_arg = call_args[0]
-    assert set(symbols_arg) == {"BTC.US", "ETH.US"}, (
+    assert set(symbols_arg) == {"BTCUSDT", "ETHUSDT"}, (
         f"Expected both symbols in the single batched fetch, got {symbols_arg}"
     )
 
@@ -455,10 +455,10 @@ def test_p2_5_paper_trading_pnl_summary_still_returns_zero_when_provider_fails(
     too).  We assert the contract is preserved.
     """
     svc = PaperTradingService(db_session)
-    account = svc.create_account("P25C", Decimal("10000"), user_id=1)
+    account = svc.create_account("P25C", Decimal("10000"), user_id=1, currency="USDT")
 
     with patch.object(PaperTradingService, "_get_provider_for_code", return_value=_provider(100.0)):
-        svc.place_order(account.id, "BTC.US", "BUY", Decimal("0.1"))
+        svc.place_order(account.id, "BTCUSDT", "BUY", Decimal("0.1"))
 
     broken_mock = MagicMock()
     broken_mock.fetch_realtime_quotes.side_effect = RuntimeError("binance down")

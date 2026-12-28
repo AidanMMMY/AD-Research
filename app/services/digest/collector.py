@@ -630,7 +630,7 @@ def _render_news_line(r: dict[str, Any], with_market: bool = True) -> str:
     if isinstance(published, datetime):
         if published.tzinfo is None:
             published = published.replace(tzinfo=UTC)
-        date_txt = published.astimezone(SHANGHAI).strftime("%Y-%m-%d %H:%M 北京时间")
+        date_txt = published.astimezone(SHANGHAI).strftime("%Y-%m-%d %H:%M") + " 北京时间"
     market_txt = f"{r.get('market')}/" if with_market and r.get("market") else ""
     summary = usable_summary(
         r.get("summary_zh"), source=r.get("source"), title=r.get("title"), title_zh=r.get("title_zh")

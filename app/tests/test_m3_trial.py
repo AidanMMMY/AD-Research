@@ -547,7 +547,7 @@ def test_daily_evidence_size_and_truncation(subscription, monkeypatch, finish):
         assert verdict["status"] == "pending" and verdict["stage"] == "evidence"
         assert verdict["reason"] == "output_truncated" and not verdict["checks"]
         assert calls == ["DeepSeek-Flash"]
-        assert trial.state()["retry_after"] > 0
+        assert trial.state() == {}  # Truncation must not block unrelated jobs.
     else:
         assert verdict["status"] == "passed" and len(verdict["checks"]) == 2
         assert calls == ["DeepSeek-Flash", "MiniMax-M3.1-Flash"]

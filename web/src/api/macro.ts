@@ -23,6 +23,7 @@ export interface MacroIndicatorItem {
   period?: string | null;
   value?: number | null;
   fetched_at?: string | null;
+  freshness_hint?: string | null;
 }
 
 export interface MacroIndicatorSeries {
@@ -64,7 +65,7 @@ export const macroApi = {
   /** Time series for one indicator. */
   getSeries(
     code: string,
-    opts: { start_date?: string; end_date?: string; limit?: number } = {},
+    opts: { start_date?: string; end_date?: string; limit?: number; source?: string; region?: string } = {},
   ): Promise<{ data: MacroIndicatorSeries }> {
     return client.get(`/macro/indicators/${encodeURIComponent(code)}`, { params: opts });
   },
@@ -108,7 +109,7 @@ export const macroApi = {
    */
   getIndicatorDetail(
     code: string,
-    params: { start_date?: string; end_date?: string; limit?: number } = {},
+    params: { start_date?: string; end_date?: string; limit?: number; source?: string } = {},
   ): Promise<{ data: MacroIndicatorDetail }> {
     return client.get(`/macro/indicators/${encodeURIComponent(code)}/detail`, { params });
   },
@@ -142,11 +143,12 @@ export function useMacroLatest(region?: string) {
  * `range` 是详情页时间范围 key（'1M' | '3M' | '6M' | '1Y' | '3Y' | '5Y' | 'ALL'），
  * 内部经 rangeToStartDate 换算为 start_date；'ALL' 不传起点。
  */
-export function useMacroIndicatorDetail(code: string | undefined, range: string) {
+export function useMacroIndicatorDetail(code: string | undefined, range: string, source?: string) {
   return useQuery({
-    queryKey: ['macro', 'detail', code, range],
+    queryKey: ['macro', 'detail', code, range, ...(source ? [source] : [])],
     queryFn: async () => {
       const res = await macroApi.getIndicatorDetail(code as string, {
+        ...(source ? { source } : {}),
         start_date: rangeToStartDate(range),
         limit: range === 'ALL' ? 10000 : 1500,
       });
@@ -178,6 +180,8 @@ export function useRefreshChinaMacro() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['macro'] });
+      queryClient.invalidateQueries({ queryKey: ['macro-indicators', 'cn'] });
+      queryClient.invalidateQueries({ queryKey: ['macro-series'] });
     },
   });
 }

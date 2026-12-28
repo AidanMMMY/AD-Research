@@ -13,7 +13,7 @@ export function useMacroIndicators(region?: string) {
 /** Time-series for a single indicator. */
 export function useMacroSeries(
   code: string | null,
-  opts: { start_date?: string; end_date?: string; limit?: number } = {},
+  opts: { start_date?: string; end_date?: string; limit?: number; source?: string; region?: string } = {},
 ) {
   return useQuery<MacroIndicatorSeries | null>({
     queryKey: ['macro-series', code, opts],

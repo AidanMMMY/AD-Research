@@ -16,12 +16,13 @@ import ExportButton from '@/components/ExportButton';
 import Sparkline from '@/components/Sparkline';
 import type { InstrumentInfo } from '@/types/instrument';
 import Filters from './Filters';
+import { exportInstrument, profileEvidence, sizeBasis } from './usProfile';
 import { advanced, currencySortNote, isRowClick, labels, markets, parseLibrary, peerOf, percent, price, sizeLabel, sortLabels, types } from './library';
 
 const from = { fromList: '/instruments' };
 const title = (i: InstrumentInfo) => i.name_zh?.trim() || i.name || i.code;
 const statuses: Record<string, string> = { active: '上市', suspended: '暂停', delisted: '退市' };
-const headers = ['code','name','name_zh','market','instrument_type','status','quote_date','currency','close','change_pct','change_from','market_cap','fund_size','category','sector','industry','board','listing_market','fund_manager','underlying_index'];
+const headers = ['code','name','name_zh','market','instrument_type','status','quote_date','currency','close','change_pct','change_from','market_cap','us_security','us_profile_source','us_observed_at','us_quote_at','us_quote_price_usd','shares_outstanding','fund_size','category','sector','industry','board','listing_market','fund_manager','underlying_index'];
 
 type Changes = Record<string, string | number | undefined>;
 
@@ -221,8 +222,8 @@ export default function InstrumentList() {
         </span>
         <small>{asOf}</small>
       </td>
-      <td className="lib-size" title={item.fund_size == null ? undefined : '原始数值 ' + item.fund_size + ' · 未换汇'}>
-        {sizeLabel(item)}<small>{item.market_cap != null ? '市值 ' + item.currency : item.fund_size != null ? '规模 ' + item.currency : ''}</small>
+      <td className="lib-size" title={profileEvidence(item) || (item.fund_size == null ? undefined : '原始数值 ' + item.fund_size + ' · 未换汇')}>
+        {sizeLabel(item)}<small>{sizeBasis(item)}</small>
       </td>
       <td className="lib-date">{date || '—'}</td>
       <td className="lib-actions">
@@ -254,7 +255,7 @@ export default function InstrumentList() {
           <ReloadOutlined spin={list.isFetching} />
         </button>
         <span>当前页</span>
-        <ExportButton rows={items.map(item => ({ ...item }))} headers={headers} filename={'标的库-第'+page+'页'}
+        <ExportButton rows={items.map(exportInstrument)} headers={headers} filename={'标的库-第'+page+'页'}
           successPrefix="已导出当前页" type="text" />
       </div>
     </header>
@@ -346,6 +347,7 @@ export default function InstrumentList() {
     </div>
     {!!items.length && <footer className="lib-foot">
       交易日依各市场数据而异。规模与市值未换汇，缺值显示 —。
+      {items.some(i => i.us_profile) && ' 美股市值附采集月日（美东），来源为 Yahoo Finance 快照，可能与收盘价不同步。'}
       {items.some(i => i.change_from) && ' * 来源未给出日涨跌幅，按相邻两条未复权收盘价计算，可能跨停牌或除权。'}
       {items.some(i => sizeLabel(i) === '待核') && ' 部分基金规模原值过小，单位待核。'}
     </footer>}
@@ -356,7 +358,8 @@ export default function InstrumentList() {
       metrics={quick ? [
         {label:'交易日',value:quick.quote_date || '—'},
         {label:'分类',value:quick.industry || quick.category || '—'},
-        {label:quick.market_cap != null ? '市值' : '规模',value:sizeLabel(quick) + ' ' + (quick.currency || '')},
+        {label:quick.instrument_type === 'STOCK' ? '市值' : '规模',
+          value:sizeLabel(quick) + ' ' + (quick.us_profile ? sizeBasis(quick) : quick.currency || '')},
         {label:'市场',value:markets[quick.market] || quick.market},
       ] : []} />
   </section>;

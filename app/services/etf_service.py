@@ -115,6 +115,7 @@ class ETFService:
             sector=etf.sector,
             industry=etf.industry,
             market_cap=market_cap,
+            us_profile=etf.us_profile,
             country=etf.country,
             listing_market=etf.listing_market,
             board=etf.board,
@@ -158,7 +159,7 @@ class ETFService:
         if params.exchange and exclude != "exchange":
             query = query.filter(venue_filter(params.exchange))
         if params.min_fund_size is not None or params.max_fund_size is not None:
-            size = size_expression() if params.with_quotes else ETFInfo.fund_size
+            size = size_expression()
             if params.min_fund_size is not None and exclude != "min_fund_size":
                 query = query.filter(size >= params.min_fund_size)
             if params.max_fund_size is not None and exclude != "max_fund_size":
@@ -171,7 +172,7 @@ class ETFService:
         A-share individual stocks are enriched with latest valuation data
         (market cap, PE, PB) from the stock_fundamental table.
         """
-        cache_key = f"etf:list:venue1:{params.model_dump_json()}"
+        cache_key = f"etf:list:venue2:{params.model_dump_json()}"
         cached = cache_get(cache_key)
         if cached is not None:
             return ETFListResponse(**cached)
@@ -245,7 +246,7 @@ class ETFService:
 
     def get_etf(self, code: str) -> ETFInfoResponse | None:
         """Get a single ETF by code, enriched with latest fundamental data."""
-        cache_key = f"etf:detail:venue1:{code}"
+        cache_key = f"etf:detail:venue2:{code}"
         cached = cache_get(cache_key)
         if cached is not None:
             return ETFInfoResponse(**cached) if cached else None

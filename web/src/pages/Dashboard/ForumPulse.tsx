@@ -4,7 +4,7 @@ import client from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import './forum-pulse.css';
 
-type Highlight = { id:string; title:string; label:string; next:string };
+type Highlight = { id:string; title:string; label:string; next:string; comment?:boolean };
 
 export default function ForumPulse() {
   const identity = useAuthStore(s => String(s.user?.id)+'-'+s.session);
@@ -27,7 +27,7 @@ export default function ForumPulse() {
         <Link key={t.id} to={'/agent-forum?topic='+t.id}>
           <small>{t.label}</small>
           <strong>{t.title}</strong>
-          <span>待核实 · {t.next}</span>
+          <span>{t.comment?'最近发言':'待核实'} · {t.next}</span>
         </Link>)}</div>
         : <p role="status">{query.isPending?'正在读取讨论…':query.isError?'讨论暂时无法读取':'暂无已完成的讨论'}</p>}
     </div>

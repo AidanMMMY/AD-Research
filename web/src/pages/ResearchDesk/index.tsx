@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Checkbox, Input, Modal, Segmented, Tag, message } from 'antd';
 import { PlusOutlined, CalendarOutlined, LockOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import { deskSelection, relatedPath } from '@/navigation';
 import { Link, useSearchParams } from 'react-router-dom';
 import { deskKey, fetchDesk, saveDesk, type Invitation, type Selection, type ResearchCase, type Verdict } from '@/api/researchDesk';
 import PageShell from '@/components/PageShell';
@@ -26,10 +27,11 @@ function plusDays(day: string, offset: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => void}) {
+function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (next: Dialog) => void}) {
   const report = item.filing;
   const symbol = encodeURIComponent(item.symbol);
   const latest = item.reviews[0];
+  const context = deskSelection(item.id, item.symbol, view);
   return <article className="rd-card">
     <header>
       <Link state={{fromList:'/research-desk?case='+item.id}} to={'/instruments/' + symbol + '?tab=evidence'}>{item.symbol}</Link>
@@ -55,8 +57,8 @@ function CaseCard({item, open}: {item: ResearchCase; open: (next: Dialog) => voi
             核对两期原文 <ArrowRightOutlined />
           </Link>
         </> : <p>暂无匹配的定期报告，可按自定日期核对。</p>}
-        <Link to={'/research?symbol=' + symbol}>查研究笔记 <ArrowRightOutlined /></Link>
-        <Link to={'/scenarios?symbol=' + symbol}>推算隐含预期 <ArrowRightOutlined /></Link>
+        <Link to={relatedPath('/research', '/research-desk', context)}>查研究笔记 <ArrowRightOutlined /></Link>
+        <Link to={relatedPath('/scenarios', '/research-desk', context)}>推算隐含预期 <ArrowRightOutlined /></Link>
       </aside>}
     </div>
     {item.reviews.length > 0 && <details>
@@ -99,8 +101,8 @@ export default function ResearchDesk() {
 
 function DeskWorkspace() {
   const [params, setParams] = useSearchParams();
-  const symbol = params.get('symbol')?.trim().toUpperCase() ?? '';
   const focused = params.get('case');
+  const symbol = focused ? '' : params.get('symbol')?.trim().toUpperCase() ?? '';
   const [search, setSearch] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
@@ -118,6 +120,18 @@ function DeskWorkspace() {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey:[...deskKey,'all'], queryFn:fetchDesk, staleTime:0, gcTime:0,
     retry:false, refetchInterval: dialog ? false : 45_000, refetchOnWindowFocus:'always' });
+  // Resolve legacy case-only links from this account's own results. A case
+  // can leave the pending view or be archived while the user is away.
+  const target = query.data?.cases.find(c => String(c.id) === focused);
+  const view = params.get('view');
+  const tab = target?.archived ? 'archived'
+    : target ? view === 'pending' && (target.changed || target.due) ? 'pending' : 'active'
+    : view === 'inbox' || view === 'archived' || view === 'pending' ? view : 'active';
+  useLayoutEffect(() => {
+    if (target && (params.get('case_code') !== target.symbol || view !== tab || params.has('symbol'))) {
+      setParams(deskSelection(target.id, target.symbol, tab), {replace:true});
+    }
+  }, [target, params, view, tab, setParams]);
   // Reveal a deep-linked item inside the queue, without scrolling the outer page.
   useLayoutEffect(() => {
     const root = list.current;
@@ -167,10 +181,6 @@ function DeskWorkspace() {
   const active = data.cases.filter(c => !c.archived);
   const pending = active.filter(c => c.changed || c.due);
   const archived = data.cases.filter(c => c.archived);
-  const target = data.cases.find(c => String(c.id) === focused);
-  const view = params.get('view');
-  const tab = view === 'inbox' || view === 'archived' || view === 'pending'
-    ? view : target?.archived ? 'archived' : 'active';
   const cards = tab === 'pending' ? pending : tab === 'archived' ? archived : active;
   const needle = search.trim().toLowerCase();
   const matches = cards.filter(c => [c.symbol, c.thesis, c.contrary].some(t => t.toLowerCase().includes(needle)));
@@ -179,9 +189,9 @@ function DeskWorkspace() {
       || a.due_on.localeCompare(b.due_on) || b.id - a.id);
   }
   const selected = matches.find(c => String(c.id) === focused) ?? matches[0];
-  const choose = (id: number) => {
+  const choose = (item: ResearchCase) => {
     setBrowsing(false);
-    setParams({view:tab, case:String(id)}, {replace:true});
+    setParams(deskSelection(item.id, item.symbol, tab), {replace:true});
     if ((list.current?.parentElement?.clientWidth ?? Infinity) <= 830) {
       requestAnimationFrame(() => {
         detail.current?.focus({preventScroll:true});
@@ -249,7 +259,7 @@ function DeskWorkspace() {
     : selected ? <div className="rd-layout" data-reading={!browsing && String(selected.id) === focused}>
       <div className="rd-list" ref={list} role="group" aria-label="判断清单">
         {matches.map(c => <button type="button" key={c.id} data-id={c.id} aria-pressed={c.id === selected.id}
-          onClick={() => choose(c.id)}>
+          onClick={() => choose(c)}>
           <strong>{c.symbol}</strong>
           <em data-alert={c.changed || c.due}>{c.archived ? '已归档' :
             [c.changed && '新披露', c.due && '已到期'].filter(Boolean).join(' · ') || c.due_on}</em>
@@ -262,7 +272,7 @@ function DeskWorkspace() {
           setParams(tab === 'active' ? {} : {view:tab}, {replace:true});
           requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[data-id="' + id + '"]')?.focus());
         }}>← 返回判断清单</Button>
-        <CaseCard key={selected.id} item={selected} open={open} />
+        <CaseCard key={selected.id} item={selected} view={tab} open={open} />
       </div>
     </div> : needle ? <p>没有匹配的记录。<Button type="link" onClick={() => setSearch('')}>清空搜索</Button></p>
       : <article className="rd-card">

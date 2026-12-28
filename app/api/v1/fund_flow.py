@@ -227,9 +227,10 @@ def list_flow_signals(
     min_score: float | None = Query(None, ge=-100, le=100),
     max_score: float | None = Query(None, ge=-100, le=100),
     sort: str = Query("-composite_score"),
+    guard_ranking: bool = False,
     db: Session = Depends(get_db),
 ) -> FlowSignalListResponse:
-    """综合资金信号 (按 composite_score 排序，默认降序 = 资金净流入居前)。"""
+    """综合信号按分数排序。可在主力和融资整日缺失时改用代码序。"""
     return svc.list_signals(
         db,
         page=page,
@@ -237,6 +238,7 @@ def list_flow_signals(
         trade_date=trade_date,
         min_score=min_score,
         max_score=max_score,
+        guard_ranking=guard_ranking,
         sort=sort,
     )
 

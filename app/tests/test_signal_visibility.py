@@ -19,10 +19,10 @@ def mixed_signals(db_session):
     for uid in (1, 2):
         config = StrategyConfig(user_id=uid, name=f"personal-{uid}", strategy_type="rsi")
         db.add(config)
-        db.add(PaperTradeAccount(id=uid, user_id=uid, name="simulation", cash=100))
+        db.add(PaperTradeAccount(id=uid, user_id=uid, name="simulation", cash=100, currency="USD"))
         db.flush()
-        for owner, code in [(uid, f"P{uid}"), (None, f"S{uid}")]:
-            db.add(ETFInfo(code=code, name=code, market="US"))
+        for owner, code in [(uid, f"P{uid}.US"), (None, f"S{uid}.US")]:
+            db.add(ETFInfo(code=code, name=code, market="US", currency="USD"))
             db.flush()
             db.add(
                 Signal(
@@ -44,12 +44,12 @@ def mixed_signals(db_session):
 def test_private_signals_and_shared_configuration(mixed_signals, viewer):
     svc = SignalService(mixed_signals)
     rows = {r["etf_code"]: r for r in svc.get_latest_signals(user_id=viewer)}
-    assert set(rows) == {"S1", "S2"} | ({f"P{viewer}"} if viewer else set())
-    assert not svc.get_signals_for_etf("P1")
+    assert set(rows) == {"S1.US", "S2.US"} | ({f"P{viewer}.US"} if viewer else set())
+    assert not svc.get_signals_for_etf("P1.US")
     for code, row in rows.items():
         assert row["strategy_type"] == "rsi"
         assert row["strategy_family"] == "mean_reversion"
-        if code[-1] == str(viewer):
+        if code.split(".")[0][-1] == str(viewer):
             assert row["strategy_name"] == f"personal-{viewer}"
             assert row["extra_data"]["period"] == 12
         else:
@@ -65,13 +65,18 @@ def test_paper_filters_before_quotes(mixed_signals, monkeypatch, account):
     monkeypatch.setattr(svc, "get_positions", lambda _: [])
     monkeypatch.setattr(svc, "place_order", lambda *a, **kw: pytest.fail("unexpected order"))
     assert svc.auto_trade_from_signals(account, DAY) == []
-    expected = {"S1", "S2", f"P{account}"} if account in (1, 2) else set()
+    expected = {"S1.US", "S2.US", f"P{account}.US"} if account in (1, 2) else set()
     assert set(calls) == expected
 
 
 @pytest.mark.parametrize(
     ("link", "code", "side"),
-    [("P2", "P2", "BUY"), ("S2", "S1", "BUY"), ("P1", "P1", "SELL"), (None, "S1", "BUY")],
+    [
+        ("P2.US", "P2.US", "BUY"),
+        ("S2.US", "S1.US", "BUY"),
+        ("P1.US", "P1.US", "SELL"),
+        (None, "S1.US", "BUY"),
+    ],
 )
 def test_manual_paper_order_validates_signal_before_quote(
     mixed_signals, monkeypatch, link, code, side
@@ -95,7 +100,7 @@ def test_only_pending_orders_in_the_selected_paper_account_can_change(mixed_sign
     svc = PaperTradingService(db)
     pending, filled = [
         PaperTradeOrder(
-            account_id=2, instrument_code="P2", order_type="BUY", quantity=1, status=status
+            account_id=2, instrument_code="P2.US", order_type="BUY", quantity=1, status=status
         )
         for status in ("pending", "filled")
     ]
@@ -119,14 +124,14 @@ def test_zero_owner_is_not_an_unscoped_read(mixed_signals):
 def test_zero_strength_does_not_get_default_allocation(mixed_signals, monkeypatch):
     db = mixed_signals
     svc = PaperTradingService(db)
-    db.query(Signal).filter_by(etf_code="P1").one().strength = 0
-    db.query(Signal).filter_by(etf_code="S1").one().strength = None
+    db.query(Signal).filter_by(etf_code="P1.US").one().strength = 0
+    db.query(Signal).filter_by(etf_code="S1.US").one().strength = None
     db.flush()
     calls = []
     monkeypatch.setattr(svc, "_get_current_price", calls.append)
     monkeypatch.setattr(svc, "get_positions", lambda _: [])
     assert svc.auto_trade_from_signals(1, DAY) == []
-    assert sorted(calls) == ["S1", "S2"]
+    assert sorted(calls) == ["S1.US", "S2.US"]
 
 
 def test_known_bad_anchor_also_blocks_explicit_link(mixed_signals, monkeypatch):
@@ -137,13 +142,13 @@ def test_known_bad_anchor_also_blocks_explicit_link(mixed_signals, monkeypatch):
 
     db = mixed_signals
     svc = PaperTradingService(db)
-    sig = db.query(Signal).filter_by(etf_code="S1").one()
-    db.get(ETFInfo, "S1").market = "CRYPTO"
-    db.add(InstrumentDailyBar(etf_code="S1", trade_date=DAY, open=1, high=1, low=0, close=0))
+    sig = db.query(Signal).filter_by(etf_code="S1.US").one()
+    db.get(ETFInfo, "S1.US").market = "CRYPTO"
+    db.add(InstrumentDailyBar(etf_code="S1.US", trade_date=DAY, open=1, high=1, low=0, close=0))
     db.flush()
     monkeypatch.setattr(svc, "_get_provider", lambda _: pytest.fail("unexpected quote"))
     with pytest.raises(PaperTradingError, match="Signal unavailable"):
-        svc.place_order(1, "S1", "BUY", Decimal("1"), signal_id=sig.id)
+        svc.place_order(1, "S1.US", "BUY", Decimal("1"), signal_id=sig.id)
 
 
 @pytest.mark.parametrize("side", ["BUY", "SELL"])
@@ -170,7 +175,15 @@ def test_automatic_simulation_skips_incompatible_quote_routes_before_network(
     ]
     strategy = db.query(StrategyConfig).first()
     for code, market, kind in sample:
-        db.add(ETFInfo(code=code, market=market, instrument_type=kind, name=code))
+        db.add(
+            ETFInfo(
+                code=code,
+                market=market,
+                instrument_type=kind,
+                name=code,
+                currency="USD" if market == "US" else "CNY",
+            )
+        )
         db.flush()
         db.add(
             Signal(
@@ -188,7 +201,12 @@ def test_automatic_simulation_skips_incompatible_quote_routes_before_network(
     monkeypatch.setattr(svc, "get_positions", lambda _: [])
     monkeypatch.setattr(svc, "place_order", lambda _, code, *a, **kw: calls.append(code))
     svc.auto_trade_from_signals(1, DAY)
-    assert sorted(calls) == ["159915.SZ", "510300.SH", "AAPL.US", "SPY.US"]
+    assert sorted(calls) == ["AAPL.US", "SPY.US"]
+    calls.clear()
+    db.get(PaperTradeAccount, 1).currency = "CNY"
+    db.flush()
+    svc.auto_trade_from_signals(1, DAY)
+    assert sorted(calls) == ["159915.SZ", "510300.SH"]
 
 
 def test_latest_limits_after_visibility_with_ties_nulls_and_filters(mixed_signals):
@@ -199,12 +217,15 @@ def test_latest_limits_after_visibility_with_ties_nulls_and_filters(mixed_signal
         row.created_at = rows[-1].created_at
     db.flush()
     assert [r["id"] for r in service.get_latest_signals(limit=2, user_id=1)] == [
-        rows[3].id, rows[1].id
+        rows[3].id,
+        rows[1].id,
     ]
     rows[3].created_at = None
     db.flush()
     assert [r["id"] for r in service.get_signals(trade_date=DAY, limit=3, user_id=1)] == [
-        rows[1].id, rows[0].id, rows[3].id
+        rows[1].id,
+        rows[0].id,
+        rows[3].id,
     ]
-    assert service.get_signals(etf_code="P2", user_id=1) == []
+    assert service.get_signals(etf_code="P2.US", user_id=1) == []
     assert [r["id"] for r in service.get_signals(strategy_id=rows[2].strategy_id)] == [rows[3].id]

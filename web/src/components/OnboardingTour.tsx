@@ -117,7 +117,7 @@ export default function OnboardingTour() {
     <>
       <Tour
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={handleSkip}
         onFinish={handleFinish}
         current={current}
         onChange={setCurrent}

@@ -102,6 +102,11 @@ interface RowVm {
   sparkline: number[];
 }
 
+function detailPath(row: RowVm) {
+  return '/global/' + encodeURIComponent(row.code) +
+    (row.source ? '?source=' + encodeURIComponent(row.source) : '');
+}
+
 function formatValue(value: number | null, unit: string, code:string): string {
   if (value == null || !Number.isFinite(value)) return '—';
   const precision=code==='usd_cny' || code==='usd_eur' ? 4 : 2;
@@ -156,7 +161,7 @@ function QuoteRows({rows,span}:{rows:RowVm[];span:number}) {
     const move = rate ? row.changeBp : row.changePct;
     const period = span===1?'较上期':'较 5 期前';
     return <Link key={row.code} className="gm-line gm-quote" state={{fromList:'/global'}}
-      to={'/global/'+encodeURIComponent(row.code)}>
+      to={detailPath(row)}>
       <span className="gm-name"><strong>{row.name}</strong>
         <small>{source}{units && ' · '+units}</small>
       </span>
@@ -366,7 +371,7 @@ export default function GlobalMarkets() {
           {!isMobile && <div className="lens-heat">{indices.map(row => {
             const delta = row.changePct;
             return <Link key={row.code} className={delta == null ? '' : delta > 0 ? 'advance' : delta < 0 ? 'decline' : ''}
-              state={{fromList: '/global'}} to={'/global/' + row.code} title={row.name + ' · ' + (row.asOf ?? '暂无日期')}>
+              state={{fromList: '/global'}} to={detailPath(row)} title={row.name + ' · ' + (row.asOf ?? '暂无日期')}>
               <b>{row.name}</b><strong>{delta == null ? '—' : (delta > 0 ? '+' : '') + delta.toFixed(Math.abs(delta)>0 && Math.abs(delta)<0.005 ? 4 : 2) + '%'}</strong>
               <small>{row.asOf || '缺少观测'}</small></Link>;
           })}</div>}

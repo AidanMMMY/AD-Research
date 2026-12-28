@@ -2,7 +2,7 @@
 
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -15,7 +15,7 @@ from app.services.digest.radar import SHANGHAI
 
 log = logging.getLogger(__name__)
 OPEN = (8, 13, 18)
-HOURS = (8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20)
+HOURS = (8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23)
 PREFIX = "forum:auto:v1:"
 
 
@@ -38,8 +38,27 @@ def configure(db, user, enable):
     return {"automatic": enable}
 
 
-def choose(db, user, when, calls, started):
-    # Follow only today's scheduler-authored threads, never manual or private drafts.
+def eligible(db, user):
+    """Only the owner's published public-reference threads can enter the shortlist."""
+    rows = db.scalars(
+        select(service.Topic)
+        .where(service.Topic.owner == user.id, service.published(), service.Topic.active.is_(None))
+        .order_by(service.Topic.updated.desc(), service.Topic.id)
+        .limit(12)
+    ).all()
+    for topic in rows:
+        items = service.ledger(db, topic)
+        last = items[-1]
+        if last.kind not in {"published", "accepted", "abstained", "redirected"}:
+            continue
+        if last.kind in {"abstained", "redirected"} and service.now() - datetime.fromisoformat(
+            service.iso(last.at)
+        ) < timedelta(hours=3):
+            continue
+        yield topic, service.posts(items)
+
+
+def choose(db, user, when, calls, started, launch=False):
     day = when.date()
     rows = db.execute(
         select(service.Topic, service.Entry)
@@ -51,7 +70,7 @@ def choose(db, user, when, calls, started):
         )
         .order_by(service.Entry.at.desc())
     ).all()
-    if when.hour in OPEN:
+    if launch or when.hour in OPEN:
         if calls + len(discussion.ROLES) > service.MAX_CALLS or started >= service.MAX_TOPICS:
             return None
         options = service.candidates_for(user, db)
@@ -77,21 +96,14 @@ def choose(db, user, when, calls, started):
             )
             return choices[0][0], "open", 0
         return None
-    for topic, opened in rows:
-        if opened.data.get("via") != "scheduler" or not topic.shared:
-            continue
-        entries = service.ledger(db, topic)
-        # Stop the thread on abstention, rejection, failure or an uncertain outcome.
-        if entries[-1].kind not in {"published", "accepted"}:
-            continue
-        if len(discussion.ROLES) <= len(service.posts(entries)) < len(discussion.TURNS):
-            return topic.id, "reply", topic.version
+    for topic, _ in eligible(db, user):
+        return topic.id, "reply", topic.version
     return None
 
 
-def tick():
+def tick(*, launch=False):
     when = service.now().astimezone(SHANGHAI)
-    if when.hour not in HOURS or not service.enabled():
+    if (not launch and when.hour not in HOURS) or not service.enabled():
         return
     uid = os.environ["M3_TRIAL_USER_ID"].strip()
     if not uid.isdecimal() or not 0 < int(uid) <= 2147483647:
@@ -111,7 +123,7 @@ def tick():
                 PREFIX + when.strftime("slot:%Y%m%d%H"), "1", nx=True, ex=90000
             ):
                 return
-            task = choose(db, user, when, calls, started)
+            task = choose(db, user, when, calls, started, launch=launch)
             if not task:
                 return
             seq = service.command(db, user, *task, via="scheduler")

@@ -19,11 +19,25 @@ CODE = "ACME.US"
 @pytest.fixture
 def replay(db_session, monkeypatch):
     db = db_session
-    db.add(ETFInfo(code=CODE, name="Sim", market="US", instrument_type="STOCK"))
+    db.add(ETFInfo(code=CODE, name="Sim", market="US", currency="USD", instrument_type="STOCK"))
     strategy = StrategyConfig(user_id=1, name="test", strategy_type="rsi")
     db.add(strategy)
+    from datetime import UTC, datetime
+
+    from app.models.user import User
+
     for uid in (1, 2):
-        db.add(PaperTradeAccount(id=uid, user_id=uid, name="test", cash=1000))
+        db.add(User(id=uid, username=f"paper{uid}", password_hash="unused"))
+        db.add(
+            PaperTradeAccount(
+                id=uid,
+                user_id=uid,
+                name="test",
+                cash=1000,
+                currency="USD",
+                scheduled_since=datetime.now(UTC),
+            )
+        )
     db.flush()
     signal = Signal(
         strategy_id=strategy.id, etf_code=CODE, signal_type="BUY", strength=50, trade_date=DAY
@@ -351,6 +365,7 @@ def test_cn_full_market_snapshot_only_shared_for_scheduled_sizing(replay, monkey
 
     svc, sid, provider = replay
     signal = svc.db.get(Signal, sid)
+    svc.get_account(1).currency = "CNY"
     codes = ["510300.SH", "510500.SH"]
     for code in codes:
         svc.db.add(ETFInfo(code=code, name="Sim", market="A股", instrument_type="ETF"))
@@ -471,3 +486,32 @@ def test_scheduled_reader_distinguishes_upstream_timeout_and_recovers(replay):
         provider.fetch_realtime_quotes.side_effect = None
         assert len(svc.auto_trade_from_signals(1, DAY, scheduler_lease=lease)) == 1
     assert svc.db.query(PaperTradeOrder).count() == 1
+
+
+def test_schedule_is_explicit_owned_and_requires_a_live_user(replay):
+    from app.models.user import User
+
+    svc, _, provider = replay
+    account = svc.create_account("manual", user_id=1)
+    assert account.scheduled_since is None
+    assert not svc.set_schedule(account.id, 2, True)
+    aid = account.id
+    svc.db.commit()
+    assert not svc.auto_trade_from_signals(aid, DAY, scheduler_lease=Mock())
+    svc.set_schedule(account.id, 1, True)
+    assert account.id in {a.id for a in svc.scheduled_accounts()}
+    svc.db.delete(svc.db.get(User, 1))
+    svc.db.commit()
+    assert account.id not in {a.id for a in svc.scheduled_accounts()}
+    aid = account.id
+    svc.db.commit()
+    assert not svc.auto_trade_from_signals(aid, DAY, scheduler_lease=Mock())
+    provider.fetch_realtime_quotes.assert_not_called()
+
+
+def test_cross_market_fill_denied_before_quotes(replay):
+    svc, _, provider = replay
+    account = svc.create_account("domestic", user_id=1, currency="CNY")
+    with pytest.raises(PaperTradingError, match="跨币种"):
+        svc.place_order(account.id, CODE, "BUY", Decimal(1))
+    provider.fetch_realtime_quotes.assert_not_called()

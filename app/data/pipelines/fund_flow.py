@@ -21,7 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -144,6 +144,7 @@ class FundFlowPipeline(ETLPipeline):
         self._ff_provider = FundFlowProvider()
         self._etf_provider = EtfFlowProvider()
         self.etf_coverage: dict[str, int] = {}
+        self.signal_coverage: dict[str, int] = {}
         self._signals_provider = FlowSignalsProvider()
         # Per-sub-task counts (populated during run())
         self.sub_task_counts: dict[str, int] = {
@@ -157,6 +158,7 @@ class FundFlowPipeline(ETLPipeline):
         result = ETLResult()
         self.sub_task_warnings.clear()
         self.etf_coverage.clear()
+        self.signal_coverage.clear()
         self._create_log()
         try:
             if self.target_date > _shanghai_today():
@@ -208,6 +210,10 @@ class FundFlowPipeline(ETLPipeline):
                     except Exception:  # noqa: BLE001
                         pass
 
+            if self.signal_coverage:
+                for factor in ("main", "margin"):
+                    if not self.signal_coverage[factor]:
+                        result.warnings.append(f"signals: no verified {factor} observations")
             result.records = sum(results.values())
             result.warnings.extend(self.sub_task_warnings)
             empty_tasks = [name for name, count in results.items() if count == 0]
@@ -226,6 +232,7 @@ class FundFlowPipeline(ETLPipeline):
                 "actual": len(sub_tasks) - len(empty_tasks),
                 "counts": results,
                 "etf_coverage": self.etf_coverage,
+                "signal_inputs": self.signal_coverage,
             }
             error_msg = "; ".join(result.warnings) or None
             if empty_tasks:
@@ -446,7 +453,9 @@ class FundFlowPipeline(ETLPipeline):
         main_map = self._fetch_main_map(self.target_date)
 
         # 2) 融资
-        margin_rows = self._signals_provider.fetch_margin_change(self.target_date)
+        margin_rows = self._matching_date(
+            self._signals_provider.fetch_margin_change(self.target_date), "margin"
+        )
         margin_map = {r["ts_code"]: r["margin_net_change"] for r in margin_rows}
 
         # 3) 龙虎榜
@@ -524,6 +533,11 @@ class FundFlowPipeline(ETLPipeline):
                 },
             })
 
+        self.signal_coverage = {
+            "rows": len(out), "main": len(main_map),
+            "margin": sum(v is not None for v in margin_map.values()),
+            "below_half": sum(r["score_breakdown"]["coverage"] < 0.5 for r in out),
+        }
         return self._upsert_signal(out)
 
     # -----------------------------------------------------------------
@@ -670,9 +684,16 @@ class FundFlowPipeline(ETLPipeline):
             return 0
         # Pydantic JSON-serializable — score_breakdown is a dict
         stmt = insert(FlowSignal).values(records)
-        excluded = insert(FlowSignal).excluded
+        excluded = stmt.excluded
+        # Preserve the whole same-day observation on a feed-wide outage. Never
+        # coalesce individual inputs into a score calculated from different inputs.
+        guard = []
+        for field in ("main_net_inflow", "margin_net_change"):
+            if not any(row.get(field) is not None for row in records):
+                guard.append(getattr(FlowSignal, field).is_(None))
         stmt = stmt.on_conflict_do_update(
             index_elements=["ts_code", "trade_date"],
+            where=and_(*guard) if guard else None,
             set_={
                 "main_net_inflow": excluded.main_net_inflow,
                 "margin_net_change": excluded.margin_net_change,
@@ -684,9 +705,13 @@ class FundFlowPipeline(ETLPipeline):
                 "score_breakdown": excluded.score_breakdown,
             },
         )
-        self.db.execute(stmt)
+        written = len(self.db.execute(stmt.returning(FlowSignal.id)).all())
         self.db.commit()
-        return len(records)
+        if written < len(records):
+            self.sub_task_warnings.append(
+                f"signals: preserved {len(records) - written} prior rows during source outage"
+            )
+        return written
 
 
 # ---------------------------------------------------------------------------

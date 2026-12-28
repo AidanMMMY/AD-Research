@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Table, Select, Input, Pagination } from 'antd';
+import { Button, Table, Select, Input, Pagination } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { etlApi } from '@/api/etl';
+import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
+import LastUpdated from '@/components/LastUpdated';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
@@ -34,8 +36,8 @@ export default function ETLStatus() {
   // Apple Design #1 Response — debounce the query so each keystroke doesn't
   // fire a request; only the settled value (after 300 ms of idle) hits the
   // network, keeping the input feel instant while saving the backend.
-  const debouncedJobName = useDebounce(jobName, 300);
-  const { data, isLoading } = useQuery({
+  const debouncedJobName = useDebounce(jobName.trim(), 300);
+  const query = useQuery({
     queryKey: ['etl-status', status, debouncedJobName],
     queryFn: () =>
       etlApi
@@ -44,8 +46,16 @@ export default function ETLStatus() {
           job_name: debouncedJobName || undefined,
           limit: 50,
         })
-        .then((r) => r.data),
+        .then(({data}) => {
+          if (!Array.isArray(data?.items)) throw new Error('Invalid ETL log response');
+          return data;
+        }),
   });
+
+  const data = readableData(query);
+  const editing = debouncedJobName !== jobName.trim();
+  const page = Math.min(etlPage, Math.ceil((data?.items.length ?? 0) / 20) || 1);
+  const filtered = !!(status || debouncedJobName);
 
   const columns = [
     { title: '任务名称', dataIndex: 'job_name' },
@@ -87,42 +97,49 @@ export default function ETLStatus() {
     <PageShell maxWidth="wide">
       <PageHeader
         title="ETL 状态"
-        description="查看数据管道运行状态与近期日志"
+        description="按创建时间倒序展示最近 50 条匹配记录。任务名需完整匹配，时间为北京时间。"
+        extra={data && <LastUpdated at={query.dataUpdatedAt} prefix="日志读取于" />}
       />
 
-      <SectionHeading title="近期 ETL 日志" />
+      <SectionHeading title="近期 ETL 日志" action={!query.isError &&
+        <Button size="small" loading={query.isFetching} disabled={editing} onClick={() => void query.refetch()}>
+          刷新日志
+        </Button>} />
       <Panel variant="default" padding="md">
         <FilterToolbar className="etl-status__filters">
           <Input
-            placeholder="任务名称"
+            aria-label="完整任务名称"
+            placeholder="完整任务名称"
             value={jobName}
-            onChange={(e) => setJobName(e.target.value)}
+            onChange={(e) => {setJobName(e.target.value); setEtlPage(1);}}
             className="admin-filter-input"
             allowClear
           />
           <Select
+            aria-label="运行状态"
             placeholder="状态"
             value={status}
-            onChange={setStatus}
+            onChange={value => {setStatus(value ?? ''); setEtlPage(1);}}
             options={STATUS_OPTIONS}
             className="admin-filter-select"
             allowClear
           />
         </FilterToolbar>
 
-        {isMobile ? (
-          /* Mobile: hairline row-list (read-only log rows, matching
-             desktop's non-clickable rows). */
-          isLoading ? (
-            <LoadingBlock size="md" />
-          ) : (data?.items || []).length === 0 ? (
-            <EmptyState title="暂无 ETL 日志" description="当前没有符合条件的管道运行记录" />
-          ) : (
+        {!editing && <QueryStatusAlert label="ETL 日志" query={query} />}
+        {editing || query.isPending ? (
+          <LoadingBlock size="md" label="正在读取日志" />
+        ) : !data || (query.isError && !data.items.length) ? null
+          : !data.items.length ? (
+            <EmptyState title={filtered ? '没有匹配的 ETL 日志' : '暂无 ETL 日志'}
+              description={filtered ? '请核对完整任务名或清除筛选条件。' : '尚未找到管道运行记录。'}
+              action={filtered && <Button onClick={() => {setJobName(''); setStatus(''); setEtlPage(1);}}>清除筛选</Button>} />
+          ) : isMobile ? (
             <>
               <div className="row-list">
-                {(data?.items || [])
-                  .slice((etlPage - 1) * 20, etlPage * 20)
-                  .map((r: any) => (
+                {data.items
+                  .slice((page - 1) * 20, page * 20)
+                  .map(r => (
                     <div key={r.id} className="hairline-row etl-mrow">
                       <div className="etl-mrow__main">
                         <div className="etl-mrow__title">{r.job_name}</div>
@@ -143,23 +160,21 @@ export default function ETLStatus() {
                   ))}
               </div>
               <Pagination
-                current={etlPage}
+                current={page}
                 pageSize={20}
-                total={data?.items?.length ?? 0}
+                total={data.items.length}
                 onChange={setEtlPage}
                 size="small"
                 showSizeChanger={false}
                 className="etl-status__pagination"
               />
             </>
-          )
         ) : (
         <Table
-          dataSource={data?.items || []}
+          dataSource={data.items}
           columns={columns}
           rowKey="id"
-          loading={isLoading}
-          pagination={{ pageSize: 20 }}
+          pagination={{ current: page, pageSize: 20, onChange: setEtlPage, showSizeChanger: false }}
           scroll={{ x: 'max-content' }}
         />
         )}

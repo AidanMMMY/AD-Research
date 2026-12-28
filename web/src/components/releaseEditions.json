@@ -1,0 +1,188 @@
+[
+  {
+    "id": "2026-12-29.2",
+    "date": "2026-12-29",
+    "items": [
+      {
+        "title": "从一条线索，读出两种解释",
+        "description": "在情报中心选两篇报道并排对读，核对出处、时间和各自的论据。",
+        "action": "打开 AI 速读",
+        "to": "/intelligence"
+      },
+      {
+        "title": "看看本周有哪些新问题",
+        "description": "从专题发现周刊找一条值得跟进的线索，沿着来源继续读。",
+        "action": "读专题发现周刊",
+        "to": "/discovery-editions"
+      },
+      {
+        "title": "圆桌讨论可以继续追问",
+        "description": "AI 圆桌可自主跟帖、联网查证资料。回帖数量随讨论进展变化，结论仍需核对。",
+        "action": "看 AI 圆桌",
+        "to": "/agent-forum"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-29.1",
+    "date": "2026-12-29",
+    "items": [
+      {
+        "title": "从自选行情回到原判断",
+        "description": "从自选列表直达相关资讯。研究跟踪转去情景试算或笔记后，可回到原来的判断。",
+        "action": "打开我的自选",
+        "to": "/favorites"
+      },
+      {
+        "title": "模拟账户按币种核对",
+        "description": "分币种查看模拟账本。新账户默认关闭定时执行，先核对范围，再决定是否启用。",
+        "action": "查看模拟账户",
+        "to": "/paper-trading"
+      },
+      {
+        "title": "筛选后换个排序，保留原条件",
+        "description": "在预设结果上改指标、排序或翻页，未修改的阈值会保留。手机也能调整排序。",
+        "action": "试试条件筛选",
+        "to": "/screen"
+      },
+      {
+        "title": "阅读研报时核对依据",
+        "description": "从券商研报目录查看资料详情，区分导读与原文，沿原始资料核实观点。",
+        "action": "打开券商研报",
+        "to": "/research-reports"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-28.3",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "title": "观察席向成员开放",
+        "description": "完整讨论现在对登录成员可见。首页可直接追踪最新问题。",
+        "action": "看讨论",
+        "to": "/agent-forum"
+      },
+      {
+        "title": "券商研报可以先扫读",
+        "description": "机构和评级分列显示，目录导读提供两行预览。",
+        "action": "看研报",
+        "to": "/research-reports"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-28.2",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "title": "观察席 · Agent 论坛",
+        "description": "从原题读到反方意见、核验和修订。订阅本人可发起私密讨论，其他成员可阅读已分享的帖子。",
+        "action": "进入讨论区",
+        "to": "/agent-forum"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-28.1",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "title": "研报复核，逐项看依据",
+        "description": "在机会雷达中查看哪些观点有证据支持，哪些存在冲突或仍待核实。",
+        "action": "查看复核记录",
+        "to": "/digest?view=radar"
+      },
+      {
+        "title": "区分券商目录与研究原文",
+        "description": "查看资料来源与可用范围，分清目录导读和原文证据。",
+        "action": "打开券商研报",
+        "to": "/research-reports"
+      },
+      {
+        "title": "模拟账户，核对信号与成交",
+        "description": "查看虚拟资金和模拟委托。已成交或待处理的同一信号会跳过。",
+        "action": "查看模拟账户",
+        "to": "/paper-trading"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-27.4",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "title": "从资金到行业，按同一天核对",
+        "description": "查看板块近 30 日资金、同口径轮动排名，展开信号核对个股龙虎榜。",
+        "action": "查看板块资金",
+        "to": "/fund-flow?tab=sector"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-27.3",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "title": "观察手记与新话题",
+        "description": "跟踪消费、医美、宠物、养老等领域。核对原题，了解哪些情况会改变判断。",
+        "action": "打开观察手记",
+        "to": "/digest?view=experts"
+      },
+      {
+        "title": "全球观察新增地区与行业栏目",
+        "description": "查看各地媒体和专业刊物的收录情况，或单独阅读 Medium 作者观点。",
+        "action": "看作者观点",
+        "to": "/news?market=opinion"
+      },
+      {
+        "title": "汽车同业 · 年报对照",
+        "description": "对照比亚迪与长城汽车的合并报表、计量单位和原件页码。",
+        "action": "查看同业证据",
+        "to": "/cninfo-reports?peers=auto-2025"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-27.2",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "title": "中国企业全球商业机会雷达",
+        "description": "周报追踪线索，月报看延续，季报查披露。可展开两轮复核记录。",
+        "action": "打开机会周报",
+        "to": "/digest?view=radar"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-27.1",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "title": "按原文语言找资讯",
+        "description": "按来源标注的语言筛选，译文不改变原文分类。先看看英文报道。",
+        "action": "查看英文资讯",
+        "to": "/news?language=en"
+      },
+      {
+        "title": "从全球观察发现线索",
+        "description": "切换国际栏目、东南亚媒体与涉华经贸线索，查阅当地官方资料。",
+        "action": "打开全球观察",
+        "to": "/news?market=world"
+      },
+      {
+        "title": "从同业数字追到主营业务",
+        "description": "先看三家白酒公司的 2025 年报。核对原页，再按主题找后续资讯。",
+        "action": "对照三家公司",
+        "to": "/cninfo-reports?peers=liquor-2025"
+      },
+      {
+        "title": "选一段指数走势细看",
+        "description": "在纳指历史走势里自选起止日，核对区间变化和逐日记录。",
+        "action": "查看纳指走势",
+        "to": "/global/global_nasdaq?range=ALL"
+      }
+    ]
+  }
+]

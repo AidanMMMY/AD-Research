@@ -85,14 +85,16 @@ function Reading() {
 export default function Intelligence() {
   const [params]=useSearchParams();
   const deep = params.get('view')==='deep';
+  const comparing = params.get('view')==='compare';
   return <PageShell className="edition" maxWidth="full">
     <nav aria-label="阅读方式" className="edition-tools">
-      <Link to="/intelligence" aria-current={!deep?'page':undefined}>24 小时摘要</Link>
+      <Link to="/intelligence" aria-current={!deep&&!comparing?'page':undefined}>24 小时摘要</Link>
+      <Link to="/intelligence?view=compare" aria-current={comparing?'page':undefined}>找分歧</Link>
       <Link to="/intelligence?view=deep" aria-current={deep?'page':undefined}>深度阅读</Link>
       <Link to="/learning?tab=bookmarks">我的收藏 ↗</Link>
     </nav>
-    <h1>{deep?'从一个主题读下去':'过去一天，哪些事值得细读？'}</h1>
-    <p>{deep?'近 90 天 · 按来源归类的研究与方法文章，与学习中心共用已读和收藏。':
+    <h1>{comparing?'两篇报道，哪里说得不一样？':deep?'从一个主题读下去':'过去一天，哪些事值得细读？'}</h1>
+    <p>{comparing?'选两篇讲同一件事的报道，点击「加入对读」。先看消息时间和出处，再展开「找出分歧」核对问题。只有你在助手里发送后，AI 才会分析摘要。':deep?'近 90 天 · 按来源归类的研究与方法文章，与学习中心共用已读和收藏。':
       '仅收录已有中文摘要的报道，按发布时间倒序。摘要可能遗漏条件或混淆时间，请点标题查证。'}</p>
     {deep?<KnowledgeFeed/>:<Reading/>}
   </PageShell>;

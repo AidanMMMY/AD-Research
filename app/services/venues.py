@@ -8,7 +8,12 @@ from sqlalchemy import and_, or_, tuple_
 from app.models.etf import ETFInfo
 
 SNAPSHOT = json.loads(Path(__file__).with_name("venue_snapshot.json").read_text())
-STOCKS = SNAPSHOT["stocks"]
+PILOT = json.loads(Path(__file__).with_name("us_profile_candidates.json").read_text())
+STOCKS = dict(SNAPSHOT["stocks"])
+if PILOT["files"] == SNAPSHOT["files"] and PILOT["as_of"] == SNAPSHOT["as_of"]:
+    for code, entry in PILOT["instruments"].items():
+        if entry["kind"] == "ADS":
+            STOCKS.setdefault(code, [entry["venue"], entry["name"]])
 # Reviewed short names for these exact tickers only. Do not apply prefix matching.
 ALIASES = {"AAPL.US": ("Apple",), "JPM.US": ("JPMorgan",)}
 

@@ -1,3 +1,4 @@
+import { easternTime, profileEvidence } from '../InstrumentList/usProfile';
 import { consecutiveUtcDays } from '@/utils/cryptoQuote';
 import { ChartWindow, type Dates } from '@/components/ChartWindow';
 import { adjustOHLC, closingQuote } from '@/utils/priceBars';
@@ -340,7 +341,7 @@ export default function InstrumentDetail() {
       instrument.exchange || (instrument.market==='US' ? '交易所待核' : null),
     instrument.fund_manager,
     instrument.instrument_type !== 'STOCK' && instrument.fund_size ? `规模 ${formatFundSize(instrument.fund_size, instrument.market)}` : null,
-    instrument.instrument_type !== 'ETF' && instrument.market_cap ? `市值 ${formatMarketCap(instrument.market_cap, instrument.market)}` : null,
+    !instrument.us_profile && instrument.instrument_type !== 'ETF' && instrument.market_cap ? `市值 ${formatMarketCap(instrument.market_cap, instrument.market)}` : null,
   ].filter(Boolean);
 
   return (
@@ -420,7 +421,14 @@ export default function InstrumentDetail() {
           </ThemeTag>
         )}
       </div>
-
+      {instrument.us_profile && <details className="symbol-profile">
+        <summary>{instrument.us_profile.kind === 'ADS' ? '美国存托股 · 市值口径待核' :
+          '市值快照 ' + (instrument.market_cap != null ? formatMarketCap(instrument.market_cap, 'US') : '—')}
+          {' · ' + easternTime(instrument.us_profile.observed_at) + ' 美东 · 查看来源'}
+        </summary>
+        {profileEvidence(instrument)}{' '}
+        <a href={'https://finance.yahoo.com/quote/'+encodeURIComponent(instrument.code.replace(/\.US$/, ''))+'/'} target="_blank" rel="noreferrer">核对原始报价 ↗</a>
+      </details>}
 
       <Tabs
         className="instrument-detail__tabs"

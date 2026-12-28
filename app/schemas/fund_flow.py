@@ -169,6 +169,8 @@ class FlowSignalListResponse(BaseModel):
     """综合资金信号列表响应。"""
 
     items: list[FlowSignalOut]
+    signal_coverage: dict[str, int] | None = None
+    ranking_paused: bool = False
     total: int
     page: int
     page_size: int

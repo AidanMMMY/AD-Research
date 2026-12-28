@@ -10,11 +10,12 @@ Endpoints (mounted under ``/api/v1/research-reports``):
                                          rate-limited per user per day
 """
 
+import hashlib
 import logging
 from datetime import date
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.deps import (
     get_current_user,
@@ -33,6 +34,7 @@ from app.schemas.research_report import (
 )
 from app.services.llm import trial
 from app.services.research_report_service import ResearchReportService
+from app.services.sellside_archive import private_copy
 
 logger = logging.getLogger(__name__)
 
@@ -196,3 +198,47 @@ def summarize_research_report(
             }
         finally:
             db.close()
+
+_PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+
+@router.get("/{report_id}/private-copy")
+def read_private_page(
+    report_id: int,
+    response: Response,
+    page: int = Query(1, ge=1, le=100),
+    copy_id: int | None = Query(None, ge=1),
+    current_user: UserResponse = Depends(get_current_user),
+    service: ResearchReportService = Depends(get_research_report_service),
+) -> dict:
+    """Read one page of the authenticated owner's copy. Never use the shared detail cache."""
+    response.headers.update(_PRIVATE_HEADERS)
+    copy = private_copy(service.db, report_id, current_user.id, copy_id)
+    if copy is None or page > copy.page_count:
+        raise HTTPException(404, "无可用的个人归档或页码", headers=_PRIVATE_HEADERS)
+    return {
+        "copy_id": copy.id, "page": page, "pages": copy.page_count,
+        "blank_pages": copy.blank_count, "content": copy.pages[page-1],
+        "extractor": copy.extractor, "source_ref": copy.source_ref,
+        "version": copy.version, "sha256": copy.sha256,
+        "imported_at": copy.imported_at.isoformat(),
+    }
+
+
+@router.get("/{report_id}/private-copy/{copy_id}/file", response_class=Response)
+def download_private_pdf(
+    report_id: int,
+    copy_id: int,
+    current_user: UserResponse = Depends(get_current_user),
+    service: ResearchReportService = Depends(get_research_report_service),
+) -> Response:
+    """Always require an authenticated owner, even when requester is admin."""
+    copy = private_copy(service.db, report_id, current_user.id, copy_id)
+    if copy is None:
+        raise HTTPException(404, "无可用的个人归档", headers=_PRIVATE_HEADERS)
+    if hashlib.sha256(copy.file_bytes).hexdigest() != copy.sha256:
+        raise HTTPException(409, "原件校验未通过", headers=_PRIVATE_HEADERS)
+    return Response(content=copy.file_bytes, media_type="application/pdf", headers={
+        **_PRIVATE_HEADERS, "Content-Security-Policy": "sandbox",
+        "Content-Disposition": f'attachment; filename="report-{report_id}-{copy_id}.pdf"',
+    })

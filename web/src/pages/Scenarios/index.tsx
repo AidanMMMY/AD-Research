@@ -1,3 +1,4 @@
+import { relatedPath } from '@/navigation';
 import { ResearchLinks } from '@/components/workflow/ResearchTools';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -155,6 +156,8 @@ function Stress({ rows, update }: { rows: typeof positions; update: (rows: typeo
 export default function Scenarios() {
   const [params] = useSearchParams();
   const symbol = params.get('symbol')?.trim();
+  const desk = relatedPath('/research-desk', '/scenarios', params);
+  const hasCase = desk !== '/research-desk';
   const [stress, setStress] = useState(false);
   const [data, setData] = useState(sample);
   const [rows, setRows] = useState(positions);
@@ -162,7 +165,7 @@ export default function Scenarios() {
   return <PageShell className="rf-work scenarios">
     <PageHeader eyebrow="私人研究" title="情景分析"
       description="本地试算 · 不上传假设。打开外部资料前请保留本页，离开会清空输入。"
-      extra={<Link target="_blank" rel="noopener" to={'/research-desk' + (symbol ? '?symbol=' + encodeURIComponent(symbol) : '')}>
+      extra={hasCase ? <Link to={desk}>返回原判断</Link> : <Link target="_blank" rel="noopener" to={'/research-desk' + (symbol ? '?symbol=' + encodeURIComponent(symbol) : '')}>
         去记录{symbol ? ' ' + symbol + ' ' : ''}判断 ↗
       </Link>} />
     <ResearchLinks symbol={symbol} omit="情景分析" separate />

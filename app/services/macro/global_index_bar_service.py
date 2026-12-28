@@ -191,6 +191,7 @@ class GlobalIndexBarService:
         start_date: date | str | None = None,
         end_date: date | str | None = None,
         limit: int = 1500,
+        source: str | None = None,
     ) -> list[GlobalIndexDailyBar]:
         """单 code 的 bars，日期升序；``limit`` 取最新 N 条.
 
@@ -199,7 +200,12 @@ class GlobalIndexBarService:
         """
         start = _parse_date(start_date)
         end = _parse_date(end_date)
-        stmt = select(GlobalIndexDailyBar).where(GlobalIndexDailyBar.code == code)
+        source = source or self._bar_source(code)
+        if not source:
+            return []
+        stmt = select(GlobalIndexDailyBar).where(
+            GlobalIndexDailyBar.code == code, GlobalIndexDailyBar.source == source
+        )
         if start:
             stmt = stmt.where(GlobalIndexDailyBar.trade_date >= start)
         if end:
@@ -207,14 +213,15 @@ class GlobalIndexBarService:
         stmt = stmt.order_by(GlobalIndexDailyBar.trade_date.desc()).limit(limit)
         return list(reversed(self.db.execute(stmt).scalars().all()))
 
+    def _bar_source(self, code: str, source: str | None = None) -> str | None:
+        bar = GlobalIndexDailyBar
+        stmt = select(bar.source).where(bar.code == code)
+        if source:
+            stmt = stmt.where(bar.source == source)
+        return self.db.scalar(stmt.order_by(bar.trade_date.desc(), bar.source.desc()).limit(1))
+
     def has_bars(self, code: str) -> bool:
-        """该 code 是否已有任意一条 bars（决定详情页走 K 线还是折线）."""
-        row = (
-            self.db.query(GlobalIndexDailyBar.code)
-            .filter(GlobalIndexDailyBar.code == code)
-            .first()
-        )
-        return row is not None
+        return self._bar_source(code) is not None
 
     def get_detail(
         self,
@@ -222,23 +229,25 @@ class GlobalIndexBarService:
         start_date: date | str | None = None,
         end_date: date | str | None = None,
         limit: int = 1500,
+        source: str | None = None,
     ) -> dict[str, Any] | None:
         """详情页聚合：OHLC 分支优先，macro_indicator 折线兜底.
 
         返回 dict 的结构与 ``GET /macro/indicators/{code}/detail``
         的响应契约一一对应；两路皆无数据时返回 None（→ 404）。
         """
-        if self.has_bars(code):
-            return self._detail_from_bars(code, start_date, end_date, limit)
-        return self._detail_from_macro(code, start_date, end_date, limit)
+        bar_source = self._bar_source(code, source)
+        if bar_source:
+            return self._detail_from_bars(code, start_date, end_date, limit, bar_source)
+        return self._detail_from_macro(code, start_date, end_date, limit, source)
 
     # ── 内部分支实现 ─────────────────────────────────────────────
 
-    def _meta_for_code(self, code: str) -> dict[str, Any]:
+    def _meta_for_code(self, code: str, source: str) -> dict[str, Any]:
         """元数据：优先 macro_indicator 最新行，registry 兜底."""
         row = (
             self.db.query(MacroIndicator)
-            .filter(MacroIndicator.code == code)
+            .filter(MacroIndicator.code == code, MacroIndicator.source == source)
             .order_by(MacroIndicator.period.desc())
             .first()
         )
@@ -250,7 +259,10 @@ class GlobalIndexBarService:
                 "unit": row.unit or "",
                 "source": row.source,
             }
-        return _meta_from_registries(code)
+        meta = _meta_from_registries(code)
+        if meta["source"] != source:
+            meta.update(source=source, name_zh=code, name_en=None, unit="")
+        return meta
 
     def _detail_from_bars(
         self,
@@ -258,15 +270,16 @@ class GlobalIndexBarService:
         start_date: date | str | None,
         end_date: date | str | None,
         limit: int,
+        source: str,
     ) -> dict[str, Any]:
         """OHLC 分支：latest / stats / ohlc 全部由 bars 计算."""
-        meta = self._meta_for_code(code)
+        meta = self._meta_for_code(code, source)
 
         # 窗口内 bars（响应的 ohlc 数组）
-        window_bars = self.get_bars(code, start_date, end_date, limit)
+        window_bars = self.get_bars(code, start_date, end_date, limit, source)
 
         # latest：全量最新两条（不受请求窗口限制）
-        latest_two = self.get_bars(code, limit=2)
+        latest_two = self.get_bars(code, limit=2, source=source)
         latest = None
         if latest_two:
             last = latest_two[-1]
@@ -291,9 +304,9 @@ class GlobalIndexBarService:
                 func.min(GlobalIndexDailyBar.trade_date),
                 func.max(GlobalIndexDailyBar.trade_date),
                 func.count(),
-            ).where(GlobalIndexDailyBar.code == code)
+            ).where(GlobalIndexDailyBar.code == code, GlobalIndexDailyBar.source == source)
         ).one()
-        high_52w, low_52w = self._window_high_low_52w(code, last_d)
+        high_52w, low_52w = self._window_high_low_52w(code, last_d, source)
 
         return {
             "code": code,
@@ -328,7 +341,7 @@ class GlobalIndexBarService:
         }
 
     def _window_high_low_52w(
-        self, code: str, last_d: date | None
+        self, code: str, last_d: date | None, source: str
     ) -> tuple[float | None, float | None]:
         """近 365 天的最高/最低（high 缺失的行回退 close）."""
         if last_d is None:
@@ -340,6 +353,7 @@ class GlobalIndexBarService:
             .filter(
                 GlobalIndexDailyBar.code == code,
                 GlobalIndexDailyBar.trade_date >= cutoff,
+                GlobalIndexDailyBar.source == source,
             )
             .all()
         )
@@ -355,6 +369,7 @@ class GlobalIndexBarService:
         start_date: date | str | None,
         end_date: date | str | None,
         limit: int,
+        source: str | None,
     ) -> dict[str, Any] | None:
         """折线分支：复用 MacroDataService.get_series（纯 DB）.
 
@@ -363,7 +378,7 @@ class GlobalIndexBarService:
         start = _parse_date(start_date)
         end = _parse_date(end_date)
         series = MacroDataService(self.db).get_series(
-            code=code, start_date=start, end_date=end, limit=limit
+            code=code, start_date=start, end_date=end, limit=limit, source=source
         )
         if series is None:
             return None

@@ -107,10 +107,10 @@ function IndexView() {
   const back = () => state?.fromList === '/global' || state?.fromList === '/macro' ? navigate(-1) : navigate('/global');
   const [dates, setDates] = useState<Dates>();
   const [rows, setRows] = useState(60);
-  const {choice, update} = useMarketQuery();
+  const {choice, update, params} = useMarketQuery();
   const rangeOptions = OHLC_RANGE_OPTIONS;
   const effectiveRange = dates ? 'ALL' : choice('range', rangeOptions.map(v => v.value), '6M');
-  const {data: detail, isLoading, error, refetch} = useMacroIndicatorDetail(code, effectiveRange);
+  const {data: detail, isLoading, error, refetch} = useMacroIndicatorDetail(code, effectiveRange, params.get('source') || undefined);
   const fullCandles = detail?.ohlc?.every(b => b.open != null && b.high != null && b.low != null && b.close != null && b.high >= Math.max(b.open,b.close) && b.low <= Math.min(b.open,b.close));
   const klineData = useMemo(
     () => (detail?.ohlc ? ohlcBarsToOHLCV(detail.ohlc) : []),
@@ -171,7 +171,7 @@ function IndexView() {
   }
 
   const { latest, stats, unit, source, category } = detail;
-  const info = profiles[detail.code];
+  const info = detail.code === 'global_dxy' && source !== 'yfinance' ? undefined : profiles[detail.code];
   const limited = !stats.last_period || !stats.first_period || Date.parse(stats.last_period) - Date.parse(stats.first_period) < 364 * 86400000;
   const candles = dates ? klineData.filter(b => b.trade_date >= dates.from && b.trade_date <= dates.to) : klineData;
   const line = detail.has_ohlc ? candles.map(b => ({period: b.trade_date, value: b.close})) : detail.points ?? [];
@@ -195,7 +195,7 @@ function IndexView() {
         title={detail.name_zh || detail.code}
         description={
           <span className="gid-meta">
-            <Tag className="gid-meta__code">{info?.name ?? detail.code}</Tag>
+            <Tag className="gid-meta__code">{info?.name ?? detail.name_en ?? detail.code}</Tag>
             <Text type="secondary">
               {categoryLabel}
               {unit ? ` · 单位：${unit}` : ''}
@@ -298,6 +298,7 @@ function IndexView() {
         </Panel>
         <section className="gid-history" aria-labelledby="gid-history-title">
           <h2 id="gid-history-title">区间观测 · {line.length} 期</h2>
+          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable table needs keyboard access in Safari */}
           <div className="gid-scroll" key={[detail.code, effectiveRange, dates?.from, dates?.to].join('/')} tabIndex={0}
             role="region" aria-labelledby="gid-history-title">
           <table>

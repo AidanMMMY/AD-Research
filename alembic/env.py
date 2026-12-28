@@ -20,6 +20,7 @@ from app.core.database import Base
 from app.models.agent_forum import *
 from app.models.audit_log import *
 from app.models.digest import *
+from app.models.discovery_edition import *
 from app.models.etf import *
 from app.models.etf_scan_log import *
 from app.models.etl import *
@@ -29,6 +30,7 @@ from app.models.news_source_meta import *
 from app.models.notification import *
 from app.models.pool import *
 from app.models.research import *
+from app.models.research_report import *
 from app.models.scoring import *
 from app.models.user_article_state import *
 

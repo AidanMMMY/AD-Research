@@ -29,6 +29,7 @@ from app.api.v1 import (
     crypto,
     deployments,
     digest,
+    discovery_editions,
     etf_holdings,
     etf_holdings_stats,
     etf_scanner,
@@ -50,6 +51,7 @@ from app.api.v1 import (
     notifications,
     paper_trading,
     pools,
+    product_updates,
     reports,
     research,
     research_desk,
@@ -212,6 +214,11 @@ def health_check():
 
 
 # Include v1 routers
+app.include_router(
+    discovery_editions.router,
+    prefix=f"{settings.api_v1_prefix}/discovery-editions",
+    tags=["Discovery editions"],
+)
 app.include_router(etfs.router, prefix=f"{settings.api_v1_prefix}/etfs", tags=["ETFs"])
 app.include_router(etf_holdings.router, prefix=f"{settings.api_v1_prefix}", tags=["ETF Holdings"])
 # Coverage / stats / blacklist router — powers the dashboard card and
@@ -237,6 +244,7 @@ app.include_router(scoring.router, prefix=f"{settings.api_v1_prefix}/scores", ta
 app.include_router(screening.router, prefix=f"{settings.api_v1_prefix}/screen", tags=["Screening"])
 app.include_router(reports.router, prefix=f"{settings.api_v1_prefix}/reports", tags=["Reports"])
 app.include_router(research_desk.router, prefix=f"{settings.api_v1_prefix}/research-desk", tags=["Research Desk"])
+app.include_router(product_updates.router, prefix=f"{settings.api_v1_prefix}/product-updates", tags=["Product updates"])
 app.include_router(agent_forum.router, prefix=f"{settings.api_v1_prefix}/agent-forum", tags=["Agent Forum"])
 app.include_router(digest.router, prefix=f"{settings.api_v1_prefix}/digest", tags=["Digest"])
 app.include_router(

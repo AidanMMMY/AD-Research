@@ -38,11 +38,10 @@ import { useChartMotion } from '@/hooks/useChartMotion';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useMacroIndicators, useMacroSeries } from '@/hooks/useMacro';
 import {
-  useMacroLatest,
   useRefreshChinaMacro,
 } from '@/api/macro';
 import { clickableRow } from '@/utils/a11y';
-import type { MacroIndicatorItem, MacroLatestItem } from '@/api/macro';
+import type { MacroIndicatorItem } from '@/api/macro';
 
 const { Text } = Typography;
 
@@ -95,27 +94,6 @@ const HEADLINE_CODES: Record<string, string[]> = {
   ],
 };
 
-// Headline cards for CN cannot be derived from the FRED-backed list
-// (those indicators only exist in the akshare feed), so we surface them
-// directly from the ``/macro/latest`` endpoint.
-function buildCnHeadlineFromLatest(items: MacroLatestItem[]): MacroIndicatorItem[] {
-  const wanted = HEADLINE_CODES.cn;
-  return wanted
-    .map((code) => items.find((i) => i.code === code))
-    .filter((x): x is MacroLatestItem => !!x)
-    .map<MacroIndicatorItem>((it) => ({
-      code: it.code,
-      region: it.region,
-      name_zh: it.name_zh,
-      name_en: it.name_en,
-      unit: it.unit ?? '',
-      source: it.source,
-      period: it.period,
-      value: it.value,
-      fetched_at: it.fetched_at,
-    }));
-}
-
 export default function Macro() {
   const mode = useSettingsStore((s) => s.mode);
   const { reducedMotion, enterProps, exitProps } = useChartMotion();
@@ -145,38 +123,23 @@ export default function Macro() {
     }
   }, [selectedCode, enteredCode, reducedMotion]);
 
-  const { data: indicators, isLoading, error } = useMacroIndicators(region);
+  const { data: indicators, isLoading, error, dataUpdatedAt } = useMacroIndicators(region);
   const rows = (indicators ?? []).filter(r => [r.name_zh,r.name_en,r.code,r.source].some(v =>
     v?.toLowerCase().includes(filter.trim().toLowerCase())));
   const periods = rows.flatMap(r => r.period && r.value != null ? [r.period] : []).sort();
-  const { data: series, isLoading: seriesLoading, error: seriesError, refetch:retrySeries } = useMacroSeries(mountedCode, {
-    limit: 365,
+  const selected = indicators?.find(row => row.code === mountedCode);
+  const { data: series, isLoading: seriesLoading, error: seriesError, refetch:retrySeries } = useMacroSeries(selected?.source ? selected.code : null, {
+    limit: 365, source: selected?.source, region: selected?.region,
   });
-  const { data: latestData, dataUpdatedAt, isFetching: latestFetching } = useMacroLatest(region);
   const refreshMutation = useRefreshChinaMacro();
 
   // ── KPIs: pick a few headline indicators per region ──
   const headline: MacroIndicatorItem[] = useMemo(() => {
-    if (region === 'cn') {
-      return buildCnHeadlineFromLatest(latestData?.items ?? []);
-    }
     const all = indicators ?? [];
     return (HEADLINE_CODES[region] ?? [])
       .map((code) => all.find((i) => i.code === code))
       .filter((x): x is MacroIndicatorItem => !!x);
-  }, [region, indicators, latestData]);
-
-  // FRED freshness hints — keyed by code so each headline KPI tile can
-  // surface the small "数据延迟" badge when its underlying row is FRED
-  // and lags today by more than one day. The hint copy is owned by the
-  // backend so Dashboard and Macro show the same wording.
-  const freshnessHints = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const it of latestData?.items ?? []) {
-      if (it.freshness_hint) map.set(it.code, it.freshness_hint);
-    }
-    return map;
-  }, [latestData]);
+  }, [region, indicators]);
 
   const description = useMemo(() => {
     switch (region) {
@@ -185,7 +148,7 @@ export default function Macro() {
       case 'eu':
         return '由 FRED 提供欧元区宏观指标，覆盖 GDP / CPI / 失业率 / 欧央行政策利率 等关键指标。随美国宏观刷新任务每个工作日 03:00 北京时间自动刷新。';
       case 'global':
-        return '由 FRED 提供跨境市场指标，覆盖全球主要股指、美元指数、美元兑日元、原油等。随美国宏观刷新任务每个工作日 03:00 北京时间自动刷新。';
+        return '由 FRED 提供跨境市场指标，覆盖全球主要股指、广义美元指数、美元兑日元、原油现货等。随美国宏观刷新任务每个工作日 03:00 北京时间自动刷新。';
       default:
         return '由 FRED (Federal Reserve Economic Data) 提供，覆盖 GDP / CPI / 失业率 / 国债收益率 / VIX 等 20+ 关键指标。每个工作日 03:00 北京时间自动刷新。';
     }
@@ -194,9 +157,17 @@ export default function Macro() {
   const handleRefresh = async () => {
     try {
       const res = await refreshMutation.mutateAsync();
-      message.success(
-        `中国宏观刷新完成: 写入 ${res.written} 条 (${res.fetched} 条观测, 失败 ${res.failed.length} 项)`,
-      );
+      const stale = res.stale?.length ?? 0;
+      const empty = res.empty?.length ?? 0;
+      const notice = [
+        '中国宏观刷新完成',
+        res.advanced ? res.advanced.length + ' 个指标推进' : res.written + ' 条写入',
+        stale ? stale + ' 个指标仍待更新' : '',
+        empty ? empty + ' 组未返回数据' : '',
+        res.failed.length ? res.failed.length + ' 组失败' : '',
+      ].filter(Boolean).join(' · ');
+      if (stale || empty || res.failed.length) message.warning(notice);
+      else message.success(notice);
     } catch (err: any) {
       const detail = err?.response?.data?.detail ?? '刷新失败';
       message.error(detail);
@@ -214,7 +185,7 @@ export default function Macro() {
       render: (name: string, row) => (
         <Space direction="vertical" size={0}>
           <Text strong>{name}</Text>
-          <Text type="secondary" className="ad-text-xs">{row.source} · {row.code}</Text>
+          <Text type="secondary" className="ad-text-xs">{row.source} · {row.code === 'cpi_yoy' && row.region === 'cn' ? '月环比' : row.code}</Text>
           {!isMobile && row.name_en && (
             <Text type="secondary" className="ad-text-xs">
               {row.name_en}
@@ -241,9 +212,13 @@ export default function Macro() {
       dataIndex: 'period',
       key: 'period',
       width: 120,
-      render: (p?: string | null) =>
+      render: (p: string | null | undefined, row) =>
         p ? (
-          <Text className="tabular-nums">{p}</Text>
+          <div><Text className="tabular-nums">{p}</Text>
+            {row.freshness_hint && <Tooltip title={row.freshness_hint}>
+              <div className="macro__freshness-badge" aria-label={row.freshness_hint}>仅供历史参考</div>
+            </Tooltip>}
+          </div>
         ) : (
           <Text type="secondary">未采集</Text>
         ),
@@ -314,7 +289,7 @@ export default function Macro() {
     };
   }, [series, palette]);
 
-  const headlineLoading = region === 'cn' ? latestFetching && !latestData : isLoading;
+  const headlineLoading = isLoading;
 
   return (
     <div className="adx-motion macro-page">
@@ -337,7 +312,7 @@ export default function Macro() {
               onChange={v => update({region:v,code:null,q:null,page:null})}
               options={REGION_OPTIONS}
             />
-            <LastUpdated at={dataUpdatedAt} loading={latestFetching && !latestData} />
+            <LastUpdated at={dataUpdatedAt} loading={isLoading} />
             {region === 'cn' && (
               <Button
                 icon={<ReloadOutlined />}
@@ -372,7 +347,7 @@ export default function Macro() {
       ) : headline.length > 0 ? (
         <div className="macro__headline-grid ad-mb-5">
           {headline.map((item) => {
-            const hint = freshnessHints.get(item.code) ?? null;
+            const hint = item.freshness_hint;
             return (
               <StatCard
                 key={item.code}
@@ -394,7 +369,7 @@ export default function Macro() {
                         <Tooltip title={hint}>
                           <span className="macro__freshness-badge" aria-label={hint}>
                             <ExclamationCircleOutlined className="macro__freshness-badge__icon" />
-                            <span className="macro__freshness-badge__label">数据延迟</span>
+                            <span className="macro__freshness-badge__label">待更新</span>
                           </span>
                         </Tooltip>
                       )}
@@ -475,9 +450,10 @@ export default function Macro() {
                 </Button>
               }
             >
+              {selected?.freshness_hint && <Alert type="warning" message={selected.freshness_hint}/>}
               {/* Keep antd Spin: overlay loading wrapper not covered by LoadingBlock */}
-              <Spin spinning={seriesLoading}>
-                {seriesError ? <Alert type="error" message="历史走势加载失败" action={<Button onClick={() => void retrySeries()}>重试</Button>}/> : chartOption ? (
+              <Spin spinning={seriesLoading || isLoading}>
+                {!selected && !isLoading ? <Alert type="warning" message="本区域没有这个指标，请从列表重新选择。"/> : seriesError ? <Alert type="error" message="历史走势加载失败" action={<Button onClick={() => void retrySeries()}>重试</Button>}/> : chartOption ? (
                   <div className="ad-chart-container ad-chart-container--tall">
                     <ReactECharts echarts={echarts}
                       option={{
@@ -497,7 +473,7 @@ export default function Macro() {
                     （{formatValue(series.points[series.points.length - 1].value, series.unit)}）
                   </div>
                 )}
-                {series && <Link state={{fromList:'/macro'}} to={'/global/' + encodeURIComponent(series.code)}>查看区间与历史明细 →</Link>}
+                {series && <Link state={{fromList:'/macro'}} to={'/global/' + encodeURIComponent(series.code) + '?source=' + encodeURIComponent(series.source)}>查看区间与历史明细 →</Link>}
               </Spin>
             </Panel>
           </div>

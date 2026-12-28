@@ -1,6 +1,7 @@
 import { BacktestReview } from '@/components/workflow/Analysis';
+import { QueryStatusAlert, readableData } from '@/components/DataFreshnessHint';
 import QueryFailure from '@/components/QueryFailure';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import {
   Table, Button, Modal, Form, Select, DatePicker, InputNumber, Space, message, Pagination,
 } from 'antd';
@@ -31,6 +32,8 @@ export default function BacktestList() {
   const [manualOpen, setManualOpen] = useState(false);
   const [btPage, setBtPage] = useState(1);
   const [form] = Form.useForm();
+  const selectedId = Form.useWatch('strategy_id', form);
+  const submitting = useRef(false);
   // Apple Design #14: under reduced motion, suppress antd's default zoom
   // keyframe so the modal opens/closes with an instant cut instead.
   const reducedMotion = usePrefersReducedMotion();
@@ -41,13 +44,29 @@ export default function BacktestList() {
   // Deep-link params: /backtests?strategy_id=N (from StrategyList) filters
   // server-side; /backtests?strategy_type=xxx (from StrategyLibrary) has no
   // backend filter, so it is applied client-side via the strategies list.
-  const strategyIdParam = Number(searchParams.get('strategy_id')) || undefined;
+  const rawId = searchParams.get('strategy_id');
+  const strategyIdParam = rawId && /^[1-9]\d*$/.test(rawId) && Number.isSafeInteger(Number(rawId))
+    ? Number(rawId) : undefined;
+  const invalidId = rawId !== null && !strategyIdParam;
   const strategyTypeParam = searchParams.get('strategy_type') || undefined;
 
   const { backtests, isLoading, isError, refetch, create, isCreating } = useBacktests(strategyIdParam);
-  const { strategies, isLoading: strategiesLoading } = useStrategies();
+  const {
+    strategies, isLoading: strategiesLoading, isError: strategiesError, refetch: reloadStrategies,
+  } = useStrategies();
+  const choices = strategies.filter(strategy =>
+    (!strategyTypeParam || strategy.strategy_type === strategyTypeParam) &&
+    (rawId === null || strategy.id === strategyIdParam));
+  const selected = choices.find(strategy => strategy.id === selectedId);
+  const missing = !strategiesLoading && !strategiesError && !choices.length;
+  const ambiguous = !!strategyTypeParam && choices.length > 1;
+  const presetId = choices.length === 1 && (strategyTypeParam || strategyIdParam) ? choices[0].id : undefined;
+  const requested = searchParams.get('create') === '1';
+  const canCreate = !strategiesLoading && !strategiesError && !missing;
+  const isModalOpen = canCreate && (manualOpen || requested);
   // 2026-08-08：改用轻量 options 端点（page_size=10000 触发后端 422）
-  const { data: etfOptionsData, isLoading: etfLoading } = useEtfOptions();
+  const optionsQuery = useEtfOptions();
+  const etfOptionsData = readableData(optionsQuery);
 
   const strategyNameById = useMemo(
     () => new Map<number, string>((strategies || []).map((s: any) => [s.id, s.name])),
@@ -55,13 +74,15 @@ export default function BacktestList() {
   );
 
   const displayedBacktests = useMemo(() => {
-    if (!strategyTypeParam) return backtests;
+    if (invalidId) return [];
+    if (!strategyTypeParam) return strategyIdParam
+      ? backtests.filter(row => row.strategy_id === strategyIdParam) : backtests;
     return backtests.filter(
-      (bt) => (strategies || []).some(
+      (bt) => (!strategyIdParam || bt.strategy_id === strategyIdParam) && strategies.some(
         (s: any) => s.id === bt.strategy_id && s.strategy_type === strategyTypeParam
       )
     );
-  }, [backtests, strategies, strategyTypeParam]);
+  }, [backtests, strategies, strategyTypeParam, strategyIdParam, invalidId]);
 
   const etfOptions = (etfOptionsData || []).map((item: EtfOptionItem) => ({
     label: `${item.code} ${item.name}`,
@@ -92,6 +113,8 @@ export default function BacktestList() {
   }
 
   const handleCreate = async (values: BacktestCreateFormValues) => {
+    if (submitting.current || !isModalOpen || !selected || selected.id !== values.strategy_id) return;
+    submitting.current = true;
     try {
       await create({
         strategy_id: values.strategy_id,
@@ -106,23 +129,18 @@ export default function BacktestList() {
       message.success('回测完成');
       closeCreateModal();
     } catch {
-      message.error('回测失败');
+      message.error('未能确认回测结果，请先核对回测列表再重试');
+    } finally {
+      submitting.current = false;
     }
   };
 
-  // A strategy link opens a draft. Submitting a backtest always requires confirmation.
-  const requested = searchParams.get('create') === '1';
-  const matched = strategyTypeParam ? strategies?.find(s => s.strategy_type === strategyTypeParam) : undefined;
-  const presetId = strategyIdParam ?? matched?.id;
-  const missing = !!strategyTypeParam && !matched;
-  const isModalOpen = manualOpen || (requested && !strategiesLoading && !missing);
-
-  useEffect(() => {
-    if (requested && !strategiesLoading && missing) {
-      message.warning('该策略类型还没有已保存的配置，请先在策略库创建配置后再回测');
-    }
-  }, [requested, strategiesLoading, missing]);
-
+  const showDetail = (id: number) => {
+    const filters = new URLSearchParams();
+    if (strategyIdParam) filters.set('strategy_id', String(strategyIdParam));
+    if (strategyTypeParam) filters.set('strategy_type', strategyTypeParam);
+    navigate('/backtests/' + id, { state: { backtestFilters: filters.toString() } });
+  };
   const openCreateModal = () => setManualOpen(true);
   function closeCreateModal() {
     setManualOpen(false);
@@ -180,7 +198,7 @@ export default function BacktestList() {
       title: '操作',
       render: (_: unknown, record: BacktestListItem) => (
         <Space>
-          <Button size="small" icon={<EyeOutlined />} onClick={() => navigate(`/backtests/${record.id}`)}>
+          <Button size="small" icon={<EyeOutlined />} onClick={() => showDetail(record.id)}>
             详情
           </Button>
         </Space>
@@ -201,6 +219,7 @@ export default function BacktestList() {
           <Button
             type="primary"
             icon={<PlusOutlined />}
+            disabled={!canCreate}
             onClick={openCreateModal}
           >
             新建回测
@@ -209,10 +228,26 @@ export default function BacktestList() {
       />
       <StrategyGuide topic="backtests" />
 
-      {(strategyIdParam || strategyTypeParam) && <div className="rf-strip">
-        <span>当前策略 · {strategyIdParam ? strategyNameById.get(strategyIdParam) || '#'+strategyIdParam : strategyTypeParam}</span>
+      {(rawId !== null || strategyTypeParam) && <div className="rf-strip">
+        <span>当前策略 · {strategyIdParam ? strategyNameById.get(strategyIdParam) || '#'+strategyIdParam : invalidId ? '无效配置编号' : strategyTypeParam}</span>
         <Button size="small" onClick={()=>{setBtPage(1);setSearchParams({});}}>查看全部回测</Button>
       </div>}
+      {strategiesError && <QueryFailure subject="策略配置" retry={reloadStrategies} />}
+      {missing && (
+        <EmptyState className="empty-state--in-card"
+          title={rawId !== null ? '无法匹配指定的策略配置' : strategyTypeParam
+            ? '该策略类型还没有已保存的配置' : '还没有已保存的策略配置'}
+          description={rawId !== null ? '请从我的策略重新选择配置。' : '先在策略库保存配置，再选择标的和回测区间。'}
+          action={<Button type="primary" onClick={() => navigate(rawId !== null ? '/strategies' : '/strategy-library')}>
+            {rawId !== null ? '查看我的策略' : '去策略库创建配置'}
+          </Button>}
+        />
+      )}
+      {strategyTypeParam && <p className="rf-note">
+        按当前策略类型筛选最近 50 条回测记录。查看单个配置的历史，请从「我的策略」进入。
+      </p>}
+      {strategyTypeParam && strategiesLoading ? <LoadingBlock size="md" />
+        : (strategyTypeParam && strategiesError) || (missing && !displayedBacktests.length) ? null : <>
       <BacktestReview rows={displayedBacktests} />
       <FilterToolbar title="回测列表" total={`共 ${displayedBacktests.length} 个`} />
 
@@ -221,36 +256,16 @@ export default function BacktestList() {
         {!isLoading && displayedBacktests.length === 0 ? (
           // No rows: skip the empty 10-column header and show a direct CTA.
           <div className="ad-p-5">
-            {strategyTypeParam &&
-            !(strategies || []).some((s: any) => s.strategy_type === strategyTypeParam) ? (
-              /* 从策略库跳入但该策略类型尚无配置：给出去策略库建配置的入口，
-                 而不是一个点开也选不到策略的新建弹窗 */
-              <EmptyState
-                className="empty-state--in-card"
-                title="该策略类型还没有已保存的配置"
-                description="先到策略库为该策略创建配置，再回来运行回测"
-                action={
-                  <Button
-                    type="primary"
-                    icon={<PlusOutlined />}
-                    onClick={() => navigate('/strategy-library')}
-                  >
-                    去策略库创建配置
-                  </Button>
-                }
-              />
-            ) : (
             <EmptyState
-            className="empty-state--in-card"
-              title="暂无回测"
-              description="点击「新建回测」创建第一个回测任务"
+              className="empty-state--in-card"
+              title={strategyTypeParam ? "最近记录中没有匹配的回测" : "暂无回测"}
+              description={canCreate ? "点击「新建回测」核对配置和区间。" : undefined}
               action={
-                <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+                canCreate && <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
                   新建回测
                 </Button>
               }
             />
-            )}
           </div>
         ) : isMobile ? (
           /* Mobile: hairline row-list; row click navigates to the same
@@ -274,7 +289,7 @@ export default function BacktestList() {
                   return (
                     <div
                       key={record.id}
-                      {...clickableRow(() => navigate(`/backtests/${record.id}`), { role: 'link' })}
+                      {...clickableRow(() => showDetail(record.id), { role: 'link' })}
                       className="hairline-row hairline-row--clickable backtest-mrow"
                     >
                       <div className="backtest-mrow__main">
@@ -325,27 +340,42 @@ export default function BacktestList() {
           </div>
         )}
       </Panel>
+      </>}
 
       <Modal
         title="新建回测"
+        centered
+        styles={{body: {maxHeight: 'calc(100dvh - 180px)', overflowY:'auto', paddingInline:4}}}
         okText="运行回测"
         open={isModalOpen}
         onCancel={closeCreateModal}
+        closable={!isCreating}
+        maskClosable={false}
+        keyboard={!isCreating}
+        cancelButtonProps={{disabled: isCreating}}
+        okButtonProps={{disabled: !selected || !etfOptions.length}}
         onOk={() => form.submit()}
         confirmLoading={isCreating}
         {...modalMotionProps}
       >
-        <Form key={presetId ?? 'new'} form={form} layout="vertical" initialValues={{strategy_id:presetId}} onFinish={handleCreate}>
-          <Form.Item name="strategy_id" label="选择策略" rules={[{ required: true }]}>
+        <Form key={presetId ?? 'new'} form={form} preserve={false} layout="vertical" disabled={isCreating} initialValues={{strategy_id:presetId}} onFinish={handleCreate}>
+          {ambiguous && <p className="rf-note">该类型有 {choices.length} 份配置，请手动选择并核对参数。</p>}
+          <Form.Item name="strategy_id" label="选择策略" rules={[{ required: true, message: '请选择一份策略配置' }]}>
             <Select
-              placeholder="选择策略"
-              options={strategies?.map((s: any) => ({ label: s.name, value: s.id }))}
+              placeholder="选择已保存的配置"
+              options={choices.map(s => ({ label: s.name + ' · #' + s.id, value: s.id }))}
             />
           </Form.Item>
+          {selected && <p className="rf-note" role="status" style={{overflowWrap:'anywhere'}}>
+            {selected.strategy_type} · {Object.entries(selected.params ?? {}).map(([key, value]) =>
+              key + ' = ' + JSON.stringify(value)).join(' · ') || '未设置自定义参数'}
+          </p>}
+          <QueryStatusAlert query={optionsQuery} label="可选标的" />
+          {etfOptionsData && !etfOptions.length && <p role="status">暂无可选标的，请稍后重试。</p>}
           <Form.Item name="etf_code" label="标的代码" rules={[{ required: true }]}>
             <Select
               showSearch
-              loading={etfLoading}
+              loading={optionsQuery.isLoading}
               placeholder="输入标的代码或名称搜索"
               options={etfOptions}
               filterOption={(input, option) =>
@@ -356,7 +386,14 @@ export default function BacktestList() {
           <Form.Item name="start_date" label="开始日期" rules={[{ required: true }]} initialValue={dayjs().subtract(1, 'year')}>
             <DatePicker className="ad-form-input--full" />
           </Form.Item>
-          <Form.Item name="end_date" label="结束日期" rules={[{ required: true }]} initialValue={dayjs()}>
+          <Form.Item name="end_date" label="结束日期" dependencies={['start_date']}
+            rules={[{ required: true }, ({getFieldValue}) => ({
+              validator(_, value) {
+                const start = getFieldValue('start_date');
+                return value && start && value.isBefore(start, 'day')
+                  ? Promise.reject(new Error('结束日期不能早于开始日期')) : Promise.resolve();
+              },
+            })]} initialValue={dayjs()}>
             <DatePicker className="ad-form-input--full" />
           </Form.Item>
           <Form.Item name="initial_capital" label="初始资金" initialValue={100000}>

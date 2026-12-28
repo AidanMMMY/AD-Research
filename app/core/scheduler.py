@@ -1717,6 +1717,34 @@ def run_global_indices_refresh():
             print(f"[Scheduler] Global indices refresh crashed: {exc}")
 
 
+def run_us_profile_pilot():
+    """Bounded daily refresh after US close. Stop when the reviewed directory expires."""
+    from app.scripts.us_profile import refresh
+
+    with redis_lock("us_profile_pilot", expire_seconds=600) as acquired:
+        if acquired:
+            refresh(["AAPL.US","MSFT.US","NVDA.US","TSLA.US"],apply=True)
+
+
+def run_discovery_weekly():
+    from app.services.discovery_editions import publish_weekly
+
+    with redis_lock("discovery_editions_weekly", expire_seconds=900) as acquired:
+        if acquired:
+            with SessionLocal() as db:
+                count = publish_weekly(db)
+                db.commit()
+                print(f"[Scheduler] discovery_editions_weekly: published={count}")
+
+
+def run_product_updates():
+    from app.services.product_updates import dispatch_weekly_updates
+
+    with redis_lock("product_updates_weekly", expire_seconds=600) as acquired:
+        if acquired:
+            dispatch_weekly_updates()
+
+
 def run_research_reports_daily():
     """Refresh research_reports (daily 18:00 Asia/Shanghai).
 
@@ -1807,7 +1835,7 @@ def run_paper_trade_auto():
                 from app.services.paper_trading_service import PaperTradingService
 
                 service = PaperTradingService(db)
-                account_ids = [acct.id for acct in service.get_accounts()]
+                account_ids = [acct.id for acct in service.scheduled_accounts()]
 
             for account_id in account_ids:
                 try:
@@ -2522,6 +2550,24 @@ def init_scheduler():
         coalesce=True,
         misfire_grace_time=90,
         max_instances=1,
+    )
+    scheduler.add_job(
+        run_us_profile_pilot,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=17, minute=12, timezone="America/New_York"),
+        id="us_profile_pilot", name="美股市值与股本 · 四只普通股快照",
+        replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=180,
+    )
+    scheduler.add_job(
+        run_discovery_weekly,
+        trigger=CronTrigger(day_of_week="mon", hour=7, minute=45, timezone="Asia/Shanghai"),
+        id="discovery_editions_weekly", name="选股专题 · 双市场周刊",
+        replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=900,
+    )
+    scheduler.add_job(
+        run_product_updates,
+        trigger=CronTrigger(day_of_week="fri", hour="18-23", minute="*/5", timezone="Asia/Shanghai"),
+        id="product_updates_weekly", name="平台功能更新 · 周五投递窗口",
+        replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=120,
     )
     # ── Research Reports ──
     scheduler.add_job(

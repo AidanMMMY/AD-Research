@@ -240,3 +240,33 @@ def test_daily_disclosures_reconcile_once_per_code_without_using_legacy_ratio(db
     assert previous["trade_date"] == PREV.isoformat()
     assert previous["lhb_evidence"] == "no_disclosure"
     assert previous["lhb_net_buy"] == 20
+
+
+def test_scope_counts_precede_paging_and_zero_is_measured(db_session):
+    db_session.add_all([
+        FlowSignal(ts_code=CODE, trade_date=DAY, composite_score=-2, shareholder_count_change=11),
+        FlowSignal(ts_code="600002.SH", trade_date=DAY, composite_score=9, block_trade_net=12),
+        FlowSignal(ts_code=CODE, trade_date=PREV, composite_score=1, main_net_inflow=3),
+    ])
+    db_session.commit()
+    page = list_signals(db_session, trade_date=DAY, page_size=1, guard_ranking=True)
+    assert page["ranking_paused"] and page["items"][0]["ts_code"] == CODE
+    assert page["signal_coverage"] == {"main": 0, "margin": 0, "shareholder": 1, "lhb": 0, "block": 1}
+    assert list_signals(db_session, trade_date=DAY)["items"][0]["composite_score"] == 9
+    db_session.add(FlowSignal(ts_code="600003.SH", trade_date=DAY, main_net_inflow=0))
+    db_session.commit()
+    page = list_signals(db_session, trade_date=DAY, page_size=1, guard_ranking=True)
+    assert not page["ranking_paused"] and page["signal_coverage"]["main"] == 1
+
+
+def test_rerun_with_broad_outage_preserves_whole_signal(pipeline, db_session, monkeypatch):
+    db_session.add(FlowSignal(ts_code=CODE, trade_date=DAY, main_net_inflow=22, composite_score=8))
+    db_session.commit()
+    monkeypatch.setattr(pipeline._signals_provider, "fetch_lhb_net", lambda target: [])
+    monkeypatch.setattr(pipeline._signals_provider, "fetch_block_trade", lambda target: [
+        {"ts_code": CODE, "trade_date": target, "block_trade_net": 44}
+    ])
+    assert pipeline._run_signals() == 0
+    row = db_session.query(FlowSignal).one()
+    assert row.main_net_inflow == 22 and row.composite_score == 8 and row.block_trade_net is None
+    assert any("preserved" in w for w in pipeline.sub_task_warnings)

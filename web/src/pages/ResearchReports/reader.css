@@ -57,3 +57,15 @@
   .research-reports-detail-modal .ant-modal-content { padding: 16px; }
   .research-reports-detail-modal.ant-modal { top: 12px; margin-bottom: 12px; }
 }
+
+.sellside-copy {
+  scroll-margin-block-start: 16px;
+  overflow-wrap: anywhere;
+}
+
+.sellside-reader .sellside-copy p {
+  max-height: min(54dvh, 640px);
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.9;
+}

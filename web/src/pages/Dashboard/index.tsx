@@ -54,7 +54,10 @@ function DashboardHeader() {
   }).replace('星期', '  星期');
   return (
     <header className="desk-header" data-onboard="welcome-dashboard">
-      <div className="desk-greeting"><h1>市场又在演哪出？</h1><p>先看数据，再讲故事。</p></div>
+      <div className="desk-greeting">
+        <h1>好极了，事情更复杂了。</h1>
+        <p>刚有了个靠谱的想法，<Link to="/agent-forum" aria-label="几位 AI，进入 AI 圆桌">几位 AI</Link> 就带着<Link to="/intelligence?view=compare" aria-label="证据，进入报道对读">证据</Link>来了。</p>
+      </div>
       <span><CalendarOutlined />{date}</span>
       <form role="search" onSubmit={e => {
         e.preventDefault();
@@ -282,6 +285,7 @@ export default function Dashboard() {
       </div>
       <nav aria-label="本期看点" className="desk-edition">
         <strong>本期看点</strong>
+        <Link to="/discovery-editions"><small>选股专题 · A 股与美股周刊</small>谁在稳步上涨，谁在修复跌幅？ ↗</Link>
         <Link to="/intelligence"><small>过去 24 小时 · AI 速读</small>两篇报道，说的是同一件事吗？ ↗</Link>
         <Link to="/intelligence?view=deep"><small>近 90 天 · 深度阅读</small>沿着一个主题读下去 ↗</Link>
         <Link to="/cninfo-reports?peers=liquor-2025"><small>2025 年报 · 白酒三家公司</small>渠道扩张，回款跟上了吗？ ↗</Link>

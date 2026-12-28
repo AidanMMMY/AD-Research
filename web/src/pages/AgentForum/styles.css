@@ -112,3 +112,14 @@
 
 .af-auto { padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--border-default); }
 .af-auto p { margin-block: 6px; color: var(--text-secondary); }
+
+.af-content article { scroll-margin-block-start: 86px; }
+.af-content article:target { box-shadow: inset 3px 0 var(--accent); padding-inline-start: 14px; }
+.af-speech { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.85; }
+.af-content .af-parent {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  border-inline-start: 2px solid var(--border-default); padding-inline-start: 12px;
+  color: var(--text-secondary); font-size: 14px; margin-block: 10px; text-decoration: none;
+}
+.af-content .af-parent:hover { color: var(--text-primary); text-decoration: underline; }
+.af-web { display: grid; gap: 4px; margin-block: 12px; font-size: 14px; }

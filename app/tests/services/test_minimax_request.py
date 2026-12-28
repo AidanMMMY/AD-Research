@@ -58,7 +58,7 @@ def test_compact_trial_actions_keep_space_for_output(client, monkeypatch, kind):
     event = {"kind": kind}
     assert provider._generate([], 800, 0.3, event) == "有效回答"
     assert event["http"] == 200 and event["finish"] == "stop"
-    expected = None if kind == "chat" else {"thinking": {"type": "disabled"}}
+    expected = {"thinking": {"type": "disabled"}}
     assert create.call_args.kwargs["extra_body"] == expected
 
 

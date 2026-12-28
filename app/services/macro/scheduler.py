@@ -63,6 +63,8 @@ def run_china_macro_refresh() -> dict[str, Any]:
         service = MacroDataService(db)
         per_series: dict[str, dict[str, int]] = {}
         failed: list[str] = []
+        empty: list[str] = []
+        before = {r["code"]: r["period"] for r in service.latest_snapshot("cn")["items"]}
         total_fetched = 0
         total_written = 0
 
@@ -80,6 +82,7 @@ def run_china_macro_refresh() -> dict[str, Any]:
                 # Empty result is treated as "no fresh data today" rather
                 # than a failure — common for monthly indicators whose
                 # period hasn't changed.
+                empty.append(name)
                 per_series[name] = {"fetched": 0, "written": 0}
                 continue
 
@@ -93,6 +96,7 @@ def run_china_macro_refresh() -> dict[str, Any]:
                 logger.warning(
                     "[china_macro_refresh] %s upsert failed: %s", name, exc
                 )
+                db.rollback()
                 failed.append(name)
                 per_series[name] = {"fetched": len(observations), "written": 0}
                 continue
@@ -104,7 +108,35 @@ def run_china_macro_refresh() -> dict[str, Any]:
                 "written": written,
             }
 
+        # Observe period movement independently of historical rewrites.
+        current = service.latest_snapshot("cn")["items"]
+        periods = {r["code"]: r["period"] for r in current}
+        advanced = sorted(
+            code for code, period in periods.items()
+            if period and period > (before.get(code) or "")
+        )
+        stale = sorted(r["code"] for r in current if r["freshness_hint"])
+        per_series["observation_health"] = {
+            "series": len(periods), "advanced": len(advanced),
+            "stale": len(stale), "empty_feeds": len(empty),
+        }
+        for code, period in periods.items():
+            per_series[f"observed_{code}"] = {
+                "yyyymmdd": int(period.replace("-", "")) if period else 0,
+                "advanced": int(code in advanced),
+                "stale": int(code in stale),
+            }
+        alerts = []
+        if stale:
+            alerts.append("stale observations: " + ", ".join(stale))
+        if empty:
+            alerts.append("empty provider responses: " + ", ".join(empty))
         return {
+            "periods": periods,
+            "advanced": advanced,
+            "stale": stale,
+            "empty": empty,
+            "partial_reason": " / ".join(alerts) or None,
             "fetched": total_fetched,
             "written": total_written,
             "per_series": per_series,

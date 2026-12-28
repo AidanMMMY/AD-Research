@@ -1,5 +1,6 @@
 /** Paper-trade account summary. */
 export interface PaperAccount {
+  scheduled_since?: string | null;
   id: number;
   name: string;
   initial_balance: number;
@@ -19,6 +20,7 @@ export interface PaperAccountListResponse {
 
 /** Request body to create a paper-trade account. */
 export interface PaperAccountCreate {
+  currency?: string;
   name: string;
   initial_balance?: number;
 }

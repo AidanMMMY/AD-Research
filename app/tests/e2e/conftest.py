@@ -471,10 +471,10 @@ def make_provider_mock(price: float) -> Any:
 
 @pytest.fixture
 def crypto_universe(db_session):
-    """A minimal crypto universe (BTC.US + ETH.US) for paper-trading tests."""
+    """A minimal crypto universe (BTCUSDT + ETHUSDT) for paper-trading tests."""
     db_session.add(
         ETFInfo(
-            code="BTC.US",
+            code="BTCUSDT",
             name="Bitcoin",
             market="CRYPTO",
             category="Layer1",
@@ -485,7 +485,7 @@ def crypto_universe(db_session):
     )
     db_session.add(
         ETFInfo(
-            code="ETH.US",
+            code="ETHUSDT",
             name="Ethereum",
             market="CRYPTO",
             category="Layer1",
@@ -495,7 +495,7 @@ def crypto_universe(db_session):
         )
     )
     db_session.commit()
-    return ["BTC.US", "ETH.US"]
+    return ["BTCUSDT", "ETHUSDT"]
 
 
 # ---------------------------------------------------------------------------

@@ -70,6 +70,9 @@ export interface MacroLatestResponse {
 }
 
 export interface MacroRefreshResult {
+  advanced?: string[];
+  stale?: string[];
+  empty?: string[];
   fetched: number;
   written: number;
   per_series: Record<string, { fetched: number; written: number }>;

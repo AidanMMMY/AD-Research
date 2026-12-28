@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { relatedPath } from '@/navigation';
 import { Select } from 'antd';
 import { create } from 'zustand';
 import { useAuthStore } from '@/stores/auth';
@@ -13,15 +14,22 @@ export function safeSymbol(value?:string|null) {
 
 export function ResearchLinks({symbol, omit, separate=false}: {symbol?:string|null;omit?:string;separate?:boolean}) {
   const code = safeSymbol(symbol);
+  const location = useLocation();
   if (!code) return null;
   const id = encodeURIComponent(code);
+  const query = new URLSearchParams(location.search);
+  const same = query.get('symbol')?.toUpperCase() === code;
+  const desk = same ? relatedPath('/research-desk', location.pathname, query) : '/research-desk';
+  const linked = desk !== '/research-desk';
+  const peer = (path: string) => linked ? relatedPath(path, location.pathname, query) : path + '?symbol=' + id;
   const links = [
     ['行情', '/instruments/'+id],
     ...( /^\d{6}(\.(SZ|SH|BJ))?$/.test(code) ?
       [['定期报告','/cninfo-reports?symbol='+id],['变化对比','/filing-changes?symbol='+id],['券商研报','/research-reports?symbol='+id]]
       : /^[A-Z][A-Z.-]{0,9}$/.test(code) && !/\.(HK|JP|SH|SZ|BJ)$/.test(code) ? [['查 SEC','/sec-filings?symbol='+id]] : []),
-    ['情景分析','/scenarios?symbol='+id],['笔记','/research?symbol='+id],
-    ['跟踪判断','/research-desk?symbol='+id],['提问草稿','/chat?symbol='+id],
+    ['情景分析',peer('/scenarios')],['笔记',peer('/research')],
+    ...(linked && omit !== '情景分析' ? [['返回原判断',desk]] : []),
+    [linked ? '新增判断' : '跟踪判断','/research-desk?symbol='+id],['提问草稿','/chat?symbol='+id],
   ];
   return <nav className="rf-links" aria-label={code+' 研究工具'}>
     <strong>{code}</strong>

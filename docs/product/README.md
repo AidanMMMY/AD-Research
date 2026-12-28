@@ -6,6 +6,8 @@
 
 **从这里接手**　[交付与待办](status.md) · [公司业务百科路线](business-atlas.md) · [主体与 SEC 披露核对](issuer-readiness.md) · [阶段与看板](#阶段与看板) · [同业样本及验收](pilot.md) · [架构决策](decisions.md) · [代码地图](#代码地图) · [历史证据](#历史证据)
 
+**12 月 29 日**　[AI 圆桌、首页与模拟授权](../dev-notes/20261229-roundtable-release.md) · [选股专题](../dev-notes/20261229-discovery-editions.md) · [美股快照](../dev-notes/20261228-us-profile-pilot.md) · [私有研报](../dev-notes/20261229-sellside-custody.md) · [功能周报](../dev-notes/20261229-product-updates.md)
+
 **12 月 28 日晚**　[模拟账户、资金流、AI 圆桌与界面回归](../dev-notes/20261228-evening-review.md) · [模型用量](../dev-notes/20261228-token-audit.md) · [宏观时效](../dev-notes/20261228-global-freshness.md) · [美股市值](../dev-notes/20261228-us-cap.md) · [券商研报](../dev-notes/20261228-sellside-reader.md)
 
 ## 需求与灵感

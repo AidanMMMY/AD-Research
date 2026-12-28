@@ -166,6 +166,7 @@ class ResearchReportService:
 
     def __init__(self, db: Session, provider: EastMoneyResearchProvider | None = None) -> None:
         self.db = db
+        self.conflict_count = 0
         self.provider = provider or EastMoneyResearchProvider()
 
     # ---- Fetch & upsert -------------------------------------------------
@@ -241,6 +242,7 @@ class ResearchReportService:
         if not records:
             return 0
 
+        self.conflict_count = 0
         payload: list[dict[str, Any]] = []
         for r in records:
             ts_code = r.get("ts_code")
@@ -266,25 +268,55 @@ class ResearchReportService:
         if not payload:
             return 0
 
-        # PostgreSQL upsert; SQLite ignores index_elements in the same way.
+        # Same legacy key can correspond to different firms or revised documents.
+        unique = {}
+        ambiguous = set()
+        for item in payload:
+            key = (item["ts_code"], item["title"], item["publish_date"])
+            previous = unique.get(key)
+            if previous and any(
+                previous[field] != item[field] for field in ("org_name", "pdf_url", "rating")
+            ):
+                ambiguous.add(key)
+            unique[key] = item
+        self.conflict_count = len(ambiguous)
+        payload = [item for key, item in unique.items() if key not in ambiguous]
+        if not payload:
+            return 0
         stmt = insert(ResearchReport).values(payload)
-        excluded = insert(ResearchReport).excluded
+        excluded = stmt.excluded
         stmt = stmt.on_conflict_do_update(
             index_elements=["ts_code", "title", "publish_date"],
+            where=(
+                (
+                    (ResearchReport.source == excluded.source)
+                    | (
+                        (ResearchReport.source == "tushare_report_rc")
+                        & (ResearchReport.name == excluded.name)
+                        & ResearchReport.rating.is_not_distinct_from(excluded.rating)
+                        & excluded.pdf_url.is_not(None)
+                    )
+                )
+                & (ResearchReport.org_name == excluded.org_name)
+                & (ResearchReport.pdf_url.is_(None) | (ResearchReport.pdf_url == excluded.pdf_url))
+            ),
             set_={
                 "name": excluded.name,
                 "org_name": excluded.org_name,
                 "industry": excluded.industry,
                 "rating": excluded.rating,
                 "pdf_url": excluded.pdf_url,
-                "source": excluded.source,
+                # Preserve the original directory attribution. If a matching Eastmoney
+                # link is added later it is explicitly labelled in the reader.
+                "source": ResearchReport.source,
                 "raw_payload": excluded.raw_payload,
                 "fetched_at": func.now(),
             },
         )
-        self.db.execute(stmt)
+        written = len(self.db.execute(stmt.returning(ResearchReport.id)).all())
         self.db.commit()
-        return len(payload)
+        self.conflict_count += len(payload) - written
+        return written
 
     @staticmethod
     def _ts_to_symbol(ts_code: str) -> str:
@@ -420,7 +452,7 @@ class ResearchReportService:
 
         rows = (
             self.db.query(ResearchReport)
-            .filter(ResearchReport.summary.is_(None), *fresh)
+            .filter(ResearchReport.summary.is_(None), ResearchReport.source == "eastmoney", *fresh)
             .filter(ResearchReport.summary_attempts < _MAX_SUMMARY_ATTEMPTS)
             .order_by(ResearchReport.publish_date.desc(), ResearchReport.id.asc())
             .limit(batch_size)

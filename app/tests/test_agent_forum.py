@@ -402,3 +402,139 @@ def test_reply_guard_and_visibility(setup_forum, monkeypatch):
             protocol.checked(
                 json.dumps(dict(raw, reply_to=target)), topic["source"], topic["posts"]
             )
+
+
+def test_freely_respond_beyond_eight_without_filler(setup_forum, monkeypatch):
+    db, _ = setup_forum
+    key, seq = start(db)
+    forum.run(key, seq)
+    sentences = iter(
+        [
+            "我不信。",
+            "演出散场时，厨房还接单吗？",
+            "等一下，这和客人愿不愿意再来是两回事。",
+            "酒楼会不会干脆按场地收费？",
+            "我收回前面那句。\n" + "得先问清楚客人到底花的钱都去了哪儿。" * 18,
+        ]
+    )
+
+    def reply(self, prompt, **kw):
+        self.forum_usage = {"model": self.model}
+        return json.dumps({"body": next(sentences), "source": 1, "quote": TITLE, "reply_to": 1})
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", reply)
+    for _ in range(5):
+        t = view(db)["topics"][0]
+        forum.run(key, forum.command(db, OWNER, key, "reply", t["version"]))
+    posts = view(db, OTHER)["topics"][0]["posts"]
+    assert len(posts) == 9 and len(posts[-1]["body"]) > 240 and not posts[-1]["next"]
+    assert forum.highlights(db)[0]["comment"]
+
+
+def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    key, seq = start(db)
+    forum.run(key, seq)
+    src = view(db)["topics"][0]["source"]
+    monkeypatch.setattr(
+        forum, "candidates_for", lambda *_: {"b" * 32: dict(src, question="餐厅接得住吗？")}
+    )
+    k, seq = start(db)
+    forum.run(k, seq)
+    assert len(calls) == 8
+    automation.configure(db, OWNER, True)
+    monkeypatch.setattr(trial, "state", lambda: {})
+
+    def reply(self, prompt, **kw):
+        assert json.loads(prompt)["其他帖子"][0]["选题"] == "消费者会回访吗？"
+        self.forum_usage = {"model": self.model}
+        return json.dumps(
+            {
+                "thread": 2,
+                "body": "我不同意，酒楼也可能只是把场地租出去。",
+                "source": 1,
+                "quote": TITLE,
+                "reply_to": 3,
+            }
+        )
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", reply)
+    forum.run(
+        k, forum.command(db, OWNER, k, "reply", view(db)["topics"][0]["version"], via="scheduler")
+    )
+    result = view(db)
+    assert result["calls_left"] == 11
+    counts = {t["id"]: len(t["posts"]) for t in view(db, OTHER)["topics"]}
+    assert counts == {key: 5, k: 4}
+
+
+def test_evidence_requires_exact_quote(setup_forum):
+    db, _ = setup_forum
+    source = view(db)["choices"][0]
+    raw = {
+        "source": 1,
+        "body": "我不同意。",
+        "quote": TITLE,
+        "lookup": "老酒楼",
+        "web_source": 1,
+        "web_quote": "现场调查",
+    }
+    with pytest.raises(ValueError):
+        protocol.checked(json.dumps(raw), source, [])
+    news = [{"title": "老酒楼现场调查"}]
+    assert protocol.checked(json.dumps(raw), source, [], news=news)["web"]["quote"] == "现场调查"
+    raw["body"] = "客人增加了50%"
+    with pytest.raises(ValueError):
+        protocol.checked(json.dumps(raw), source, [], news=news)
+
+
+def test_glm_public_only_fixed_free_endpoint(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    tools = protocol.public_tools
+    monkeypatch.setenv("FORUM_GLM_FREE", "1")
+    monkeypatch.setenv("GLM_BASE_URL", tools.BASE)
+    monkeypatch.setenv("GLM_API_KEY", "unused")
+    monkeypatch.setattr(tools, "get_redis_client", automation.get_redis_client)
+
+    def reply(url, **kw):
+        assert url == tools.BASE + "/chat/completions" and kw["json"]["model"] == "glm-4.7-flash"
+        content = json.dumps(
+            {"body": "我倒觉得，吃饭的人未必买了演出票。", "quote": TITLE, "source": 1}
+        )
+        return SimpleNamespace(
+            status_code=200,
+            headers={},
+            json=lambda: {
+                "model": tools.MODEL,
+                "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 70},
+            },
+        )
+
+    monkeypatch.setattr(tools.httpx, "post", reply)
+    forum.run(*start(db))
+    assert len(calls) == 3
+    assert view(db, OTHER)["topics"][0]["posts"][1]["model"] == tools.MODEL
+
+
+def test_search_only_accepts_public_dated_headlines(monkeypatch):
+    from contextlib import contextmanager
+
+    tools = protocol.public_tools
+    monkeypatch.setenv("FORUM_NEWS_SEARCH", "1")
+    calls = []
+
+    @contextmanager
+    def read(method, url, **kw):
+        assert not kw["follow_redirects"] and not kw["trust_env"]
+        calls.append(url)
+        rss = b"<rss><channel><item><title>Concert scene</title><source>Press</source><pubDate>Mon, 06 Jan 2025 08:00:00 GMT</pubDate><link>https://news.google.com/rss/articles/abc</link></item></channel></rss>"
+        yield SimpleNamespace(status_code=200, iter_bytes=lambda _: [rss])
+
+    monkeypatch.setattr(tools.httpx, "stream", read)
+    when = datetime(2025, 1, 6, 10, tzinfo=UTC)
+    assert not tools.headlines("https://invalid.example", when)
+    assert tools.headlines("Concert", when)[0]["publisher"] == "Press"
+    assert not tools.headlines("Concert", when - timedelta(days=1))
+    assert not tools.headlines("Other", when)
+    assert set(calls) == {"https://news.google.com/rss/search"}

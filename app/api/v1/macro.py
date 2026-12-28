@@ -73,6 +73,21 @@ def _bar_service() -> GlobalIndexBarService:
         db.close()
 
 
+def _label_benchmark(item: dict[str, Any]) -> dict[str, Any]:
+    """Disambiguate reused legacy codes at every market drill-down without rekeying history."""
+    labels = {
+        ("global_dxy", "fred"): "广义美元指数",
+        ("global_dxy", "yfinance"): "美元指数 DXY",
+        ("global_wti", "fred"): "WTI 原油现货",
+        ("global_wti", "yfinance"): "WTI 原油期货",
+        ("global_brent", "fred"): "布伦特原油现货",
+        ("global_brent", "yfinance"): "布伦特原油期货",
+        ("cpi_yoy", "akshare"): "CPI 月环比",
+    }
+    name = labels.get((item["code"], item["source"]))
+    return {**item, "name_zh": name} if name else item
+
+
 @router.get("/indicators", response_model=list[MacroIndicatorLatestItem])
 def list_indicators(
     region: str | None = Query(None, description="Filter by region code (e.g. 'us')"),
@@ -87,9 +102,15 @@ def list_indicators(
     """
     if region == "cn":
         snapshot = macro_service.latest_snapshot(region="cn")
-        return [MacroIndicatorLatestItem(**item) for item in snapshot["items"]]
+        return [MacroIndicatorLatestItem(**_label_benchmark(item)) for item in snapshot["items"]]
+    from app.services.macro_service import _compute_freshness_hint
+
     items = service.list_indicators(region=region)
-    return [MacroIndicatorLatestItem(**item) for item in items]
+    for item in items:
+        item["freshness_hint"] = _compute_freshness_hint(
+            item["source"], item.get("period"), item.get("fetched_at"), item["code"]
+        )
+    return [MacroIndicatorLatestItem(**_label_benchmark(item)) for item in items]
 
 
 @router.get("/recent-series", response_model=dict[str, MacroIndicatorSeries])
@@ -101,7 +122,7 @@ def recent_series(
     keys = list(dict.fromkeys(codes.split(",")))
     if len(keys) > 40 or any(not key or len(key) > 80 for key in keys):
         raise HTTPException(status_code=422, detail="Expected 1 to 40 valid indicator codes")
-    return service.recent_series(keys)
+    return {k: _label_benchmark(v) for k, v in service.recent_series(keys).items()}
 
 
 @router.get("/indicators/{code}", response_model=MacroIndicatorSeries)
@@ -110,31 +131,23 @@ def get_indicator_series(
     start_date: date | None = Query(None, description="ISO date inclusive"),
     end_date: date | None = Query(None, description="ISO date inclusive"),
     limit: int = Query(500, ge=1, le=5000),
+    source: str | None = Query(None, min_length=1, max_length=20),
+    region: str | None = Query(None, min_length=1, max_length=20),
     service: FredService = Depends(_get_service),
     macro_service: MacroDataService = Depends(_macro_service),
 ) -> MacroIndicatorSeries:
-    """Return the time-series for a single indicator (oldest → newest).
-
-    Falls back to ``MacroDataService.get_series`` (pure DB lookup) if
-    the code is not in the static FRED registry.  This is how the
-    ``global_*`` codes upserted by the yfinance/akshare
-    global-indices job get a chart endpoint without being added to
-    the FRED registry.
-    """
-    # Prefer the DB-driven path: it pins the series to the SAME source as
-    # the latest observation (e.g. yfinance when that is fresher), so the
-    # day-over-day change the frontend computes never mixes two sources'
-    # value bases (FRED's broad-dollar 120.x vs yfinance DXY 101.x).
+    """Return a time series with optional strict source and region selection."""
     series = macro_service.get_series(
-        code=code, start_date=start_date, end_date=end_date, limit=limit
+        code=code, start_date=start_date, end_date=end_date, limit=limit,
+        source=source, region=region,
     )
-    if series is None:
+    if series is None and not (source or region):
         series = service.get_series(
             code=code, start_date=start_date, end_date=end_date, limit=limit
         )
     if series is None:
         raise HTTPException(status_code=404, detail=f"Unknown indicator code: {code}")
-    return MacroIndicatorSeries(**series)
+    return MacroIndicatorSeries(**_label_benchmark(series))
 
 
 @router.get("/indicators/{code}/detail", response_model=MacroIndicatorDetail)
@@ -143,6 +156,7 @@ def get_indicator_detail(
     start_date: date | None = Query(None, description="ISO date inclusive"),
     end_date: date | None = Query(None, description="ISO date inclusive"),
     limit: int = Query(1500, ge=1, le=10000),
+    source: str | None = Query(None, min_length=1, max_length=20),
     bar_service: GlobalIndexBarService = Depends(_bar_service),
 ) -> MacroIndicatorDetail:
     """全球速览指数详情页聚合数据.
@@ -153,11 +167,11 @@ def get_indicator_detail(
     两路皆无数据时返回 404，语义与 ``get_indicator_series`` 一致。
     """
     detail = bar_service.get_detail(
-        code=code, start_date=start_date, end_date=end_date, limit=limit
+        source=source, code=code, start_date=start_date, end_date=end_date, limit=limit
     )
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Unknown indicator code: {code}")
-    return MacroIndicatorDetail(**detail)
+    return MacroIndicatorDetail(**_label_benchmark(detail))
 
 
 @router.post(

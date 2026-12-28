@@ -1,9 +1,22 @@
+/* global __dirname */
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import fs from 'node:fs';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'alloy-published-updates',
+    apply: 'build',
+    generateBundle() {
+      // This build's release notes travel with the backend image, independent of the live volume.
+      this.emitFile({
+        type: 'asset',
+        fileName: 'release-editions.json',
+        source: fs.readFileSync(path.resolve(__dirname, 'src/components/releaseEditions.json')),
+      });
+    },
+  }],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

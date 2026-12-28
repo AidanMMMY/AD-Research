@@ -147,6 +147,14 @@ function contributions(r:FlowSignal) {
   const evidence:Record<string,unknown> = {main:r.main_net_inflow,lhb:r.lhb_net_buy,block:r.block_trade_net,margin:r.margin_net_change,shareholder:r.shareholder_count_change,ah:r.ah_premium};
   return Object.entries(r.score_breakdown ?? {}).filter(([k,v])=>evidence[k]!=null && Number.isFinite(v));
 }
+function limitedScore(record: FlowSignal) {
+  if (!Number.isFinite(record.composite_score)) return '暂无得分';
+  if (record.main_net_inflow == null && record.margin_net_change == null) return '缺资金观测';
+  if (!Number.isFinite(record.score_breakdown?.coverage)) return '权重待核';
+  if (record.score_breakdown.coverage < 0.5) return '权重偏低';
+  return null;
+}
+
 function ScoreBreakdown({ record }: { record:FlowSignal }) {
   const entries = contributions(record);
   if (entries.length === 0) {
@@ -248,12 +256,12 @@ export default function FundFlowPage() {
   const marketQuery = useFundFlowMarket(dateParam);
   const { data:market, isLoading:marketLoading } = marketQuery;
   const signalQuery = useFlowPage('signals', fundFlowApi.signalsList, {
-    trade_date:dateParam, sort:sortField('composite_score',signalOrder), page:signalPage,page_size:20,
+    guard_ranking:true, trade_date:dateParam, sort:sortField('composite_score',signalOrder), page:signalPage,page_size:20,
   }, isSignal);
   const signalRows = useMemo(() => signalQuery.data?.items ?? [],[signalQuery.data]);
   const signalLoading = signalQuery.isLoading;
-  const missingMain = signalRows.filter(r => r.main_net_inflow == null).length;
-  const missingFinance = signalRows.filter(r => r.margin_net_change == null).length;
+  const scope = signalQuery.data?.signalCoverage;
+  const rankingPaused = signalQuery.data?.rankingPaused;
   const lowCoverage = signalRows.filter(r => (r.score_breakdown?.coverage ?? 1) < 0.5).length;
 
   // 移动端信号行点击 → 速览 BottomSheet（细分在移动端原本不可达：
@@ -328,6 +336,11 @@ export default function FundFlowPage() {
       width: 152,
 
       render: (v: number, record) => {
+        const warning = limitedScore(record);
+        if (warning) return <span>{warning}
+          {record.score_breakdown?.coverage != null &&
+            <small className="flow-weight">有效权重 {(record.score_breakdown.coverage * 100).toFixed(0)}%</small>}
+        </span>;
         const cls = scoreClass(v);
         return (
           <>
@@ -691,7 +704,7 @@ export default function FundFlowPage() {
     const cells: QuickMetric[] = [
       {
         label: '综合得分 · '+quickSignal.trade_date,
-        value: (
+        value: limitedScore(quickSignal) ?? (
           <span
             className={`fund-flow__score-cell__chip fund-flow__score-cell__chip--${scoreClass(quickSignal.composite_score)}`}
           >
@@ -700,6 +713,8 @@ export default function FundFlowPage() {
           </span>
         ),
       },
+      ...(limitedScore(quickSignal) && Number.isFinite(quickSignal.composite_score)
+        ? [{label:'原始得分 · 仅供核对', value:quickSignal.composite_score.toFixed(1)}] : []),
       { label: '主力净流入', value: moneyCell(quickSignal.main_net_inflow) },
       { label: '交叉核对', value: <CapitalLink to={capitalPath('microstructure',quickSignal.trade_date,'lhb',quickSignal.ts_code)}>该股龙虎榜</CapitalLink> },
       { label: '资金趋势', value: <FlowSparklineCell tsCode={quickSignal.ts_code} asOf={quickSignal.trade_date}/> },
@@ -744,7 +759,7 @@ export default function FundFlowPage() {
         <div className="mobile-list-item__metrics">
           {mobileMetric(
             '综合得分',
-            <span
+            limitedScore(record) ?? <span
               className={`fund-flow__score-cell__chip fund-flow__score-cell__chip--${scoreClass(record.composite_score)}`}
             >
               {record.composite_score > 0 ? '+' : ''}
@@ -960,20 +975,22 @@ export default function FundFlowPage() {
         {!active.isError && detailDate && market?.trade_date && detailDate !== market.trade_date &&
           <p className="capital-caption">明细为 {detailDate}，大盘汇总为 {market.trade_date}。请选择相同交易日再对照。</p>}
         {isSignal ? <section aria-label="资金信号榜">
-        {!signalQuery.isError && signalRows.length > 0 && (missingMain + missingFinance + lowCoverage > 0) &&
-          <p className="capital-caption" role="status">本页 {signalRows.length} 条中，{[
-            missingMain ? missingMain + ' 条缺主力净流入' : '',
-            missingFinance ? missingFinance + ' 条缺融资变化' : '',
-            lowCoverage ? lowCoverage + ' 条有效权重不足一半' : '',
-          ].filter(Boolean).join('，')}。缺项不贡献分数，低分不一定代表资金流出。</p>}
+        {!signalQuery.isError && scope && signalRows.length > 0 &&
+          <div className="capital-caption" role="status">
+            {signalDate} 共 {signalQuery.data?.total} 条 · 主力净流入有值 {scope.main} · 融资变化 {scope.margin} · 股东户数 {scope.shareholder} · 龙虎榜 {scope.lhb} · 大宗 {scope.block}
+            {rankingPaused
+              ? <div><strong>当日主力与融资数据均缺失，暂停评分排名。</strong>按代码展示已披露的线索，缺失不能解读为资金流出。</div>
+              : lowCoverage > 0 && <div>本页 {lowCoverage} 条有效权重不足一半，仅在明细保留原分。缺项不贡献分数。</div>}
+          </div>}
         <div className="capital-tools">
-          <Segmented options={[{label:'高分优先',value:'desc'},{label:'低分优先',value:'asc'}]} value={signalOrder}
-            onChange={score => update({score,signalPage:null})}/>
+          {rankingPaused ? <strong>按标的代码排列</strong> :
+            <Segmented options={[{label:'高分优先',value:'desc'},{label:'低分优先',value:'asc'}]} value={signalOrder}
+              onChange={score => update({score,signalPage:null})}/>}
           <div className="capital-meta">{signalDate || dateParam || '—'} · {signalQuery.data?.total ?? '—'} 条 · 展开查看分项
             <ExportButton
-              rows={signalRows as unknown as Record<string, unknown>[]}
+              rows={signalRows.map(row => ({...row, coverage:row.score_breakdown?.coverage, caution:limitedScore(row)}))}
               filename={`fundflow-signals-${detailDate ?? dateParam ?? 'latest'}`}
-              headers={['trade_date', 'ts_code', 'name', 'composite_score', 'main_net_inflow', 'margin_net_change', 'lhb_net_buy', 'lhb_evidence', 'shareholder_count_change', 'ah_premium', 'block_trade_net', 'method_version', 'shareholder_notice_date']}
+              headers={['trade_date', 'ts_code', 'name', 'composite_score', 'coverage', 'caution', 'main_net_inflow', 'margin_net_change', 'lhb_net_buy', 'lhb_evidence', 'shareholder_count_change', 'ah_premium', 'block_trade_net', 'method_version', 'shareholder_notice_date']}
               successPrefix="已导出综合信号榜"
             />
           </div>
@@ -1027,6 +1044,8 @@ export default function FundFlowPage() {
                       <span>股东户数公告日 {record.shareholder_notice_date ?? '历史未记录'}</span>}
                     <CapitalLink to={capitalPath('microstructure',record.trade_date,'lhb',record.ts_code)}>核对该股龙虎榜</CapitalLink>
                   </div>
+                  {limitedScore(record) && Number.isFinite(record.composite_score) &&
+                    <p className="capital-caption">原始得分 {record.composite_score.toFixed(1)} · {limitedScore(record)}，仅供核对。</p>}
                   <ScoreBreakdown record={record} />
                 </>
               ),

@@ -448,7 +448,11 @@ def reservation():
                 # Account/quota failures and explicit Retry-After stay global.
                 local = (kind == "news_translate" and status == 422
                          and reason == "upstream" and not after)
-                seconds = _delay(r, reason, q, after, translation_only=local)
+                # Output exhaustion belongs to this response, never to the subscription.
+                truncated = event.get("finish") == "length" and reason == "invalid_output" and not after
+                seconds = 0 if truncated else _delay(r, reason, q, after, translation_only=local)
+                if truncated:
+                    event["cooldown_scope"] = "response"
                 if local:
                     event["cooldown_scope"] = kind
                 if status == 422:
@@ -457,7 +461,7 @@ def reservation():
                     result=reason, http=status or event.get("http"), code=code, cooldown=seconds
                 )
                 log.warning(
-                    "M3 paused reason=%s http=%s code=%s seconds=%s", reason, status, code, seconds
+                    "M3 request failed reason=%s http=%s code=%s seconds=%s", reason, status, code, seconds
                 )
                 if kind == "news_translate" and status == 422 and reason == "upstream":
                     raise BatchRejected("Translation batch rejected") from None

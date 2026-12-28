@@ -473,3 +473,52 @@ def test_api_detail_date_window_filter(client, db_session):
     assert resp.status_code == 200
     body = resp.json()
     assert [b["date"] for b in body["ohlc"]] == ["2026-07-29", "2026-07-30"]
+
+
+def test_pinned_series_and_detail_do_not_substitute_a_different_benchmark(client, db_session):
+    from app.services.macro_service import MacroDataService
+
+    code = "global_dxy"
+    for day, source, value in [(1, "yfinance", 98), (2, "fred", 120), (3, "yfinance", 100)]:
+        db_session.add(MacroIndicator(**_macro_row(
+            code, date(2026, 7, day), value, region="global", source=source,
+            name_zh="广义美元" if source == "fred" else "DXY", unit="指数"
+        )))
+    db_session.commit()
+    svc = MacroDataService(db_session)
+    latest = svc.latest_snapshot("global")["items"][0]
+    assert (latest["source"], latest["prev_value"]) == ("yfinance", 98)
+    assert {row["source"]: row["latest_value"] for row in svc.list_codes("global")} == {
+        "yfinance": 100, "fred": 120,
+    }
+    bars = GlobalIndexBarService(db_session)
+    bars.upsert_bars(_bars(code, [98, 100]))
+    bars.upsert_bars([{**b, "source": "other"} for b in _bars(code, [500, 501])])
+    path = "/api/v1/macro/indicators/global_dxy"
+    for endpoint in [path, path + "/detail"]:
+        res = client.get(endpoint, params={"source": "fred"})
+        assert res.status_code == 200
+        assert res.json()["source"] == "fred"
+        assert [p["value"] for p in res.json()["points"]] == [120]
+        assert client.get(endpoint, params={"source": "absent"}).status_code == 404
+    assert client.get(path, params={"source": "fred", "region": "cn"}).status_code == 404
+    detail = client.get(path + "/detail", params={"source": "yfinance"}).json()
+    assert detail["stats"]["count"] == 2
+    assert detail["stats"]["high_52w"] < 500
+    assert detail["latest"]["prev_value"] == 98
+    assert detail["name_zh"] == "美元指数 DXY"
+
+
+def test_stale_thresholds_ignore_fetch_timestamp_policy_events_and_slow_series():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.services.macro_service import _compute_freshness_hint
+
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    old = now.date() - timedelta(days=200)
+    for code in ("shibor_1w", "gdp_yoy", "cpi_yoy", "m2_yoy", "pmi_manufacturing"):
+        assert _compute_freshness_hint("akshare", old, now, code)
+    assert not _compute_freshness_hint("akshare", old, now, "rrr_large")
+    assert not _compute_freshness_hint("fred", old, now, "us_gdp")
+    assert not _compute_freshness_hint("fred", now.date() - timedelta(days=10), now, "global_dxy")

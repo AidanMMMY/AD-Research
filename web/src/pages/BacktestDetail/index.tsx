@@ -1,6 +1,6 @@
 import './styles.css';
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { Statistic, Table, Tabs, Alert, Button } from 'antd';
 import { ArrowUpOutlined, ArrowDownOutlined, ExperimentOutlined } from '@ant-design/icons';
 import Panel from '@/components/Panel';
@@ -42,6 +42,14 @@ function readNavColors() {
 export default function BacktestDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const source = new URLSearchParams(state?.backtestFilters ?? '');
+  const filters = new URLSearchParams();
+  for (const key of ['strategy_id', 'strategy_type']) {
+    const value = source.get(key);
+    if (value) filters.set(key, value);
+  }
+  const returnToList = () => navigate({ pathname: '/backtests', search: filters.toString() });
   const { data, isLoading, error } = useBacktestDetail(id || '');
   const { data: attribution, isLoading: attributionLoading } = useAttribution(id || '');
   const { open } = useAIHelp();
@@ -111,7 +119,7 @@ export default function BacktestDetail() {
             type="error"
             showIcon
             action={
-              <Button size="small" onClick={() => navigate('/backtests')}>
+              <Button size="small" onClick={returnToList}>
                 返回回测列表
               </Button>
             }
@@ -130,7 +138,7 @@ export default function BacktestDetail() {
             type="warning"
             showIcon
             action={
-              <Button size="small" onClick={() => navigate('/backtests')}>
+              <Button size="small" onClick={returnToList}>
                 返回回测列表
               </Button>
             }
@@ -140,9 +148,12 @@ export default function BacktestDetail() {
     );
   }
 
-  const metrics: BacktestMetrics = (data.metrics && Object.keys(data.metrics).length > 0
-    ? (data.metrics as BacktestMetrics)
-    : { initial_capital: 0, final_nav: 0, total_return: 0, annualized_return: 0, max_drawdown: 0, sharpe_ratio: 0, win_rate: 0, trade_count: 0, avg_win: 0, avg_loss: 0, trading_days: 0 });
+  const metrics: Partial<BacktestMetrics> = data.metrics ?? {};
+  const snapshot = data.config_snapshot;
+  const parameters = Object.entries(snapshot?.params ?? {}).map(([name, value]) =>
+    name + ' = ' + JSON.stringify(value)).join(' · ');
+  const asPercent = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+    ? (value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 6 }) + '%' : '—';
 
   const handleOpenHelp = () => {
     open({
@@ -164,7 +175,7 @@ export default function BacktestDetail() {
   };
 
   const kpiItems = [
-    { label: '总收益', value: metrics.total_return, suffix: '%', color: metrics.total_return >= 0 ? 'detail-kpi-rise' : 'detail-kpi-fall', term: 'total_return' },
+    { label: '总收益', value: metrics.total_return, suffix: '%', color: metrics.total_return == null ? '' : metrics.total_return >= 0 ? 'detail-kpi-rise' : 'detail-kpi-fall', term: 'total_return' },
     { label: '夏普比率', value: metrics.sharpe_ratio, suffix: undefined, color: 'detail-kpi-accent', term: 'sharpe_ratio' },
     { label: '最大回撤', value: metrics.max_drawdown, suffix: '%', color: 'detail-kpi-fall', term: 'max_drawdown_1y' },
     { label: '胜率', value: metrics.win_rate, suffix: '%', color: 'detail-kpi-accent', term: 'win_rate' },
@@ -210,9 +221,9 @@ export default function BacktestDetail() {
             <Statistic
               key={idx}
               title={m.title}
-              value={m.value}
-              suffix={m.suffix}
-              precision={m.precision !== undefined ? m.precision : 2}
+              value={m.value ?? NULL_PLACEHOLDER}
+              suffix={m.value == null ? undefined : m.suffix}
+              precision={m.suffix ? 2 : 0}
             />
           ))}
         </ResponsiveGrid>
@@ -334,6 +345,7 @@ export default function BacktestDetail() {
         title={`回测详情 #${data.id}`}
         description={
           [
+            snapshot?.etf_code,
             data.strategy_id ? `策略 ID：${data.strategy_id}` : null,
             dateRange,
             data.created_at ? `创建于 ${formatDateTime(data.created_at)}` : null,
@@ -344,10 +356,17 @@ export default function BacktestDetail() {
       <StrategyGuide topic="result" />
 
       <div className="rf-links">
-        <Button onClick={()=>navigate('/backtests')}>回测列表</Button>
+        <Button onClick={returnToList}>回测列表</Button>
         {data.strategy_id && <Button onClick={()=>navigate('/backtests?strategy_id='+data.strategy_id)}>同策略历史</Button>}
         <Button onClick={()=>navigate('/signals')}>查看信号看板</Button>
       </div>
+      {snapshot && <details className="rf-review">
+        <summary>核对本次回测配置 · {snapshot.strategy_type || '策略类型未知'}</summary>
+        <p style={{overflowWrap:'anywhere'}}>保存的参数 · {parameters || '未记录自定义参数'}</p>
+        <p>初始资金 {snapshot.initial_capital?.toLocaleString() ?? '—'} {snapshot.currency} ·
+          单边费率 {asPercent(snapshot.commission_rate)} · 滑点 {asPercent(snapshot.slippage_rate)} ·
+          仓位 {asPercent(snapshot.position_size)}</p>
+      </details>}
       <SectionHeading title="核心指标" />
       <ResponsiveGrid cols={4} gap="md" className="detail-section">
         {kpiItems.map((kpi) => (
@@ -355,7 +374,7 @@ export default function BacktestDetail() {
             <StatCard
               title={kpi.label}
               value={kpi.value != null ? formatSigned(kpi.value) : '—'}
-              suffix={kpi.suffix}
+              suffix={kpi.value == null ? undefined : kpi.suffix}
               term={kpi.term}
             />
           </div>

@@ -7,6 +7,7 @@ and foreign exchange rates.
 
 from sqlalchemy import (
     DECIMAL,
+    JSON,
     BigInteger,
     Boolean,
     Column,
@@ -77,6 +78,7 @@ class ETFInfo(Base):
         String(20),
         comment="申万一级行业代码 (e.g. 801080), pairs with sw_l1",
     )
+    us_profile = Column(JSON(none_as_null=True), nullable=True)
     market_cap = Column(DECIMAL(18, 4), comment="Market capitalization (USD for US stocks)")
     country = Column(String(50), comment="Country of listing")
 

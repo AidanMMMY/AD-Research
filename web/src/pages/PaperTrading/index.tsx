@@ -1,3 +1,4 @@
+import client from '@/api/client';
 import { Retry } from '@/components/workflow/ResearchTools';
 import './styles.css';
 import { isAxiosError } from 'axios';
@@ -137,11 +138,12 @@ export default function PaperTrading() {
   const [orderForm] = Form.useForm();
 
   // --- Handlers ---
-  const handleCreateAccount = async (values: { name: string; initial_balance: number }) => {
+  const handleCreateAccount = async (values: { name: string; currency:string; initial_balance: number }) => {
     try {
       const res = await createAccount.mutateAsync({
         name: values.name,
         initial_balance: values.initial_balance,
+        currency: values.currency,
       });
       message.success(`账户 "${res.data.name}" 创建成功`);
       setSelectedAccountId(res.data.id);
@@ -357,7 +359,7 @@ export default function PaperTrading() {
       <PageHeader
         eyebrow="交易"
         title="模拟交易"
-        description="仅使用虚拟资金。每天北京时间 09:30 启动活跃账户的信号模拟，超时或缺价可跳过。不同币种的价格直接计入同一余额，混合收益不能视为单一币种回报。"
+        description="仅使用虚拟资金。定时执行需按账户单独开启。旧账户的跨币种历史记录未经换汇，不能视为单一币种回报。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
             创建账户
@@ -394,7 +396,7 @@ export default function PaperTrading() {
                     value: a.id,
                     label: (
                       <span>
-                        {a.name}
+                        {a.name} · {a.currency}
                         <span className="font-mono ad-ml-2 ad-text-tertiary">
                           {fmtAmount(a.total_value)}
                         </span>
@@ -402,6 +404,17 @@ export default function PaperTrading() {
                     ),
                   }))}
                 />
+                {account && account.id === selectedAccountId && <Popconfirm
+                  title={account.scheduled_since?'关闭每日信号模拟？':'开启每日信号模拟？'}
+                  description={account.name+' · '+account.currency+' · 每天北京时间 09:30 按本账户可用的公开及个人买卖信号模拟。可能生成多笔虚拟成交。'}
+                  onConfirm={async()=>{
+                    try {
+                      await client.put('/paper-trading/accounts/'+account.id+'/schedule',null,{params:{enabled:!account.scheduled_since}});
+                      await Promise.all([reloadAccounts(),reloadAccount()]);
+                    } catch { message.error('未确认定时设置，请刷新检查'); }
+                  }}>
+                  <Button>每日模拟 · {account.scheduled_since?'已开启':'已关闭'}</Button>
+                </Popconfirm>}
                 {selectedAccountId && (
                   <div className="paper-account-bar__actions">
                     {isMobile ? (
@@ -631,7 +644,7 @@ export default function PaperTrading() {
           form={createForm}
           layout="vertical"
           onFinish={handleCreateAccount}
-          initialValues={{ name: '', initial_balance: 10000 }}
+          initialValues={{ name: '', currency:'USD', initial_balance: 10000 }}
         >
           <Form.Item
             name="name"
@@ -640,10 +653,13 @@ export default function PaperTrading() {
           >
             <Input placeholder="例如：趋势策略练习" />
           </Form.Item>
+          <Form.Item name="currency" label="模拟市场与账本" rules={[{required:true}]}>
+            <Select options={[{value:'USD',label:'美元 · 美股及 ETF'},{value:'CNY',label:'人民币 · 沪深 ETF'},{value:'USDT',label:'USDT · 数字资产交易对'}]} />
+          </Form.Item>
           <Form.Item
             name="initial_balance"
             label="初始模拟资金"
-            extra="USDT 是默认账本标记。可模拟多个市场，成交按报价原值扣减或增加余额，不做汇率换算。活跃账户每天 09:30（北京时间）参与信号模拟。"
+            extra="每个账户独立计价。不跨币种模拟，创建后定时执行默认关闭。"
             rules={[{ required: true, message: '请输入初始资金' }]}
           >
             <InputNumber min={100} max={10000000} className="phase5c-form-input--full" />

@@ -24,6 +24,7 @@ from app.data.providers.yfinance_provider import YFinanceProvider
 from app.models.etf import ETFInfo
 from app.models.etl import Signal
 from app.models.trading import PaperTradeAccount, PaperTradeOrder, PaperTradePosition
+from app.models.user import User
 from app.services.backtest_market import instrument_profile
 from app.services.signal_quality import invalid_crypto_signal_ids, visible_signal_scope
 
@@ -52,7 +53,11 @@ def _fits_order_column(value: Decimal) -> bool:
 
 def _quote_prices(frame, codes: list[str]) -> dict[str, Decimal]:
     """Use one positive, representable quote per requested code, independent of row order."""
-    if frame.empty or not frame.columns.is_unique or not {"etf_code", "price"} <= set(frame.columns):
+    if (
+        frame.empty
+        or not frame.columns.is_unique
+        or not {"etf_code", "price"} <= set(frame.columns)
+    ):
         return {}
     requested = set(codes)
     seen: set[str] = set()
@@ -85,9 +90,9 @@ def _quote_prices(frame, codes: list[str]) -> dict[str, Decimal]:
 # is allocated ``BASE * 40/100`` of equity, capped at
 # ``MAX_POSITION_PCT``.
 # ---------------------------------------------------------------------------
-BASE_POSITION_PCT = Decimal("0.10")   # 10% baseline for a max-strength signal
-MAX_POSITION_PCT = Decimal("0.25")    # hard cap regardless of strength
-MIN_POSITION_PCT = Decimal("0.01")    # below this we skip the trade (rounding)
+BASE_POSITION_PCT = Decimal("0.10")  # 10% baseline for a max-strength signal
+MAX_POSITION_PCT = Decimal("0.25")  # hard cap regardless of strength
+MIN_POSITION_PCT = Decimal("0.01")  # below this we skip the trade (rounding)
 
 
 def _sizing_fraction(strength: int | None) -> Decimal:
@@ -110,6 +115,19 @@ def _incompatible_auto_route(code: str, info: ETFInfo | None) -> bool:
     if code.endswith(".US"):
         return market != "us"
     return "." in code
+
+
+def _same_ledger(currency, code, info):
+    if info is None or _incompatible_auto_route(code, info):
+        return False
+    market, kind, quote_currency = instrument_profile(code, info)
+    if quote_currency != currency:
+        return False
+    if currency == "CNY":
+        return market == "cn_a" and kind == "ETF" and code.endswith((".SH", ".SZ"))
+    if currency == "USD":
+        return market == "us" and kind in {"ETF", "STOCK"} and code.endswith(".US")
+    return currency == "USDT" and market == "crypto" and code.endswith("USDT") and "." not in code
 
 
 def _market_provider(providers: dict[str, "DataProvider"], instrument_code: str) -> "DataProvider":
@@ -139,6 +157,7 @@ def _market_provider(providers: dict[str, "DataProvider"], instrument_code: str)
         # Health check warns but doesn't block - actual fetch errors are more informative
         if not provider.check_health():
             import logging
+
             logging.warning("AkshareProvider health check failed, but allowing use")
         providers[market] = provider
         return provider
@@ -151,6 +170,7 @@ def _market_provider(providers: dict[str, "DataProvider"], instrument_code: str)
         provider = YFinanceProvider()
         if not provider.check_health():
             import logging
+
             logging.warning("YFinanceProvider health check failed, but allowing use")
         providers[market] = provider
         return provider
@@ -160,6 +180,7 @@ def _market_provider(providers: dict[str, "DataProvider"], instrument_code: str)
         # Health check warns but doesn't block - network issues may be transient
         if not provider.check_health():
             import logging
+
             logging.warning("BinanceProvider health check failed, but allowing use")
         providers[market] = provider
         return provider
@@ -228,7 +249,12 @@ class PaperTradingService:
     # ------------------------------------------------------------------
 
     def create_account(
-        self, name: str, initial_balance: Decimal = Decimal("10000"), *, user_id: int
+        self,
+        name: str,
+        initial_balance: Decimal = Decimal("10000"),
+        *,
+        user_id: int,
+        currency: str = "USD",
     ) -> PaperTradeAccount:
         """Create a new paper-trade account.
 
@@ -240,6 +266,7 @@ class PaperTradingService:
             name=name,
             initial_balance=initial_balance,
             cash=initial_balance,
+            currency=currency,
         )
         self.db.add(account)
         self.db.commit()
@@ -258,18 +285,46 @@ class PaperTradingService:
 
     def get_accounts(self, user_id: int | None = None) -> list[PaperTradeAccount]:
         """Return all active accounts."""
-        query = self.db.query(PaperTradeAccount).filter(
-            PaperTradeAccount.status == "active"
-        )
+        query = self.db.query(PaperTradeAccount).filter(PaperTradeAccount.status == "active")
         if user_id is not None:
             query = query.filter(PaperTradeAccount.user_id == user_id)
         return query.order_by(PaperTradeAccount.created_at.desc()).all()
+
+    def set_schedule(self, account_id: int, user_id: int, enabled: bool):
+        account = (
+            self.db.query(PaperTradeAccount)
+            .filter_by(id=account_id, user_id=user_id, status="active")
+            .with_for_update()
+            .populate_existing()
+            .one_or_none()
+        )
+        if not account:
+            return None
+        account.scheduled_since = (
+            (account.scheduled_since or datetime.now(UTC)) if enabled else None
+        )
+        self.db.commit()
+        return account
+
+    def scheduled_accounts(self):
+        a = PaperTradeAccount
+        return (
+            self.db.query(a)
+            .join(User, User.id == a.user_id)
+            .filter(
+                a.status == "active",
+                a.scheduled_since.is_not(None),
+                User.is_active.is_(True),
+                User.must_change_password.is_(False),
+            )
+        )
 
     def archive_account(self, account_id: int, user_id: int | None = None) -> bool:
         """Soft-delete by setting status='archived'."""
         account = self.get_account(account_id, user_id)
         if not account:
             return False
+        account.scheduled_since = None
         account.status = "archived"
         self.db.commit()
         return True
@@ -327,7 +382,9 @@ class PaperTradingService:
         price (market order).  If a limit price is supplied the order only
         fills when the market price is at-or-better than the limit.
         """
-        if not _fits_order_column(quantity) or (price is not None and not _fits_order_column(price)):
+        if not _fits_order_column(quantity) or (
+            price is not None and not _fits_order_column(price)
+        ):
             raise PaperTradingError("数量与限价须大于零，整数最多 10 位，小数最多 8 位")
 
         # 1. Validate account
@@ -340,14 +397,12 @@ class PaperTradingService:
             self._check_signal(account, signal_id, instrument_code, order_type, locked=False)
 
         # 2. Validate instrument
-        instrument = (
-            self.db.query(ETFInfo)
-            .filter(ETFInfo.code == instrument_code)
-            .first()
-        )
+        instrument = self.db.query(ETFInfo).filter(ETFInfo.code == instrument_code).first()
         if not instrument:
             raise PaperTradingError(f"Instrument {instrument_code} not found")
 
+        if not _same_ledger(account.currency, instrument_code, instrument):
+            raise PaperTradingError("标的与账户币种或行情通道不匹配，不执行跨币种模拟")
         if _scheduler_lease is not None:
             self.db.rollback()  # Dedicated scheduler session, preflight reads only.
             _scheduler_lease.check_budget()
@@ -398,6 +453,11 @@ class PaperTradingService:
             )
             if current is None:
                 raise PaperTradingError("模拟账户已不可用")
+            if (
+                _scheduler_lease is not None
+                and not self.scheduled_accounts().filter(PaperTradeAccount.id == account_id).first()
+            ):
+                raise PaperTradingError("定时模拟已关闭或账户不可用")
             if signal_id is not None:
                 self._check_signal(current, signal_id, instrument_code, order_type, locked=True)
             order = self._fill_order(
@@ -422,9 +482,7 @@ class PaperTradingService:
         instrument_code = instrument.code
         if order_type == "BUY":
             if account.cash < notional:
-                raise PaperTradingError(
-                    f"Insufficient cash: need {notional}, have {account.cash}"
-                )
+                raise PaperTradingError(f"Insufficient cash: need {notional}, have {account.cash}")
         else:
             # SELL — check position
             position = self._get_or_create_position(account_id, instrument_code)
@@ -545,11 +603,7 @@ class PaperTradingService:
         codes = [p.instrument_code for p in positions]
         instruments = {}
         if codes:
-            rows = (
-                self.db.query(ETFInfo.code, ETFInfo.name)
-                .filter(ETFInfo.code.in_(codes))
-                .all()
-            )
+            rows = self.db.query(ETFInfo.code, ETFInfo.name).filter(ETFInfo.code.in_(codes)).all()
             instruments = {r.code: r.name for r in rows}
 
         quotes = self._position_prices(codes)
@@ -567,9 +621,7 @@ class PaperTradingService:
 
         return positions
 
-    def get_orders(
-        self, account_id: int, limit: int = 50
-    ) -> list[PaperTradeOrder]:
+    def get_orders(self, account_id: int, limit: int = 50) -> list[PaperTradeOrder]:
         """Return recent orders for an account, newest first."""
         orders = (
             self.db.query(PaperTradeOrder)
@@ -583,11 +635,7 @@ class PaperTradingService:
         codes = [o.instrument_code for o in orders]
         instruments = {}
         if codes:
-            rows = (
-                self.db.query(ETFInfo.code, ETFInfo.name)
-                .filter(ETFInfo.code.in_(codes))
-                .all()
-            )
+            rows = self.db.query(ETFInfo.code, ETFInfo.name).filter(ETFInfo.code.in_(codes)).all()
             instruments = {r.code: r.name for r in rows}
 
         for order in orders:
@@ -696,10 +744,12 @@ class PaperTradingService:
             realised_pnls: list[Decimal] = []
             for o in orders:
                 if o.order_type == "BUY":
-                    buy_lots.setdefault(o.instrument_code, []).append({
-                        "qty": Decimal(o.filled_quantity or 0),
-                        "price": Decimal(o.price or 0),
-                    })
+                    buy_lots.setdefault(o.instrument_code, []).append(
+                        {
+                            "qty": Decimal(o.filled_quantity or 0),
+                            "price": Decimal(o.price or 0),
+                        }
+                    )
                 elif o.order_type == "SELL":
                     remaining = Decimal(o.filled_quantity or 0)
                     sell_price = Decimal(o.price or 0)
@@ -747,9 +797,7 @@ class PaperTradingService:
         If *account_id* is None, all active accounts are updated.
         Returns the number of positions updated.
         """
-        query = self.db.query(PaperTradePosition).filter(
-            PaperTradePosition.quantity > 0
-        )
+        query = self.db.query(PaperTradePosition).filter(PaperTradePosition.quantity > 0)
         if account_id is not None:
             query = query.filter(PaperTradePosition.account_id == account_id)
 
@@ -821,7 +869,9 @@ class PaperTradingService:
             self.db.rollback()
         if not rows:
             raise PaperTradingError("模拟账户已不可用")
-        prices = self._position_prices([r.instrument_code for r in rows if r.instrument_code], lease=lease)
+        prices = self._position_prices(
+            [r.instrument_code for r in rows if r.instrument_code], lease=lease
+        )
         equity = rows[0].cash
         for row in rows:
             price = prices.get(row.instrument_code)
@@ -851,6 +901,11 @@ class PaperTradingService:
         if not account:
             return []
 
+        if (
+            scheduler_lease is not None
+            and not self.scheduled_accounts().filter(PaperTradeAccount.id == account_id).first()
+        ):
+            return []
         signals = (
             self.db.query(Signal, ETFInfo)
             .outerjoin(ETFInfo, Signal.etf_code == ETFInfo.code)
@@ -873,7 +928,7 @@ class PaperTradingService:
         candidates = [
             (sig.id, sig.etf_code, sig.signal_type, sig.strength)
             for sig, info in signals
-            if sig.id not in invalid and not _incompatible_auto_route(sig.etf_code, info)
+            if sig.id not in invalid and _same_ledger(account.currency, sig.etf_code, info)
         ]
         progress = self.progress
         if progress:
@@ -985,9 +1040,7 @@ class PaperTradingService:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _get_or_create_position(
-        self, account_id: int, instrument_code: str
-    ) -> PaperTradePosition:
+    def _get_or_create_position(self, account_id: int, instrument_code: str) -> PaperTradePosition:
         """Return existing position or create a new zero-position row."""
         position = (
             self.db.query(PaperTradePosition)

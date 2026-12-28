@@ -12,6 +12,7 @@ const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const PasswordChanged = lazy(() => import('./pages/PasswordChanged'));
 const ChangePassword = lazy(() => import('./pages/ChangePassword'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
+const DiscoveryEditions = lazy(() => import('./pages/DiscoveryEditions'));
 const InstrumentList = lazy(() => import('./pages/InstrumentList'));
 const InstrumentDetail = lazy(() => import('./pages/InstrumentDetail'));
 // 2026-07-23: /stocks 永久重定向到 /instruments；保留文件但路由不再挂载。
@@ -174,6 +175,7 @@ export const routes: RouteConfig[] = [
   { path: '/futures', element: wrap(Futures), auth: true, menu: { name: '商品期货', icon: 'BlockOutlined', group: 'market' } },
   // === 选股与分析（原「选股工具」，2026-08-02 改名；相关性/收益对比自行情组并入） ===
   { path: '/screen', element: wrap(Screen), auth: true, menu: { name: '全市场筛选器', icon: 'FilterOutlined', group: 'screen' } },
+  { path: '/discovery-editions', element: wrap(DiscoveryEditions), auth: true, menu: { name: '选股专题', icon: 'ReadOutlined', group: 'screen' } },
   { path: '/scores', element: wrap(ScoreRanking), auth: true, menu: { name: '评分排名', icon: 'TrophyOutlined', group: 'screen' } },
   { path: '/correlation', element: wrap(CorrelationAnalysis), auth: true, menu: { name: '相关性分析', icon: 'ApartmentOutlined', group: 'screen' } },
   { path: '/holdings-overlap', element: wrap(HoldingsOverlap), auth: true, menu: { name: '持仓重叠体检', icon: 'ExperimentOutlined', group: 'screen' } },
