@@ -35,7 +35,7 @@
   display: grid;
   grid-template-columns: minmax(210px, 23fr) minmax(0, 55fr) minmax(220px, 24fr);
   align-items: start; gap: clamp(22px, 3cqi, 60px); padding-top: 24px;
-  max-width: 1800px; margin-inline: auto;
+  width: 100%;
 }
 .af-grid > * { min-width: 0; }
 .af-content { width: min(100%, 48em); justify-self: center; }

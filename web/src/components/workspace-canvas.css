@@ -1,3 +1,4 @@
+html { scrollbar-gutter: stable; }
 /* One outer measure for a route and its sibling navigation. */
 .app-layout__content-wrap[data-canvas] {
   --workspace-width: 1580px;
@@ -6,11 +7,8 @@
   max-width: var(--workspace-width);
 }
 .app-layout__content-wrap[data-canvas="focused"] { --workspace-width: 1280px; }
-.app-layout__content-wrap[data-canvas="edition"] { --workspace-width: 1430px; }
 .app-layout__content-wrap[data-canvas="wire"] { --workspace-width: 1780px; }
-.app-layout__content-wrap[data-canvas="article"] { --workspace-width: 1140px; }
 .app-layout__content-wrap[data-canvas="desk"] { --workspace-width: 1900px; }
-.app-layout__content-wrap[data-canvas="detail"] { --workspace-width: 1740px; }
 .app-layout__content-wrap[data-canvas="markets"] { --workspace-width: 2280px; }
 .app-layout__content-wrap[data-canvas="table"] { --workspace-width: 2160px; }
 :root[data-theme="dark"] .app-layout__content-wrap[data-canvas] {

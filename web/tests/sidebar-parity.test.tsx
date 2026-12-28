@@ -15,7 +15,7 @@ it.each(['user','admin'] as const)('keeps the same pages in both navigation mode
     <SidebarContent collapsed={collapsed} />
   </MemoryRouter>;
   const {container,rerender} = render(sidebar(false));
-  expect(container.querySelectorAll('.ws-group a')).toHaveLength(12);
+  expect(container.querySelectorAll('.ws-group a')).toHaveLength(13);
   const market = [...container.querySelectorAll('.ws-group')[1].querySelectorAll('a')].map(a => a.textContent);
   expect(market).toEqual(['全球速览','资金与板块','资讯']);
   expect(container.querySelector('.ws-group a[aria-current]')?.getAttribute('href')).toBe('/news');
@@ -84,10 +84,10 @@ it('preserves the comparison set between sibling views', () => {
   expect(screen.getAllByRole('link')[1]).toHaveAttribute('href','/correlation?codes=A.US%2CB.US');
 });
 
-it('distinguishes long-form, table and detail routes from their siblings', async () => {
+it('keeps detail and sibling routes within the parent canvas', async () => {
   const {workspaceProfile} = await import('@/navigation');
   expect(['/news','/news/9558373','/news/health','/digest','/global','/global/global_sp500',
     '/instruments','/instruments/AAPL.US','/admin/users','/learning'].map(workspaceProfile)).toEqual([
-    'wire','article','table','edition','markets','desk','table','detail','table','focused',
+    'wire','wire','table','wire','markets','markets','table','table','table','focused',
   ]);
 });

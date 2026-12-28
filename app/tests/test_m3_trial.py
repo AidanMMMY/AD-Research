@@ -767,3 +767,17 @@ def test_rating_tick_telemetry_is_bounded_and_optional(subscription, gate, monke
 
     monkeypatch.setattr(trial, "_append", unavailable)
     trial.record_rating_tick("written")
+
+
+def test_translation_payload_cooldown_does_not_block_digest(subscription):
+    with trial.workflow("news_translate"):
+        with pytest.raises(trial.BatchRejected), trial.reservation():
+            error = RuntimeError("payload")
+            error.status_code = 422
+            raise error
+        with pytest.raises(trial.SlotDeferred), trial.reservation():
+            pytest.fail("Do not retry the rejected batch")
+    with trial.workflow("digest"):
+        assert not trial.preflight_blocked()
+        with trial.reservation() as event:
+            assert event["kind"] == "digest"

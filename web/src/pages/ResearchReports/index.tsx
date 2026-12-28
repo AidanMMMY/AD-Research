@@ -50,6 +50,20 @@ const RESEARCH_REPORTS_PAGE_STYLE = `
   color: var(--text-secondary);
   font-size: var(--text-small-size);
 }
+.report-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.6;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.report-preview b { font-weight: 600; color: var(--text-primary); }
+.research-reports-row td, .research-reports-mrow__main { overflow-wrap: anywhere; }
+.research-reports-mrow__side { max-width: 27%; }
 .research-reports-row .research-reports-title {
   display: block;
   max-width: 100%;
@@ -141,6 +155,11 @@ const RESEARCH_REPORTS_PAGE_STYLE = `
 `;
 
 const { Title, Paragraph } = Typography;
+
+function GuidePreview({report}:{report:ResearchReportOut}) {
+  const preview = report.summary?.trim() || report.key_points?.map(point=>point.trim()).filter(Boolean).join(' · ');
+  return <div className="report-preview">{preview?<><b>目录导读</b> {preview}</>:'暂无导读'}</div>;
+}
 
 /** 评级 → ThemeTag variant（审计 P1：弃用 antd 预设色 Tag，全部走 token） */
 const RATING_VARIANT: Record<string, 'rise' | 'warning' | 'neutral' | 'accent' | 'fall'> = {
@@ -293,7 +312,7 @@ export default function ResearchReports() {
   const columns = [
     {
       title: '研报与标的',
-      dataIndex: 'title',
+      dataIndex: 'title', width: '30%',
       render: (v: string, record: ResearchReportOut) => (
         <>
           <Button
@@ -316,15 +335,16 @@ export default function ResearchReports() {
       ),
     },
     {
-      title: '机构与评级',
-      dataIndex: 'org_name',
-      width: 118,
-      render: (org: string, record: ResearchReportOut) => (
-        <>
-          <div>{org}</div>
-          {record.rating && <ThemeTag variant={ratingVariant(record.rating)}>{record.rating}</ThemeTag>}
-        </>
-      ),
+      title: '机构', dataIndex: 'org_name', width: 116,
+      render: (org:string) => org || NULL_PLACEHOLDER,
+    },
+    {
+      title: '评级', dataIndex: 'rating', width: 96,
+      render: (rating:string) => rating?<ThemeTag variant={ratingVariant(rating)}>{rating}</ThemeTag>:NULL_PLACEHOLDER,
+    },
+    {
+      title: '内容预览', key: 'guide',
+      render: (_:unknown, record:ResearchReportOut) => <GuidePreview report={record}/>,
     },
     {
       title: '发布日期',
@@ -552,10 +572,11 @@ export default function ResearchReports() {
                       <span>{it.org_name}</span>
                       <span className="tabular-nums">{it.publish_date ?? NULL_PLACEHOLDER}</span>
                     </div>
+                    <GuidePreview report={it}/>
                   </div>
                   <div className="research-reports-mrow__side">
                     {it.rating ? <ThemeTag variant={ratingVariant(it.rating)}>{it.rating}</ThemeTag> : null}
-                    {it.summary && <span className="research-reports-mrow__guide">有导读</span>}
+
                   </div>
                 </div>
               ))}
@@ -574,7 +595,8 @@ export default function ResearchReports() {
           <div className="ad-table-scroll ad-table-sticky">
             <Table
               dataSource={items}
-              scroll={{ x: showLegacyPrice ? 760 : 630 }}
+              sortDirections={["descend","ascend","descend"]}
+              tableLayout="fixed" scroll={{ x: showLegacyPrice ? 1240 : 1020 }}
               columns={columns}
               rowKey="id"
               rowClassName={() => 'research-reports-row'}

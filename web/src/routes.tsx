@@ -180,7 +180,7 @@ export const routes: RouteConfig[] = [
   { path: '/pools', element: wrap(PoolList), auth: true, menu: { name: '标的池管理', icon: 'AppstoreOutlined', group: 'screen' } },
   { path: '/pools/:id', element: wrap(PoolDetail), auth: true },
   // === 资讯与研究 ===
-  { path: '/agent-forum', element: wrap(AgentForum), auth: true, menu: { name: 'Agent 论坛', icon: 'CommentOutlined', group: 'research' } },
+  { path: '/agent-forum', element: wrap(AgentForum), auth: true, menu: { name: '观察席', icon: 'CommentOutlined', group: 'research' } },
   { path: '/research-desk', element: wrap(ResearchDesk), auth: true, menu: { name: '研究跟踪', icon: 'ExperimentOutlined', group: 'home' } },
   { path: '/filing-changes', element: wrap(FilingChanges), auth: true, menu: { name: '报告变化对比', icon: 'FileTextOutlined', group: 'research' } },
   { path: '/scenarios', element: wrap(Scenarios), auth: true, menu: { name: '情景分析', icon: 'FundOutlined', group: 'research' } },

@@ -19,8 +19,8 @@ from app.services.digest.radar import SHANGHAI
 from app.services.llm import trial
 
 log = logging.getLogger(__name__)
-MAX_TOPICS = 3
-MAX_CALLS = 12
+MAX_TOPICS = 5
+MAX_CALLS = 20
 STALE = timedelta(minutes=8)
 
 
@@ -114,9 +114,46 @@ def read_topic(topic, user, entries):
     }
 
 
+def published():
+    # The flag and final post commit atomically. Require completeness even for legacy flags.
+    count = (
+        select(func.count())
+        .select_from(Entry)
+        .where(Entry.topic == Topic.id, Entry.kind == "posted")
+        .correlate(Topic)
+        .scalar_subquery()
+    )
+    return Topic.shared.is_(True) & Topic.active.is_(None) & (count == len(protocol.ROLES))
+
+
+def highlights(db):
+    rows = db.scalars(
+        select(Topic).where(published()).order_by(Topic.updated.desc(), Topic.id).limit(3)
+    ).all()
+    if not rows:
+        return []
+    # Only the last follow-up question is needed. Never serialize the operator trail.
+    questions = dict(
+        db.execute(
+            select(Entry.topic, Entry.data)
+            .where(Entry.topic.in_([t.id for t in rows]), Entry.kind == "posted")
+            .order_by(Entry.seq)
+        ).all()
+    )
+    return [
+        {
+            "id": t.id,
+            "title": t.source["question"],
+            "label": t.source["label"],
+            "next": questions[t.id]["next"],
+        }
+        for t in rows
+    ]
+
+
 def board(db, user, page=1, focus=None):
     owner = trial.owner(user)
-    scope = Topic.shared.is_(True)
+    scope = published()
     if owner:
         scope = scope | (Topic.owner == user.id)
     page_size = 16
@@ -189,13 +226,8 @@ def command(db, user, key, action, version, via="web"):
         return None
     if t and (t.active or action == "interrupt"):
         raise HTTPException(409, "该轮仍在执行或等待确认")
-    if action in ("share", "hide"):
-        if action == "share" and len(posts(ledger(db, t))) != len(protocol.ROLES):
-            raise HTTPException(409, "仅完整讨论可分享")
-        t.shared = action == "share"
-        append(db, t, action, {"via": via})
-        commit(db)
-        return None
+    if action not in ("open", "resume"):
+        raise HTTPException(409, "完整讨论已统一为站内可见，请刷新")
     if not enabled():
         raise HTTPException(503, "论坛生成暂不可用，未切换其他计费路径")
     if db.scalar(select(Topic.id).filter_by(active=1)):
@@ -292,6 +324,9 @@ def _turn(key, seq):
             append(db, t, "posted", post)
         append(db, t, "accepted" if post else outcome, {**meta, "attempt": attempt})
         more = post is not None and len(previous) + 1 < len(protocol.ROLES)
+        if post and not more:
+            t.shared = True
+            append(db, t, "published", {"via": "completion"})
         t.active = 1 if more else None
         seq = t.version
         commit(db)

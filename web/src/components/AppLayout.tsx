@@ -156,7 +156,10 @@ export function SectionLinks({ admin }: { admin: boolean }) {
   const section = taskFor(location.pathname);
   const strip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({before:false, after:false});
-  const paths = section?.task.paths.filter(path => canOpen(path, admin)) ?? [];
+  // Independent research entries remain one keyboard-accessible peer group.
+  const researchPeers = ['/research-reports','/agent-forum'];
+  const siblings = section && researchPeers.includes(section.path) ? researchPeers : section?.task.paths;
+  const paths = siblings?.filter(path => canOpen(path, admin)) ?? [];
   const visible = section?.path === location.pathname && paths.length >= 2;
 
   React.useLayoutEffect(() => {
@@ -364,7 +367,7 @@ function ThemeToggle({ theme, effectiveTheme, systemPreference, onChange }: Them
           {
             label: (
               <span className="app-layout__theme-toggle-option">
-                <DesktopOutlined aria-hidden="true" /> <span>系统</span>
+                <DesktopOutlined aria-hidden="true" /> <span>跟随系统</span>
               </span>
             ),
             value: 'system',
@@ -465,6 +468,7 @@ export default function AppLayout() {
     crtEffect,
     setCrtEffect,
   } = useSettingsStore();
+  const keyboardMenu = useRef(false);
   const { theme, setTheme, effectiveTheme, systemPreference } = useTheme();
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('alloy:nav') === 'rail' || (!localStorage.getItem('alloy:nav') && window.innerWidth < 1100); }
@@ -743,62 +747,15 @@ export default function AppLayout() {
                 </kbd>
               </>}
             </button>
-            {!isMobile && (
-              <>
-                <ThemeToggle
-                  theme={theme}
-                  effectiveTheme={effectiveTheme}
-                  systemPreference={systemPreference}
-                  onChange={setTheme}
-                />
-              </>
-            )}
-
-            {isMobile && (
-              <Dropdown
-                placement="bottomRight"
-                trigger={['click']}
-                menu={{
-                  items: [
-                    {
-                      key: 'density',
-                      label: (
-                        <div role="presentation" onClick={(e) => e.stopPropagation()}>
-                          <DensityToggle />
-                        </div>
-                      ),
-                    },
-                    {
-                      key: 'color-convention',
-                      label: (
-                        <div role="presentation" onClick={(e) => e.stopPropagation()}>
-                          <ColorConventionToggle />
-                        </div>
-                      ),
-                    },
-                    {
-                      key: 'theme',
-                      label: (
-                        <div role="presentation" onClick={(e) => e.stopPropagation()}>
-                          <ThemeToggle
-                            theme={theme}
-                            effectiveTheme={effectiveTheme}
-                            systemPreference={systemPreference}
-                            onChange={setTheme}
-                          />
-                        </div>
-                      ),
-                    },
-                  ],
-                }}
-              >
-                <button type="button" aria-label="显示设置" className="app-layout__icon-btn">
-                  <SettingOutlined />
-                </button>
-              </Dropdown>
-            )}
-
             <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              onOpenChange={open=>{
+                if(open && keyboardMenu.current) requestAnimationFrame(()=>{
+                  document.querySelector<HTMLElement>('.account-preferences .ant-dropdown-menu')?.focus();
+                });
+              }}
+              overlayClassName="account-preferences"
               menu={{
                 items: [
                   {
@@ -876,6 +833,16 @@ export default function AppLayout() {
                     label: '显示偏好',
                     children: [
                       {
+                        key: 'pref-theme',
+                        label: (
+                          <div role="presentation" onClick={e=>e.stopPropagation()} className="app-layout__user-menu-mode">
+                            <div className="app-layout__user-menu-label">外观主题</div>
+                            <ThemeToggle theme={theme} effectiveTheme={effectiveTheme}
+                              systemPreference={systemPreference} onChange={setTheme} />
+                          </div>
+                        ),
+                      },
+                      {
                         key: 'pref-density',
                         label: (
                           <div
@@ -944,7 +911,10 @@ export default function AppLayout() {
                 ],
               }}
             >
-              <button type="button" className="app-layout__user" aria-label={`${displayName}菜单`}>
+              <button type="button" className="app-layout__user" aria-label={`${displayName}菜单`}
+                aria-haspopup="menu"
+                onPointerDown={()=>{ keyboardMenu.current=false; }}
+                onKeyDown={e=>{ keyboardMenu.current=['Enter',' '].includes(e.key); }}>
                 <span className="app-layout__avatar" aria-hidden="true">
                   {Array.from(displayName)[0].toUpperCase()}
                 </span>

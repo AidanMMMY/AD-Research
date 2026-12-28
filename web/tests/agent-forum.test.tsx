@@ -13,7 +13,7 @@ const source={label:'消费',category:'专题',question:'是否出现新的消�
 const id='f'.repeat(32);
 const posts=[1,2,3,4].map(turn=>({turn,seq:turn,body:'观点第'+turn+'条',next:'待查问题'+turn,source:1,quote:'消费券与演出',
   role:'观察员',at:'2026-12-28T01:00:01Z',protocol:'v1',model:'DeepSeek-Flash'}));
-const topic={id,source,posts,mine:true,running:false,expired:false,version:14,history:[],shared:false};
+const topic={id,source,posts,mine:true,running:false,expired:false,version:14,history:[],shared:true};
 const board={owner:true,available:true,topics:[topic],choices:[],more:false,calls_left:8,topics_left:2};
 function view(data:unknown) {
   api.get.mockResolvedValue({data});
@@ -23,7 +23,7 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 
 it('requires an explicit owner request and sends only the trusted choice id',async()=>{
   view({...board,topics:[],choices:[{id,...source}]});
-  const start=await screen.findByText('发起私密讨论');
+  const start=await screen.findByText('发起讨论');
   expect(api.post).not.toHaveBeenCalled();
   api.post.mockReturnValue(new Promise(()=>{}));
   fireEvent.click(start);
@@ -39,15 +39,14 @@ it('isolates independent views, follows sources, and requires confirmation to sh
   fireEvent.click(screen.getByText('待追踪'));
   expect(screen.getByText(/待查问题2/)).toBeVisible();
   expect(screen.getByText(/消费券与演出 ↗/).closest('a')).toHaveAttribute('href','/news/99');
-  fireEvent.click(screen.getByText('分享给登录成员'));
+  expect(screen.getByText(/登录成员可见/)).toBeVisible();
+  expect(screen.queryByText('分享给登录成员')).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('确认分享'));
-  await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/agent-forum',{id,version:14,action:'share'}));
 });
 
 it('keeps a reader read-only and distinguishes empty from a load failure',async()=>{
   view({owner:false,choices:[],topics:[]});
-  expect(await screen.findByText('还没有分享的讨论')).toBeVisible();
+  expect(await screen.findByText('还没有已完成的讨论')).toBeVisible();
   expect(screen.queryByText(/选题库/)).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
 });
@@ -55,5 +54,16 @@ it('keeps a reader read-only and distinguishes empty from a load failure',async(
 it('does not resume an uncertain attempt on a read',async()=>{
   view({...board,topics:[{...topic,running:true,expired:true,posts:[]}]});
   expect(await screen.findByText(/本轮长时间未返回/)).toBeVisible();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('shows only three follow-ups on the home page, with direct links and no generation',async()=>{
+  const {default:ForumPulse}=await import('@/pages/Dashboard/ForumPulse');
+  api.get.mockResolvedValue({data:[1,2,3,4].map(i=>({id:String(i).repeat(32),title:'讨论'+i,label:'主题',next:'问题'+i}))});
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><ForumPulse/></MemoryRouter></QueryClientProvider>);
+  expect((await screen.findByText('讨论1')).closest('a')?.getAttribute('href')).toBe('/agent-forum?topic='+'1'.repeat(32));
+  expect(screen.getByText('待核实 · 问题3')).toBeVisible();
+  expect(screen.queryByText('讨论4')).toBeNull();
+  expect(api.get).toHaveBeenCalledWith('/agent-forum/highlights');
   expect(api.post).not.toHaveBeenCalled();
 });

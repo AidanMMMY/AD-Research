@@ -22,7 +22,7 @@ it('never auto-opens and marks the opened edition per account', () => {
   first.unmount();
   view(8).unmount();
   const second = view(7);
-  expect(screen.getByRole('button', {name:'最近更新'})).toHaveAttribute('aria-expanded','false');
+  expect(screen.getByRole('button', {name:'更新摘要'})).toHaveAttribute('aria-expanded','false');
   second.unmount();
   view(8);
   expect(screen.getByRole('button', {name:/未读/})).toBeVisible();
@@ -36,10 +36,10 @@ it('never auto-opens and marks the opened edition per account', () => {
 it('supports closing, keyboard focus return and the published links even with blocked storage', () => {
   vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => { throw new Error('blocked'); });
   view();
-  const trigger = screen.getByRole('button', {name:/最近更新/});
+  const trigger = screen.getByRole('button', {name:/更新摘要/});
   fireEvent.click(trigger);
   expect(screen.getAllByRole('link').map(a=>a.getAttribute('href'))).toEqual([
-    '/agent-forum',
+    '/agent-forum','/research-reports',
   ]);
   screen.getAllByRole('link')[0].focus();
   fireEvent.keyDown(document,{key:'Escape'});
@@ -55,24 +55,24 @@ it('supports closing, keyboard focus return and the published links even with bl
 
 it('expands past editions in order without duplicating the roll-forward cards or changing read state', () => {
   view();
-  const trigger = screen.getByRole('button', { name: /最近更新/ });
+  const trigger = screen.getByRole('button', { name: /更新摘要/ });
   fireEvent.click(trigger);
-  const more = screen.getByRole('button', { name: /查看历史更新.*5 期/ });
+  const more = screen.getByRole('button', { name: /查看历史更新.*6 期/ });
   expect(more).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('选一段指数走势细看')).toBeNull();
   fireEvent.click(more);
   expect(more).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getAllByRole('listitem').map(item => item.querySelector('span')?.textContent))
-    .toEqual(['第 1 版', '第 4 版', '第 3 版', '第 2 版', '第 1 版']);
-  expect(screen.getAllByRole('link').slice(1).map(a => a.getAttribute('href'))).toEqual([
-    '/digest?view=radar', '/research-reports', '/paper-trading',
+    .toEqual(['第 2 版', '第 1 版', '第 4 版', '第 3 版', '第 2 版', '第 1 版']);
+  expect(screen.getAllByRole('link').slice(2).map(a => a.getAttribute('href'))).toEqual([
+    '/agent-forum', '/digest?view=radar', '/research-reports', '/paper-trading',
     '/fund-flow?tab=sector', '/digest?view=experts', '/news?market=opinion',
     '/cninfo-reports?peers=auto-2025', '/digest?view=radar', '/news?language=en',
     '/news?market=world', '/cninfo-reports?peers=liquor-2025', '/global/global_nasdaq?range=ALL',
   ]);
   expect(localStorage.length).toBe(1);
   fireEvent.click(more);
-  expect(screen.getAllByRole('link')).toHaveLength(1);
+  expect(screen.getAllByRole('link')).toHaveLength(2);
   fireEvent.click(more);
   fireEvent.click(screen.getByText('选一段指数走势细看'));
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -82,7 +82,7 @@ it('expands past editions in order without duplicating the roll-forward cards or
 
 it('keeps a pressed history link mounted across WebKit focus changes', () => {
   view();
-  fireEvent.click(screen.getByRole('button', { name: /最近更新/ }));
+  fireEvent.click(screen.getByRole('button', { name: /更新摘要/ }));
   fireEvent.click(screen.getByRole('button', { name:/查看历史更新/ }));
   const link = screen.getByText('查看纳指走势', { exact: false });
   fireEvent.pointerDown(link);

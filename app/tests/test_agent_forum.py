@@ -112,18 +112,25 @@ def test_round_and_visibility(setup_forum):
     assert not calls[1][1]["已有观点"]
     assert calls[2][1]["已有观点"] == WORDS[:2]
     snap = view(db)
-    assert snap["topics_left"] == 2 and snap["calls_left"] == 8
+    assert snap["topics_left"] == 4 and snap["calls_left"] == 16
     t = snap["topics"][0]
     assert len(t["source"]["refs"]) == 1 and t["source"]["review"] == "conflict"
     assert len(t["posts"]) == 4 and t["posts"][-1]["revises"] == 1 and not t["running"]
-    assert t["history"][-1]["input"] == 222 and t["history"][-1]["prompt_hash"]
-    assert not view(db, OTHER)["topics"]
-    forum.command(db, OWNER, key, "share", t["version"])
-    shared = view(db, OTHER)
-    assert not shared["topics"][0]["history"] and not shared["choices"]
-    assert "source_hash" not in json.dumps(shared)
-    forum.command(db, OWNER, key, "hide", t["version"] + 1)
-    assert not view(db, OTHER)["topics"]
+    assert t["history"][-2]["input"] == 222 and t["history"][-2]["prompt_hash"]
+    assert t["shared"] and t["history"][-1]["kind"] == "published"
+    for reader in (OTHER, SimpleNamespace(id=35, role="user")):
+        shared = view(db, reader)
+        assert not shared["topics"][0]["history"] and not shared["choices"]
+        assert shared["topics"][0]["posts"] == t["posts"]
+        assert "source_hash" not in json.dumps(shared)
+        assert forum.board(db, reader, page=2, focus=key)["topics"][0]["id"] == key
+        assert not forum.board(db, reader, page=2)["topics"]
+        with pytest.raises(HTTPException) as denied:
+            forum.command(db, reader, key, "resume", t["version"])
+        assert denied.value.status_code == 403
+    assert forum.highlights(db) == [
+        {"id": key, "title": "消费者会回访吗？", "label": "文化", "next": "是否有现场调查？"}
+    ]
     assert len(calls) == 4
 
 
@@ -163,6 +170,8 @@ def test_bad_or_empty_is_never_a_post(setup_forum, monkeypatch, output):
     forum.run(key, seq)
     t = view(db)["topics"][0]
     assert not t["posts"] and not t["running"]
+    assert not forum.highlights(db) and not forum.board(db, OTHER, focus=key)["topics"]
+    assert view(db)["calls_left"] == 19
     assert t["history"][-1]["kind"] == ("abstained" if "pass" in output else "rejected")
 
 
@@ -248,3 +257,53 @@ def test_personal_subscription_transport(setup_forum, monkeypatch):
 
 
 ORIGINAL_COMPLETE = protocol.MiniMaxProvider.complete
+
+
+def test_rollover_and_member_preview(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    when = datetime(2026, 12, 27, 15, 59, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
+    options = forum.candidates_for(OWNER, db)
+    source = next(iter(options.values()))
+    options = {str(i) * 32: {**source, "question": str(i)} for i in range(6)}
+    monkeypatch.setattr(forum, "candidates_for", lambda *_: options)
+    for key in list(options)[:5]:
+        when += timedelta(seconds=1)
+        forum.run(key, forum.command(db, OWNER, key, "open", 0))
+    assert len(calls) == 20
+    assert [x["title"] for x in forum.highlights(db)] == ["4", "3", "2"]
+    with pytest.raises(HTTPException) as caught:
+        forum.command(db, OWNER, "5" * 32, "open", 0)
+    assert caught.value.status_code == 429
+    when += timedelta(minutes=1)
+    assert view(db)["calls_left"] == 20 and view(db)["topics_left"] == 5
+
+
+def test_legacy_visibility_only_migrates_reviewed_posts(setup_forum, monkeypatch):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "alembic/versions/bb83fb273ac9_forum_members.py"
+    spec = spec_from_file_location("publish_pilot", path)
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    db, _ = setup_forum
+    for key in list(forum.candidates_for(OWNER, db))[:2]:
+        forum.run(key, forum.command(db, OWNER, key, "open", 0))
+        t = db.get(forum.Topic, key)
+        db.delete(forum.ledger(db, t)[-1])
+        t.version = 13
+        t.shared = False
+        db.commit()
+    assert not forum.highlights(db)
+    monkeypatch.setattr(
+        migration,
+        "REVIEWED",
+        protocol.fingerprint([key, t.source, forum.posts(forum.ledger(db, t))]),
+    )
+    for flag in (True, True, False, False, True):
+        migration.apply_visibility(db.connection(), flag)
+        db.expire_all()
+        assert len(view(db, OTHER)["topics"]) == int(flag)
+        assert len(forum.highlights(db)) == int(flag)
+    assert db.get(forum.Topic, key).version == 16

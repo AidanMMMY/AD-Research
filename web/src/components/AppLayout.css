@@ -377,3 +377,15 @@
     padding-top: var(--space-3);
   }
 }
+
+.account-preferences .ant-dropdown-menu {
+  max-height: calc(100dvh - 76px);
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.account-preferences .ant-segmented:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

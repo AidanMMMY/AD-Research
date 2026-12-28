@@ -1,0 +1,43 @@
+.forum-pulse {
+  margin-block-start: var(--data-gap, 18px);
+  container: pulse / inline-size;
+  --pulse-ink: var(--accent-hover);
+  border-block: 1px solid var(--border-default);
+  background: radial-gradient(ellipse 270px 145px at left center, color-mix(in srgb, var(--pulse-ink) 9%, transparent), transparent);
+}
+
+:root[data-theme="dark"] .forum-pulse { --pulse-ink: var(--alloy-lime); }
+.forum-pulse__row, .forum-pulse__title { display: flex; align-items: center; gap: 14px; }
+.forum-pulse__row { padding-block: 18px; gap: clamp(18px, 2cqi, 44px); }
+.forum-pulse a { min-width: 0; color: var(--text-primary); text-decoration: none; }
+.forum-pulse svg { width: 48px; color: var(--pulse-ink); }
+.forum-pulse__title { flex: none; padding-inline-start: 12px; font-size: 18px; }
+.forum-pulse small { display: block; font-size: 12px; color: var(--text-secondary); letter-spacing: 0.03em; }
+.forum-pulse__items {
+  flex: 1; min-width: 0; display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+}
+.forum-pulse__items a { padding-inline: 20px; border-inline-start: 1px solid var(--border-default); }
+.forum-pulse__items small { color: var(--pulse-ink); }
+.forum-pulse__items strong, .forum-pulse__items span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.forum-pulse__items strong { font-size: 15px; }
+.forum-pulse__items span, .forum-pulse p { color: var(--text-secondary); font-size: 13px; }
+.forum-pulse a:hover strong { color: var(--pulse-ink); }
+.forum-pulse a:focus-visible { outline: 2px solid var(--pulse-ink); outline-offset: 3px; }
+@container pulse (width < 975px) {
+  .forum-pulse__row { display: grid; gap: 12px; padding: 12px; }
+  .forum-pulse__title { padding: 0; gap: 8px; font-size: 16px; }
+  .forum-pulse__title small { display: inline; margin-left: 10px; }
+  .forum-pulse svg { width: 28px; }
+  .forum-pulse__items { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .forum-pulse__items a { padding: 0; border: 0; }
+  .forum-pulse__items a + a { border-top: 1px solid var(--border-default); padding-top: 10px; }
+}

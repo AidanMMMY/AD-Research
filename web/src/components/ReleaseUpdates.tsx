@@ -124,13 +124,13 @@ export default function ReleaseUpdates({ accountId }: { accountId: number }) {
 
   return <div ref={root} className="release-updates">
     <button ref={trigger} type="button" onClick={toggle} className="release-updates__trigger"
-      aria-label={unread ? '最近更新，有未读' : '最近更新'} aria-expanded={open} aria-controls={panelId}>
+      aria-label={unread ? '更新摘要，有未读' : '更新摘要'} aria-expanded={open} aria-controls={panelId}>
       {unread && <span className="release-updates__dot" aria-hidden="true" />}
-      <span><span className="release-updates__prefix">最近</span>更新</span>
+      <span><span className="release-updates__prefix">更新</span>摘要</span>
     </button>
     <section ref={panel} hidden={!open} id={panelId} aria-label="本次更新" className="release-updates__panel">
       <div className="release-updates__heading">
-        <strong>最近更新</strong>
+        <strong>更新摘要</strong>
         <time dateTime={releaseNotes.date}>{releaseNotes.date}</time>
         <button type="button" onClick={close}>收起 ↑</button>
       </div>

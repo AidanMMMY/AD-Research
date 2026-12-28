@@ -45,6 +45,9 @@ function show(role: string, summary: string | null) {
 it('reads an existing guide and refreshes the list without collecting or generating', async () => {
   show('user', '已存导读');
   await screen.findByText('样本公司季报点评');
+  expect(screen.getByRole('columnheader',{name:'机构'})).toBeInTheDocument();
+  expect(screen.getByRole('columnheader',{name:'评级'})).toBeInTheDocument();
+  expect(screen.getByText('目录导读')).toBeInTheDocument();
   expect(screen.queryByText('手动采集')).toBeNull();
   fireEvent.click(screen.getByText('刷新列表'));
   await waitFor(() => expect(api.get.mock.calls.filter(([path]) =>
@@ -61,6 +64,7 @@ it('reads an existing guide and refreshes the list without collecting or generat
 it('requires an explicit admin decision for upstream collection', async () => {
   show('admin', null);
   await screen.findByText('样本公司季报点评');
+  expect(screen.getByText('暂无导读')).toBeInTheDocument();
   fireEvent.click(screen.getByText('手动采集'));
   expect(await screen.findByText('启动券商研报采集？')).toBeInTheDocument();
   expect(api.post).not.toHaveBeenCalled();

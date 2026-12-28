@@ -47,3 +47,27 @@ it('keeps real zero, sign, percent and ETF price precision distinct from missing
   expect(metricText('rsi14', 51.32, 3)).toBe('51.32');
   expect(metricText('ma5', 3.999, 3)).toBe('3.999');
 });
+
+it('does not overwrite another tab’s stored choice when the system theme changes', async()=>{
+  const { useTheme } = await import('@/hooks/useTheme');
+  const key = 'ad-research-theme';
+  const before = window.matchMedia;
+  let change: ((event:{matches:boolean})=>void) | undefined;
+  window.matchMedia = (()=>({matches:false,
+    addEventListener:(_:string,fn:typeof change)=>{change=fn;},removeEventListener:()=>{},
+  })) as unknown as typeof window.matchMedia;
+  try {
+    localStorage.setItem(key,'system');
+    const {result,unmount} = renderHook(useTheme);
+    localStorage.setItem(key,'light');
+    act(()=>change?.({matches:true}));
+    expect(result.current.effectiveTheme).toBe('dark');
+    expect(localStorage.getItem(key)).toBe('light');
+    act(()=>result.current.setTheme('dark'));
+    expect(localStorage.getItem(key)).toBe('dark');
+    unmount();
+  } finally {
+    window.matchMedia=before;
+    localStorage.removeItem(key);
+  }
+});

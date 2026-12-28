@@ -120,7 +120,7 @@ def scheduled(kind):
         yield False
         return
     with redis_lock("m3_scheduled_news", expire_seconds=600) as acquired:
-        if not acquired or deferred():
+        if not acquired or deferred() or _translation_paused(get_redis_client(), kind):
             yield False
             return
         with workflow(kind):
@@ -363,9 +363,14 @@ def classify(exc):
     return reason, status, code, max(0, seconds)
 
 
-def _delay(r, reason, q, after):
-    failures = r.incr(PREFIX + "failures")
-    r.expire(PREFIX + "failures", WEEK)
+def _translation_paused(r, kind):
+    return kind == "news_translate" and r.exists(PREFIX + "translation:pause")
+
+
+def _delay(r, reason, q, after, *, translation_only=False):
+    prefix = PREFIX + "translation:" if translation_only else PREFIX
+    failures = r.incr(prefix + "failures")
+    r.expire(prefix + "failures", WEEK)
     cooldown = min(1800, 90 * 2 ** min(failures - 1, 5))
     if reason == "plan":
         reset = q.get("week_end") if q.get("week_pct", 0) >= 100 else q.get("five_end")
@@ -374,8 +379,8 @@ def _delay(r, reason, q, after):
     if reason == "account":
         cooldown = 86400
     seconds = max(after, cooldown)
-    r.set(PREFIX + "pause", reason, ex=seconds)
-    r.set(PREFIX + "recover", 1, ex=seconds + 600)
+    r.set(prefix + "pause", reason, ex=seconds)
+    r.set(prefix + "recover", 1, ex=seconds + 600)
     return seconds
 
 
@@ -415,7 +420,7 @@ def reservation():
     event = None
     try:
         r = get_redis_client()
-        if r.exists(PREFIX + "pause"):
+        if r.exists(PREFIX + "pause") or _translation_paused(r, kind):
             raise SlotDeferred(busy=False)
         # A scheduled digest may wait for the current operation to finish.
         lock = r.lock(
@@ -424,7 +429,7 @@ def reservation():
         if not lock.acquire(blocking=kind not in OPTIONAL):
             raise SlotDeferred(busy=True)
         try:
-            if r.exists(PREFIX + "pause"):
+            if r.exists(PREFIX + "pause") or _translation_paused(r, kind):
                 raise SlotDeferred(busy=False)
             if (kind in (WORKFLOWS | FORUM) - {"digest"} and not (kind in REVIEWS and _IN_DIGEST.get())
                     and r.exists("lock:daily_digest")):
@@ -439,7 +444,13 @@ def reservation():
                 if reason == "plan":
                     with contextlib.suppress(Exception):
                         q = quota(r)
-                seconds = _delay(r, reason, q, after)
+                # A rejected translation payload must not cancel the next scheduled digest.
+                # Account/quota failures and explicit Retry-After stay global.
+                local = (kind == "news_translate" and status == 422
+                         and reason == "upstream" and not after)
+                seconds = _delay(r, reason, q, after, translation_only=local)
+                if local:
+                    event["cooldown_scope"] = kind
                 if status == 422:
                     event["validation"] = _validation_hint(exc)
                 event.update(
@@ -456,6 +467,8 @@ def reservation():
             else:
                 event.update(result="ok", http=200)
                 r.delete(PREFIX + "failures")
+                if kind == "news_translate":
+                    r.delete(PREFIX + "translation:failures")
             finally:
                 event["finished"] = int(time.time())
                 _append(r, "events", event, 15000)

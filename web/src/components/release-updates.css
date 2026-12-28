@@ -59,12 +59,12 @@
 .release-updates__items a:hover b { text-decoration: underline; text-underline-offset: 3px; }
 
 @media (width <= 1199px) {
-  .release-updates__prefix { display: none; }
+
 }
 
 @media (width <= 767px) {
   .release-updates__trigger::after { display: none; }
-  .release-updates .release-updates__trigger { justify-content: center; width: 42px; gap: 3px; padding: 0; }
+  .release-updates .release-updates__trigger { justify-content: center; width: auto; gap: 3px; padding: 0; }
   .release-updates__panel { padding: 0 16px 10px; }
   .release-updates__heading { margin-bottom: 0; }
   .release-updates__items { grid-template-columns: 1fr; gap: 0; }
@@ -87,7 +87,7 @@
 @media (width <= 344px) {
   .app-layout__main--mobile .app-layout__header { padding-inline: 3px; }
   .app-layout__main--mobile .app-layout__header .app-layout__header-controls { gap: 0; }
-  .app-layout__main--mobile .release-updates .release-updates__trigger { width: 37px; font-size: 12px; }
+  .app-layout__main--mobile .release-updates .release-updates__trigger { width: auto; font-size: 12px; }
 }
 
 .release-updates__history {
@@ -140,4 +140,15 @@
   .release-updates__stamp { flex-direction: row; gap: 10px; margin-bottom: 10px; }
   .release-updates__history .release-updates__items a { display: flex; align-items: start; gap: 3px; }
   .release-updates__history .release-updates__items a + a { border-top: 1px solid var(--border-default); padding-top: 12px; }
+}
+
+.release-updates .release-updates__trigger {
+  border-radius: 8px;
+  padding-inline: 9px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--text-primary);
+}
+@media (width <= 767px) {
+  .release-updates .release-updates__trigger { gap: 4px; padding-inline: 4px; }
 }

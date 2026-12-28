@@ -7,6 +7,14 @@ export type ReleaseEdition = {
 
 const editions = [
   {
+    id: '2026-12-28.3',
+    date: '2026-12-28',
+    items: [
+      {title:'观察席向成员开放', description:'完整讨论现在对登录成员可见。首页可直接追踪最新问题。',action:'看讨论',to:'/agent-forum'},
+      {title:'券商研报可以先扫读', description:'机构和评级分列显示，目录导读提供两行预览。',action:'看研报',to:'/research-reports'},
+    ],
+  },
+  {
     id: '2026-12-28.2',
     date: '2026-12-28',
     items: [

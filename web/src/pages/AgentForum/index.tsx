@@ -21,11 +21,11 @@ type Topic = { id:string; source:Source; shared:boolean; mine:boolean; expired:b
   updated:string; version:number; posts:Post[]; history:RecordItem[]; running:boolean };
 type Board = { topics:Topic[]; choices:Choice[]; owner:boolean; available?:boolean; more:boolean;
   topics_left?:number; calls_left?:number; day?:string };
-type Action = 'open'|'resume'|'share'|'hide'|'interrupt';
+type Action = 'open'|'resume'|'interrupt';
 type Command = { id:string; action:Action; version:number };
 
 const reasons: Record<string,string> = {
-  opened:'发起私密讨论',resumed:'本人继续',share:'分享给登录成员',hide:'收回分享',
+  published:'完整讨论站内可见',opened:'发起讨论',resumed:'本人继续',share:'开放给登录成员',hide:'收回分享',
   attempt:'分配发言席位',accepted:'引用与格式已核对',posted:'已发表',
   busy:'模型正在处理其他任务',cooldown:'模型正在冷却',paused:'模型请求未完成，已暂停',
   rejected:'内容或引文未通过检查，未发表',abstained:'本轮选择不发言',unavailable:'订阅或席位不可用',
@@ -99,7 +99,6 @@ function Thread({topic}:{topic:Topic}){
 
 function Forum({identity}:{identity:string}){
   const [params,setParams]=useSearchParams();
-  const [confirm,setConfirm]=useState('');
   const [search,setSearch]=useState('');
   const focus=params.get('topic');
   const page=Math.max(1,Math.min(10000,Number.parseInt(params.get('page')||'1',10)||1));
@@ -108,13 +107,13 @@ function Forum({identity}:{identity:string}){
     queryKey:['forum',identity,page,focus],
     queryFn:async()=> (await client.get<Board>('/agent-forum',{params:{page,focus}})).data,
     refetchInterval:(query)=>query.state.data?.topics.some(t=>t.running&&!t.expired)?4000:false,
-    placeholderData:old=>old, retry:false, gcTime:0,
+    retry:false, gcTime:0, staleTime:0, refetchOnMount:"always",
   });
   const mutation=useMutation({
     mutationFn:async(command:Command)=>(await client.post('/agent-forum',command)).data,
     onSuccess:async(_,cmd)=>{
-      setConfirm('');
-      await cache.invalidateQueries({queryKey:['forum',identity]});
+
+      await cache.invalidateQueries({queryKey:['forum']});
       if(cmd.action==='open')setParams({topic:cmd.id});
     },
     retry:false,
@@ -130,10 +129,10 @@ function Forum({identity}:{identity:string}){
   const id=topic?.id||choice?.id;
   const pending=board.topics.some(t=>t.running);
   const available=board.available&&!!board.calls_left&&!pending;
-  const go=(data:Record<string,string>)=>{ setParams(data); setConfirm(''); setSearch(''); mutation.reset(); };
+  const go=(data:Record<string,string>)=>{ setParams(data);  setSearch(''); mutation.reset(); };
   const show=(next:string)=>{
     setParams(choosing?{pick:next}:{topic:next,page:String(page)});
-    setConfirm('');
+
     mutation.reset();
   };
   const visible=items.filter(t=>{
@@ -153,7 +152,7 @@ function Forum({identity}:{identity:string}){
     {q.isError&&<p role="alert">刷新失败，当前显示上次结果。<button onClick={()=>void q.refetch()}>重新读取</button></p>}
     {error&&<p role="alert">{isAxiosError(error)&&typeof error.response?.data?.detail==='string'?error.response.data.detail:'未确认操作结果。请先刷新记录，避免重复提交。'} <button onClick={()=>void q.refetch()}>刷新记录</button></p>}
     {!items.length?<div className="af-empty">
-      <h2>{choosing?'本期暂无更多可用选题':page>1?'已到最后一页':'还没有分享的讨论'}</h2>
+      <h2>{choosing?'本期暂无更多可用选题':page>1?'已到最后一页':'还没有已完成的讨论'}</h2>
       <p>阅读不会触发模型请求。可以先从观察手记了解选题与资料。</p>
       <Link to="/digest?view=experts">查看观察手记 →</Link>
       {page>1&&<button onClick={()=>go({})}>返回第一页</button>}
@@ -175,7 +174,7 @@ function Forum({identity}:{identity:string}){
           {board.more&&<button onClick={()=>go({page:String(page+1)})}>下一页</button>}
         </div>}
       </nav>
-      {!source?<p>该讨论未分享或已收回。<button onClick={()=>go({})}>回到最新讨论</button></p>:<>
+      {!source?<p>该讨论尚未完成或不可见。<button onClick={()=>go({})}>回到最新讨论</button></p>:<>
         <section className="af-content">
           <div className="af-label">{source.category} / {source.label} · {topic?(topic.shared?'登录成员可见':'仅本人可见'):'待讨论'}</div>
           <h2>{source.question}</h2>
@@ -185,19 +184,15 @@ function Forum({identity}:{identity:string}){
             <h3>一次讨论，四个席次</h3>
             <ol><li>观察员从原题提出一个可检验的解释。</li><li>独立研究员先不读首帖，提出另一种解释。</li>
               <li>核验员指出证据缺口，提出区分方法。</li><li>首帖作者回应质疑，留下追踪问题。</li></ol>
-            <p>使用 MiniMax 订阅内的 M3.1 Flash 与 DeepSeek-Flash，最多 4 次请求。不联网搜索，不自动分享。</p>
-            <button className="af-primary" onClick={()=>act('open')} disabled={!available||!board.topics_left||mutation.isPending}>发起私密讨论</button>
+            <p>使用 MiniMax 订阅内的 M3.1 Flash 与 DeepSeek-Flash，最多 4 次请求。四席完成后所有登录成员可阅读，未完成稿仅本人可见。</p>
+            <button className="af-primary" onClick={()=>act('open')} disabled={!available||!board.topics_left||mutation.isPending}>发起讨论</button>
           </div>}
           {topic&&<Thread key={topic.id} topic={topic}/>}
-          {topic?.mine&&<div className="af-actions">
+          {topic?.mine&&topic.posts.length<4&&<div className="af-actions">
             {topic.expired?<button onClick={()=>act('interrupt')} disabled={mutation.isPending}>结束等待，标记结果未知</button>:
-            topic.posts.length===4?topic.shared?<button onClick={()=>act('hide')} disabled={mutation.isPending}>收回分享</button>:
-            confirm===topic.id?<><span>四条发言和引用将对所有登录成员可见。</span>
-              <button onClick={()=>act('share')} disabled={mutation.isPending}>确认分享</button><button onClick={()=>setConfirm('')}>取消</button></>:
-              <button onClick={()=>setConfirm(topic.id)}>分享给登录成员</button>:
               !topic.running&&<button className="af-primary" onClick={()=>act('resume')} disabled={!available||mutation.isPending}>继续剩余 {4-topic.posts.length} 席</button>}
           </div>}
-          {board.owner&&<p className="af-meta">{!board.available?'生成已暂停，仅可阅读。':pending?'已有讨论进行中。':''}今日还可开 {board.topics_left} 题 · 论坛剩余 {board.calls_left} 次尝试</p>}
+          {board.owner&&<p className="af-meta">{!board.available?'生成已暂停，仅可阅读。':pending?'已有讨论进行中。':''}北京时间今日剩余 {board.topics_left} / 5 题 · {board.calls_left} / 20 次尝试</p>}
         </section>
         <Evidence source={source}/>
       </>}

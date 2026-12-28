@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
  * Dark-first default (2026-07-21): new users land on `'dark'` out of the
  * box; existing users keep whatever they had stored (`'light'` / `'dark'` /
  * `'system'`) and can still switch back to `'light'` or opt into
- * `'system'` from the header toggle.
+ * `'system'` from account preferences.
  *
  * Phase 1 (2026-07-05): theme 命名从 'clean' | 'dark' 改为 'light' | 'dark'.
  * 历史:
@@ -120,11 +120,6 @@ export function useTheme(): UseThemeReturn {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     root.setAttribute('data-theme', effectiveTheme);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, theme);
-    } catch {
-      // ignore quota / privacy-mode failures
-    }
     // Notify ConfigProvider listeners (main.tsx → useAntdTheme).  Pass the
     // *resolved* theme so antd's `darkAlgorithm` / `defaultAlgorithm`
     // stays correct on every OS preference change.
@@ -135,7 +130,11 @@ export function useTheme(): UseThemeReturn {
 
   return {
     theme,
-    setTheme: setThemeState,
+    setTheme: next => {
+      // Only an explicit selection may persist, never an OS preference event.
+      setThemeState(next);
+      try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* session only */ }
+    },
     effectiveTheme,
     systemPreference,
   };

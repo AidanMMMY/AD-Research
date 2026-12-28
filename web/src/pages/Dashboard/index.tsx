@@ -1,3 +1,4 @@
+import ForumPulse from './ForumPulse';
 import './command-center.css';
 
 import { useEffect, useState } from 'react';
@@ -279,6 +280,7 @@ export default function Dashboard() {
         <Rankings />
         <Flow />
       </div>
+      <ForumPulse />
       <Coverage />
     </div>
   );

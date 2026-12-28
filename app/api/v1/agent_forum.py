@@ -17,7 +17,17 @@ class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern="^[a-f0-9]{32}$")
     version: int = Field(ge=0)
-    action: Literal["open", "resume", "interrupt", "share", "hide"]
+    action: Literal["open", "resume", "interrupt"]
+
+
+@router.get("/highlights")
+def forum_highlights(
+    response: Response,
+    db: Session = Depends(get_db),
+    user: UserResponse = Depends(get_current_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return service.highlights(db)
 
 
 @router.get("")

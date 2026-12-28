@@ -29,7 +29,8 @@ export const primary: WorkspaceGroup[] = [
   ]},
   {label:'研究', short:'研究', icon:'ReadOutlined', tasks:[
     {label:'公司披露', paths:['/cninfo-reports','/filing-changes','/sec-filings']},
-    {label:'研报与讨论', paths:['/research-reports','/agent-forum']},
+    {label:'券商研报', paths:['/research-reports']},
+    {label:'观察席', paths:['/agent-forum']},
     {label:'标的池', paths:['/pools','/reports']},
   ]},
 ];
@@ -98,19 +99,14 @@ export function relatedPath(target: string, current: string, query: URLSearchPar
   return target + (carry.size ? '?' + carry : '');
 }
 
-/** The route owns the outer canvas. Reading measures belong inside it. */
+// Detail routes inherit their parent's canvas. Text measure belongs to inner columns.
 export function workspaceProfile(path: string) {
-  const base = taskFor(path)?.path ?? path;
-  if (base === '/digest') return 'edition';
-  if (base === '/news') return path === base ? 'wire' : 'article';
-  if (base === '/global' && path === base) return 'markets';
-  if (base === '/instruments' && path !== base) return 'detail';
-  if (['/chat', '/learning', '/notifications', '/notification-config'].includes(base)) return 'focused';
-  if (['/dashboard','/favorites','/research-desk','/sector-rotation','/macro',
-    '/sentiment','/search-trends','/strategy-library','/global'].includes(base)) return 'desk';
-  if (['/fund-flow','/instruments','/comparison','/correlation','/holdings-overlap','/screen','/scores',
-    '/cninfo-reports','/filing-changes','/sec-filings','/research-reports','/listing-preview',
-    '/crypto','/futures','/microstructure','/etl-status','/news/health','/scanner'].includes(base)
-    || base.startsWith('/admin/')) return 'table';
+  const root = taskFor(path)?.task.paths[0] ?? path;
+  if (root === '/global') return 'markets';
+  if (root === '/news') return 'wire';
+  if (['/chat','/learning','/notifications','/notification-config'].includes(root)) return 'focused';
+  if (['/dashboard','/favorites','/research-desk','/strategy-library'].includes(root)) return 'desk';
+  if (['/fund-flow','/instruments','/comparison','/screen','/cninfo-reports','/research-reports',
+    '/agent-forum','/etl-status','/admin/users'].includes(root)) return 'table';
   return 'standard';
 }

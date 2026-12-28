@@ -9,7 +9,7 @@ describe('workspace navigation', () => {
   it('has one home for each existing menu entry, including admin tools', () => {
     const paths = workspaceGroups.flatMap(group => group.tasks.flatMap(task => task.paths));
     expect(paths.sort()).toEqual(menuRoutes.map(route => route.path).sort());
-    expect(primary.flatMap(g => g.tasks)).toHaveLength(12);
+    expect(primary.flatMap(g => g.tasks)).toHaveLength(13);
     expect(taskFor('/news/health')?.group.label).toBe('运维');
     expect(taskFor('/news/123')?.path).toBe('/news');
     expect(taskFor('/instruments/000333.SZ')?.path).toBe('/instruments');
@@ -46,4 +46,12 @@ describe('closing price and K-line adjustment', () => {
     expect(quote.dayChange).toBeNull();
     expect(closingQuote([],true).latestBar).toBeUndefined();
   });
+});
+
+it('keeps a single outer width across every sibling set',async()=>{
+  const {workspaceProfile}=await import('@/navigation');
+  for(const group of workspaceGroups) for(const task of group.tasks){
+    expect(new Set(task.paths.map(workspaceProfile)).size).toBe(1);
+  }
+  expect(workspaceProfile('/research-reports')).toBe(workspaceProfile('/agent-forum'));
 });
