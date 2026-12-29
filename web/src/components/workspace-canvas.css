@@ -17,6 +17,12 @@ html { scrollbar-gutter: stable; }
 }
 
 /* Sibling destinations remain real links. Only the strip can scroll. */
+.ws-trail {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .ws-sections {
   width: 100%;
   min-width: 0;

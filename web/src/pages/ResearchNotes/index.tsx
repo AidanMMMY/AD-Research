@@ -202,7 +202,7 @@ function Notebook() {
     <PageShell className="rf-work" maxWidth="wide">
       <style>{RESEARCH_NOTES_PAGE_STYLE}</style>
       <PageHeader
-        eyebrow="研究"
+        eyebrow="研究跟踪"
         title="研究笔记"
         description="先查已有笔记。选中标的仅备选，点击生成研报才会使用模型额度。"
         data-onboard="research-notes"

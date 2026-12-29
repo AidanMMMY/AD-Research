@@ -53,6 +53,7 @@ export const auxiliary: WorkspaceGroup[] = [
 export const workspaceGroups = [...primary, ...auxiliary];
 
 export function taskFor(path: string) {
+  path = path.replace(/\/+$/, '');
   if (path.startsWith('/etfs/')) path = '/instruments';
   // Exact matches take precedence over detail routes like /news/:id.
   for (const group of workspaceGroups) {
@@ -67,6 +68,7 @@ export function taskFor(path: string) {
 }
 
 export const sectionTitles: Record<string,string> = {
+  '/favorites':'我的自选', '/learning':'教程中心',
   '/screen':'条件筛选', '/scores':'评分排名', '/global':'全球行情', '/news':'最新资讯',
   '/research-desk':'跟踪清单', '/research':'研究笔记', '/strategies':'我的策略',
   '/portfolio':'账户概览', '/pools':'标的池', '/cninfo-reports':'A 股报告',

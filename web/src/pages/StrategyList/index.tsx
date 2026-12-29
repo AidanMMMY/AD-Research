@@ -21,7 +21,7 @@ import { useStrategyCatalog } from '@/hooks/useStrategyCatalog';
 import { useAIHelp } from '@/hooks/useAIHelp';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { PlusOutlined, PlayCircleOutlined, DeleteOutlined, BookOutlined } from '@ant-design/icons';
+import { PlusOutlined, PlayCircleOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { buildStrategyListContext } from '@/utils/helpContext';
 import { getQuickQuestions } from '@/utils/helpPrompts';
@@ -182,7 +182,7 @@ export default function StrategyList() {
       render: (_: any, record: any) => (
         <Space>
           <Button size="small" icon={<PlayCircleOutlined />} onClick={() => navigate(`/backtests?strategy_id=${record.id}`)}>
-            回测
+            回测记录
           </Button>
           <Popconfirm
             title="删除策略将丢失全部历史回测与信号，确认删除？"
@@ -205,18 +205,13 @@ export default function StrategyList() {
   return (
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
-        eyebrow="策略"
-        title="策略管理"
+        eyebrow="策略与回测"
+        title="我的策略"
         description="保存模板参数，用不同的策略配置比较历史表现。"
         extra={
-          <Space>
-            <Button icon={<BookOutlined />} onClick={() => navigate('/strategy-library')}>
-              浏览策略库
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
-              新建策略
-            </Button>
-          </Space>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
+            新建策略
+          </Button>
         }
       />
       <StrategyGuide topic="strategies" />
@@ -273,7 +268,7 @@ export default function StrategyList() {
                         icon={<PlayCircleOutlined />}
                         onClick={() => navigate(`/backtests?strategy_id=${record.id}`)}
                       >
-                        回测
+                        回测记录
                       </Button>
                       <Popconfirm
                         title="删除策略将丢失全部历史回测与信号，确认删除？"

@@ -84,7 +84,7 @@ export default function StrategyCard({
           icon={<ThunderboltOutlined />}
           onClick={() => onRunStrategy(strategy)}
         >
-          运行
+          试算信号
         </Button>
         <Button
           type="link"

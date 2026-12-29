@@ -130,8 +130,8 @@ export default function Learning() {
   return (
     <PageShell maxWidth="wide">
       <PageHeader
-        eyebrow="教学"
-        title="学习中心"
+        eyebrow="学习与助手"
+        title="教程中心"
         description="每日一课、场景教程、术语速查，外加按主题组织的投研知识库。挑一个最关心的开始。"
       />
 

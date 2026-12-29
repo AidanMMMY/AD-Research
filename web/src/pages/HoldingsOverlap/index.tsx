@@ -65,7 +65,7 @@ export default function HoldingsOverlap() {
   const rows = analysis?.stocks.filter(s => !sharedOnly || s.contributions.length > 1) ?? [];
   const missing = codes.filter((_, i) => periods[i].data?.length === 0);
   return <PageShell maxWidth="wide" className="rf-work overlap">
-    <PageHeader eyebrow="ETF 研究" title="持仓重叠体检"
+    <PageHeader eyebrow="多标的分析" title="持仓重叠体检"
       description="不同基金里，哪些股票被重复持有？按共同披露日期核对持仓和组合敞口。"
       extra={<Link to={'/comparison?' + new URLSearchParams({ codes: codes.join(',') })}>对比已选基金 →</Link>} />
     {options.data && excluded.length > 0 && <Alert type="info" showIcon

@@ -212,7 +212,6 @@
 .app-layout .ant-picker-input input::placeholder { color: var(--text-secondary); }
 
 .ws-nav .roundtable-item:not([aria-current], :hover) {
-  background: linear-gradient(100deg, var(--accent-soft), transparent);
   font-weight: 600;
 }
 .ws-nav .roundtable-item::after {

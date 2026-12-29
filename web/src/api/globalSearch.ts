@@ -37,21 +37,26 @@ const GROUP_LABELS: Record<string, string> = Object.fromEntries(
   sidebarGroups.map((g) => [g.key, g.label])
 );
 
-/**
- * Hardcoded page registry built from routes.tsx `menuRoutes`.
- * Every route that surfaces in the sidebar menu is searchable.
- */
+// Keep the indexed title and its visible hierarchy consistent with SectionLinks.
+function pageLocation(path: string) {
+  const owner = taskFor(path);
+  if (!owner) return undefined;
+  return owner.task.paths.length === 1 ? owner.group.label : owner.group.label + ' / ' + owner.task.label;
+}
+
 export const pageRegistry: PageEntry[] = menuRoutes
   .filter((r) => r.menu)
   .map((r) => ({
     id: r.path,
-    name: r.menu!.label || r.menu!.name,
+    name: sectionTitles[r.path] || r.menu!.label || r.menu!.name,
     path: r.path,
     group: r.menu!.group,
-    groupLabel: taskFor(r.path)?.task.label ?? (r.menu!.group ? GROUP_LABELS[r.menu!.group] : undefined),
+    groupLabel: pageLocation(r.path) ?? (r.menu!.group ? GROUP_LABELS[r.menu!.group] : undefined),
     icon: r.menu!.icon,
     admin: r.admin,
   }));
+
+const legacyNames = new Map(menuRoutes.map(r => [r.path, [r.menu?.name, r.menu?.label].join(' ')]));
 
 /**
  * Type-ahead filter over the page registry. Matches on both display name and
@@ -61,7 +66,7 @@ export const pageRegistry: PageEntry[] = menuRoutes
 export function filterPages(query: string, admin = false): PageEntry[] {
   const q = query.trim().toLowerCase();
   return pageRegistry.filter(
-    (p) => (admin || !p.admin) && [p.name,p.groupLabel,p.path,sectionTitles[p.path]].some(value => value?.toLowerCase().includes(q))
+    (p) => (admin || !p.admin) && [p.name,p.groupLabel,p.path,legacyNames.get(p.path)].some(value => value?.toLowerCase().includes(q))
   );
 }
 

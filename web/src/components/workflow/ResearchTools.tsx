@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { relatedPath } from '@/navigation';
+import { relatedPath, taskFor } from '@/navigation';
 import { Select } from 'antd';
 import { create } from 'zustand';
 import { useAuthStore } from '@/stores/auth';
@@ -33,7 +33,15 @@ export function ResearchLinks({symbol, omit, separate=false}: {symbol?:string|nu
   ];
   return <nav className="rf-links" aria-label={code+' 研究工具'}>
     <strong>{code}</strong>
-    {links.filter(([label])=>label!==omit).map(([label,href])=><Link key={label} to={href} target={separate?'_blank':undefined} rel={separate?'noopener':undefined}>{label}</Link>)}
+    <span>相关工具</span>
+    {links.filter(([label])=>label!==omit).map(([label,href])=>{
+      const destination = taskFor(href.split('?')[0]);
+      const jumps = destination && destination.task !== taskFor(location.pathname)?.task;
+      const context = jumps ? destination.group.label + ' / ' + destination.task.label : undefined;
+      return <Link key={label} to={href} title={context} target={separate?'_blank':undefined} rel={separate?'noopener':undefined}>
+        {label}{jumps && <span className="rf-jump" aria-hidden="true">↗</span>}
+      </Link>;
+    })}
   </nav>;
 }
 

@@ -110,6 +110,7 @@ export default function PaperTrading() {
     : accounts.find(row => row.id === Number(requestedAccount))?.id;
   const setSelectedAccountId = (id?: number) => {
     const params = new URLSearchParams(searchParams);
+    params.delete('create');
     if (id == null) params.delete('account');
     else params.set('account', String(id));
     setSearchParams(params, { replace: true });
@@ -131,7 +132,14 @@ export default function PaperTrading() {
   const syncMarket = useSyncMarketValues();
   const autoTrade = useAutoTrade();
 
-  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const createModalOpen = searchParams.get('create') === '1';
+  const setCreateModalOpen = (open: boolean) => {
+    if (createAccount.isPending) return;
+    const params = new URLSearchParams(searchParams);
+    if (open) params.set('create','1');
+    else params.delete('create');
+    setSearchParams(params, {replace:true});
+  };
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [signalAccount, setSignalAccount] = useState<number>();
   const [createForm] = Form.useForm();
@@ -147,7 +155,6 @@ export default function PaperTrading() {
       });
       message.success(`账户 "${res.data.name}" 创建成功`);
       setSelectedAccountId(res.data.id);
-      setCreateModalOpen(false);
       createForm.resetFields();
     } catch {
       message.error('创建账户失败');
@@ -357,11 +364,11 @@ export default function PaperTrading() {
   return (
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
-        eyebrow="交易"
+        eyebrow="模拟账户"
         title="模拟交易"
         description="仅使用虚拟资金。定时执行需按账户单独开启。旧账户的跨币种历史记录未经换汇，不能视为单一币种回报。"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
+          <Button type="primary" icon={<PlusOutlined />} disabled={accountsLoading || accountsFailed} onClick={() => setCreateModalOpen(true)}>
             创建账户
           </Button>
         }
@@ -372,7 +379,7 @@ export default function PaperTrading() {
         <div className="phase5c-account-selector" data-onboard="paper-account">
           <EmptyState
             title="还没有模拟账户"
-            description="创建模拟账户后可查看持仓、委托和收益。"
+            description="先选市场与虚拟本金，创建后可手动模拟下单，再查看持仓与收益。"
             action={
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>
                 创建第一个账户
@@ -633,7 +640,7 @@ export default function PaperTrading() {
       <Modal
         title="创建模拟账户"
         okText="创建模拟账户"
-        open={createModalOpen}
+        open={createModalOpen && !accountsLoading && !accountsFailed}
         onCancel={() => setCreateModalOpen(false)}
         onOk={() => createForm.submit()}
         confirmLoading={createAccount.isPending}
@@ -641,7 +648,7 @@ export default function PaperTrading() {
         destroyOnClose
       >
         <Form
-          form={createForm}
+          form={createForm} preserve={false} disabled={createAccount.isPending}
           layout="vertical"
           onFinish={handleCreateAccount}
           initialValues={{ name: '', currency:'USD', initial_balance: 10000 }}

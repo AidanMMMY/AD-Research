@@ -156,11 +156,8 @@ export function SectionLinks({ admin }: { admin: boolean }) {
   const section = taskFor(location.pathname);
   const strip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({before:false, after:false});
-  // Independent research entries remain one keyboard-accessible peer group.
-  const researchPeers = ['/research-reports','/agent-forum'];
-  const siblings = section && researchPeers.includes(section.path) ? researchPeers : section?.task.paths;
-  const paths = siblings?.filter(path => canOpen(path, admin)) ?? [];
-  const visible = section?.path === location.pathname && paths.length >= 2;
+  const paths = section?.task.paths.filter(path => canOpen(path, admin)) ?? [];
+  const visible = section?.path === location.pathname.replace(/\/+$/, '') && paths.length >= 2;
 
   React.useLayoutEffect(() => {
     const el = strip.current;
@@ -574,8 +571,7 @@ export default function AppLayout() {
     }
   }, [user?.id, learningMode]);
 
-  // ── Breadcrumb: match menu routes, then fall back to a static map
-  //     for dynamic path segments (e.g. /instruments/510300 → 标的详情).
+  // Use the same owner as the sidebar and section strip, including on deep links.
   const breadcrumb = useMemo(() => {
     const path = location.pathname;
     if (path === '/' || path === '/dashboard') return null;
@@ -585,15 +581,14 @@ export default function AppLayout() {
     const base = current.path;
     const holdings = path.match(/^\/etfs\/([^/]+)\/holdings-history\/?$/);
     const tail = holdings ? '' : path.slice(base.length + 1);
-    const items: { label: string; path?: string }[] = [{ label: '今日', path: '/dashboard' }];
-    const task = current.task;
-    if (task.label !== labelFor(base) && task.paths.length > 1) {
-      items.push({ label: task.label, path: task.paths[0] });
-    }
-    items.push({ label: tail ? DYNAMIC_SEGMENTS[base.slice(1)] || labelFor(base) : labelFor(base), path: base });
+    const items: { label: string; path?: string }[] = [{label: current.group.label}];
+    const title = labelFor(base);
+    // A task is a container. Its first page is a sibling, never the parent.
+    if (current.task.label !== title) items.push({label: current.task.label});
+    items.push({label: title, path: base});
     if (holdings) {
-      items.push({ label: holdings[1], path: '/instruments/' + holdings[1] }, { label: '持仓历史' });
-    } else if (tail) items.push({ label: tail });
+      items.push({label: holdings[1], path: '/instruments/' + holdings[1]}, {label: '持仓历史'});
+    } else if (tail) items.push({label: (DYNAMIC_SEGMENTS[base.slice(1)] || '详情') + ' · ' + tail});
     return items;
   }, [location.pathname]);
 
@@ -686,31 +681,11 @@ export default function AppLayout() {
                   const isLast = idx === breadcrumb.length - 1;
                   return (
                     <React.Fragment key={`${idx}-${item.label}`}>
-                      {idx === 0 ? (
-                        <HomeOutlined aria-hidden="true" className="app-layout__breadcrumb-home" />
-                      ) : null}
                       {item.path && !isLast ? (
-                        <span
-                          role="link"
-                          tabIndex={0}
-                          onClick={() => navigate(item.path!)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              navigate(item.path!);
-                            }
-                          }}
-                          className="app-layout__breadcrumb-link"
-                        >
-                          {item.label}
-                        </span>
+                        <Link className="app-layout__breadcrumb-link" to={item.path}>{item.label}</Link>
                       ) : (
-                        <span
-                          className="app-layout__breadcrumb-current"
-                          aria-current={isLast ? 'page' : undefined}
-                        >
-                          {item.label}
-                        </span>
+                        <span className={isLast ? 'app-layout__breadcrumb-current' : undefined}
+                          aria-current={isLast ? 'page' : undefined}>{item.label}</span>
                       )}
                       {!isLast && (
                         <RightOutlined
@@ -945,6 +920,9 @@ export default function AppLayout() {
         {/* Page Content — padding per Phase 3 spec (32px desktop, 16px mobile) */}
         <div className="app-layout__content">
           <div className="app-layout__content-wrap" data-canvas={workspaceProfile(location.pathname)}>
+            {isMobile && !hideFooter && breadcrumb && <div className="ws-trail">
+              {breadcrumb.slice(0,-1).map(item => item.label).join(' / ')}
+            </div>}
             <SectionLinks admin={user?.role === 'admin'} />
             <Outlet />
             {!hideFooter && (

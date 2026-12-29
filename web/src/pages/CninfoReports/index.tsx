@@ -311,7 +311,7 @@ export default function CninfoReportsPage() {
     <PageShell className="rf-work" maxWidth="wide">
       <style>{CNINFO_PAGE_STYLE}</style>
       <PageHeader
-        eyebrow="研究"
+        eyebrow="公司披露"
         title="A 股定期报告"
         description={isMobile ? undefined : "按披露日期收录公告，优先补全持仓、研究跟踪、自选与标的池的正文。可筛选已有文本的报告进行对比。"}
         extra={

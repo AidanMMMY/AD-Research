@@ -91,3 +91,18 @@ it('keeps detail and sibling routes within the parent canvas', async () => {
     'wire','wire','table','wire','markets','markets','table','table','table','focused',
   ]);
 });
+
+it('never changes the owning sidebar task via a section link, including a trailing slash', async () => {
+  const { workspaceGroups, taskFor } = await import('@/navigation');
+  for (const group of workspaceGroups) for (const task of group.tasks) for (const path of task.paths) {
+    const { container, unmount } = render(<MemoryRouter initialEntries={[path+'/']}>
+      <SectionLinks admin />
+    </MemoryRouter>);
+    expect(taskFor(path + '/')?.task).toBe(task);
+    const links = Array.from(container.querySelectorAll('a'));
+    expect(links.length, path).toBe(task.paths.length > 1 ? task.paths.length : 0);
+    for (const link of links) expect(taskFor(link.pathname)?.task, path).toBe(task);
+    if (links.length) expect(container.querySelector('[aria-current]')).toHaveAttribute('href', path+'/');
+    unmount();
+  }
+});

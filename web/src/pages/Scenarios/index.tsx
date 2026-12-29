@@ -163,7 +163,7 @@ export default function Scenarios() {
   const [rows, setRows] = useState(positions);
   const demo = stress ? rows === positions : data === sample;
   return <PageShell className="rf-work scenarios">
-    <PageHeader eyebrow="私人研究" title="情景分析"
+    <PageHeader eyebrow="研究跟踪" title="情景分析"
       description="本地试算 · 不上传假设。打开外部资料前请保留本页，离开会清空输入。"
       extra={hasCase ? <Link to={desk}>返回原判断</Link> : <Link target="_blank" rel="noopener" to={'/research-desk' + (symbol ? '?symbol=' + encodeURIComponent(symbol) : '')}>
         去记录{symbol ? ' ' + symbol + ' ' : ''}判断 ↗

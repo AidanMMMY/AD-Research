@@ -108,3 +108,26 @@ it('offers calendar-day review presets without saving the draft', async () => {
   expect(screen.getByDisplayValue('2026-12-30')).toBeTruthy();
   expect(client.request).not.toHaveBeenCalled();
 });
+
+it('offers an editable, unsaved hypothesis without replacing the blank path', async () => {
+  show();
+  fireEvent.click(await screen.findByText('用这个问题起草'));
+  const text = screen.getByLabelText('我的判断');
+  expect(text).toHaveDisplayValue(/若营业收入同比增长/);
+  expect(screen.getByLabelText('什么会改变我的判断')).toHaveDisplayValue(/持平或减少/);
+  fireEvent.change(text,{target:{value:'自己修改的判断'}});
+  expect(text).toHaveDisplayValue('自己修改的判断');
+  fireEvent.click(document.querySelector('.ant-modal-close')!);
+  fireEvent.click(screen.getByText('记录第一条判断'));
+  expect(screen.getByLabelText('我的判断')).toHaveValue('');
+  expect(screen.getByLabelText('什么会改变我的判断')).toHaveValue('');
+  expect(client.request).not.toHaveBeenCalled();
+});
+
+it('takes an existing user to the outstanding evidence without creating anything', async () => {
+  populated();
+  fireEvent.click(await screen.findByText('核对待办 · 1'));
+  expect(screen.queryByRole('button',{name:/长期预期/})).toBeNull();
+  expect(screen.getByRole('heading',{name:'新披露预期'})).toBeTruthy();
+  expect(client.request).not.toHaveBeenCalled();
+});

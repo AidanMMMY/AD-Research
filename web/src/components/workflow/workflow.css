@@ -14,6 +14,7 @@
   margin-bottom: 14px;
 }
 
+.rf-jump { margin-left: 3px; font-size: 11px; }
 .rf-links strong { color: var(--text-primary); font-family: var(--font-mono); }
 .rf-links a, .rf-retry button, .rf-ideas button {
   color: var(--accent);

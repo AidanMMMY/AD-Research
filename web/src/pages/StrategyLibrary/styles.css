@@ -10,33 +10,10 @@
   margin-top: var(--space-1);
 }
 
-/* ---- Tabs Spacing ---- */
-.ad-tabs--padded {
-  margin-bottom: var(--space-6);
-}
+.strategy-library__filters .ant-select { width: 142px; }
+.strategy-library__filters .rf-search { height: 36px; }
+.strategy-library__filters > span { margin-left: auto; }
 
-/* ---- Grid Section ---- */
-.strategy-library__section {
-  /* no card wrapper — 策略行自带 hairline 分隔（见下方说明） */
+@media (max-width: 600px) {
+  .strategy-library__filters .rf-search { order: 1; width: 100%; }
 }
-
-.strategy-library__count {
-  font-size: var(--text-small-size);
-  font-weight: 500;
-  color: var(--text-tertiary);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  margin-bottom: var(--space-4);
-}
-
-/* 2026-07-29 移动端：策略卡已改为 hairline 行式变体
-   （components-cleanup.css），行与行之间不再留卡片间隙。 */
-@media (max-width: 767px) {
-  .strategy-library__count {
-    margin-bottom: var(--space-2);
-  }
-}
-
-/* 2026-08-01 去卡片化下沉：策略卡的 hairline 行式样式（桌面 + 移动端）
-   已下沉为 components-cleanup.css 中 .strategy-card 的组件基础样式，
-   此前的桌面覆写（min-width: 768px 一段）已删除，本页不再覆写卡片。 */

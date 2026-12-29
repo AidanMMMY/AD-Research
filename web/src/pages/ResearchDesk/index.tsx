@@ -16,7 +16,11 @@ import './styles.css';
 const verdicts: Record<Verdict, string> = {
   keep: '维持判断', revise: '修正判断', uncertain: '证据不足', close: '结束跟踪',
 };
-type Dialog = { kind: 'new' | 'mail' | 'bind' | 'unbind' } | { kind: 'verify'; address: string } | { kind: 'review' | 'invite'; item: ResearchCase }
+const cashFlowQuestion = {
+  thesis: '下一份定期报告中，若营业收入同比增长，经营活动产生的现金流量净额也会同比增加。',
+  contrary: '同一报告期、同一合并口径下，营业收入同比增长，经营现金流量净额却持平或减少。',
+};
+type Dialog = { kind: 'new'; starter?: typeof cashFlowQuestion } | { kind: 'mail' | 'bind' | 'unbind' } | { kind: 'verify'; address: string } | { kind: 'review' | 'invite'; item: ResearchCase }
   | { kind: 'reply'; invite: Invitation } | { kind: 'revoke'; id: number };
 const title = { bind:'验证提醒邮箱', verify:'输入邮件验证码', unbind:'移除提醒邮箱？', new: '记录一条判断', review: '核对证据', invite: '请好友独立判断',
   reply: '写下你的独立判断', revoke: '结束这次讨论？', mail: '邮件提醒' };
@@ -232,7 +236,11 @@ function DeskWorkspace() {
       extra={<div className="rd-actions">
         <Button onClick={() => open({kind:'mail'})}>邮件提醒 · {data.email_enabled ? '开' : '关'}</Button>
         <Button onClick={() => open({kind:'new'}, true)}>跟踪经营目标</Button>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => open({kind:'new'})}>记录判断</Button>
+        {(active.length > 0 || tab !== 'active' || search.trim()) &&
+          <Button type={pending.length && tab === 'active' ? 'default' : 'primary'}
+            icon={<PlusOutlined />} onClick={() => open({kind:'new'})}>记录判断</Button>}
+        {tab === 'active' && pending.length > 0 &&
+          <Button type="primary" onClick={() => setTab('pending')}>核对待办 · {pending.length}</Button>}
       </div>} />
     <div className="rd-tabs" role="group" aria-label="研究记录">
       <Segmented options={[
@@ -277,8 +285,10 @@ function DeskWorkspace() {
     </div> : needle ? <p>没有匹配的记录。<Button type="link" onClick={() => setSearch('')}>清空搜索</Button></p>
       : <article className="rd-card">
         {tab === 'active' ? <><small>从一个可以验证的问题开始</small><h2>如果收入增长，经营现金流也在改善吗？</h2>
-          <p>写下你关注的标的、判断和一条能推翻判断的证据。默认只有你能看到。</p>
-          <footer><Button type="primary" onClick={() => open({kind:'new'})}>记录第一条判断</Button>
+          <p>选一家公司，写下预期与反证，约个日期回来对照财报。新披露或到期的判断会进入「待核对」。</p>
+          <footer>
+            <Button type="primary" onClick={() => open({kind:'new',starter:cashFlowQuestion})}>用这个问题起草</Button>
+            <Button onClick={() => open({kind:'new'})}>记录第一条判断</Button>
             <Link to="/scenarios">先试试情景分析 →</Link></footer></>
           : <p>{tab === 'pending' ? '暂无待核对的事项。' : '结束跟踪的判断和核对记录会保留在此。'}</p>}
       </article>}
@@ -289,13 +299,14 @@ function DeskWorkspace() {
       closable={!mutation.isPending} keyboard={!mutation.isPending}>
       <form key={dialog.kind} className="rd-form" onSubmit={e => {e.preventDefault();submit(e.currentTarget);}}>
         {dialog.kind === 'new' && <>
+          {dialog.starter && <small>以下是可编辑的假设。请选择标的和核对日期，确认后才会保存。</small>}
           <label htmlFor="rd-symbol">标的代码<Input value={ticker} onChange={e => {
             setTicker(e.target.value.toUpperCase().trim()); setInitialReport(undefined); select(null);
           }} required maxLength={20} id="rd-symbol" name="symbol" placeholder="例如 000333.SZ、AAPL.US" /></label>
           <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>
           {tracking && <Targets key={ticker} symbol={ticker} initialReport={initialReport} selection={selection} onSelect={select} />}
-          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" name="thesis" rows={3} maxLength={1200} placeholder="我预期什么变化？为什么？" /></label>
-          <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" name="contrary" rows={2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
+          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={3} maxLength={1200} placeholder="我预期什么变化？为什么？" /></label>
+          <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" defaultValue={dialog.starter?.contrary} name="contrary" rows={2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
           <DuePicker today={data.today} />
           <small>仅自己可见。原始记录保留，后续可以追加修正或结束跟踪。</small>
         </>}

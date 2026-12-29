@@ -229,7 +229,7 @@ export default function SignalDashboard() {
   return (
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
-        eyebrow="交易"
+        eyebrow="策略与回测"
         title="信号看板"
         description="在最近 50 条信号中筛选，点击行可核对行情日期与入库时间。"
         extra={<DataFreshnessHint at={signals ? dataUpdatedAt : undefined} prefix="上次刷新" />}

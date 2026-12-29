@@ -1,9 +1,9 @@
 import { Retry, LocalFilter } from '@/components/workflow/ResearchTools';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  Button, Form, Input, Modal, Tabs, message, Space,
+  Button, Form, Input, Modal, Select, message, Space,
 } from 'antd';
-import { BookOutlined, ExperimentOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ExperimentOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import './styles.css';
 import PageShell from '@/components/PageShell';
 import StrategyGuide from '@/components/workflow/StrategyGuide';
@@ -17,10 +17,10 @@ import { useRunStrategy } from '@/hooks/useRunStrategy';
 import { useStrategies } from '@/hooks/useStrategies';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { StrategyCatalogItem, ParamSpec } from '@/types/strategy';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
-const FAMILY_TABS = [
-  { key: 'all', label: '全部' },
+const FAMILIES = [
+  { key: 'all', label: '全部类别' },
   { key: 'trend_following', label: '趋势跟踪' },
   { key: 'mean_reversion', label: '均值回归' },
   { key: 'momentum', label: '动量' },
@@ -34,7 +34,14 @@ const FAMILY_TABS = [
 export default function StrategyLibrary() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const [activeFamily, setActiveFamily] = useState('all');
+  const [query, setQuery] = useSearchParams();
+  const activeFamily = FAMILIES.find(item => item.key === query.get('family'))?.key ?? 'all';
+  const setActiveFamily = (family: string) => {
+    const next = new URLSearchParams(query);
+    if (family === 'all') next.delete('family');
+    else next.set('family',family);
+    setQuery(next, {replace:true});
+  };
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [selectedStrategy, setSelectedStrategy] = useState<StrategyCatalogItem | null>(null);
@@ -46,12 +53,17 @@ export default function StrategyLibrary() {
   const { data: catalog,isError,isLoading,refetch } = useStrategyCatalog(
     activeFamily === 'all' ? undefined : activeFamily,
   );
-  const { create } = useStrategies();
+  const { create, strategies: configs, isLoading: loadingConfigs, isError: configsFailed } = useStrategies();
+  const [continueToTest, setContinueToTest] = useState(false);
+  const [saved, setSaved] = useState<{id:number; name:string}>();
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const runStrategy = useRunStrategy();
 
   const strategies = useMemo(() => (catalog || []).filter(s=>[s.strategy_type,s.name,s.family].some(v=>v?.toLowerCase().includes(term.trim().toLowerCase()))), [catalog,term]);
 
-  const handleCreateConfig = (strategy: StrategyCatalogItem) => {
+  const handleCreateConfig = (strategy: StrategyCatalogItem, backtest = false) => {
+    setContinueToTest(backtest);
     setSelectedStrategy(strategy);
     createForm.resetFields();
     createForm.setFieldsValue({
@@ -76,25 +88,38 @@ export default function StrategyLibrary() {
   };
 
   const handleBacktest = (strategy: StrategyCatalogItem) => {
-    // create=1：落地回测列表后自动打开新建弹窗并按 strategy_type 预填，
-    // 避免从未创建过配置的策略落到空列表（BacktestList 侧处理预填/引导）
-    navigate(`/backtests?strategy_type=${strategy.strategy_type}&create=1`);
+    if (!loadingConfigs && !configsFailed && !configs.some(c => c.strategy_type === strategy.strategy_type)) {
+      handleCreateConfig(strategy, true);
+      return;
+    }
+    navigate('/backtests?strategy_type=' + encodeURIComponent(strategy.strategy_type) + '&create=1');
   };
 
   const handleCreateSubmit = async (values: any) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setSaving(true);
     try {
-      await create({
+      const { data } = await create({
         name: values.name,
         description: values.description,
         strategy_type: values.strategy_type,
         params: values.params,
         is_active: values.is_active,
       });
-      message.success('策略配置创建成功');
       setCreateModalOpen(false);
       createForm.resetFields();
+      if (Number.isSafeInteger(data?.id) && data.id > 0) {
+        if (continueToTest) navigate('/backtests?strategy_id=' + data.id + '&create=1');
+        else setSaved({id:data.id, name:data.name});
+      } else {
+        message.info('已提交配置，请到「我的策略」确认保存结果。');
+      }
     } catch {
-      message.error('创建失败');
+      message.error('未能确认保存结果，请在「我的策略」核对后再试。');
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
   };
 
@@ -121,37 +146,30 @@ export default function StrategyLibrary() {
   return (
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
-        eyebrow="策略"
+        eyebrow="策略与回测"
         title="策略库"
-        description="先按策略类型选择模板，保存参数后再选择回测区间。"
-        extra={
-          <Button icon={<BookOutlined />} onClick={() => navigate('/strategies')}>
-            策略管理
-          </Button>
-        }
+        description="想看历史表现，点「回测」选择标的和日期。只想看当前信号，点「试算信号」。"
       />
       <StrategyGuide topic="library" />
-
-      <Tabs
-        activeKey={activeFamily}
-        onChange={setActiveFamily}
-        items={FAMILY_TABS.map((tab) => ({
-          key: tab.key,
-          label: tab.label,
-        }))}
-        className="ad-tabs--padded"
-      />
+      <Modal open={!!saved} title="配置已保存" okText="用这份配置回测" cancelText="留在策略库"
+        onCancel={() => setSaved(undefined)}
+        onOk={() => saved && navigate('/backtests?strategy_id=' + saved.id + '&create=1')}>
+        <p>「{saved?.name}」已加入我的策略。下一步选择标的和日期，确认后才会运行回测。</p>
+      </Modal>
 
       <div className="strategy-library__section">
-        <div className="rf-strip"><LocalFilter label="搜索策略名、类别或标识" value={term} onChange={setTerm} />
-          共 {strategies.length} 个策略
+        <div className="rf-strip strategy-library__filters">
+          <Select aria-label="模板类别" value={activeFamily} onChange={setActiveFamily}
+            options={FAMILIES.map(item => ({value:item.key,label:item.label}))} />
+          <LocalFilter label="搜索策略名、类别或标识" value={term} onChange={setTerm} />
+          {!isLoading && !isError && <span>共 {strategies.length} 个策略</span>}
         </div>
         {isError ? <Retry label="策略库" onRetry={refetch} /> : isLoading ? <p role="status">加载策略中…</p> :
         !strategies.length && term ? <Button onClick={()=>setTerm('')}>未匹配，清空搜索</Button> : strategies.length === 0 ? (
-          <EmptyState
-            title="暂无策略模板"
-            description="策略模板由后端初始化，请稍后刷新页面或检查网络连接"
-          />
+          <EmptyState title="暂无策略模板"
+            description={activeFamily === 'all' ? '策略库暂时没有可用模板。' : '当前类别暂无模板。'}
+            action={activeFamily === 'all' ? <Button onClick={() => refetch()}>刷新模板</Button>
+              : <Button onClick={() => setActiveFamily('all')}>查看全部类别</Button>} />
         ) : (
           <div className="strategy-library__list">
             {strategies.map((strategy) => (
@@ -172,9 +190,10 @@ export default function StrategyLibrary() {
           <ExperimentOutlined />
           创建策略配置：{selectedStrategy?.name}
         </Space>}
-        okText="保存配置"
+        okText={continueToTest ? '保存并设置回测' : '保存配置'}
         open={createModalOpen}
-        onCancel={() => { setCreateModalOpen(false); createForm.resetFields(); }}
+        confirmLoading={saving}
+        onCancel={() => { if (!submitting.current) { setCreateModalOpen(false); createForm.resetFields(); } }}
         onOk={() => createForm.submit()}
         width={isMobile ? '100%' : 600}
         // Apple Design #9 Spatial consistency: keep the form mounted through
@@ -182,7 +201,8 @@ export default function StrategyLibrary() {
         // matches zoom-in). Removed destroyOnClose so the overlay exit frame
         // doesn't snap-pop while form nodes unmount.
       >
-        <Form form={createForm} layout="vertical" onFinish={handleCreateSubmit}>
+        {continueToTest && <p>这个模板还没有配置。先保存一份参数，再选标的和日期。此步不会运行回测。</p>}
+        <Form form={createForm} layout="vertical" disabled={saving} onFinish={handleCreateSubmit}>
           <Form.Item name="strategy_type" hidden>
             <Input />
           </Form.Item>

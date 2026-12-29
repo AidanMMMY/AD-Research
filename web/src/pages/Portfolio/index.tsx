@@ -1,6 +1,6 @@
 import { LocalFilter } from '@/components/workflow/ResearchTools';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -54,6 +54,7 @@ const PAPER_STATUS_MAP: Record<string, { label: string; variant: 'success' | 'ne
 };
 
 export default function Portfolio() {
+  const navigate = useNavigate();
   const isAdmin = useAuthStore(state => state.user?.role === 'admin');
   // 解构 isError / refetch：接口失败时显示错误态（带重试），不能落入
   // 「尚未创建账户」假空态（审计 P1，2026-08-03）。
@@ -171,7 +172,7 @@ export default function Portfolio() {
   return (
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
-        eyebrow="投资组合"
+        eyebrow="模拟账户"
         title="账户概览"
         description={isAdmin ? "模拟权益按原币数值汇总，未换汇。真实账户配置另列。" : "模拟权益按原币数值汇总，混合持仓的收益不能视为单一币种回报。"}
       />
@@ -204,13 +205,11 @@ export default function Portfolio() {
           <EmptyState
             className="empty-state--in-card"
             title="尚未创建模拟账户"
-            description="前往模拟交易页面创建一个模拟账户即可在此查看权益与持仓。"
+            description="选择市场和虚拟本金，再到模拟交易练习下单。这里会汇总持仓与盈亏。定时执行默认关闭。"
             action={
-              <Link to="/paper-trading">
-                <Button type="primary" size="small">
-                  新建模拟账户
-                </Button>
-              </Link>
+              <Button type="primary" onClick={() => navigate('/paper-trading?create=1')}>
+                新建模拟账户
+              </Button>
             }
           />
         ) : (
