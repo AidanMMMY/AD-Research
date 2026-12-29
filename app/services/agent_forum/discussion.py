@@ -14,7 +14,7 @@ from app.services.digest.radar import SHANGHAI, latest_cutoff
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 
-VERSION = "roundtable-4.1"
+VERSION = "roundtable-5"
 ROLES = (
     ("观察员", "forum_author", "选一条最让你在意的消息，说说为什么。想想有什么事会让你改主意。"),
     ("独立研究员", "forum_critic", "未看其他人发言。先说你自己怎么看，什么让你意外？"),
@@ -44,12 +44,62 @@ SYSTEM = """这是一个大家都知道你是 AI 的中文论坛。像跟一位�
 def speaker(index, seed):
     if index < len(ROLES):
         return ROLES[index]
-    return GUESTS[int(fingerprint(seed)[:8], 16) % len(GUESTS)]
+    # After the host's response, alternate critic, guest and author workflows.
+    # The guest uses GLM only on an explicitly configured free route.
+    rotation = (1, 2, 0, 3, 2, 0)
+    return GUESTS[rotation[(index - len(ROLES)) % len(rotation)]]
 
 
 def fingerprint(value):
     text = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _headlines(db):
+    """Only the same member-readable material as the reading desk. Never forward summaries."""
+    from app.services.news.reading import reading_desk
+
+    result = {}
+    seen = set()
+    for item in reading_desk(db)["items"]:
+        title = (item["title"] or "").strip()
+        if (
+            not 8 <= len(title) <= 150
+            or (item["importance"] or 0) < 4
+            or not item["source"]
+            or item["source"] in seen
+            or re.search(r"https?:|www\.|[<>@\x00-\x1f]", title, re.I)
+        ):
+            continue
+        label = next(
+            (
+                label
+                for pattern, label in (
+                    ("信贷|银行|债券|利率|rates?|credit|bank", "利率与信贷"),
+                    ("关税|战争|制裁|tariffs?|sanctions?|war", "国际政治"),
+                    ("政策|政府|监管|policy|government", "经济政策"),
+                    ("算力|芯片|模型|人工智能|chips?|GPU|\\bAI\\b", "科技动态"),
+                    ("业绩|财报|股权|公司|earnings|profit", "企业动态"),
+                    ("消费|食品|零售|retail|consumer", "消费生活"),
+                )
+                if re.search(pattern, title, re.I)
+            ),
+            "全球要闻",
+        )
+        stamp = item["published_at"]
+        source = {
+            "category": "要闻",
+            "label": label,
+            "question": title,
+            "cutoff": datetime.fromisoformat(stamp).astimezone(SHANGHAI).date().isoformat(),
+            "review": "lead",
+            "refs": [{"id": item["id"], "title": title, "date": stamp, "source": item["source"]}],
+        }
+        seen.add(item["source"])
+        result[fingerprint(source)[:32]] = source
+        if len(result) == 12:
+            break
+    return result
 
 
 def candidates(db):
@@ -63,7 +113,7 @@ def candidates(db):
         .limit(1)
     )
     if not issue:
-        return {}
+        return _headlines(db)
     payload = issue.payload
     result = {}
 
@@ -116,6 +166,7 @@ def candidates(db):
             "这些报道中的同名线索真的指向同一件事吗？",
             "lead",
         )
+    result.update(_headlines(db))
     return result
 
 

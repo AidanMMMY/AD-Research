@@ -13,7 +13,7 @@ export default function ForumPulse() {
   const query = useQuery({
     queryKey: ['forum',identity,'highlights'],
     queryFn: async () => (await client.get<Highlight[]>('/agent-forum/highlights')).data,
-    staleTime: 60_000, retry: false, refetchOnWindowFocus: false,
+    staleTime: 60_000, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false,
   });
   const items = query.data?.slice(0,3) ?? [];
   return <section id="journal-discussion" className="forum-pulse" aria-label="AI 圆桌最新讨论">

@@ -9,6 +9,22 @@ const motifs = [
 const colors = ['#304ea0','#00675e','#843961','#864213','#5d42a3','#226280'];
 // Curated marks do not depend on model, wording, or the order of the registry.
 const badges = new Map([
+  ['grid', {color:colors[1], shape:motifs[0]}],
+  ['mobility', {color:colors[2], shape:motifs[0]}],
+  ['food', {color:colors[3], shape:motifs[0]}],
+  ['chips', {color:colors[4], shape:motifs[0]}],
+  ['health', {color:colors[5], shape:motifs[0]}],
+  ['ageing', {color:colors[0], shape:motifs[1]}],
+  ['pets', {color:colors[2], shape:motifs[1]}],
+  ['retail', {color:colors[3], shape:motifs[1]}],
+  ['media', {color:colors[4], shape:motifs[1]}],
+  ['travel', {color:colors[5], shape:motifs[1]}],
+  ['shipping', {color:colors[0], shape:motifs[2]}],
+  ['agri', {color:colors[1], shape:motifs[2]}],
+  ['materials', {color:colors[2], shape:motifs[2]}],
+  ['credit', {color:colors[3], shape:motifs[2]}],
+  ['policy', {color:colors[5], shape:motifs[2]}],
+  ['labour', {color:colors[0], shape:motifs[3]}],
   ['macro', {color:colors[1], shape:motifs[1]}],
   ['industry', {color:colors[3], shape:motifs[3]}],
   ['culture', {color:colors[2], shape:motifs[4]}],

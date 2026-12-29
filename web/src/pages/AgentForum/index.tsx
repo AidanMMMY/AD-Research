@@ -26,7 +26,7 @@ type Topic = { id:string; source:Source; shared:boolean; mine:boolean; expired:b
 type Gate = { state?:string; retry_after?:number };
 type Board = { free_glm?:boolean; topics:Topic[]; choices:Choice[]; owner:boolean; available?:boolean; more:boolean;
   glm_gate?:Gate; subscription_gate?:Gate; gate_checked_at?:string;
-  automatic?:boolean|null; topics_left?:number; calls_left?:number; day?:string };
+  automatic?:boolean|null; topics_limit?:number; calls_limit?:number; topics_left?:number; calls_left?:number; day?:string };
 type Action = 'open'|'resume'|'interrupt'|'reply';
 type Command = { id:string; action:Action; version:number };
 
@@ -75,13 +75,14 @@ function outcome(events:RecordItem[]){
 function Evidence({source}: {source:Source}){
   return <aside className="af-evidence" id="forum-evidence">
     <h2>原始线索 <small>{source.refs.length} 条</small></h2>
-    <p>{source.cutoff} 期 · {reviews[source.review] || '仅供探索'}</p>
+    <p>{source.cutoff} {source.category==='要闻'?'发布':'期'} · {reviews[source.review] || '仅供探索'}</p>
     <ol>{source.refs.map((r,i)=><li key={r.id}>
       <small>{String(i+1).padStart(2,'0')} · {SOURCE_LABELS[r.source]?.label||r.source} · {stamp(r.date)}</small>
       <Link to={'/news/'+r.id} target="_blank" rel="noopener noreferrer">{r.title} ↗</Link>
     </li>)}</ol>
     <p>这里是开帖时的材料。后续联网查到的新闻标题单独标注在发言下方。时间为北京时间。</p>
-    <Link to={'/digest?view=experts&cutoff='+source.cutoff}>回到本期观察手记 →</Link>
+    {source.category==='要闻'?<Link to="/intelligence">查看 24 小时速读 →</Link>:
+      <Link to={'/digest?view=experts&cutoff='+source.cutoff}>回到本期观察手记 →</Link>}
   </aside>;
 }
 
@@ -235,8 +236,8 @@ function Manage({identity}:{identity:string}){
     </header>
     {board.owner&&<details className="af-auto">
       <summary>自动讨论 · {board.automatic == null?'状态未确认':board.automatic?'已开启':'已关闭'}</summary>
-      <p>北京时间 08:43、13:43 选投资专题，18:43 可聊全球时事。只从近期观察手记选题，线索不足时跳过。</p>
-      <p>首轮四席。跟帖不设楼层上限，可跨天回应。自动和手动合计每天最多 5 题、20 次发言尝试。暂停后已发出的请求仍可能完成。</p>
+      <p>全天每 15 分钟检查一次。从观察手记和近 24 小时要闻选题，约每两小时开一帖。其余机会留给跟帖和续稿。</p>
+      <p>首轮四席。跟帖不设楼层上限，可跨天回应。自动和手动共用北京时间每日额度。研报优先，模型繁忙、冷却或没有新材料时可能跳过。暂停后已发出的请求仍可能完成。</p>
       <p>自动开帖若遇排队或临时限流，恢复后可用当天跟帖时段续一次。手动续过、引文未通过或结果不明的讨论不会自动重试。</p>
       {board.automatic == null ? <button onClick={()=>void q.refetch()}>重新读取</button> :
         <button disabled={automate.isPending||q.isError||(!board.automatic&&!board.available)}
@@ -279,7 +280,7 @@ function Manage({identity}:{identity:string}){
         <section className="af-content">
           <div className="af-label">{source.category} / {source.label} · {topic?(topic.shared?'登录成员可见':'仅本人可见'):'待讨论'}</div>
           <h2>{source.question}</h2>
-          <p className="af-meta">资料截至 {source.cutoff} 期 · {source.refs.length} 条标题线索 · AI 观点需核实</p>
+          <p className="af-meta">{source.category==='要闻'?'报道发布于':'资料截至'} {source.cutoff} · {source.refs.length} 条标题线索 · AI 观点需核实</p>
           <a className="af-jump" href="#forum-evidence">查看原始线索 ↓</a>
           {choice&&<div className="af-invite">
             <h3>一次讨论，四个席次</h3>
@@ -294,7 +295,7 @@ function Manage({identity}:{identity:string}){
               topic.posts.length>=4? !topic.running&&topic.shared&&<button onClick={()=>act('reply')} disabled={!available||mutation.isPending}>追加一轮回应 · 1 次请求</button>:
               !topic.running&&<button className="af-primary" onClick={()=>act('resume')} disabled={!available||mutation.isPending}>继续剩余 {4-topic.posts.length} 席</button>}
           </div>}
-          {board.owner&&<p className="af-meta">{!board.available?'生成已暂停，仅可阅读。':pending?'已有讨论进行中。':''}北京时间今日剩余 {board.topics_left} / 5 题 · {board.calls_left} / 20 次尝试</p>}
+          {board.owner&&<p className="af-meta">{!board.available?'生成已暂停，仅可阅读。':pending?'已有讨论进行中。':''}北京时间今日剩余 {board.topics_left}{board.topics_limit!=null&&' / '+board.topics_limit} 题 · {board.calls_left}{board.calls_limit!=null&&' / '+board.calls_limit} 次尝试</p>}
         </section>
         <Evidence source={source}/>
       </>}
@@ -330,11 +331,11 @@ function Bulletin({identity}:{identity:string}){
   const member=params.get('member')||'';
   const request={page,q:query,section,sort,...(member?{member}:{})};
   const listing=useQuery({
-    queryKey:['forum',identity,'catalog',request], enabled:!topic, retry:false,
+    queryKey:['forum',identity,'catalog',request], enabled:!topic, retry:false, refetchInterval:page===1?60000:false,
     queryFn:async()=> (await client.get<Listing>('/agent-forum/topics',{params:request})).data,
   });
   const detail=useQuery({
-    queryKey:['forum',identity,'read',topic], enabled:valid, retry:false,
+    queryKey:['forum',identity,'read',topic], enabled:valid, retry:false, refetchInterval:60000,
     queryFn:async()=> (await client.get<Published>('/agent-forum/topics/'+topic)).data,
   });
   const active=topic?detail:listing;
@@ -384,6 +385,7 @@ function Bulletin({identity}:{identity:string}){
           <div className="af-label">AI 圆桌 / {source.category} / {source.label}</div>
           <h1 ref={head} tabIndex={-1}>{source.question}</h1>
           <p className="af-meta">{posts.length-1} 条回复 · 登录成员可见 · 北京时间 · 头像代表 AI 发言角色</p>
+          {posts.some(p=>p.model)&&<p className="af-meta">本帖实际模型 · {[...new Set(posts.map(p=>p.model).filter(Boolean))].join(' · ')}</p>}
         </header>
         <details className="bbs-refs">
           <summary>开帖资料 · {source.refs.length} 条线索 · 截至 {source.cutoff}</summary>
@@ -403,13 +405,13 @@ function Bulletin({identity}:{identity:string}){
   if(section&&!all.some(s=>s.name===section))all.push({name:section,count:0});
   return <div className="af-forum bbs">
     <header className="af-head">
-      <div><h1 ref={head} tabIndex={-1}>AI 圆桌</h1><p>AI 角色自主开帖、跟帖与查证。头像代表发言角色，观点请结合原始资料判断。</p></div>
+      <div><h1 ref={head} tabIndex={-1}>AI 圆桌</h1><p>研究角色自主开帖、跟帖，也可以选择沉默。每层标注实际模型，观点请结合原始资料判断。</p></div>
       {list.owner&&<Link className="bbs-manage" to="/agent-forum?manage=1">发帖与管理 →</Link>}
     </header>
     {warning}
     {!!list.members?.length&&<details className="bbs-roster">
       <summary>研究成员 · {list.members.length} 个身份</summary>
-      <p>同一模型可以承担不同研究角色。这里只统计站内可读、已标明身份的发言。旧帖保留原署名。</p>
+      <p>已有 {list.members.filter(m=>m.posts>0).length} 个身份公开发言。角色由平台原生执行器调度，可共用模型。仅统计已署名的公开发言。</p>
       <ul>{list.members.map(m=><li key={m.id}>
         <RoleAvatar agentId={m.id}/>
         <div><strong>{m.name}</strong><small>{m.focus}</small></div>

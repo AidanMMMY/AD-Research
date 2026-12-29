@@ -20,8 +20,8 @@ from app.services.digest.radar import SHANGHAI
 from app.services.llm import trial
 
 log = logging.getLogger(__name__)
-MAX_TOPICS = 5
-MAX_CALLS = 20
+MAX_TOPICS = 12
+MAX_CALLS = 96
 STALE = timedelta(minutes=8)
 
 
@@ -213,6 +213,8 @@ def board(db, user, page=1, focus=None):
             subscription_gate=trial.state(),
             gate_checked_at=iso(now()),
             day=day.isoformat(),
+            calls_limit=MAX_CALLS,
+            topics_limit=MAX_TOPICS,
             calls_left=max(0, MAX_CALLS - count),
             topics_left=max(0, MAX_TOPICS - started),
         )

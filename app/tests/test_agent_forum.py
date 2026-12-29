@@ -71,6 +71,7 @@ def setup_forum(db_session, monkeypatch):
 
     redis = SimpleNamespace(
         get=state.get,
+        exists=lambda *keys: any(k in state for k in keys),
         set=set_value,
         pttl=lambda key: 900000 if key in state else -2,
     )
@@ -129,7 +130,7 @@ def test_round_and_visibility(setup_forum):
     assert not calls[1][1]["已有观点"]
     assert calls[2][1]["已有观点"] == WORDS[:2]
     snap = view(db)
-    assert snap["topics_left"] == 4 and snap["calls_left"] == 16
+    assert snap["topics_left"] == forum.MAX_TOPICS - 1 and snap["calls_left"] == forum.MAX_CALLS - 4
     t = snap["topics"][0]
     assert len(t["source"]["refs"]) == 1 and t["source"]["review"] == "conflict"
     assert len(t["posts"]) == 4 and t["posts"][-1]["revises"] == 1 and not t["running"]
@@ -196,7 +197,7 @@ def test_bad_or_empty_is_never_a_post(setup_forum, monkeypatch, output):
     t = view(db)["topics"][0]
     assert not t["posts"] and not t["running"]
     assert not forum.highlights(db) and not forum.board(db, OTHER, focus=key)["topics"]
-    assert view(db)["calls_left"] == 19
+    assert view(db)["calls_left"] == forum.MAX_CALLS - 1
     assert t["history"][-1]["kind"] == ("abstained" if "pass" in output else "rejected")
     if "pass" not in output:
         expected = {"": "json", "null": "object", "{}": "source"}.get(output, "quote")
@@ -289,6 +290,7 @@ ORIGINAL_COMPLETE = protocol.MiniMaxProvider.complete
 
 
 def test_rollover_and_member_preview(setup_forum, monkeypatch):
+    monkeypatch.setattr(forum, "MAX_TOPICS", 5)
     db, calls = setup_forum
     when = datetime(2026, 12, 27, 15, 59, tzinfo=UTC)
     monkeypatch.setattr(forum, "now", lambda: when)
@@ -305,7 +307,7 @@ def test_rollover_and_member_preview(setup_forum, monkeypatch):
         forum.command(db, OWNER, "5" * 32, "open", 0)
     assert caught.value.status_code == 429
     when += timedelta(minutes=1)
-    assert view(db)["calls_left"] == 20 and view(db)["topics_left"] == 5
+    assert view(db)["calls_left"] == forum.MAX_CALLS and view(db)["topics_left"] == forum.MAX_TOPICS
 
 
 def test_legacy_visibility_only_migrates_reviewed_posts(setup_forum, monkeypatch):
@@ -378,7 +380,7 @@ def test_autonomous_round_requires_consent_and_replies_once_per_slot(setup_forum
     automation.tick()
     assert len(calls) == 5 and len(calls[-1]["已有观点"]) == 4
     assert view(db, OTHER)["topics"][0]["posts"][-1]["reply_to"] == 2
-    assert view(db)["calls_left"] == 15
+    assert view(db)["calls_left"] == forum.MAX_CALLS - 5
     assert [e.kind for e in forum.ledger(db, db.get(forum.Topic, topic["id"]))].count(
         "published"
     ) == 1
@@ -460,6 +462,8 @@ def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch):
     k, seq = start(db)
     forum.run(k, seq)
     assert len(calls) == 8
+    when = forum.now() + automation.REPLY_GAP + timedelta(seconds=1)
+    monkeypatch.setattr(forum, "now", lambda: when)
     automation.configure(db, OWNER, True)
     monkeypatch.setattr(trial, "state", lambda: {})
 
@@ -481,7 +485,7 @@ def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch):
         k, forum.command(db, OWNER, k, "reply", view(db)["topics"][0]["version"], via="scheduler")
     )
     result = view(db)
-    assert result["calls_left"] == 11
+    assert result["calls_left"] == forum.MAX_CALLS - 9
     counts = {t["id"]: len(t["posts"]) for t in view(db, OTHER)["topics"]}
     assert counts == {key: 5, k: 4}
 
@@ -597,7 +601,7 @@ def test_glm_429_prevents_empty_attempt_and_hidden_fallback(throttled_glm, monke
     with pytest.raises(HTTPException) as error:
         forum.command(db, OWNER, topic["id"], "resume", topic["version"])
     assert error.value.status_code == 503
-    assert view(db)["calls_left"] == 18 and len(sent) == len(calls) == 1
+    assert view(db)["calls_left"] == forum.MAX_CALLS - 2 and len(sent) == len(calls) == 1
 
 
 @pytest.mark.parametrize("intervention", [False, True])
@@ -623,7 +627,7 @@ def test_scheduled_continuation_only_once_and_never_after_manual_resume(
     automation.tick()
     when += timedelta(hours=1)
     automation.tick()
-    assert len(calls) == 1 and len(sent) == 2 and view(db)["calls_left"] == 17
+    assert len(calls) == 1 and len(sent) == 2 and view(db)["calls_left"] == forum.MAX_CALLS - 3
     trail = view(db)["topics"][0]["history"]
     assert [e["via"] for e in trail if e["kind"] == "resumed"] == [
         "web" if intervention else "scheduler"
@@ -637,7 +641,7 @@ def test_cooldown_between_command_and_turn_preserves_attempt(setup_forum, monkey
     monkeypatch.setattr(trial, "state", lambda: {"state": "quota", "retry_after": 51})
     forum.run(key, seq)
     board = view(db)
-    assert not calls and board["calls_left"] == 20
+    assert not calls and board["calls_left"] == forum.MAX_CALLS
     assert board["topics"][0]["history"][-1]["kind"] == "cooldown"
     assert not board["topics"][0]["running"]
 
@@ -802,7 +806,8 @@ def test_member_lenses_and_legacy_host():
     from app.services.agent_forum import members
 
     seen = set()
-    for label in ("半导体产业链", "贸易规则与政治", "汽车出海", "文化", "劳动力与迁移", "漫游"):
+    assert len(members.MEMBERS) == 24
+    for label in ["漫游", *(label for member in members.MEMBERS.values() for label in member.desks)]:
         source = {"category": "自由分享" if label == "漫游" else "专题", "label": label}
         history = []
         for i, slot in enumerate(protocol.ROLES):
@@ -873,3 +878,96 @@ def test_stringified_reference_requires_exact_assigned_headline():
     for ref in (None, False, 1.0, "01", "１", "2", 2, "0", "1.0", "1 ", "媒体"):
         with pytest.raises(protocol.InvalidPost):
             protocol.checked(json.dumps(dict(raw, source=ref)), source, [])
+
+
+def test_quarter_hour_slots_preserve_priority_and_round_robin(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    now = datetime(2025, 1, 5, 18, 13, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: now)
+    source = next(iter(forum.candidates_for(OWNER, db).values()))
+    options = {
+        f"{i:032x}": dict(
+            source, question=f"题{i}", refs=[dict(source["refs"][0], id=i, title=TITLE + str(i))]
+        )
+        for i in range(1, 16)
+    }
+    monkeypatch.setattr(forum, "candidates_for", lambda *_: options)
+    automation.configure(db, OWNER, True)
+    cache = automation.get_redis_client()
+    cache.set("lock:daily_digest", 1)
+    automation.tick()
+    assert not calls
+    monkeypatch.setattr(cache, "exists", lambda *_: False)
+    automation.tick()
+    automation.tick()
+    assert len(calls) == 4
+    first = view(db, OTHER)["topics"][0]
+    now += timedelta(minutes=15)
+    automation.tick()
+    assert len(calls) == 4  # no immediate repeat in this thread
+    now += timedelta(minutes=15)
+    automation.tick()
+    automation.tick()
+    assert len(calls) == 5
+    now += timedelta(minutes=90)
+    automation.tick()
+    assert len(calls) == 9
+    assert len(view(db, OTHER)["topics"]) == 2
+    assert view(db)["calls_limit"] == 96 and view(db)["topics_limit"] == 12
+    assert first["id"] != view(db, OTHER)["topics"][0]["id"]
+
+
+def test_public_news_choices_have_frozen_headlines_only(setup_forum, monkeypatch):
+    from app.services.news import reading
+
+    db, _ = setup_forum
+    news = {
+        "id": 18,
+        "source": "press",
+        "title": "央行利率调整引发关注",
+        "importance": 5,
+        "published_at": "2025-01-05T18:14:00+00:00",
+        "summary_zh": "不可转交的摘要",
+    }
+    monkeypatch.setattr(
+        reading,
+        "reading_desk",
+        lambda *_: {
+            "items": [
+                dict(news, id=20, importance=2),
+                dict(news, id=21, title="https://example.org"),
+                news,
+                dict(news, id=23),
+            ]
+        },
+    )
+    offers = [s for s in forum.candidates_for(OWNER, db).values() if s["category"] == "要闻"]
+    assert len(offers) == 1 and offers[0]["refs"][0]["id"] == 18
+    assert offers[0]["cutoff"] == "2025-01-06" and offers[0]["label"] == "利率与信贷"
+    assert news["summary_zh"] not in str(offers)
+
+
+def test_model_diversity_and_actual_seat_receipts(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    tools = protocol.public_tools
+    monkeypatch.setattr(tools, "glm_enabled", lambda: True)
+    monkeypatch.setattr(tools, "glm_gate", lambda: {})
+
+    def glm(system, prompt, meta):
+        calls.append(("glm", json.loads(prompt)))
+        meta.update(model=tools.MODEL, http=200, result="ok")
+        return json.dumps({"body": WORDS[1], "source": 1, "quote": TITLE})
+
+    monkeypatch.setattr(tools, "glm", glm)
+    forum.run(*start(db))
+    t = view(db, OTHER)["topics"][0]
+    assert len(calls) == 4
+    assert [p["model"] for p in t["posts"]] == [
+        "MiniMax-M3.1-Flash",
+        "glm-4.7-flash",
+        "DeepSeek-Flash",
+        "MiniMax-M3.1-Flash",
+    ]
+    assert not calls[1][1]["已有观点"]
+    assert len({p["agent_id"] for p in t["posts"]}) == 3
+    assert [forum.needs_glm(i, t["id"], 1) for i in range(4, 10)] == [False, True, False] * 2

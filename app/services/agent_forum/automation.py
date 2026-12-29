@@ -14,8 +14,9 @@ from app.services.agent_forum import discussion, members, service
 from app.services.digest.radar import SHANGHAI
 
 log = logging.getLogger(__name__)
-OPEN = (8, 13, 18)
-HOURS = (8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23)
+MINUTES = (13, 28, 43, 58)
+OPEN_GAP = timedelta(minutes=105)
+REPLY_GAP = timedelta(minutes=30)
 PREFIX = "forum:auto:v1:"
 
 
@@ -43,12 +44,12 @@ def _ready_for_new_reply(items):
     if not items:
         return False
     last = items[-1]
+    elapsed = service.now() - datetime.fromisoformat(service.iso(last.at))
     if last.kind in {"published", "accepted"}:
-        return True
+        return elapsed >= REPLY_GAP
     if last.kind == "share":
         # The pilot was made visible by the reviewed, fingerprint-pinned migration.
         return last.data.get("via") == "bb83fb273ac9"
-    elapsed = service.now() - datetime.fromisoformat(service.iso(last.at))
     if last.kind in {"abstained", "redirected"}:
         return elapsed >= timedelta(hours=3)
 
@@ -62,6 +63,8 @@ def _ready_for_new_reply(items):
         or last.data.get("attempt") != items[-2].seq
     ):
         return False
+    if last.kind in {"busy", "cooldown"}:
+        return elapsed >= REPLY_GAP
     if last.kind == "rejected" and last.data.get("validation"):
         return elapsed >= timedelta(days=1)
     if (
@@ -89,7 +92,8 @@ def eligible(db, user):
         .order_by(service.Topic.updated.desc(), service.Topic.id)
         .limit(12)
     ).all()
-    for topic in rows:
+    # Offer the least recently attempted of the active conversations first.
+    for topic in reversed(rows):
         items = service.ledger(db, topic)
         if not _ready_for_new_reply(items):
             continue
@@ -138,37 +142,58 @@ def choose(db, user, when, calls, started, launch=False):
         )
         .order_by(service.Entry.at.desc())
     ).all()
-    if launch or when.hour in OPEN:
-        if calls + len(discussion.ROLES) > service.MAX_CALLS or started >= service.MAX_TOPICS:
-            return None
+    if not launch and (task := _deferred_round(db, rows, calls)):
+        return task
+    latest = db.scalar(
+        select(service.Entry.at)
+        .where(service.Entry.kind == "opened")
+        .order_by(service.Entry.at.desc())
+        .limit(1)
+    )
+    due = latest is None or when - datetime.fromisoformat(service.iso(latest)) >= OPEN_GAP
+    if (
+        (launch or (when.minute in (13, 43) and due))
+        and calls + len(discussion.ROLES) <= service.MAX_CALLS
+        and started < service.MAX_TOPICS
+        and not discussion.public_tools.glm_gate()
+    ):
         options = service.candidates_for(user, db)
         used = set(db.scalars(select(service.Topic.id).where(service.Topic.id.in_(options))))
-        seen = {r["id"] for topic, _ in rows for r in topic.source["refs"]}
-        # Two investment discussions and a more open evening conversation.
-        preferred = when.hour != OPEN[-1]
+        recent = db.scalars(
+            select(service.Topic.source)
+            .join(service.Entry, service.Topic.id == service.Entry.topic)
+            .where(
+                service.Topic.owner == user.id,
+                service.Entry.kind == "opened",
+                service.Entry.day >= day - timedelta(days=6),
+            )
+        ).all()
+        seen = {r["id"] for src in recent for r in src["refs"]}
+        titles = {discussion.clean(r["title"]) for src in recent for r in src["refs"]}
+        preferred = ("专题", "要闻", "专题", "自由分享")[started % 4]
         choices = [
             (key, src)
             for key, src in options.items()
             if key not in used
             and day - timedelta(days=7) <= date.fromisoformat(src["cutoff"]) <= day
-            and all(ref["id"] not in seen for ref in src["refs"])
-            and (not preferred or src["category"] == "专题")
+            and all(
+                ref["id"] not in seen and discussion.clean(ref["title"]) not in titles
+                for ref in src["refs"]
+            )
         ]
         if choices:
-            # Within each time slot prefer a desk that hasn't opened today.
             covered = {members.lead(t.source) for t, _ in rows}
             choices.sort(
                 key=lambda item: (
-                    (item[1]["category"] == "专题") != preferred,
+                    item[1]["category"] != preferred,
                     members.lead(item[1]) in covered,
                     -len(item[1]["refs"]),
                     discussion.fingerprint([day.isoformat(), item[0]]),
                 )
             )
             return choices[0][0], "open", 0
+    if launch:
         return None
-    if task := _deferred_round(db, rows, calls):
-        return task
     for topic, history in eligible(db, user):
         if (
             service.needs_glm(len(history), topic.id, topic.version + 1)
@@ -181,7 +206,7 @@ def choose(db, user, when, calls, started, launch=False):
 
 def tick(*, launch=False):
     when = service.now().astimezone(SHANGHAI)
-    if (not launch and when.hour not in HOURS) or not service.enabled():
+    if (not launch and when.minute not in MINUTES) or not service.enabled():
         return
     uid = os.environ["M3_TRIAL_USER_ID"].strip()
     if not uid.isdecimal() or not 0 < int(uid) <= 2147483647:
@@ -204,9 +229,11 @@ def tick(*, launch=False):
             if db.scalar(select(service.Topic.id).filter_by(active=1)):
                 log.info("Forum slot skipped reason=active_round")
                 return
-            if not get_redis_client().set(
-                PREFIX + when.strftime("slot:%Y%m%d%H"), "1", nx=True, ex=90000
-            ):
+            redis = get_redis_client()
+            if redis.exists("lock:daily_digest", service.trial.PREFIX + "inflight"):
+                log.info("Forum slot skipped reason=priority_work")
+                return
+            if not redis.set(PREFIX + when.strftime("slot:%Y%m%d%H%M"), "1", nx=True, ex=90000):
                 return
             task = choose(db, user, when, calls, started, launch=launch)
             if not task:

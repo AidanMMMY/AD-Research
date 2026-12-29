@@ -2539,11 +2539,12 @@ def init_scheduler():
         replace_existing=True,
         max_instances=1,
     )
-    from app.services.agent_forum.automation import HOURS, tick
+    from app.services.agent_forum.automation import MINUTES as forum_minutes
+    from app.services.agent_forum.automation import tick
 
     scheduler.add_job(
         tick,
-        trigger=CronTrigger(hour=",".join(map(str, HOURS)), minute=43, timezone="Asia/Shanghai"),
+        trigger=CronTrigger(minute=",".join(map(str, forum_minutes)), timezone="Asia/Shanghai"),
         id="forum_auto_discussion",
         name="AI 圆桌 · 订阅本人启用后运行",
         replace_existing=True,
