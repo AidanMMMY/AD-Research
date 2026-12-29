@@ -421,15 +421,26 @@ def test_discovery_pipeline_classifies_products(db_session):
         "CFFEX": SAMPLE_CFFEX,
         "DCE": SAMPLE_DCE,
     }
-    with _patch_fetch_all_markets(payload):
+    # DCE also probes specific contracts outside fetch_all_markets.
+    def specific(symbol):
+        oi = {"M2609": 15000, "M2611": 8000}[symbol]
+        return pd.DataFrame([[date.today(), 0, 0, 0, 0, 0, oi]])
+
+    with (
+        _patch_fetch_all_markets(payload),
+        patch("app.data.pipelines.futures._dce_specific_candidates", return_value=["M2609", "M2611"]),
+        patch("app.data.pipelines.futures.ak.futures_main_sina", side_effect=specific) as fetch,
+    ):
         pipeline = FuturesContractDiscoveryPipeline(db_session)
         rows = pipeline.extract()
+    assert fetch.call_count == 2
 
     by_code = {r["code"]: r for _, r in rows.iterrows()}
     assert by_code["CU0"]["product"] == "金属"
     assert by_code["AU0"]["product"] == "金属"
     assert by_code["IF0"]["product"] == "金融期货"
     assert by_code["M0"]["product"] == "农产品"
+    assert by_code["M0"]["underlying_instrument"] == "M2609"
 
 
 def test_discovery_pipeline_load_writes_rows(db_session):
@@ -765,13 +776,18 @@ class TestSchedulerFuturesDaily:
             "app.data.pipelines.futures._fetch_dce_via_main_sina",
             wraps=_fetch_dce_via_main_sina,
         ) as spy_dce, patch(
+            "app.data.pipelines.futures.ak.futures_display_main_sina",
+            return_value=_FAKE_DISPLAY_DCE,
+        ), patch(
+            "app.data.pipelines.futures.ak.futures_main_sina",
+            side_effect=_fake_main_sina,
+        ), patch(
             "app.data.pipelines.futures._fetch_market_range",
             return_value=pd.DataFrame(),
         ):
             out = fetch_all_markets(date(2026, 7, 8), date(2026, 7, 8))
-        # The DCE branch is wired in: it produces an entry in the result
-        # (possibly empty if mocked) and the spy observed exactly one call.
-        assert "DCE" in out
+        assert set(out["DCE"]["symbol"]) == set(_FAKE_DISPLAY_DCE["symbol"])
+        assert set(out["DCE"]["date"]) == {date(2026, 7, 8)}
         spy_dce.assert_called_once()
 
     def test_run_futures_daily_scheduler_entry_runs_pipeline(self, db_session):

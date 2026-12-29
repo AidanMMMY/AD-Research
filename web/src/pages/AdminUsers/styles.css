@@ -150,6 +150,10 @@
   vertical-align: middle;
 }
 
+.account-table .ant-table-tbody > tr > td {
+  height: 62px;
+}
+
 .account-table .ant-table-content {
   overflow-x: auto;
 }
