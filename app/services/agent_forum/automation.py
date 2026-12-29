@@ -38,6 +38,49 @@ def configure(db, user, enable):
     return {"automatic": enable}
 
 
+def _ready_for_new_reply(items):
+    """Only called for already published threads. Never resume a draft here."""
+    if not items:
+        return False
+    last = items[-1]
+    if last.kind in {"published", "accepted"}:
+        return True
+    if last.kind == "share":
+        # The pilot was made visible by the reviewed, fingerprint-pinned migration.
+        return last.data.get("via") == "bb83fb273ac9"
+    elapsed = service.now() - datetime.fromisoformat(service.iso(last.at))
+    if last.kind in {"abstained", "redirected"}:
+        return elapsed >= timedelta(hours=3)
+
+    # A *new* scheduled reply is allowed after a known, unsuccessful scheduled
+    # turn. Never guess the outcome of an unknown call or retry manual work.
+    if (
+        len(items) < 3
+        or items[-3].kind != "reply"
+        or items[-3].data.get("via") != "scheduler"
+        or items[-2].kind != "attempt"
+        or last.data.get("attempt") != items[-2].seq
+    ):
+        return False
+    if last.kind == "rejected" and last.data.get("validation"):
+        return elapsed >= timedelta(days=1)
+    if (
+        last.kind == "unavailable"
+        and last.data.get("plan") == "GLM free API"
+        and last.data.get("http") == 429
+        and last.data.get("provider_code") == "1305"
+    ):
+        delay = last.data.get("cooldown")
+        return (
+            type(delay) is int
+            and delay > 0
+            and elapsed.total_seconds() >= max(3 * 3600, delay)
+            and discussion.public_tools.glm_enabled()
+            and not discussion.public_tools.glm_gate()
+        )
+    return False
+
+
 def eligible(db, user):
     """Only the owner's published public-reference threads can enter the shortlist."""
     rows = db.scalars(
@@ -48,12 +91,7 @@ def eligible(db, user):
     ).all()
     for topic in rows:
         items = service.ledger(db, topic)
-        last = items[-1]
-        if last.kind not in {"published", "accepted", "abstained", "redirected"}:
-            continue
-        if last.kind in {"abstained", "redirected"} and service.now() - datetime.fromisoformat(
-            service.iso(last.at)
-        ) < timedelta(hours=3):
+        if not _ready_for_new_reply(items):
             continue
         yield topic, service.posts(items)
 

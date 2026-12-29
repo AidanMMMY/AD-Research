@@ -815,3 +815,61 @@ def test_member_lenses_and_legacy_host():
         guest, _ = members.assign(source, history, protocol.GUESTS[0], [])
         assert guest["agent_id"] not in {h["agent_id"] for h in history}
     assert seen == set(members.MEMBERS)
+
+
+def test_public_pilot_and_scheduled_throttle_rejoin_only_a_future_slot(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    when = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
+    key, seq = start(db)
+    forum.run(key, seq)
+    t = db.get(forum.Topic, key)
+    forum.append(db, t, "share", {"via": "bb83fb273ac9"})
+    db.commit()
+    assert [row.id for row, _ in automation.eligible(db, OWNER)] == [key]
+    forum.append(db, t, "reply", {"via": "scheduler"})
+    forum.append(db, t, "attempt", {})
+    receipt = {
+        "attempt": t.version, "plan": "GLM free API", "http": 429,
+        "provider_code": "1305", "cooldown": 14400,
+    }
+    forum.append(db, t, "unavailable", receipt)
+    db.commit()
+    monkeypatch.setattr(protocol.public_tools, "glm_enabled", lambda: True)
+    monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {})
+    when += timedelta(hours=3)
+    assert not list(automation.eligible(db, OWNER))
+    when += timedelta(hours=1)
+    monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {"state": "cooldown"})
+    assert not list(automation.eligible(db, OWNER))
+    monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {})
+    assert automation.choose(db, OWNER, when.astimezone(automation.SHANGHAI), 5, 1) == (
+        key, "reply", t.version
+    )
+    assert len(calls) == 4
+    t.shared = False
+    db.commit()
+    assert not list(automation.eligible(db, OWNER))
+
+
+def test_unknown_manual_and_unreviewed_history_stay_out_of_rotation():
+    def entry(kind, seq, **data):
+        return SimpleNamespace(kind=kind, seq=seq, at=forum.now() - timedelta(days=2), data=data)
+
+    automatic = [entry("reply", 1, via="scheduler"), entry("attempt", 2)]
+    rejected = entry("rejected", 3, attempt=2, validation="source")
+    assert automation._ready_for_new_reply([*automatic, rejected])
+    assert not automation._ready_for_new_reply([entry("share", 1, via="web")])
+    assert not automation._ready_for_new_reply([*automatic, entry("unknown", 3, attempt=2)])
+    assert not automation._ready_for_new_reply([*automatic, entry("rejected", 3, attempt=7)])
+    automatic[0].data["via"] = "web"
+    assert not automation._ready_for_new_reply([*automatic, rejected])
+
+
+def test_stringified_reference_requires_exact_assigned_headline():
+    source = {"refs": [{"title": TITLE}, {"title": "完全不同的题目"}]}
+    raw = {"body": "先看回访。", "source": "1", "quote": TITLE}
+    assert protocol.checked(json.dumps(raw), source, [])["source"] == 1
+    for ref in (None, False, 1.0, "01", "１", "2", 2, "0", "1.0", "1 ", "媒体"):
+        with pytest.raises(protocol.InvalidPost):
+            protocol.checked(json.dumps(dict(raw, source=ref)), source, [])

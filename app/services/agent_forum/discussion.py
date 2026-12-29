@@ -14,7 +14,7 @@ from app.services.digest.radar import SHANGHAI, latest_cutoff
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 
-VERSION = "roundtable-4.0"
+VERSION = "roundtable-4.1"
 ROLES = (
     ("观察员", "forum_author", "选一条最让你在意的消息，说说为什么。想想有什么事会让你改主意。"),
     ("独立研究员", "forum_critic", "未看其他人发言。先说你自己怎么看，什么让你意外？"),
@@ -167,7 +167,8 @@ def messages(source, posts, seat=None, options=(), news=()):
             {"序号": i, "标题": v["title"], "发布": v["date"]} for i, v in enumerate(news, 1)
         ]
     task += (
-        "提交前核对：quote 照抄选定标题全文。body 和 next 不写帖子编号、原题序号或列表编号。"
+        "提交前核对：source 只能填所选帖「原题」中对应的序号整数，不能填媒体名、楼层或联网题录编号。"
+        "quote 照抄该序号的原题全文。body 和 next 不写帖子编号、原题序号或列表编号。"
         "题内数字仅供核对，不是额外事实。引文没有的数值不得猜测，也不得转写成汉字规避核对。"
     )
     return SYSTEM + "\n你的身份是" + role + "。" + task, json.dumps(context, ensure_ascii=False)
@@ -196,6 +197,10 @@ def checked(raw, source, posts, options=(), news=()):
         source, posts = options[thread - 2]
         news = ()
     n = data.get("source")
+    # Some providers stringify a JSON integer. Accept only canonical decimal
+    # indices; the exact quote must still match that specific frozen headline.
+    if isinstance(n, str) and re.fullmatch(r"[1-9][0-9]?", n):
+        n = int(n)
     if type(n) is not int or not 1 <= n <= len(source["refs"]):
         raise InvalidPost("source")
     quote = data.get("quote")

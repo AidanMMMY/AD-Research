@@ -21,6 +21,12 @@ FIXED = int(datetime(2026, 12, 29, 7, tzinfo=k.SH).timestamp())
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
+    class LedgerClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(k.time.time(), tz)
+
+    monkeypatch.setattr(k, "datetime", LedgerClock)
     monkeypatch.setenv("REPORT_KIMI_ENABLED", "1")
     monkeypatch.setattr(k, "LEDGER", tmp_path / "ledger.sqlite")
     monkeypatch.setattr(k, "SECRET", tmp_path / "credential")
@@ -215,3 +221,7 @@ def test_daily_all_chapters_and_summary(setup, monkeypatch):
     assert k.approved(verdict) and len(verdict["third"]["checks"]) == 7
     assert len(setup) == 1
     assert k.totals()["today"]["complete"] == 1
+    monkeypatch.setattr(k.time, "time", lambda: FIXED + 86400)
+    rollover = k.totals()
+    assert rollover["today"]["complete"] == 0
+    assert rollover["month"]["complete"] == 1
