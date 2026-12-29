@@ -59,7 +59,8 @@ def test_disjoint_tie_break_and_cap():
     assert recovery["items"][0]["code"] == "000"
 
 
-def test_publish_frozen_and_partial(db_session):
+def test_publish_frozen_and_partial(db_session, monkeypatch):
+    monkeypatch.setattr("app.api.v1.discovery_editions.previous_week", lambda _: WEEK)
     db = db_session
     days = sessions("US", WEEK)
     for i in range(15):
@@ -87,6 +88,14 @@ def test_publish_frozen_and_partial(db_session):
     assert publish_weekly(db, now=NOW) == 2
     db.commit()
     us = db.get(DiscoveryEdition, ("US", WEEK)).content
+    from fastapi import Response
+
+    from app.api.v1.discovery_editions import preview
+
+    snapshot = preview(Response(), db)
+    assert snapshot["markets"]["US"]["eligible"] == 12
+    assert snapshot["markets"]["US"]["pick"]["window"][-1] == 163
+    assert snapshot["markets"]["A股"]["pick"] is None
     assert us["eligible"] == 12
     assert us["excluded"] == {"缺有效量价或因子": 2, "有公司行动待复核": 1}
     assert [len(s["items"]) for s in us["stories"]] == [9, 3]
@@ -119,6 +128,7 @@ def check_archive(db_session):
     app.dependency_overrides[get_db] = lambda: db_session
     client = TestClient(app)
     assert client.get("/discovery-editions").status_code in (401, 403)
+    assert client.get("/discovery-editions/preview").status_code in (401, 403)
     app.dependency_overrides[get_current_user] = lambda: True
     assert client.get("/discovery-editions?market=US").json()["edition"] is None
     assert client.get("/discovery-editions?market=HK").status_code == 422
@@ -128,3 +138,24 @@ def check_archive(db_session):
     assert page.headers["Cache-Control"] == "private, no-store"
     assert page.json()["edition"]["dates"][-1] == "2026-12-24"
     assert client.get("/discovery-editions?market=US&week=2026-01-01").json()["edition"] is None
+
+
+def test_notebook_shows_findings_only_when_anchored():
+    from types import SimpleNamespace
+
+    from app.api.v1.discovery_editions import _notebook
+
+    desk = {
+        "name": "文化",
+        "state": "pass",
+        "question": "复购？",
+        "finding": "需看票房",
+        "quote": "原题未见",
+        "items": [{"id": 9, "title": "这里有演出线索"}],
+    }
+    issue = SimpleNamespace(cutoff=WEEK, payload={"desks": {"culture": desk}})
+    assert "finding" not in _notebook(issue)
+    desk["quote"] = "演出线索"
+    assert _notebook(issue)["id"] == 9
+    desk["state"] = "conflict"
+    assert "finding" not in _notebook(issue)

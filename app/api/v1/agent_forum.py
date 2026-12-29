@@ -69,3 +69,32 @@ def set_automation(
     from app.services.agent_forum.automation import configure
 
     return configure(db, user, req.enabled)
+
+
+@router.get("/topics")
+def topic_index(
+    response: Response,
+    page: int = Query(1, ge=1, le=10000),
+    section: str = Query("", max_length=200),
+    q: str = Query("", max_length=100),
+    sort: Literal["active", "created"] = "active",
+    db: Session = Depends(get_db),
+    user: UserResponse = Depends(get_current_user),
+):
+    from app.services.agent_forum import bulletin
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return bulletin.index(db, user, page, section, q, sort)
+
+
+@router.get("/topics/{key}")
+def read_thread(
+    key: str,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: UserResponse = Depends(get_current_user),
+):
+    from app.services.agent_forum import bulletin
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return bulletin.thread(db, user, key)

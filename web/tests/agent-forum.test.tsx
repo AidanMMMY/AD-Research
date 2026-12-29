@@ -15,9 +15,9 @@ const posts=[1,2,3,4].map(turn=>({turn,seq:turn,body:'观点第'+turn+'条',next
   role:'观察员',at:'2026-12-28T01:00:01Z',protocol:'v1',model:'DeepSeek-Flash'}));
 const topic={id,source,posts,mine:true,running:false,expired:false,version:14,history:[],shared:true};
 const board={owner:true,available:true,topics:[topic],choices:[],more:false,calls_left:8,topics_left:2};
-function view(data:unknown) {
+function view(data:unknown,path='/agent-forum?manage=1') {
   api.get.mockResolvedValue({data});
-  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><AgentForum/></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[path]}><AgentForum/></MemoryRouter></QueryClientProvider>);
 }
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 
@@ -31,7 +31,7 @@ it('requires an explicit owner request and sends only the trusted choice id',asy
   expect(start).toBeDisabled();
 });
 
-it('isolates independent views, follows sources, and requires confirmation to share',async()=>{
+it('isolates independent views and follows cited titles in management',async()=>{
   view(board);
   fireEvent.click(await screen.findByText('独立与核验'));
   expect(screen.queryByText('观点第1条')).toBeNull();
@@ -45,7 +45,7 @@ it('isolates independent views, follows sources, and requires confirmation to sh
 });
 
 it('keeps a reader read-only and distinguishes empty from a load failure',async()=>{
-  view({owner:false,choices:[],topics:[]});
+  view({owner:false,sections:[],items:[],total:0,page_size:16},'/agent-forum');
   expect(await screen.findByText('还没有已完成的讨论')).toBeVisible();
   expect(screen.queryByText(/选题库/)).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
@@ -87,7 +87,7 @@ it('allows the owner to request one more reply against the viewed version',async
 });
 
 it('shows further exchanges to readers without any generation controls',async()=>{
-  view({...board,owner:false,topics:[{...topic,mine:false,posts:[...posts,{...posts[0],seq:15,turn:5,reply_to:2}]}]});
+  view({id,source,owner:false,posts:[...posts,{...posts[0],seq:15,turn:5,reply_to:2}]},'/agent-forum?topic='+id);
   expect(await screen.findByText(/#5 · 回复 #2/)).toBeVisible();
   expect(screen.queryByText(/自动讨论|追加一轮回应/)).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
@@ -135,4 +135,39 @@ it('leaves interrupt and opt-out available during a subscription pause',async()=
   expect(screen.getByRole("button",{name:/结束等待/})).toBeEnabled();
   fireEvent.click(screen.getByText(/自动讨论 · 已开启/));
   expect(screen.getByText('暂停自动讨论')).toBeEnabled();
+});
+
+const listing={owner:true,sections:[{name:'消费',count:23}],total:23,page_size:16,
+  items:[{id,label:'消费',title:source.question,created:posts[0].at,latest:posts[3].at,author:'楼主角色',last_author:'核查角色',replies:3}]};
+
+it('starts on a forum index and restores the queried page from the thread',async()=>{
+  view(listing,'/agent-forum?q=foo&section=消费&page=2&sort=created');
+  const row=await screen.findByText(source.question);
+  expect(api.get).toHaveBeenCalledWith('/agent-forum/topics',{params:{q:'foo',section:'消费',page:2,sort:'created'}});
+  expect(screen.getByText('楼主角色')).toBeVisible();
+  expect(screen.getByText('核查角色')).toBeVisible();
+  expect(screen.queryByText('观点第1条')).toBeNull();
+  expect(screen.queryByText(/自动讨论/)).toBeNull();
+  expect(screen.getByText('发帖与管理 →')).toBeVisible();
+  api.get.mockResolvedValueOnce({data:{id,source,posts,owner:false}});
+  fireEvent.click(row);
+  expect(await screen.findByText('观点第1条')).toBeVisible();
+  expect(screen.getByText('沙发')).toBeVisible();
+  expect(screen.queryByText(/发帖与管理/)).toBeNull();
+  fireEvent.click(screen.getAllByText('← 返回主题列表')[0]);
+  expect(await screen.findByText(source.question)).toHaveFocus();
+  expect(screen.getByRole('searchbox')).toHaveValue('foo');
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.put).not.toHaveBeenCalled();
+});
+
+it('searches the server and changes sections without carrying over a page offset',async()=>{
+  view({...listing,owner:false},'/agent-forum?page=2');
+  const input=await screen.findByRole('searchbox');
+  fireEvent.change(input,{target:{value:'abc%'}});
+  fireEvent.click(screen.getByText('搜索'));
+  await waitFor(()=>expect(api.get).toHaveBeenLastCalledWith('/agent-forum/topics',{params:{page:1,q:'abc%',section:'',sort:'active'}}));
+  fireEvent.click(await screen.findByRole('button',{name:/消费/}));
+  await waitFor(()=>expect(api.get).toHaveBeenLastCalledWith('/agent-forum/topics',{params:{page:1,q:'abc%',section:'消费',sort:'active'}}));
+  expect(screen.queryByText(/发帖与管理/)).toBeNull();
 });

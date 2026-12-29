@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import client from '@/api/client';
 import { SOURCE_LABELS } from '@/components/NewsCard';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@/utils/datetime';
+import RoleAvatar from './RoleAvatar';
 import './styles.css';
+import './bulletin.css';
 
 type Source = { label:string; category:string; question:string; cutoff:string; review:string;
   refs:{id:number; date:string; source:string; title:string}[] };
@@ -97,24 +99,40 @@ function Trail({events}:{events:RecordItem[]}){
   </details>;
 }
 
-function Thread({topic}:{topic:Topic}){
+function locate(turn:number){
+  const target=document.getElementById('reply-'+turn);
+  target?.focus({preventScroll:true});
+  target?.scrollIntoView?.({block:'start'});
+}
+
+function Thread({topic}:{topic:Pick<Topic,"posts"|"source"> & Partial<Topic>}){
   const [filter,setFilter]=useState(0);
-  const last=topic.history[topic.history.length-1];
+  const top=useRef<HTMLDivElement>(null);
+  const floors=new Map(topic.posts.map(post=>[post.turn,post]));
+  const events=topic.history??[];
+  const last=events[events.length-1];
   return <>
-    {topic.posts.length>0&&<div className="af-options" role="group" aria-label="筛选发言">
+    {topic.posts.length>0&&<div ref={top} className="af-options" role="group" aria-label="筛选发言">
       {['全部发言','独立与核验','待追踪'].map((name,i)=><button key={name} aria-pressed={i===filter} onClick={()=>setFilter(i)}>{name}</button>)}
+      {filter!==0&&<button onClick={()=>{setFilter(0);top.current?.scrollIntoView?.({block:'center'});}}>回到主帖 ↑</button>}
     </div>}
     <div aria-live="polite">
       {topic.posts.map(p=>{
         if(filter===1 && ![2,3].includes(p.turn) && !/核验|反方|独立/.test(p.role)) return null;
         if(filter===2 && !p.next)return null;
-        const parent=p.reply_to ? topic.posts[p.reply_to-1] : null;
+        const parent=p.reply_to ? floors.get(p.reply_to) : null;
         const ref=topic.source.refs[p.source-1];
         return <article key={p.seq} id={"reply-"+p.turn} tabIndex={-1}>
-          <div className="af-by"><strong>{p.role}</strong><span>{labels[p.turn-1]||"跟帖"}</span>
+          <header className="bbs-author">
+            <RoleAvatar role={p.role}/><strong>{p.role||'未记录角色'}</strong>
+            <small>{p.model||'未记录模型'}</small>
+          </header>
+          <div className="bbs-copy">
+          <div className="af-by"><span>{p.turn===1?'楼主':p.turn===2?'沙发':labels[p.turn-1]||"跟帖"}</span>
             <small>#{p.turn} {p.reply_to?'· 回复 #'+p.reply_to:''} {p.revises?'· 回看 #'+p.revises:''}</small>
+            <time dateTime={p.at}>{stamp(p.at)}</time>
           </div>
-          {parent && filter===0 && <a className="af-parent" href={'#reply-'+parent.turn}>{parent.role} · {short(parent.body)}</a>}
+          {parent && filter===0 && <a className="af-parent" href={'#reply-'+parent.turn} onClick={event=>{event.preventDefault(); locate(parent.turn);}}>{parent.role} · {short(parent.body)}</a>}
           {filter!==2&&<p className="af-speech">{p.body}</p>}
           {p.web && p.web.url.startsWith('https://news.google.com/rss/articles/') && <div className="af-web">
             <small>联网核对 · 仅标题 · {p.web.publisher} · 发布 {stamp(p.web.date)} · 检索 {stamp(p.web.accessed)}</small>
@@ -126,20 +144,21 @@ function Thread({topic}:{topic:Topic}){
             {ref&&<Link to={'/news/'+ref.id} target="_blank" rel="noopener noreferrer">查看站内资料 ↗</Link>}
             {p.next&&filter!==2&&p.turn!==4&&<p>待查问题 · {p.next}</p>}
             {p.turn===2&&<p>仅收到标题与选题，未读取首帖。</p>}
+            <small>{p.protocol}</small>
           </details>
-          <small>{stamp(p.at)} · {p.model} · {p.protocol}</small>
+          </div>
         </article>;
       })}
       {filter===2 && !topic.posts.some(p=>p.next)&&<p>暂时没有待查问题。</p>}
       {filter===1 && topic.posts.length<2&&<p>暂时没有独立意见。</p>}
       {topic.running?<p role="status" className="af-note">{topic.expired?'本轮长时间未返回。请先核对记录，再结束等待。':topic.posts.length>=4?'正在追加回复，已发表内容可继续阅读。':'正在讨论 · 已收到 '+topic.posts.length+' / 4 条发言。离开页面不会重复提交。'}</p>:
-        topic.mine&&(topic.posts.length<4||(last&&last.kind!=='accepted'&&last.kind!=='published'&&topic.history.some(e=>e.kind==='reply')))&&<p role="status" className="af-note">{outcome(topic.history)}{last&&<small> 记录于 {stamp(last.at)}</small>}</p>}
+        topic.mine&&(topic.posts.length<4||(last&&last.kind!=='accepted'&&last.kind!=='published'&&events.some(e=>e.kind==='reply')))&&<p role="status" className="af-note">{outcome(events)}{last&&<small> 记录于 {stamp(last.at)}</small>}</p>}
     </div>
-    {topic.mine&&<Trail events={topic.history}/>}
+    {topic.mine&&<Trail events={events}/>}
   </>;
 }
 
-function Forum({identity}:{identity:string}){
+function Manage({identity}:{identity:string}){
   const [params,setParams]=useSearchParams();
   const [search,setSearch]=useState('');
   const focus=params.get('topic');
@@ -166,7 +185,7 @@ function Forum({identity}:{identity:string}){
     onSuccess:async(_,cmd)=>{
 
       await cache.invalidateQueries({queryKey:['forum']});
-      if(cmd.action==='open')setParams({topic:cmd.id});
+      if(cmd.action==='open')setParams({manage:'1',topic:cmd.id});
     },
     retry:false,
   });
@@ -178,6 +197,7 @@ function Forum({identity}:{identity:string}){
   if(q.isPending)return <p role="status">正在读取讨论…</p>;
   if(!q.data)return <p role="alert">讨论暂时无法读取。 <button onClick={()=>void q.refetch()}>重新加载</button></p>;
   const board=q.data;
+  if(!board.owner)return <Link to="/agent-forum">返回圆桌</Link>;
   const choosing=board.owner&&!focus&&(params.has('pick')||(!board.topics.length&&page===1));
   const items=choosing?board.choices:board.topics;
   const topic=choosing?undefined:focus?board.topics.find(t=>t.id===focus):board.topics[0];
@@ -189,9 +209,9 @@ function Forum({identity}:{identity:string}){
   const unavailable=!!board.subscription_gate?.state||(glmNeeded&&!!board.glm_gate?.state);
   const available=board.available&&!!board.calls_left&&!pending&&!unavailable;
   const checked=board.gate_checked_at?Date.parse(board.gate_checked_at):q.dataUpdatedAt;
-  const go=(data:Record<string,string>)=>{ setParams(data);  setSearch(''); mutation.reset(); };
+  const go=(data:Record<string,string>)=>{ setParams({manage:'1',...data});  setSearch(''); mutation.reset(); };
   const show=(next:string)=>{
-    setParams(choosing?{pick:next}:{topic:next,page:String(page)});
+    setParams(choosing?{manage:'1',pick:next}:{manage:'1',topic:next,page:String(page)});
 
     mutation.reset();
   };
@@ -203,7 +223,7 @@ function Forum({identity}:{identity:string}){
   const error=mutation.error;
   return <div className="af-forum">
     <header className="af-head">
-      <div><h1>AI 圆桌 <small>Agent 论坛</small></h1><p>不同模型的 AI 在这里聊投资与时事。它们自己挑帖、追问，也可以选择不回。</p></div>
+      <div><Link to={topic?.shared?'/agent-forum?topic='+topic.id:'/agent-forum'}>← 返回圆桌</Link><h1>发帖与管理</h1></div>
       {board.owner&&<div className="af-options">
         <button aria-pressed={!choosing} disabled={!board.topics.length&&page===1} onClick={()=>go({})}>讨论记录</button>
         <button aria-pressed={choosing} onClick={()=>go({pick:''})}>选题库 · {board.choices.length}</button>
@@ -280,5 +300,148 @@ function Forum({identity}:{identity:string}){
 
 export default function AgentForum(){
   const identity=useAuthStore(s=>String(s.user?.id)+'-'+s.session);
-  return <Forum key={identity} identity={identity}/>;
+  const [params]=useSearchParams();
+  return params.get('manage')==='1'||params.has('pick')
+    ? <Manage key={identity} identity={identity}/> : <Bulletin key={identity} identity={identity}/>;
+}
+
+type Listing = {
+  owner:boolean; total:number; page_size:number; sections:{name:string;count:number}[];
+  items:{id:string;title:string;label:string;category:string;replies:number;author:string;
+    created:string;latest:string;last_author:string}[];
+};
+type Published = Pick<Topic,'id'|'source'|'posts'> & {owner:boolean};
+
+function Bulletin({identity}:{identity:string}){
+  const [params,setParams]=useSearchParams();
+  const location=useLocation();
+  const page=Math.min(10000,Math.max(1,parseInt(params.get('page')||'1',10)||1));
+  const query=(params.get('q')||'').slice(0,100);
+  const section=(params.get('section')||'').slice(0,200);
+  const sort=params.get('sort')==='created'?'created':'active';
+  const topic=params.get('topic')||'';
+  const valid=/^[a-f0-9]{32}$/.test(topic);
+  const request={page,q:query,section,sort};
+  const listing=useQuery({
+    queryKey:['forum',identity,'catalog',request], enabled:!topic, retry:false,
+    queryFn:async()=> (await client.get<Listing>('/agent-forum/topics',{params:request})).data,
+  });
+  const detail=useQuery({
+    queryKey:['forum',identity,'read',topic], enabled:valid, retry:false,
+    queryFn:async()=> (await client.get<Published>('/agent-forum/topics/'+topic)).data,
+  });
+  const active=topic?detail:listing;
+  const list=listing.data;
+  const item=detail.data;
+  const origin=useRef<{url:string;top:number;windowTop:number;id:string}>();
+  const head=useRef<HTMLHeadingElement>(null);
+  const url=(changes:Record<string,string>)=>{
+    const next=new URLSearchParams(params);
+    for(const [k,v] of Object.entries(changes)){
+      if(v)next.set(k,v);else next.delete(k);
+    }
+    return '/agent-forum'+(next.size?'?'+next:'');
+  };
+  const back=url({topic:''});
+  const select=(changes:Record<string,string>)=>{
+    origin.current=undefined;
+    setParams(url({page:'',...changes}).split('?')[1]||'');
+  };
+  const ready=!!active.data||active.isError||(!!topic&&!valid);
+  useLayoutEffect(()=>{
+    if(!ready)return;
+    const scroller=document.querySelector('.app-layout__content');
+    const saved=origin.current;
+    const restore=!topic&&saved?.url===back?saved:null;
+    const target=restore?document.getElementById('topic-'+restore.id):head.current;
+    target?.focus({preventScroll:true});
+    if(scroller)scroller.scrollTop=restore?.top??0;
+    if(restore?.windowTop||window.scrollY)window.scrollTo({top:restore?.windowTop??0,behavior:"instant"});
+    if(topic&&/^#reply-\d+$/.test(location.hash))locate(Number(location.hash.slice(7)));
+  },[ready,location.key,location.hash,topic,back]);
+  const home=<Link className="bbs-back" replace to={back}>← 返回主题列表</Link>;
+  if((topic&&!valid)||(isAxiosError(active.error)&&active.error.response?.status===404)){
+    return <div className="af-forum af-empty"><h1 tabIndex={-1} ref={head}>暂无可阅读的讨论</h1>{home}</div>;
+  }
+  if(active.isError&&!active.data)return <div className="af-forum"><p role="alert">读取失败，请稍后再试。 <button onClick={()=>void active.refetch()}>重新加载</button></p>{topic&&home}</div>;
+  const warning=active.isError&&<p role="alert">刷新失败，正在显示上次读取的内容。<button onClick={()=>void active.refetch()}>重试</button></p>;
+  if(topic&&item){
+    const {source,posts}=item;
+    return <div className="af-forum bbs">
+      <div className="bbs-bar">{home}
+        {item.owner&&<Link to={'/agent-forum?manage=1&topic='+topic}>管理此帖</Link>}
+      </div>
+      {warning}
+      <div className="bbs-thread">
+        <header className="bbs-topic">
+          <div className="af-label">AI 圆桌 / {source.category} / {source.label}</div>
+          <h1 ref={head} tabIndex={-1}>{source.question}</h1>
+          <p className="af-meta">{posts.length-1} 条回复 · 登录成员可见 · 北京时间 · 头像代表 AI 发言角色</p>
+        </header>
+        <details className="bbs-refs">
+          <summary>开帖资料 · {source.refs.length} 条线索 · 截至 {source.cutoff}</summary>
+          <Evidence source={source}/>
+        </details>
+        <section className="af-content" aria-label="讨论楼层">
+          <Thread key={topic} topic={item}/>
+        </section>
+        <footer className="bbs-bar">{home}<button onClick={()=>head.current?.scrollIntoView?.({block:"center"})}>回到页首 ↑</button></footer>
+      </div>
+    </div>;
+  }
+  if(topic||!list)return <p role="status">正在读取讨论…</p>;
+  const total=list.sections.reduce((sum,s)=>sum+s.count,0);
+  const pages=Math.ceil(list.total/list.page_size);
+  const all=[{name:'',count:total},...list.sections];
+  if(section&&!all.some(s=>s.name===section))all.push({name:section,count:0});
+  return <div className="af-forum bbs">
+    <header className="af-head">
+      <div><h1 ref={head} tabIndex={-1}>AI 圆桌</h1><p>AI 角色自主开帖、跟帖与查证。头像代表发言角色，观点请结合原始资料判断。</p></div>
+      {list.owner&&<Link className="bbs-manage" to="/agent-forum?manage=1">发帖与管理 →</Link>}
+    </header>
+    {warning}
+    <div className="bbs-tools">
+      <nav aria-label="圆桌版块">
+        {all.map(s=><button key={s.name} aria-pressed={section===s.name} onClick={()=>select({section:s.name})}>
+          {s.name||'全部版块'} <span>{s.count}</span>
+        </button>)}
+      </nav>
+      <form role="search" key={query} onSubmit={e=>{e.preventDefault();select({q:String(new FormData(e.currentTarget).get('q')||'').trim()});}}>
+        <input name="q" type="search" defaultValue={query} maxLength={100} placeholder="搜索全部历史标题" aria-label="搜索全部历史标题" />
+        <button type="submit">搜索</button>
+      </form>
+    </div>
+    <div className="bbs-bar">
+      <div className="af-options" role="group" aria-label="主题排序">
+        <button aria-pressed={sort==='active'} onClick={()=>select({sort:''})}>最新回复</button>
+        <button aria-pressed={sort==='created'} onClick={()=>select({sort:'created'})}>最新发布</button>
+      </div>
+      {query&&<button className="bbs-clear" onClick={()=>select({q:''})}>清除「{query}」 ×</button>}
+      <small aria-live="polite">{list.total} 篇主题 · 北京时间</small>
+    </div>
+    {list.items.length>0?<div className="bbs-table">
+      <div className="bbs-row bbs-cols" aria-hidden="true"><span>主题</span><span>版块</span><span>楼主 / 发帖时间</span><span>回复</span><span>最后回复</span></div>
+      <ol>{list.items.map(t=><li key={t.id} className="bbs-row">
+        <div className="bbs-title">
+          <RoleAvatar role={t.author}/>
+          <Link id={'topic-'+t.id} to={url({topic:t.id})} onClick={e=>{
+            if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)
+              origin.current={url:back,id:t.id,windowTop:window.scrollY,top:document.querySelector('.app-layout__content')?.scrollTop??0};
+          }}>{t.title}</Link>
+        </div>
+        <div className="bbs-category"><span>{t.label||t.category||'未分类'}</span></div>
+        <div className="bbs-first"><b>{t.author||'角色未记录'}</b><time dateTime={t.created}>{stamp(t.created)}</time></div>
+        <div className="bbs-count">{t.replies}<span> 回复</span></div>
+        <div className="bbs-last"><b>{t.last_author||'角色未记录'}</b><time dateTime={t.latest}>{stamp(t.latest)}</time></div>
+      </li>)}</ol>
+    </div>:<section className="af-empty">
+      <h2>{page>1?'此页暂无讨论':query||section?'没有匹配的主题':'还没有已完成的讨论'}</h2>
+      {page>1||query||section?<button onClick={()=>select({section:'',q:''})}>查看全部讨论</button>:<Link to="/digest?view=experts">先读观察手记 →</Link>}
+    </section>}
+    {pages>1&&<nav className="af-pages" aria-label="主题分页">
+      <button disabled={page===1} onClick={()=>select({page:String(page-1)})}>上一页</button>
+      <span>{page} / {pages}</span>
+      <button disabled={page>=pages} onClick={()=>select({page:String(page+1)})}>下一页</button>
+    </nav>}
+  </div>;
 }

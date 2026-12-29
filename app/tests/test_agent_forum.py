@@ -146,7 +146,14 @@ def test_round_and_visibility(setup_forum):
             forum.command(db, reader, key, "resume", t["version"])
         assert denied.value.status_code == 403
     assert forum.highlights(db) == [
-        {"id": key, "title": "消费者会回访吗？", "label": "文化", "next": "是否有现场调查？"}
+        {
+            "id": key,
+            "title": "消费者会回访吗？",
+            "label": "文化",
+            "next": "是否有现场调查？",
+            "role": t["posts"][-1]["role"],
+            "at": t["posts"][-1]["at"],
+        }
     ]
     assert len(calls) == 4
 
@@ -642,3 +649,124 @@ def test_numbers_are_prompt_hints_not_alternate_evidence():
     raw = {"body": "客流升 3.5%", "quote": TITLE, "source": 1}
     with pytest.raises(protocol.InvalidPost, match="number"):
         protocol.checked(json.dumps(raw), src, [])
+
+
+def test_bulletin_only_lists_real_posts_across_all_pages(setup_forum):
+    from app.services.agent_forum import bulletin
+
+    db, calls = setup_forum
+    key, seq = start(db)
+    assert bulletin.index(db, OWNER)["items"] == []
+    with pytest.raises(HTTPException):
+        bulletin.thread(db, OWNER, key)
+    forum.run(key, seq)
+    db.expire_all()
+    view = bulletin.thread(db, OTHER, key)
+    assert not view["owner"] and "history" not in view and len(view["posts"]) == 4
+    assert bulletin.thread(db, OWNER, key)["owner"]
+    original = bulletin.index(db, OTHER)["items"][0]
+    t = db.get(forum.Topic, key)
+    ts = datetime(2024, 1, 1, tzinfo=UTC)
+    for n in range(18):
+        clone = forum.Topic(
+            id=f"{n:032x}",
+            source={**t.source, "label": "专题组", "question": f"Topic%_{n}"},
+            version=5,
+            shared=True,
+            owner=OWNER.id,
+            updated=forum.now(),
+        )
+        db.add(clone)
+        db.flush()
+        for i in range(3 if n == 17 else 4):
+            db.add(
+                forum.Entry(
+                    topic=clone.id,
+                    seq=i + 1,
+                    kind="posted",
+                    data={"role": str(i)},
+                    at=ts + timedelta(days=n, minutes=i),
+                )
+            )
+        db.add(
+            forum.Entry(
+                topic=clone.id,
+                seq=5,
+                kind="rejected",
+                data={"role": "private"},
+                at=forum.now() + timedelta(days=2),
+            )
+        )
+    db.commit()
+    catalog = bulletin.index(db, OTHER)
+    assert catalog["total"] == 18 and len(catalog["items"]) == 16
+    assert catalog["items"][0] == original
+    assert catalog["items"][1]["last_author"] == "3"
+    assert catalog["items"][1]["author"] == "0" and catalog["items"][1]["replies"] == 3
+    assert len(bulletin.index(db, OTHER, page=2)["items"]) == 2
+    assert bulletin.index(db, OTHER, section="专题组")["total"] == 17
+    assert bulletin.index(db, OTHER, query="topic%_0")["total"] == 1
+    assert bulletin.index(db, OTHER, query="Topic__0")["total"] == 0
+    assert "private" not in json.dumps(catalog)
+    with pytest.raises(HTTPException):
+        bulletin.thread(db, OTHER, f"{17:032x}")
+    db.add(
+        forum.Entry(
+            topic=f"{0:032x}",
+            seq=6,
+            kind="posted",
+            data={"role": "new"},
+            at=forum.now() + timedelta(days=1),
+        )
+    )
+    db.get(forum.Topic, f"{0:032x}").version = 6
+    db.commit()
+    assert bulletin.index(db, OTHER)["items"][0]["last_author"] == "new"
+    assert bulletin.index(db, OTHER, sort="created")["items"][0] == original
+    assert len(calls) == 4
+
+
+def test_forum_member_http_scope(setup_forum):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.api.v1 import agent_forum as routes
+
+    db, calls = setup_forum
+    key, seq = start(db)
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    for table in (forum.Topic.__table__, forum.Entry.__table__):
+        table.create(engine)
+    reader_db = sessionmaker(bind=engine)()
+    api = FastAPI()
+    api.include_router(routes.router, prefix="/forum")
+    api.dependency_overrides[routes.get_db] = lambda: reader_db
+    with TestClient(api) as http:
+        assert http.get("/forum/topics").status_code in (401, 403)
+        assert http.get(f"/forum/topics/{key}").status_code in (401, 403)
+        api.dependency_overrides[routes.get_current_user] = lambda: OTHER
+        assert http.get(f"/forum/topics/{key}").status_code == 404
+        assert http.get("/forum/topics?page=0").status_code == 422
+        assert http.get("/forum/topics?sort=random").status_code == 422
+        assert not calls
+        forum.run(key, seq)
+        db.expire_all()
+        reader_db.merge(db.get(forum.Topic, key))
+        for entry in db.query(forum.Entry):
+            reader_db.merge(entry)
+        reader_db.commit()
+        result = http.get("/forum/topics")
+        assert result.headers["cache-control"] == "private, no-store"
+        assert result.json()["total"] == 1 and not result.json()["owner"]
+        assert http.get(f"/forum/topics/{key}").json()["posts"][0]["body"] == WORDS[0]
+        assert (
+            http.post("/forum", json={"id": key, "action": "reply", "version": 1}).status_code
+            == 403
+        )
+        assert len(calls) == 4
+    reader_db.close()
+    engine.dispose()

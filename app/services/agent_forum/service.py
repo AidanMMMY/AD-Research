@@ -127,28 +127,34 @@ def published():
 
 
 def highlights(db):
-    rows = db.scalars(
-        select(Topic).where(published()).order_by(Topic.updated.desc(), Topic.id).limit(3)
-    ).all()
-    if not rows:
-        return []
-    # Only the last follow-up question is needed. Never serialize the operator trail.
-    questions = dict(
-        db.execute(
-            select(Entry.topic, Entry.data)
-            .where(Entry.topic.in_([t.id for t in rows]), Entry.kind == "posted")
-            .order_by(Entry.seq)
-        ).all()
+    # Use the last published floor, excluding retries and operator actions.
+    latest = (
+        select(Entry.topic, func.max(Entry.seq).label("last"))
+        .where(Entry.kind == "posted")
+        .group_by(Entry.topic)
+        .having(func.count() >= len(protocol.ROLES))
+        .subquery()
+    )
+    rows = db.execute(
+        select(Topic, Entry)
+        .select_from(Topic)
+        .join(latest, latest.c.topic == Topic.id)
+        .join(Entry, (Entry.topic == Topic.id) & (Entry.seq == latest.c.last))
+        .where(Topic.shared.is_(True))
+        .order_by(Entry.at.desc(), Topic.id)
+        .limit(3)
     )
     return [
         {
             "id": t.id,
             "title": t.source["question"],
             "label": t.source["label"],
-            "next": questions[t.id]["next"] or questions[t.id]["body"][:100],
-            **({"comment": True} if not questions[t.id]["next"] else {}),
+            "role": entry.data.get("role"),
+            "at": iso(entry.at),
+            "next": entry.data["next"] or entry.data["body"][:100],
+            **({"comment": True} if not entry.data["next"] else {}),
         }
-        for t in rows
+        for t, entry in rows
     ]
 
 
