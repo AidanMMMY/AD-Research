@@ -86,7 +86,7 @@ const HEADLINE_CODES: Record<string, string[]> = {
   us: ['us_cpi', 'us_unrate', 'us_fed_funds', 'us_dgs10', 'us_vix'],
   // eu_unrate 已于 2026-08-02 退役（FRED 下架 OECD 失业率族且无 Eurostat 替代）
   eu: ['eu_cpi', 'eu_ecb_deposit_rate', 'eu_gdp'],
-  cn: ['gdp_yoy', 'cpi_yoy', 'ppi_yoy', 'm2_yoy', 'pmi_manufacturing', 'shibor_3m'],
+  cn: ['gdp_ytd_yoy', 'gdp_yoy', 'cpi_yoy', 'ppi_yoy', 'm2_yoy', 'pmi_manufacturing', 'shibor_3m'],
   global: [
     'global_sp500', 'global_nasdaq', 'global_dow', 'global_dxy',
     'global_brent', 'global_wti', 'global_shcomp', 'global_hsi',
@@ -144,7 +144,7 @@ export default function Macro() {
   const description = useMemo(() => {
     switch (region) {
       case 'cn':
-        return '由 akshare 抓取 NBS / PBOC / SHIBOR 等公开数据，覆盖 GDP / CPI / PPI / M2 / PMI / SHIBOR / 存款准备金率 等关键指标。每个工作日 09:30 北京时间自动刷新。';
+        return '按指标列出来源与最新期。GDP 单季与年内累计分别展示，CPI 同比与环比请分开比较。每个工作日北京时间 09:30 检查更新。';
       case 'eu':
         return '由 FRED 提供欧元区宏观指标，覆盖 GDP / CPI / 失业率 / 欧央行政策利率 等关键指标。随美国宏观刷新任务每个工作日 03:00 北京时间自动刷新。';
       case 'global':
@@ -174,6 +174,14 @@ export default function Macro() {
     }
   };
 
+  function macroBasis(row: MacroIndicatorItem) {
+    if (row.region !== 'cn') return row.code;
+    if (row.code === 'cpi_yoy') return row.source === 'akshare' ? '月环比' : '同比';
+    if (row.code === 'cpi_mom') return '月环比';
+    if (row.code === 'gdp_ytd_yoy') return '年内累计同比';
+    if (row.code === 'gdp_yoy') return '单季同比';
+    return row.code;
+  }
   // ── Table columns ──
   const columns: ColumnsType<MacroIndicatorItem> = [
     {
@@ -185,7 +193,7 @@ export default function Macro() {
       render: (name: string, row) => (
         <Space direction="vertical" size={0}>
           <Text strong>{name}</Text>
-          <Text type="secondary" className="ad-text-xs">{row.source} · {row.code === 'cpi_yoy' && row.region === 'cn' ? '月环比' : row.code}</Text>
+          <Text type="secondary" className="ad-text-xs">{row.source} · {macroBasis(row)}</Text>
           {!isMobile && row.name_en && (
             <Text type="secondary" className="ad-text-xs">
               {row.name_en}

@@ -14,6 +14,7 @@ const original: Record<string, string> = {
 export default function Evidence({ report }: {report: CninfoReportDetail}) {
   const [keyword, setKeyword] = useState('');
   const [input, setInput] = useState('');
+  const [picks, setPicks] = useState<{term:string; page:number|null; excerpt:string}[]>([]);
   const info = report.evidence;
   const hits = useQuery({
     queryKey: ['filing-evidence', report.id, keyword, info?.sha256],
@@ -55,10 +56,21 @@ export default function Evidence({ report }: {report: CninfoReportDetail}) {
     {info.has_text && <>
       <p>提取公司资料 · 先定位原文，再选择摘录核对</p>
       <div className="ad-flex ad-flex-wrap ad-gap-2 ad-mb-2">
-        {['主营业务','收入构成','主要客户','风险因素'].map(term =>
+        {['主营业务','收入构成','主要客户','主要供应商','研发投入','海外','风险因素'].map(term =>
           <button key={term} type="button" className="ad-status-chip" aria-pressed={keyword===term}
             onClick={()=>{setKeyword(term);setInput(term);}}>{term}</button>)}
       </div>
+      {!!picks.length && <div className="issuer-notes">
+        <strong>公司资料 · 已选 {picks.length} / 6 段</strong>
+        <p>同一份披露内可跨关键词收集。关闭报告时清空，不自动调用模型。</p>
+        {picks.map((pick,i)=><div key={i}>
+          <span>{pick.term} · {pick.page == null ? '页码未核' : '第 '+pick.page+' 页'} · {pick.excerpt.slice(0,48)}…</span>
+          <button type="button" onClick={()=>setPicks(rows=>rows.filter(x=>x!==pick))}>移除</button>
+        </div>)}
+        <ReviewDraft label="整理公司资料" question="根据所选披露整理业务、产品、收入来源、客户与供应商、研发、海外经营及风险。保留单位、期间和合并范围，未覆盖的项标为未知。"
+          evidence={picks.map(p=>report.ts_code+' · '+report.announcement_title+' · 公告 '+report.announcement_id+
+            (p.page == null ? ' · 页码未核' : ' · 第 '+p.page+' 页')+' · '+p.term+' · '+p.excerpt)} />
+      </div>}
       <Input.Search aria-label="检索本篇" placeholder={info.indexed ? '在 PDF 文字层中查找' : '在已存文本中查找'}
         allowClear value={input} maxLength={64} onChange={e => {setInput(e.target.value); setKeyword('');}}
         onSearch={v => setKeyword(v.trim())} enterButton="查找" />
@@ -69,7 +81,12 @@ export default function Evidence({ report }: {report: CninfoReportDetail}) {
           <>{info.indexed ? '每页首处，最多 12 页' : '仅显示首处命中，页码未知'}
             {hits.data.map((hit,i) => <blockquote key={i}>
               {hit.page != null && <strong>第 {hit.page} 页 </strong>}{hit.excerpt}
-              <ReviewDraft label="提取公司资料" question="提取公司的业务、产品、客户与风险，只列摘录有依据的字段。注明报告期、币种、单位、合并或母公司口径。"
+              <div><button type="button" className="ad-status-chip" disabled={picks.length>=6 ||
+                picks.some(p=>p.page===hit.page && p.excerpt===hit.excerpt)}
+                onClick={()=>setPicks(rows=>[...rows,{term:keyword,...hit}])}>
+                {picks.some(p=>p.page===hit.page && p.excerpt===hit.excerpt) ? '已选入公司资料' : '选入公司资料'}
+              </button></div>
+              <ReviewDraft label="提取公司资料"  question="提取公司的业务、产品、客户与风险，只列摘录有依据的字段。注明报告期、币种、单位、合并或母公司口径。"
                 evidence={[report.ts_code+' · '+report.announcement_title+' · 公告 '+report.announcement_id+
                   (hit.page != null ? ' · 第 '+hit.page+' 页' : ' · 页码未核')+' · 仅片段，完整性待核。'+hit.excerpt]} />
             </blockquote>)}</>)}

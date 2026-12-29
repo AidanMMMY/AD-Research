@@ -1,5 +1,6 @@
-"""Bounded, serialized public-news translation. Only original titles from discovery feeds."""
+"""Bounded public-news translation. Discovery feeds contribute titles only."""
 
+import hashlib
 import html
 import json
 import os
@@ -102,22 +103,49 @@ def pending(db, now):
     # A 23-minute cycle avoids locking a given hour to a specific language lane.
     minutes = now.toordinal() * 1440 + now.hour * 60 + now.minute
     upper = now - timedelta(hours=1 + minutes % 23)
-    middle = query.where(
-        N.published_at >= upper - timedelta(hours=1), N.published_at < upper
-    ).order_by(N.published_at.desc(), N.id.desc()).limit(60)
-    newest = query.order_by(N.published_at.desc(), N.id.desc()).limit(160)
+    middle = (
+        query.where(N.published_at >= upper - timedelta(hours=1), N.published_at < upper)
+        .order_by(N.published_at.desc(), N.id.desc())
+        .limit(60)
+    )
+    newest = query.order_by(N.published_at.desc(), N.id.desc()).limit(120)
     older = query.order_by(N.published_at, N.id).limit(60)
+    # Keep title-only arrivals from filling every SQL window. Alternate the
+    # reserve across both ends without coupling to the four-minute Korean lane.
+    body_queue = query.where(N.title_zh.isnot(None))
+    if now.minute % 3 == 0:
+        body_queue = body_queue.order_by(N.published_at, N.id)
+    else:
+        body_queue = body_queue.order_by(N.published_at.desc(), N.id.desc())
+    bodies = list(db.execute(body_queue.limit(40)))
     recent = list(db.execute(newest))
     back = list(db.execute(older))
     sample = list(db.execute(middle))
     if now.minute % 5 == 0:
-        return back + recent + sample
+        return back + recent + sample + bodies
     if now.minute % 5 == 2:
-        return sample + recent + back
-    return recent + sample + back
+        return sample + recent + back + bodies
+    return recent + sample + back + bodies
 
 
-def _body_order(ids, rows, used):
+def _candidate_ids(ready):
+    # Keep both queues represented in the bounded full-row fetch. Reclaim
+    # unused slots for the other queue, retaining the clock's priority order.
+    titles = [r.id for r in ready if r.title_zh is None]
+    bodies = [r.id for r in ready if r.title_zh is not None]
+    return (bodies[:12] + titles + bodies[12:])[:35]
+
+
+def _defer_rejected(state, targets, signature=None):
+    with suppress(RedisError), state.pipeline() as pipe:
+        if signature:
+            pipe.set(signature, "batch_422", ex=6 * 3600, nx=True)
+        for row_id in targets:
+            pipe.set(PREFIX + str(row_id), "batch_422", ex=900, nx=True)
+        pipe.execute()
+
+
+def _body_order(ids, rows, used, *, priority_taken=False):
     # Give the rotating queue's first eligible story the same place as before.
     # Only fill the remaining space shortest-first. No additional provider calls.
     first = []
@@ -129,7 +157,7 @@ def _body_order(ids, rows, used):
         length = len(html.unescape(source(row)).strip())
         if not length or length > 16000 or (used and used + length > 5800):
             continue
-        if not first:
+        if not first and not priority_taken:
             first.append(i)
         else:
             rest.append((i, length))
@@ -152,11 +180,11 @@ def run_batch():
             return (r.language or "").lower().split("-")[0] == "ko"
 
         prefer_ko = now.minute % 4 == 1
-        ready.sort(key=lambda r: (korean(r) != prefer_ko, r.title_zh is not None))
+        ready.sort(key=lambda r: korean(r) != prefer_ko)
         if not ready:
             return {"written": 0, "fetched": 0}
         lane = korean(ready[0])
-        ids = [r.id for r in ready if korean(r) == lane][:35]
+        ids = _candidate_ids([r for r in ready if korean(r) == lane])
         rows = {
             r.id: r
             for r in db.scalars(
@@ -183,13 +211,25 @@ def run_batch():
         material = {}
         targets = {}
         size = 0
-        for key in ("title", "body"):
+        # One priority body gets first use of the same request every third
+        # minute. Fill remaining space with titles, then shorter bodies.
+        mixed = any(not row.title_zh for row in rows.values())
+        body_first = mixed and now.minute % 3 == 0
+        priority_taken = False
+        phases = ("priority", "title", "body") if body_first else ("title", "body")
+        for phase in phases:
             if len(material) >= 24:
                 break
-            candidates = ids if key == "title" else _body_order(ids, rows, size)
+            key = "body" if phase == "priority" else phase
+            candidates = (
+                ids
+                if key == "title"
+                else _body_order(ids, rows, size, priority_taken=priority_taken)
+            )
+            added = 0
             for i in candidates:
                 row = rows.get(i)
-                if row is None:
+                if row is None or key in targets.get(i, {}):
                     continue
                 if key == "title":
                     raw = row.title if not row.title_zh else None
@@ -202,9 +242,10 @@ def run_batch():
                 val = html.unescape(raw).strip()
                 if not val or len(val) > 16000:
                     continue
-                if size + len(val) > 5800 and (size or key == "title"):
+                # The 16k single-body allowance is only for a body-only batch.
+                if size + len(val) > 5800 and (size or key == "title" or phase == "priority"):
                     continue
-                if len(material) >= (16 if key == "title" else 24):
+                if len(material) >= 24 or (key == "title" and added >= 16):
                     break
                 if i not in targets and not locks.enter_context(
                     redis_lock(f"news_translate:{i}", expire_seconds=150)
@@ -213,9 +254,20 @@ def run_batch():
                 targets.setdefault(i, {})[key] = raw
                 material[key[0] + str(i)] = val
                 size += len(val)
+                added += 1
+                if phase == "priority":
+                    priority_taken = True
+                    break
         db.rollback()
         if not material:
             return {"fetched": 0, "written": 0}
+        # A changed source or regrouped request can proceed after row backoff.
+        # Never keep rejected text in Redis or infer which field caused a 422.
+        digest = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+        signature = PREFIX + "batch:" + digest
+        if state.get(signature) == "batch_422":
+            _defer_rejected(state, targets)
+            return {"skipped": True, "skip_reason": "repeated_batch_422", "written": 0}
         provider = MiniMaxProvider(translation_language="ko" if lane else "und")
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
@@ -238,10 +290,7 @@ def run_batch():
             # A 422 can reject an entire request without identifying a bad field.
             # Keep the shared provider pause. Rotate only submitted rows for one
             # short interval instead of immediately replaying them on recovery.
-            with suppress(RedisError), state.pipeline() as pipe:
-                for row_id in targets:
-                    pipe.set(PREFIX + str(row_id), "batch_422", ex=900, nx=True)
-                pipe.execute()
+            _defer_rejected(state, targets, signature)
             raise
         except _DuplicateKey:
             duplicate_keys = invalid_response = 1
@@ -251,6 +300,7 @@ def run_batch():
             decoded = {}
         saved = titles = bodies = 0
         rejections = Counter()
+        number_errors = Counter()
         for row in db.scalars(
             select(N)
             .where(N.id.in_(targets))
@@ -266,6 +316,8 @@ def run_batch():
                 reason = _rejection(material[field], text)
                 if reason:
                     rejections[reason] += 1
+                    if reason == "numbers":
+                        number_errors[key] += 1
                     continue
                 if key == "title" and raw == row.title and not row.title_zh and len(text) <= 1000:
                     row.title_zh = text.strip()
@@ -284,6 +336,11 @@ def run_batch():
             saved += int(changed)
             if not changed:
                 state.set(PREFIX + str(row.id), "recheck", ex=6 * 3600)
+            elif len(targets[row.id]) == 2 and (
+                not row.title_zh or not row.translated_zh or translation_is_stale(row)
+            ):
+                # A valid sibling field must not immediately requeue a failed one.
+                state.set(PREFIX + str(row.id), "partial", ex=900, nx=True)
         db.commit()
         trial.record_output("news_translate", len(targets), saved)
         # One row can write two fields. Keep field counts separate from
@@ -296,6 +353,9 @@ def run_batch():
             "bodies": bodies,
             "titles_requested": requested,
             "bodies_requested": len(material) - requested,
+            "body_first": int(next(iter(material)).startswith("b")),
+            "title_number_errors": number_errors["title"],
+            "body_number_errors": number_errors["body"],
             "invalid_response": invalid_response,
             "fields_missing": len(material) - len(decoded),
             "fields_rejected": rejections.total(),

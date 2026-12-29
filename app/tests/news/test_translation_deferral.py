@@ -127,3 +127,89 @@ def test_batch_fills_around_priority_without_extra_calls(
     assert list(json.loads(provider.complete.call_args.args[0])) == ["b1", "b4", "b3"]
     assert result["written"] == result["bodies"] == 3
     assert not rows[1].translated_zh
+
+
+def _queue(db, monkeypatch, redis, now):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.replace(tzinfo=tz)
+
+    monkeypatch.setattr(bt, "datetime", Clock)
+    monkeypatch.setattr(bt, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr(bt, "enabled", lambda: True)
+    monkeypatch.setattr(bt, "redis_lock", lambda *a, **kw: nullcontext(True))
+    monkeypatch.setattr(bt, "get_redis_client", lambda: redis)
+    monkeypatch.setattr(bt.trial, "request_kind", lambda: "news_translate")
+    monkeypatch.setattr(bt.trial, "preflight_blocked", lambda: False)
+    monkeypatch.setattr(bt.trial, "record_output", Mock())
+    provider = Mock()
+    monkeypatch.setattr(bt, "MiniMaxProvider", lambda **kw: provider)
+    return provider
+
+
+def _story(i, when, **kw):
+    return bt.N(
+        id=i,
+        title="News",
+        language="en",
+        source="wire",
+        source_id=str(i),
+        url_hash=str(i),
+        url="https://example.org",
+        published_at=when,
+        fetched_at=when,
+        **kw,
+    )
+
+
+def test_older_body_survives_saturated_title_windows(db_session, monkeypatch, _isolated_test_redis):
+    now = datetime(2026, 12, 29, 1, 3)
+    provider = _queue(db_session, monkeypatch, _isolated_test_redis, now)
+    db_session.add_all(_story(i, now) for i in range(1, 201))
+    db_session.add_all(_story(i, now - timedelta(hours=23)) for i in range(201, 301))
+    db_session.add(_story(301, now - timedelta(hours=9), title_zh="新闻", body="a" * 5790))
+    db_session.commit()
+    provider.complete.return_value = '{"b301":"译文"}'
+    result = bt.run_batch()
+    assert result["bodies"] == result["body_first"] == 1
+    assert len(bt.pending(db_session, now)) <= 280
+    assert provider.complete.call_count == 1
+    submitted = json.loads(provider.complete.call_args.args[0])
+    assert list(submitted)[0] == "b301" and sum(map(len, submitted.values())) <= 5800
+    assert result["titles_requested"] == 2
+
+
+def test_no_unchanged_422_replay_after_row_pause(db_session, monkeypatch, _isolated_test_redis):
+    now = datetime(2026, 12, 29, 1, 4)
+    cache = _isolated_test_redis
+    provider = _queue(db_session, monkeypatch, cache, now)
+    db_session.add(_story(1, now))
+    db_session.commit()
+    provider.complete.side_effect = bt.trial.BatchRejected("422")
+    with pytest.raises(bt.trial.BatchRejected):
+        bt.run_batch()
+    cache.delete(bt.PREFIX + "1")
+    assert bt.run_batch()["skip_reason"] == "repeated_batch_422"
+    assert provider.complete.call_count == 1
+    cache.delete(bt.PREFIX + "1")
+    db_session.get(bt.N, 1).title = "Correction"
+    db_session.commit()
+    provider.complete.side_effect = None
+    provider.complete.return_value = '{"t1":"更正"}'
+    assert bt.run_batch()["titles"] == 1
+    assert provider.complete.call_count == 2
+
+
+def test_failed_numbers_are_deferred_even_when_title_succeeds(
+    db_session, monkeypatch, _isolated_test_redis
+):
+    now = datetime(2026, 12, 29, 1, 4)
+    provider = _queue(db_session, monkeypatch, _isolated_test_redis, now)
+    db_session.add(_story(1, now, body="Sales -3%"))
+    db_session.commit()
+    provider.complete.return_value = '{"t1":"新闻","b1":"销售额3%"}'
+    result = bt.run_batch()
+    assert result["titles"] == result["body_number_errors"] == 1 and result["bodies"] == 0
+    assert bt.run_batch()["written"] == 0 and provider.complete.call_count == 1
+    assert db_session.get(bt.N, 1).translated_zh is None

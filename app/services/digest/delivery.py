@@ -74,7 +74,7 @@ def _approved(db, row):
         ):
             return False
         meta = digest.data_snapshot_json or {}
-        if meta.get("scope") != PUBLIC_SCOPE or meta.get("edition") != "m3_daily":
+        if meta.get("scope") != PUBLIC_SCOPE or meta.get("edition") != "m3_daily" or meta.get("coverage_gaps"):
             return False
     else:
         from app.services.digest.revisions import current_edition

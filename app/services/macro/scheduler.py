@@ -20,23 +20,26 @@ from app.core.etl_log_helper import record_etl
 logger = logging.getLogger(__name__)
 
 
-# Indicator → provider method map. Keep alphabetical so adding a new
-# one is a trivial diff.  Each tuple is ``(code_prefix, fn)``; the
-# provider method already returns ``list[dict]`` shaped as the service
-# expects.
+# Keep the old AkShare source intact for historical release dates. Do not
+# splice those dates into the new economic-period series, even on a source outage.
 def _provider_methods(provider):
+    from functools import partial
+
+    from app.data.providers.china_observations import eastmoney, shibor
+
     return [
-        ("gdp", provider.fetch_china_macro_gdp),
-        ("cpi", provider.fetch_china_macro_cpi),
-        ("ppi", provider.fetch_china_macro_ppi),
-        ("m2", provider.fetch_china_macro_m2),
-        ("pmi", provider.fetch_china_macro_pmi),
-        ("shibor", provider.fetch_china_macro_shibor),
-        ("rrr", provider.fetch_china_macro_rrr),
+        ("gdp", "akshare", provider.fetch_china_macro_gdp),  # single-quarter growth
+        ("gdp_ytd", "eastmoney", partial(eastmoney, "GDP")),
+        ("cpi", "eastmoney", partial(eastmoney, "CPI")),
+        ("ppi", "akshare", provider.fetch_china_macro_ppi),
+        ("m2", "eastmoney", partial(eastmoney, "CURRENCY_SUPPLY")),
+        ("pmi", "eastmoney", partial(eastmoney, "PMI")),
+        ("shibor", "tushare", shibor),
+        ("rrr", "akshare", provider.fetch_china_macro_rrr),
     ]
 
 
-@record_etl("china_macro_daily", source="akshare")
+@record_etl("china_macro_daily", source="multi_source")
 def run_china_macro_refresh() -> dict[str, Any]:
     """Fetch latest China macro indicators and upsert into macro_indicator.
 
@@ -53,6 +56,8 @@ def run_china_macro_refresh() -> dict[str, Any]:
     """
     from app.core.database import SessionLocal
     from app.data.providers.akshare_provider import AkshareProvider
+    from app.data.providers.china_observations import GDP_VINTAGE, nbs_quarterly_gdp
+    from app.models.macro import MacroIndicator
     from app.services.macro_service import MacroDataService
 
     provider = AkshareProvider()
@@ -61,6 +66,10 @@ def run_china_macro_refresh() -> dict[str, Any]:
     db = SessionLocal()
     try:
         service = MacroDataService(db)
+        if not db.query(MacroIndicator.id).filter_by(
+            region="cn", code="gdp_yoy", source="nbs", period=GDP_VINTAGE
+        ).first():
+            methods.append(("gdp_nbs", "nbs", nbs_quarterly_gdp))
         per_series: dict[str, dict[str, int]] = {}
         failed: list[str] = []
         empty: list[str] = []
@@ -68,12 +77,12 @@ def run_china_macro_refresh() -> dict[str, Any]:
         total_fetched = 0
         total_written = 0
 
-        for name, fn in methods:
+        for name, source, fn in methods:
             try:
                 observations = fn() or []
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning(
-                    "[china_macro_refresh] %s fetch raised: %s", name, exc
+                    "[china_macro_refresh] %s fetch raised: %s", name, type(exc).__name__
                 )
                 failed.append(name)
                 continue
@@ -89,7 +98,7 @@ def run_china_macro_refresh() -> dict[str, Any]:
             try:
                 written = service.upsert_observations(
                     region="cn",
-                    source="akshare",
+                    source=source,
                     observations=observations,
                 )
             except Exception as exc:  # pragma: no cover - defensive

@@ -132,3 +132,50 @@ def test_ads_admission(db_session: Session, monkeypatch):
         apply_batch(db_session, {"NIO.US": quote("NIO.US")}, NOW, admit_ads=True)
     with pytest.raises(ValueError, match="batch_limit"):
         apply_batch(db_session, {**batch, "NIO.US": quote("NIO.US")}, NOW, admit_ads=True)
+
+
+def test_reviewed_common_stocks_accept_only_matching_local_short_name(db_session):
+    from app.services.venues import STOCKS
+
+    common = sorted(code for code, item in INSTRUMENTS.items() if item["kind"] == "COMMON")
+    assert {"AMZN.US", "ADBE.US", "COST.US", "AMD.US", "JNJ.US"}.issubset(common)
+    for code in common:
+        row = ETFInfo(
+            code=code, name=STOCKS[code][1], market="US", instrument_type="STOCK", currency="USD"
+        )
+        db_session.add(row)
+        db_session.flush()
+        assert apply_batch(db_session, {code: quote(code)}, NOW)[code] == "updated"
+        assert row.us_profile["issuer"] == INSTRUMENTS[code]["name"]
+        assert row.us_profile["kind"] == "COMMON"
+    assert not db_session.query(InstrumentDailyBar).count()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"security": "Amazon.com, Inc. - Preferred Stock"}, {"name": "Amazon"}, {"venue": "NYSE"}],
+)
+def test_reject_class_or_listing_directory_mismatch(monkeypatch, change):
+    from app.services.us_profile import eligible
+
+    monkeypatch.setitem(INSTRUMENTS, "AMZN.US", INSTRUMENTS["AMZN.US"] | change)
+    with pytest.raises(ValueError, match="unreviewed_directory"):
+        eligible("AMZN.US", NOW)
+
+
+def test_plan_excludes_ads_unmanaged_and_existing_profiles(db_session, stock):
+    from app.services.us_profile import plan_common
+
+    planned = plan_common(db_session, NOW)
+    assert planned["next_missing_batch"] == [stock.code]
+    assert not ADS.intersection(planned["blocked"])
+    apply_batch(db_session, {stock.code: quote()}, NOW)
+    db_session.flush()
+    after = plan_common(db_session, NOW)
+    assert after["next_missing_batch"] == []
+    assert list(after["quote_times"]) == [stock.code]
+    stock.us_profile = stock.us_profile | {"issuer": "Former Inc."}
+    db_session.flush()
+    assert stock.code in plan_common(db_session, NOW)["blocked"]
+    with pytest.raises(ValueError, match="unverified_prior_profile"):
+        apply_batch(db_session, {stock.code: quote()}, NOW)

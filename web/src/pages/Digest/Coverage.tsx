@@ -37,6 +37,12 @@ export default function Coverage({report}: {report: DigestReport}) {
       ? `全部 ${failed.length} 节生成失败，暂无有效正文`
       : `${failed.length} 节生成失败 · ${failed.map(s => s.title).join('、')}`}</strong> :
       complete ? <strong>{sections.length} 节正文齐全</strong> : null}
+    {meta?.correction && <span className="digest-edit-note">
+      {meta.correction.status === 'adopted'
+        ? '已采用修订稿 · 修订后通过三轮复核'
+        : meta.correction.status === 'held' ? '修订稿未通过复核 · 保留原稿' : '修订未完成 · 保留原稿'}
+      {meta.correction.glm_used && ' · 智谱参与校对'}
+    </span>}
     {gaps.size > 0 && <span>数据覆盖不足 · {[...gaps].join('、')}</span>}
     {manual && <span>公开数据补充版 · 未使用自动模型撰稿</span>}
     {automated && <span>{meta.repaired ? '当日补生成 · 原失败记录已保留' : '自动生成'} · 仅用公开资料</span>}

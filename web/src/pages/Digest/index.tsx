@@ -1,6 +1,6 @@
 import { dailyMaterial } from './ReviewBrief';
 import Notebooks from './Notebooks';
-import OpportunityRadar, { ReviewTrail, periods, parsePeriod } from './OpportunityRadar';
+import OpportunityRadar, { LocalReview, ReviewTrail, periods, parsePeriod } from './OpportunityRadar';
 import Coverage from './Coverage';
 import Reading from './Reading';
 import { useEffect, useMemo, useState } from 'react';
@@ -296,6 +296,7 @@ function DailyEdition() {
               <span>研究简报 / 北京时间 06:30 定时</span>
             </div>
             <h1 className="digest-hero__title">{report.title}</h1>
+            {!allFailed && report.summary_md && <LocalReview review={report.data_snapshot_json?.review} item="summary" />}
             {!allFailed && report.summary_md && (
               <div className="digest-hero__summary prose-reading">
                 <Markdown source={digestMarkdown(report.summary_md)} />
@@ -344,6 +345,8 @@ function DailyEdition() {
                 <section key={sec.anchor} id={sec.anchor} className="digest-section">
                   <div className="digest-copy">
                   <h2 className="digest-section__title">{sec.title}</h2>
+                  <LocalReview review={report.data_snapshot_json?.review}
+                    item={report.sections_json?.find(s => s.title === sec.title)?.key} />
                   {report.data_snapshot_json?.sector_erratum?.notice && /板块|今日关注/.test(sec.title) && (
                     <p className="digest-correction" role="note">
                       本节保留原稿。板块近一个月回报和相对强度的原始单位有误，请以页首勘误为准。

@@ -58,6 +58,7 @@ export interface DigestReport {
   sections_json: DigestSection[];
   data_snapshot_json?: {
     edition?: string;
+    correction?: {status: string; items: string[]; glm_used: boolean};
     coverage_gaps?: string[];
     news_sample?: { timezone: string; high: number; supplement: number };
     sector_erratum?: { notice: string; corrected_at: string; trade_date: string; returns?: Record<string, number> };

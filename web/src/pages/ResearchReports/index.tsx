@@ -3,7 +3,7 @@ import PrivateCopy from './PrivateCopy';
 import './reader.css';
 import { ResearchLinks, Retry } from '@/components/workflow/ResearchTools';
 import { useAuthStore } from '@/stores/auth';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
@@ -691,6 +691,10 @@ export default function ResearchReports() {
               <span>目录来源 · {detail.source === 'eastmoney' ? '东方财富' :
                 detail.source === 'tushare_report_rc' ? 'Tushare 盈利预测' + (detail.pdf_url ? ' · 原文链接来自东方财富' : '') : detail.source}</span>
             </div>
+            {/^[0-9]{6}\.(SH|SZ)$/.test(detail.ts_code) && <div className="sellside-actions">
+              <Link to={'/cninfo-reports?symbol='+encodeURIComponent(detail.ts_code)}>对照公司披露 →</Link>
+              <Link to={'/instruments/'+encodeURIComponent(detail.ts_code)}>查看标的与行情 →</Link>
+            </div>}
             {detailOpen && <PrivateCopy reportId={detail.id}/>}
             <section>
               <h3>AI 目录导读</h3>

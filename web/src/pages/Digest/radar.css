@@ -86,8 +86,8 @@
   border-color: var(--color-error);
   background: var(--color-error-dim);
 }
-.radar-verdict strong { color: var(--color-warning); }
-.radar-verdict[data-verdict="conflict"] strong { color: var(--color-error); }
+.radar-verdict > p > strong { color: var(--color-warning); }
+.radar-verdict[data-verdict="conflict"] > p > strong { color: var(--color-error); }
 .radar-verdict[data-verdict="pass"] summary { color: var(--color-success); }
 .radar-verdict > p { margin: 0; }
 .radar-verdict summary {
@@ -136,3 +136,16 @@
   border-inline-start: 2px solid var(--accent); margin-block: 12px;
   padding-inline-start: 12px; color: var(--text-primary); overflow-wrap: anywhere;
 }
+
+.review-extra[data-assessment="pass"] > strong { color: var(--color-success); }
+.review-extra[data-assessment="conflict"] > strong { color: var(--color-error); }
+.review-extra[data-assessment="unknown"] > strong { color: var(--color-warning); }
+
+:is(.digest-hero, .digest-copy) .radar-verdict {
+  margin-block: 12px 16px;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.digest-edit-note { color: var(--text-primary); }

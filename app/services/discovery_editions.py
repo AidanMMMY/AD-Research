@@ -113,6 +113,7 @@ def build(db: Session, market: str, week: date) -> dict:
     }
     records = []
     excluded = Counter()
+    coverage = dict.fromkeys(days, 0)
     if days:
         actions = set(
             db.scalars(
@@ -126,7 +127,12 @@ def build(db: Session, market: str, week: date) -> dict:
             batch = codes[start : start + 200]
             grouped = {code: [] for code in batch}
             stmt = (
-                select(Bar.etf_code, cast(Bar.close, Float), cast(Bar.adj_factor, Float))
+                select(
+                    Bar.etf_code,
+                    Bar.trade_date,
+                    cast(Bar.close, Float),
+                    cast(Bar.adj_factor, Float),
+                )
                 .where(
                     Bar.etf_code.in_(batch),
                     Bar.trade_date.in_(days),
@@ -137,7 +143,8 @@ def build(db: Session, market: str, week: date) -> dict:
                 )
                 .order_by(Bar.etf_code, Bar.trade_date)
             )
-            for code, close, factor in db.execute(stmt):
+            for code, day, close, factor in db.execute(stmt):
+                coverage[day] += 1
                 grouped[code].append((close, factor))
             for code, observations in grouped.items():
                 if len(observations) != 64:
@@ -162,8 +169,14 @@ def build(db: Session, market: str, week: date) -> dict:
                 )
     # Insufficient breadth makes a percentile particularly misleading.
     reason = None
+    gaps = [day.isoformat() for day, count in coverage.items() if not count]
     if not days:
         reason = "该市场本周休市"
+    elif not universe:
+        reason = "缺少活跃股票目录，暂停排名"
+    elif gaps:
+        listed = "、".join(gaps[:8]) + (" 等" if len(gaps) > 8 else "")
+        reason = f"{len(gaps)} 个交易日全体样本缺有效量价或因子（{listed}），暂停排名"
     elif len(records) < 10 or len(records) * 2 < len(universe):
         reason = "可比较样本不足 10 只或不足目录一半，暂停排名"
     return {
@@ -173,31 +186,37 @@ def build(db: Session, market: str, week: date) -> dict:
         "excluded": dict(excluded),
         "reason": reason,
         "dates": [d.isoformat() for d in days],
+        "valid_bars_by_date": {day.isoformat(): count for day, count in coverage.items()},
         "method": "取刊发时平台活跃股票，限同市场连续 64 个真实交易日，成交量、收盘价及因子均为正。以末日因子归一化，剔除已登记公司行动、单日绝对涨跌超过 35% 或无波动样本。波动用最近 60 个日收益的样本标准差乘 √252，并列同百分位。每栏最多 25 只。",
         "source": "平台日线和公司行动表 · 当期冻结。因子可能为默认值，未登记的公司行动仍需核实。未计费用、汇率与交易约束。",
         "stories": [] if reason else select_stories(records),
     }
 
 
-def publish_weekly(db: Session, *, now: datetime | None = None) -> int:
-    """Caller owns transaction. Do not regenerate or revise previous observations."""
-    now = now or datetime.now(UTC)
+def _publish_market(db: Session, market: str, now: datetime, *, require_ready: bool) -> int:
     week = previous_week(now)
+    if db.scalar(select(DiscoveryEdition.market).filter_by(market=market, week=week)):
+        return 0
+    data = build(db, market, week)
+    if require_ready and data["reason"]:
+        raise ValueError(data["reason"])
     insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
-    published = 0
-    for market in MARKETS:
-        if db.scalar(select(DiscoveryEdition.market).filter_by(market=market, week=week)):
-            continue
-        data = build(db, market, week)
-        stmt = (
-            insert(DiscoveryEdition)
-            .values(
-                market=market,
-                week=week,
-                published_at=now,
-                content=data,
-            )
-            .on_conflict_do_nothing(index_elements=["market", "week"])
-        )
-        published += db.execute(stmt).rowcount
-    return published
+    stmt = (
+        insert(DiscoveryEdition)
+        .values(market=market, week=week, published_at=now, content=data)
+        .on_conflict_do_nothing(index_elements=["market", "week"])
+    )
+    return db.execute(stmt).rowcount
+
+
+def publish_missing(db: Session, market: str, week: date, *, now: datetime) -> int:
+    """Manual catch-up only. Keep incomplete drafts out of the immutable archive."""
+    if market not in MARKETS or week != previous_week(now):
+        raise ValueError("only the latest completed week can be published")
+    return _publish_market(db, market, now, require_ready=True)
+
+
+def publish_weekly(db: Session, *, now: datetime | None = None) -> int:
+    """Scheduled publication also archives explicit no-ranking reasons."""
+    now = now or datetime.now(UTC)
+    return sum(_publish_market(db, market, now, require_ready=False) for market in MARKETS)

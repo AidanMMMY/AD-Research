@@ -52,13 +52,36 @@ def _content_chars(digest: DailyDigest) -> int:
     return len(digest.content_md or "")
 
 
+def _preview(digest: DailyDigest):
+    review = (digest.data_snapshot_json or {}).get("review") or {}
+    if review.get("status") in ("pending", "held", "restricted", "insufficient"):
+        return "本期复核尚未通过，请打开研报核对争议与原始依据。"
+    return digest.summary_md
+
+
+def _reader_snapshot(digest: DailyDigest):
+    if not digest.data_snapshot_json:
+        return None
+    snapshot = dict(digest.data_snapshot_json)
+    snapshot.pop("prior_failed_run", None)
+    # Never expose rejected drafts, private editor notes or gateway diagnostics.
+    correction = snapshot.pop("correction", None)
+    if correction:
+        snapshot["correction"] = {
+            "status": correction["status"],
+            "items": correction.get("items", []),
+            "glm_used": bool(correction.get("glm", {}).get("used")),
+        }
+    return snapshot
+
+
 def _to_list_item(digest: DailyDigest) -> DigestListItem:
     return DigestListItem(
         id=digest.id,
         report_date=digest.report_date,
         status=digest.status,
         title=digest.title or "",
-        summary_md=digest.summary_md,
+        summary_md=_preview(digest),
         content_chars=_content_chars(digest),
         created_at=digest.created_at,
     )
@@ -74,10 +97,7 @@ def _to_detail(digest: DailyDigest) -> DigestDetail:
         content_md=digest.content_md,
         # 前端按数组渲染，None → [] 兜底
         sections_json=digest.sections_json or [],
-        data_snapshot_json=(
-            {k: v for k, v in digest.data_snapshot_json.items() if k != "prior_failed_run"}
-            if digest.data_snapshot_json else None
-        ),
+        data_snapshot_json=_reader_snapshot(digest),
         llm_model=digest.llm_model,
         error_msg=digest.error_msg,
         report_metadata_id=digest.report_metadata_id,
@@ -154,7 +174,7 @@ def get_latest_digest_summary(db: Session = Depends(get_db)):
         report_date=digest.report_date,
         status=digest.status,
         title=digest.title or "",
-        summary_md=digest.summary_md,
+        summary_md=_preview(digest),
         content_chars=_content_chars(digest),
     )
 

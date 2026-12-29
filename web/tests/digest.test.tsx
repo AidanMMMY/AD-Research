@@ -329,3 +329,17 @@ it('distinguishes older UTC writing inputs from the new Beijing-time sample with
   } }} />);
   expect(view.queryByText(/旧版撰稿材料/)).toBeNull();
 });
+
+it('places an unresolved summary concern before the draft and identifies a held revision', async () => {
+  const report: DigestReport = { ...REPORT, data_snapshot_json:{
+    correction:{status:'held',items:['summary'],glm_used:true},
+    review:{status:'held',checks:[{key:'summary',status:'pass',finding:'原始判断',reason:'初步核实',quote:'价格'}],
+      third:{status:'held',model:'kimi-k3.1-pro',checks:[{key:'summary',status:'unknown',quote:'若利率上行',reason:'假设写成事实'}]}}
+  }, summary_md:'测试摘要内容'};
+  mocked.getLatest.mockResolvedValue({data:report} as never);
+  const v=renderWithProviders(<Digest/>);
+  expect(await v.findByText(/修订稿未通过复核/)).toHaveTextContent('智谱参与校对');
+  const issue=document.querySelector('.digest-hero .radar-verdict');
+  expect(issue).toHaveTextContent('假设写成事实');
+  expect(issue?.nextElementSibling).toHaveTextContent('测试摘要内容');
+});

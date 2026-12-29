@@ -100,6 +100,84 @@
       "venue": "NYSE",
       "kind": "ADS",
       "security": "XPeng Inc. American depositary shares, each representing two Class A ordinary shares"
+    },
+    "ADBE.US": {
+      "name": "Adobe Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Adobe Inc. - Common Stock"
+    },
+    "AMD.US": {
+      "name": "Advanced Micro Devices, Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Advanced Micro Devices, Inc. - Common Stock"
+    },
+    "AMZN.US": {
+      "name": "Amazon.com, Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Amazon.com, Inc. - Common Stock"
+    },
+    "AVGO.US": {
+      "name": "Broadcom Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Broadcom Inc. - Common Stock"
+    },
+    "COST.US": {
+      "name": "Costco Wholesale Corporation",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Costco Wholesale Corporation - Common Stock"
+    },
+    "CSCO.US": {
+      "name": "Cisco Systems, Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Cisco Systems, Inc. - Common Stock"
+    },
+    "INTC.US": {
+      "name": "Intel Corporation",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Intel Corporation - Common Stock"
+    },
+    "MU.US": {
+      "name": "Micron Technology, Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Micron Technology, Inc. - Common Stock"
+    },
+    "NFLX.US": {
+      "name": "Netflix, Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Netflix, Inc. - Common Stock"
+    },
+    "PEP.US": {
+      "name": "PepsiCo, Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "PepsiCo, Inc. - Common Stock"
+    },
+    "QCOM.US": {
+      "name": "QUALCOMM Incorporated",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "QUALCOMM Incorporated - Common Stock"
+    },
+    "WMT.US": {
+      "name": "Walmart Inc.",
+      "venue": "NASDAQ",
+      "kind": "COMMON",
+      "security": "Walmart Inc. - Common Stock"
+    },
+    "JNJ.US": {
+      "name": "Johnson & Johnson",
+      "venue": "NYSE",
+      "kind": "COMMON",
+      "security": "Johnson & Johnson Common Stock"
     }
   }
 }

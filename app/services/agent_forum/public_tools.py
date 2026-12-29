@@ -1,5 +1,6 @@
 """Two fixed public endpoints. No credentials, private queries or arbitrary URLs in prompts."""
 
+import math
 import os
 import re
 import time
@@ -9,8 +10,10 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 import httpx
+from redis.exceptions import RedisError
 
 from app.core.redis_client import get_redis_client
+from app.services.llm.trial import pause_seconds
 
 BASE = "https://open.bigmodel.cn/api/paas/v4"
 MODEL = "glm-4.7-flash"
@@ -25,11 +28,47 @@ def glm_enabled():
     )
 
 
+def glm_gate():
+    """No provider probes. An explicitly enabled but broken route must fail closed."""
+    if os.getenv("FORUM_GLM_FREE") != "1":
+        return {}
+    if not glm_enabled():
+        return {"state": "configuration"}
+    try:
+        wait = pause_seconds(get_redis_client(), PAUSE)
+    except RedisError:
+        wait = None
+    if wait is None:
+        return {"state": "unknown"}
+    return {"state": "cooldown", "retry_after": wait} if wait else {}
+
+
+def digest_critique(system, prompt, meta):
+    """Separate explicit permission, shared free endpoint and cooldown."""
+    if (
+        os.getenv("REPORT_GLM_FREE") != "1"
+        or os.getenv("GLM_BASE_URL", "").rstrip("/") != BASE
+        or not os.getenv("GLM_API_KEY")
+    ):
+        return None
+    r = get_redis_client()
+    if pause_seconds(r, PAUSE) != 0:
+        return None
+    return _free_completion(system, prompt, meta, r)
+
+
 def glm(system, prompt, meta):
     """No alternate route or silent downgrade. One free model, one attempt."""
     r = get_redis_client()
-    if not glm_enabled() or r.get(PAUSE):
+    if not glm_enabled():
         return None
+    if gate := glm_gate():
+        meta.update(result=gate["state"], cooldown=gate.get("retry_after"))
+        return None
+    return _free_completion(system, prompt, meta, r)
+
+
+def _free_completion(system, prompt, meta, r):
     meta.update(requested=MODEL, at=int(time.time()))
     wait = 900
     try:
@@ -50,16 +89,19 @@ def glm(system, prompt, meta):
             trust_env=False,
         )
         meta["http"] = result.status_code
-        retry = result.headers.get("Retry-After", "")
+        if result.status_code in (401, 403):
+            wait = 86400
+        retry = result.headers.get("Retry-After", "").strip()
         if retry:
-            wait = max(
-                wait,
-                (
-                    int(retry)
-                    if retry.isdecimal()
-                    else int(parsedate_to_datetime(retry).timestamp() - time.time())
-                ),
-            )
+            try:
+                seconds = float(retry)
+            except ValueError:
+                try:
+                    seconds = parsedate_to_datetime(retry).timestamp() - time.time()
+                except (ValueError, TypeError, OverflowError):
+                    seconds = 0
+            if math.isfinite(seconds):
+                wait = max(wait, math.ceil(seconds))
         data = result.json()
         if result.status_code != 200:
             code = str((data.get("error") or {}).get("code", ""))

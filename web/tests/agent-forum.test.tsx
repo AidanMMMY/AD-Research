@@ -93,3 +93,46 @@ it('shows further exchanges to readers without any generation controls',async()=
   expect(api.post).not.toHaveBeenCalled();
   expect(api.put).not.toHaveBeenCalled();
 });
+
+const gap={
+  glm_gate:{state:'cooldown',retry_after:900},
+  gate_checked_at:'2026-12-29T00:43:00Z',
+};
+it('shows the actual upstream limit and checks readiness without issuing a model request',async()=>{
+  const partial={...topic,shared:false,posts:posts.slice(0,1),next_needs_glm:true,history:[{
+    kind:'unavailable',seq:6,turn:2,requested:'glm-4.7-flash',at:'2026-12-29T00:43:00Z',http:429,provider_code:'1305',
+  }]};
+  view({...board,...gap,topics:[partial]});
+  expect(await screen.findByText(/GLM 处于冷却期.*12-29 08:58:00/)).toBeVisible();
+  expect(screen.getByText(/HTTP 429 \/ 1305 · 上次请求受到限制/)).toBeVisible();
+  expect(screen.getByText(/继续剩余/)).toBeDisabled();
+  api.get.mockResolvedValueOnce({data:{...board,topics:[partial]}});
+  fireEvent.click(screen.getByText('重新检查席位'));
+  await waitFor(()=>expect(screen.getByText(/继续剩余/)).toBeEnabled());
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.put).not.toHaveBeenCalled();
+});
+
+it('blocks an opener that needs the second blind GLM seat while leaving reading available',async()=>{
+  view({...board,...gap,topics:[],choices:[{id,...source}]});
+  expect(await screen.findByText('发起讨论')).toBeDisabled();
+  expect(screen.getByText(/消费券与演出 ↗/)).toBeVisible();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('keeps unrelated replies available and explains a numeric rejection despite HTTP 200',async()=>{
+  const rejected={kind:'rejected',turn:5,validation:'number',seq:19,http:200,at:'2026-12-29T00:43:00Z'};
+  view({...board,...gap,topics:[{...topic,next_needs_glm:false,history:[{kind:'reply',seq:18},rejected]}]});
+  expect(await screen.findByText(/HTTP 200 · 发言中的数字无法从所引标题核对/)).toBeVisible();
+  expect(screen.getByText(/追加一轮回应/)).toBeEnabled();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('leaves interrupt and opt-out available during a subscription pause',async()=>{
+  view({...board,automatic:true,subscription_gate:{state:'quota',retry_after:80},
+    topics:[{...topic,running:true,expired:true,posts:[]}]});
+  expect(await screen.findByText(/MiniMax 额度受限/)).toBeVisible();
+  expect(screen.getByRole("button",{name:/结束等待/})).toBeEnabled();
+  fireEvent.click(screen.getByText(/自动讨论 · 已开启/));
+  expect(screen.getByText('暂停自动讨论')).toBeEnabled();
+});

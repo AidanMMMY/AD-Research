@@ -190,12 +190,20 @@ def board(db, user, page=1, focus=None):
         from app.services.agent_forum.automation import opted_in
 
         result["automatic"] = opted_in(user.id)
+        for topic in result["topics"]:
+            if topic["mine"]:
+                topic["next_needs_glm"] = needs_glm(
+                    len(topic["posts"]), topic["id"], topic["version"] + 1
+                )
         day, count, started = totals(db)
         options = candidates_for(user, db)
         taken = set(db.scalars(select(Topic.id).where(Topic.id.in_(options))))
         result.update(
             choices=[dict(id=k, **v) for k, v in options.items() if k not in taken],
             available=enabled(),
+            glm_gate=protocol.public_tools.glm_gate(),
+            subscription_gate=trial.state(),
+            gate_checked_at=iso(now()),
             day=day.isoformat(),
             calls_left=max(0, MAX_CALLS - count),
             topics_left=max(0, MAX_TOPICS - started),
@@ -213,6 +221,33 @@ def commit(db):
     except (IntegrityError, StaleDataError) as exc:
         db.rollback()
         raise HTTPException(409, "讨论状态已变更，请刷新查看") from exc
+
+
+def needs_glm(index, key, seq):
+    # The first two seats are inseparable at admission: don't spend the
+    # opener if its blind second voice is known to be blocked.
+    return index <= 1 or protocol.speaker(index, [key, seq])[0] == "跨界观察员"
+
+
+def _gate(index, key, seq):
+    gate = trial.state()
+    if not gate and needs_glm(index, key, seq):
+        return "GLM", protocol.public_tools.glm_gate()
+    return "MiniMax", gate
+
+
+def check_gate(index, key, seq):
+    name, gate = _gate(index, key, seq)
+    if not gate:
+        return
+    wait = gate.get("retry_after")
+    if wait:
+        raise HTTPException(
+            429,
+            f"{name} 暂停中，至少 {wait} 秒后再试。本次未请求模型。",
+            headers={"Retry-After": str(wait)},
+        )
+    raise HTTPException(503, f"{name} 席位暂不可用，本次未请求模型。")
 
 
 def command(db, user, key, action, version, via="web"):
@@ -244,6 +279,7 @@ def command(db, user, key, action, version, via="web"):
         source = candidates_for(user, db).get(key)
         if not source:
             raise HTTPException(409, "选题已更新，请重新选择")
+        check_gate(0, key, 1)
         t = Topic(id=key, source=source, owner=user.id, version=0, shared=False)
         db.add(t)
         append(
@@ -253,15 +289,15 @@ def command(db, user, key, action, version, via="web"):
             {"via": via, "source_hash": protocol.fingerprint(source), "protocol": protocol.VERSION},
             day,
         )
-    elif action == "reply":
-        entries = ledger(db, t)
-        if not t.shared or len(posts(entries)) < len(protocol.ROLES):
-            raise HTTPException(409, "当前讨论无法追加回复")
-        append(db, t, "reply", {"via": via})
     else:
-        if t.shared or len(posts(ledger(db, t))) >= len(protocol.ROLES):
+        index = len(posts(ledger(db, t)))
+        if action == "reply":
+            if not t.shared or index < len(protocol.ROLES):
+                raise HTTPException(409, "当前讨论无法追加回复")
+        elif t.shared or index >= len(protocol.ROLES):
             raise HTTPException(409, "本轮已结束")
-        append(db, t, "resumed", {"via": via})
+        check_gate(index, key, t.version + 1)
+        append(db, t, "reply" if action == "reply" else "resumed", {"via": via})
     t.active = 1
     seq = t.version
     if action == "open":
@@ -320,12 +356,31 @@ def _turn(key, seq):
             if automatic:
                 from app.services.agent_forum.automation import opted_in
 
-                allowed = allowed and opted_in(t.owner) and not trial.state()
+                allowed = allowed and opted_in(t.owner)
         except HTTPException:
             allowed = False
         if not allowed or count >= MAX_CALLS:
             t.active = None
             append(db, t, "budget" if allowed else "unavailable", meta)
+            commit(db)
+            return None
+        # Recheck on every seat after the preceding HTTP request. A local
+        # pause does not consume an attempt or expose the unfinished round.
+        gate_name, gate = _gate(len(previous), key, seq)
+        if gate:
+            t.active = None
+            append(
+                db,
+                t,
+                "cooldown" if gate.get("retry_after") else "unavailable",
+                {
+                    **meta,
+                    "deferred": True,
+                    "gate_provider": gate_name,
+                    "gate": gate.get("state"),
+                    "cooldown": gate.get("retry_after"),
+                },
+            )
             commit(db)
             return None
         append(db, t, "attempt", dict(meta), day, count + 1)

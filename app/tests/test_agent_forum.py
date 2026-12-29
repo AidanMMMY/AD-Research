@@ -69,7 +69,13 @@ def setup_forum(db_session, monkeypatch):
         state[key] = value
         return True
 
-    redis = SimpleNamespace(get=state.get, set=set_value)
+    redis = SimpleNamespace(
+        get=state.get,
+        set=set_value,
+        pttl=lambda key: 900000 if key in state else -2,
+    )
+    monkeypatch.setenv("FORUM_GLM_FREE", "0")
+    monkeypatch.setattr(trial, "state", lambda: {})
     monkeypatch.setattr(automation, "get_redis_client", lambda: redis)
     calls = []
 
@@ -542,3 +548,97 @@ def test_search_only_accepts_public_dated_headlines(monkeypatch):
     assert not tools.headlines("Concert", when - timedelta(days=1))
     assert not tools.headlines("Other", when)
     assert set(calls) == {"https://news.google.com/rss/search"}
+
+
+@pytest.fixture
+def throttled_glm(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    tools = protocol.public_tools
+    monkeypatch.setenv("FORUM_GLM_FREE", "1")
+    monkeypatch.setenv("GLM_BASE_URL", tools.BASE)
+    monkeypatch.setenv("GLM_API_KEY", "unused")
+    monkeypatch.setattr(tools, "get_redis_client", automation.get_redis_client)
+    sent = []
+
+    def throttle(*args, **kwargs):
+        sent.append(1)
+        return SimpleNamespace(
+            status_code=429,
+            headers={"Retry-After": "950.25"},
+            json=lambda: {"error": {"code": "1305", "message": "private"}},
+        )
+
+    monkeypatch.setattr(tools.httpx, "post", throttle)
+    return db, calls, sent
+
+
+def test_glm_429_prevents_empty_attempt_and_hidden_fallback(throttled_glm, monkeypatch):
+    db, calls, sent = throttled_glm
+    forum.run(*start(db))
+    board = view(db)
+    topic = board["topics"][0]
+    event = topic["history"][-1]
+    assert event["http"] == 429 and event["provider_code"] == "1305"
+    assert event["cooldown"] == 951 and "private" not in json.dumps(event)
+    assert board["glm_gate"] == {"state": "cooldown", "retry_after": 900}
+    assert "glm_gate" not in view(db, OTHER) and not view(db, OTHER)["topics"]
+    with pytest.raises(HTTPException) as error:
+        forum.command(db, OWNER, topic["id"], "resume", topic["version"])
+    assert error.value.status_code == 429 and error.value.headers["Retry-After"] == "900"
+    monkeypatch.delenv("GLM_API_KEY")
+    with pytest.raises(HTTPException) as error:
+        forum.command(db, OWNER, topic["id"], "resume", topic["version"])
+    assert error.value.status_code == 503
+    assert view(db)["calls_left"] == 18 and len(sent) == len(calls) == 1
+
+
+@pytest.mark.parametrize("intervention", [False, True])
+def test_scheduled_continuation_only_once_and_never_after_manual_resume(
+    throttled_glm, monkeypatch, intervention
+):
+    db, calls, sent = throttled_glm
+    when = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
+    automation.configure(db, OWNER, True)
+    automation.tick()
+    assert len(sent) == len(calls) == 1
+    when += timedelta(hours=1)
+    automation.tick()  # Redis still says to wait
+    assert len(sent) == 1
+    redis = automation.get_redis_client()
+    redis.pttl = lambda _: -2
+    if intervention:
+        t = view(db)["topics"][0]
+        forum.run(t["id"], forum.command(db, OWNER, t["id"], "resume", t["version"]))
+    when += timedelta(hours=1)
+    automation.tick()
+    automation.tick()
+    when += timedelta(hours=1)
+    automation.tick()
+    assert len(calls) == 1 and len(sent) == 2 and view(db)["calls_left"] == 17
+    trail = view(db)["topics"][0]["history"]
+    assert [e["via"] for e in trail if e["kind"] == "resumed"] == [
+        "web" if intervention else "scheduler"
+    ]
+    assert not view(db, OTHER)["topics"]
+
+
+def test_cooldown_between_command_and_turn_preserves_attempt(setup_forum, monkeypatch):
+    db, calls = setup_forum
+    key, seq = start(db)
+    monkeypatch.setattr(trial, "state", lambda: {"state": "quota", "retry_after": 51})
+    forum.run(key, seq)
+    board = view(db)
+    assert not calls and board["calls_left"] == 20
+    assert board["topics"][0]["history"][-1]["kind"] == "cooldown"
+    assert not board["topics"][0]["running"]
+
+
+def test_numbers_are_prompt_hints_not_alternate_evidence():
+    title = "演唱会与老酒楼的周末，客流升 3.5%"
+    src = {"label": "观察", "category": "专题", "question": "变化？", "refs": [{"title": title}]}
+    _, prompt = protocol.messages(src, [])
+    assert json.loads(prompt)["原题"][0]["题内数字"] == ["3.5%"]
+    raw = {"body": "客流升 3.5%", "quote": TITLE, "source": 1}
+    with pytest.raises(protocol.InvalidPost, match="number"):
+        protocol.checked(json.dumps(raw), src, [])

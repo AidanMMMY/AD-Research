@@ -21,12 +21,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, bindparam, case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.calendar import is_trading_day, previous_trading_day
 from app.data.pipelines.base import ETLPipeline, ETLResult
+from app.data.providers.dated_fund_flow import etf_shares
 from app.data.providers.eastmoney_fund_flow_provider import (
     EastMoneyFundFlowProvider,
 )
@@ -144,6 +145,7 @@ class FundFlowPipeline(ETLPipeline):
         self._ff_provider = FundFlowProvider()
         self._etf_provider = EtfFlowProvider()
         self.etf_coverage: dict[str, int] = {}
+        self.dated_inputs: dict[str, int] = {}
         self.signal_coverage: dict[str, int] = {}
         self._signals_provider = FlowSignalsProvider()
         # Per-sub-task counts (populated during run())
@@ -158,6 +160,7 @@ class FundFlowPipeline(ETLPipeline):
         result = ETLResult()
         self.sub_task_warnings.clear()
         self.etf_coverage.clear()
+        self.dated_inputs.clear()
         self.signal_coverage.clear()
         self._create_log()
         try:
@@ -232,6 +235,7 @@ class FundFlowPipeline(ETLPipeline):
                 "actual": len(sub_tasks) - len(empty_tasks),
                 "counts": results,
                 "etf_coverage": self.etf_coverage,
+                "dated_inputs": self.dated_inputs,
                 "signal_inputs": self.signal_coverage,
             }
             error_msg = "; ".join(result.warnings) or None
@@ -297,12 +301,21 @@ class FundFlowPipeline(ETLPipeline):
         return valid
 
     def _run_individual(self) -> int:
-        """个股主力资金流 (akshare 排行；失败时降级 EastMoney push2 直连)。"""
+        """Prefer the single dated bulk feed over undated real-time rankings."""
         if not self._allow_snapshot("individual"):
             return 0
-        rows = self._matching_date(
-            self._ff_provider.fetch_individual_rank(indicator="今日"), "individual"
-        )
+        try:
+            rows = self._matching_date(
+                self._ff_provider.fetch_individual_session(self.target_date), "moneyflow_dc"
+            )
+        except Exception as exc:
+            self.sub_task_warnings.append(f"moneyflow_dc: {type(exc).__name__}")
+            rows = []
+        self.dated_inputs["moneyflow_dc"] = len(rows)
+        if not rows:
+            rows = self._matching_date(
+                self._ff_provider.fetch_individual_rank(indicator="今日"), "individual"
+            )
         if not rows:
             # Only a dated, validated fallback can contribute to the daily series.
             rows = self._matching_date(self._fetch_individual_fallback(), "eastmoney")
@@ -395,12 +408,88 @@ class FundFlowPipeline(ETLPipeline):
             rows.extend(self._matching_date(sub, "sector_rank"))
         return self._upsert_sector(rows)
 
+    def _dated_shares(self, day: date) -> list[dict]:
+        try:
+            return etf_shares(day)
+        except Exception as exc:
+            self.sub_task_warnings.append(f"fund_share {day}: {type(exc).__name__}")
+            return []
+
+    def _complete_previous_etf(self) -> None:
+        """T+1 repair only null fields on existing rows. Never reuse today's price."""
+        day = previous_trading_day(self.target_date)
+        if day is None:
+            return
+        table = EtfFundFlow.__table__
+        c = table.c
+        conn = self.db.connection()
+        missing_shares, missing_nav = set(), set()
+        for code, shares, nav in conn.execute(
+            select(c.ts_code, c.shares_outstanding, c.net_value).where(c.trade_date == day)
+        ):
+            if shares is None:
+                missing_shares.add(code)
+            if nav is None:
+                missing_nav.add(code)
+        if not (missing_shares or missing_nav):
+            return
+        # Finish the remote read before acquiring any row locks.
+        share_rows = self._dated_shares(day) if missing_shares else []
+        # Reuse the previous NAV column from the same daily response, if supplied.
+        navs = self._etf_provider.dated_navs.get(day, {})
+        nav_rows = [{"code": code, "nav": navs[code]} for code in missing_nav if code in navs]
+        if nav_rows:
+            nav = bindparam("nav", type_=c.net_value.type)
+            stmt = (
+                update(table)
+                .where(c.trade_date == day, c.ts_code == bindparam("code"), c.net_value.is_(None))
+                .values(
+                    net_value=nav,
+                    premium_rate=func.coalesce(
+                        c.premium_rate, case((c.price > 0, (c.price - nav) * 100 / nav))
+                    ),
+                )
+            )
+            self.dated_inputs["nav_previous"] = conn.execute(stmt, nav_rows).rowcount
+        if missing_shares:
+            prior = self._fetch_prev_shares_map(day)
+            rows = []
+            for row in share_rows:
+                code, shares = row["ts_code"], row["shares_outstanding"]
+                if row["trade_date"] == day and code in missing_shares:
+                    delta = shares - prior[code] if code in prior else None
+                    rows.append({"code": code, "shares": shares, "delta": delta})
+            if rows:
+                delta_param = bindparam("delta", type_=c.shares_change.type)
+                stmt = (
+                    update(table)
+                    .where(
+                        c.trade_date == day,
+                        c.ts_code == bindparam("code"),
+                        c.shares_outstanding.is_(None),
+                    )
+                    .values(
+                        shares_outstanding=bindparam("shares"),
+                        shares_change=func.coalesce(c.shares_change, delta_param),
+                        inferred_net_inflow=func.coalesce(
+                            c.inferred_net_inflow,
+                            case((c.price > 0, func.coalesce(c.shares_change, delta_param) * c.price)),
+                        ),
+                    )
+                )
+                self.dated_inputs["fund_share_previous"] = conn.execute(stmt, rows).rowcount
+            else:
+                self.sub_task_warnings.append(f"fund_share: missing prior-session shares for {day}")
+        self.db.commit()
+
     def _run_etf(self) -> int:
         """ETF 现价 + 折溢价 + 份额差分 → etf_fund_flow。"""
         if not self._allow_snapshot("etf"):
             return 0
         spot_rows = self._matching_date(self._etf_provider.fetch_etf_spot(), "etf_spot")
         fund_daily_rows = self._matching_date(self._etf_provider.fetch_etf_fund_daily(), "etf_daily")
+
+        self._complete_previous_etf()
 
         # merge: spot 提供 shares_outstanding + turnover; fund_daily 提供更准的 net_value
         price_map: dict[str, dict[str, Any]] = {
@@ -422,6 +511,17 @@ class FundFlowPipeline(ETLPipeline):
             else:
                 price_map[ts] = r
 
+        missing = {
+            code for code, item in price_map.items()
+            if item.get("shares_outstanding") is None and code.endswith((".SH", ".SZ"))
+        }
+        if missing:
+            count = 0
+            for row in self._dated_shares(self.target_date):
+                if row["trade_date"] == self.target_date and row["ts_code"] in missing:
+                    price_map[row["ts_code"]]["shares_outstanding"] = row["shares_outstanding"]
+                    count += 1
+            self.dated_inputs["fund_share_current"] = count
         merged = list(price_map.values())
         if not merged:
             return 0

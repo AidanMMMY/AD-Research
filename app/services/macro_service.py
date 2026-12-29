@@ -432,10 +432,10 @@ def _compute_freshness_hint(
     if not source or not period:
         return None
     days = (datetime.now(ZoneInfo("Asia/Shanghai")).date() - period).days
-    if source.lower() == "akshare":
+    if source.lower() in {"akshare", "eastmoney", "tushare", "nbs"}:
         if code.startswith("shibor_"):
             threshold = 14
-        elif code == "gdp_yoy":
+        elif code in {"gdp_yoy", "gdp_ytd_yoy"}:
             threshold = 160
         elif code in {"cpi_yoy", "cpi_mom", "ppi_yoy", "m2_yoy", "pmi_manufacturing"}:
             threshold = 75

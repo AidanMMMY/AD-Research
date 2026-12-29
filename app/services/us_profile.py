@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.us_calendar import is_closed
 from app.models.etf import ETFInfo
 from app.schemas.etf import USProfile
-from app.services.venues import PILOT, SNAPSHOT, names
+from app.services.venues import PILOT, SNAPSHOT, STOCKS, names
 
 NY = ZoneInfo("America/New_York")
 INSTRUMENTS = PILOT["instruments"]
@@ -21,6 +21,18 @@ def eligible(code: str, now: datetime) -> dict:
     candidate = INSTRUMENTS.get(code)
     if not candidate or PILOT["files"] != SNAPSHOT["files"] or PILOT["as_of"] != SNAPSHOT["as_of"]:
         raise ValueError("unreviewed_directory")
+    if candidate["kind"] == "COMMON":
+        # The curated local short name and the quote's legal name differ for many US stocks.
+        # Verify both against the same reviewed stock/venue. Never fuzzy-match issuers.
+        venue = candidate["venue"]
+        suffix = " - Common Stock" if venue == "NASDAQ" else " Common Stock"
+        if (
+            code not in STOCKS
+            or STOCKS[code][0] != venue
+            or candidate["security"].removesuffix(suffix).strip() != candidate["name"]
+            or not candidate["security"].endswith(suffix)
+        ):
+            raise ValueError("unreviewed_directory")
     directory = datetime.fromisoformat(PILOT["as_of"]).date()
     if not 0 <= (now.astimezone(NY).date() - directory).days <= 31:
         raise ValueError("refresh_directory")
@@ -65,6 +77,55 @@ def verify(code: str, q: dict, now: datetime) -> USProfile:
         shares_outstanding=shares,
         market_cap_usd=cap,
     )
+
+
+def _existing(code: str, row: ETFInfo | None) -> USProfile | None:
+    if (
+        not row
+        or row.market != "US"
+        or row.instrument_type != "STOCK"
+        or row.currency != "USD"
+        or row.status != "active"
+        or row.name not in names(code)
+    ):
+        raise ValueError("unverified_existing_instrument")
+    old = USProfile.model_validate(row.us_profile) if row.us_profile else None
+    if old and (
+        old.kind != "COMMON"
+        or old.issuer != INSTRUMENTS[code]["name"]
+        or old.quote_at.tzinfo is None
+        or not old.market_cap_usd
+    ):
+        raise ValueError("unverified_prior_profile")
+    if row.market_cap != (old.market_cap_usd if old else None):
+        raise ValueError("unmanaged_cap")
+    return old
+
+
+def plan_common(db: Session, now: datetime) -> dict:
+    """Local evidence only. Exclude ADS and preserve a four-symbol manual batch."""
+    codes = sorted(code for code, data in INSTRUMENTS.items() if data["kind"] == "COMMON")
+    rows = {row.code: row for row in db.scalars(select(ETFInfo).where(ETFInfo.code.in_(codes)))}
+    pending, blocked, quoted = [], [], {}
+    for code in codes:
+        try:
+            eligible(code, now)
+            prior = _existing(code, rows.get(code))
+        except ValueError:
+            blocked.append(code)
+            continue
+        if prior:
+            quoted[code] = prior.quote_at.astimezone(UTC).isoformat()
+        else:
+            pending.append(code)
+    return {
+        "directory_date": PILOT["as_of"],
+        "reviewed_common": len(codes),
+        "blocked": blocked,
+        "quote_times": quoted,
+        "missing": pending,
+        "next_missing_batch": pending[:4],
+    }
 
 
 def apply_batch(
@@ -118,18 +179,7 @@ def apply_batch(
             )
             result[code] = "admitted_ads_no_cap"
             continue
-        if (
-            not row
-            or row.market != "US"
-            or row.instrument_type != "STOCK"
-            or row.currency != "USD"
-            or row.status != "active"
-            or row.name not in names(code)
-        ):
-            raise ValueError("unverified_existing_instrument")
-        old = USProfile.model_validate(row.us_profile) if row.us_profile else None
-        if row.market_cap != (old.market_cap_usd if old else None):
-            raise ValueError("unmanaged_cap")
+        old = _existing(code, row)
         if old and profile.quote_at <= old.quote_at:
             result[code] = "no_newer_quote"
             continue

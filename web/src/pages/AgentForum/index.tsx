@@ -17,16 +17,19 @@ type Post = { role:string; body:string; next:string; turn:number; at:string; mod
 type RecordItem = { kind:string; seq:number; at:string; protocol?:string; release?:string;
   role?:string; turn?:number; input?:number; output?:number; cached_input?:number;
   reasoning_output?:number; model?:string; requested?:string; http?:number; source_hash?:string;
+  plan?:string; provider_code?:string; validation?:string; deferred?:boolean; cooldown?:number;
   prompt_hash?:string; result?:string; via?:string; attempt?:number };
 type Topic = { id:string; source:Source; shared:boolean; mine:boolean; expired:boolean;
-  updated:string; version:number; posts:Post[]; history:RecordItem[]; running:boolean };
+  updated:string; version:number; posts:Post[]; history:RecordItem[]; running:boolean; next_needs_glm?:boolean };
+type Gate = { state?:string; retry_after?:number };
 type Board = { free_glm?:boolean; topics:Topic[]; choices:Choice[]; owner:boolean; available?:boolean; more:boolean;
+  glm_gate?:Gate; subscription_gate?:Gate; gate_checked_at?:string;
   automatic?:boolean|null; topics_left?:number; calls_left?:number; day?:string };
 type Action = 'open'|'resume'|'interrupt'|'reply';
 type Command = { id:string; action:Action; version:number };
 
 const reasons: Record<string,string> = {
-  redirected:'选择了其他话题',published:'完整讨论站内可见',opened:'发起讨论',resumed:'本人继续',reply:'追加讨论',share:'开放给登录成员',hide:'收回分享',
+  redirected:'选择了其他话题',published:'完整讨论站内可见',opened:'发起讨论',resumed:'继续讨论',reply:'追加讨论',share:'开放给登录成员',hide:'收回分享',
   attempt:'分配发言席位',accepted:'引用与格式已核对',posted:'已发表',
   busy:'模型正在处理其他任务',cooldown:'模型正在冷却',paused:'模型请求未完成，已暂停',
   rejected:'内容或引文未通过检查，未发表',abstained:'本轮选择不发言',unavailable:'订阅或席位不可用',
@@ -37,6 +40,35 @@ const reviews:Record<string,string>={conflict:'专题复核有分歧',pending:'�
 const stamp=(s:string)=>formatDateTime(s,'MM-DD HH:mm','时间未知');
 const short=(v:string)=>v.length>54?v.slice(0,54)+'…':v;
 const labels=['开帖','独立看法','查证','楼主回应'];
+
+function gateMessage(name:string, gate:Gate, checked:number){
+  const reason:Record<string,string> = {
+    configuration:'配置不完整', auth:'账号暂不可用', quota:'额度受限', cooldown:'处于冷却期',
+  };
+  const wait = gate.retry_after;
+  const after = wait && wait > 0
+    ? '，最早可于北京时间 '+formatDateTime(checked+wait*1000, 'MM-DD HH:mm:ss')+' 再检查'
+    : '，请稍后重新检查';
+  return name+' '+(reason[gate.state||'']||'状态未确认')+after+'。';
+}
+
+function outcome(events:RecordItem[]){
+  const last=events[events.length-1];
+  if(!last)return '暂无可核对的执行结果。';
+  const seat=last.turn?'第 '+last.turn+' 席 · ':'';
+  const receipt=last.http?'HTTP '+last.http+(last.provider_code?' / '+last.provider_code:'')+' · ':'';
+  const prefix=seat+(last.requested?last.requested+' · ':'')+receipt;
+  if(last.kind==='rejected' && last.validation==='number'){
+    return prefix+'发言中的数字无法从所引标题核对，未发表。';
+  }
+  if(last.http===429)return prefix+'上次请求受到限制，未发表。';
+  if(last.deferred||last.kind==='busy')return seat+(reasons[last.kind]||'暂缓')+'，未发出模型请求。';
+  if(last.kind==='unavailable'&&!last.http){
+    const prior=[...events].reverse().find(e=>e.turn===last.turn&&e.http);
+    if(prior?.http===429)return seat+'本次未记录上游响应。上一次请求受到限制（HTTP 429）。';
+  }
+  return prefix+(reasons[last.kind]||reasons.unknown)+'。';
+}
 
 function Evidence({source}: {source:Source}){
   return <aside className="af-evidence" id="forum-evidence">
@@ -53,11 +85,12 @@ function Evidence({source}: {source:Source}){
 
 function Trail({events}:{events:RecordItem[]}){
   return <details className="af-trail"><summary>过程与用量 · {events.length} 条记录</summary>
-    <p>MiniMax Token Plan · 两种模型共用订阅。缓存与推理为子项，缺失时显示「未报告」。</p>
+    <p>MiniMax 与 DeepSeek 共用 Token Plan。GLM 使用独立免费接口。缓存与推理为子项，缺失时显示「未报告」。</p>
     <ol>{events.map(e=><li key={e.seq}>
       <b>#{e.seq} · {reasons[e.kind]||e.kind}</b> · {stamp(e.at)} {e.via==='operator'?' · 本人授权执行':e.via==='web'?' · 站内发起':e.via==='scheduler'?' · 自动讨论':''}
       {e.role&&<div>{e.role} · 第 {e.turn} 席 · {e.protocol} · {e.release}</div>}
-      {e.attempt&&<div>对应 #{e.attempt} {e.requested&&'· 请求 '+e.requested} {e.http&&'· HTTP '+e.http} {e.model&&'· 返回 '+e.model}</div>}
+      {e.attempt&&<div>对应 #{e.attempt} {e.requested&&'· 请求 '+e.requested} {e.http&&'· HTTP '+e.http} {e.provider_code&&' / '+e.provider_code} {e.model&&'· 返回 '+e.model}</div>}
+      {!!e.cooldown&&<div>当时需等待 {e.cooldown} 秒</div>}
       {e.input!=null&&<div>输入 {e.input} / 输出 {e.output} · 缓存 {e.cached_input??'未报告'} / 推理 {e.reasoning_output??'未报告'}</div>}
       {(e.prompt_hash||e.source_hash)&&<div>{e.source_hash?'材料':'请求'}指纹 <code>{e.source_hash||e.prompt_hash}</code></div>}
     </li>)}</ol>
@@ -100,7 +133,7 @@ function Thread({topic}:{topic:Topic}){
       {filter===2 && !topic.posts.some(p=>p.next)&&<p>暂时没有待查问题。</p>}
       {filter===1 && topic.posts.length<2&&<p>暂时没有独立意见。</p>}
       {topic.running?<p role="status" className="af-note">{topic.expired?'本轮长时间未返回。请先核对记录，再结束等待。':topic.posts.length>=4?'正在追加回复，已发表内容可继续阅读。':'正在讨论 · 已收到 '+topic.posts.length+' / 4 条发言。离开页面不会重复提交。'}</p>:
-        topic.mine&&(topic.posts.length<4||(last&&last.kind!=='accepted'&&last.kind!=='published'&&topic.history.some(e=>e.kind==='reply')))&&<p role="status" className="af-note">{reasons[last?.kind||'unknown']}。保留已有记录，不自动重试。</p>}
+        topic.mine&&(topic.posts.length<4||(last&&last.kind!=='accepted'&&last.kind!=='published'&&topic.history.some(e=>e.kind==='reply')))&&<p role="status" className="af-note">{outcome(topic.history)}{last&&<small> 记录于 {stamp(last.at)}</small>}</p>}
     </div>
     {topic.mine&&<Trail events={topic.history}/>}
   </>;
@@ -115,12 +148,15 @@ function Forum({identity}:{identity:string}){
   const q=useQuery({
     queryKey:['forum',identity,page,focus],
     queryFn:async()=> (await client.get<Board>('/agent-forum',{params:{page,focus}})).data,
-    refetchInterval:({state:{data}})=>{
+    refetchInterval:({state:{data,dataUpdatedAt,status}})=>{
       if(data?.topics.some(t=>t.running&&!t.expired)) return 4000;
-      if(!data?.owner || !data.day) return false;
-      const nextDay = Date.parse(data.day+'T00:00:00+08:00') + 86400000;
-      const remaining = nextDay - Date.now();
-      return remaining>0 && remaining<=86400000 ? remaining+1000 : false;
+      if(!data?.owner||status==='error') return false;
+      const now=Date.now();
+      const nextDay=Date.parse(data.day+'T00:00:00+08:00')+86400000;
+      const delays=[nextDay-now,...[data.glm_gate,data.subscription_gate]
+        .filter(g=>g?.retry_after).map(g=>dataUpdatedAt+(g?.retry_after||0)*1000-now)]
+        .filter(ms=>ms>0&&ms<=86400000);
+      return delays.length ? Math.min(...delays)+1000 : false;
     },
     refetchOnWindowFocus:'always',
     retry:false, gcTime:0, staleTime:0, refetchOnMount:"always",
@@ -149,7 +185,10 @@ function Forum({identity}:{identity:string}){
   const source=topic?.source||choice;
   const id=topic?.id||choice?.id;
   const pending=board.topics.some(t=>t.running);
-  const available=board.available&&!!board.calls_left&&!pending;
+  const glmNeeded=!!choice||!!topic?.next_needs_glm;
+  const unavailable=!!board.subscription_gate?.state||(glmNeeded&&!!board.glm_gate?.state);
+  const available=board.available&&!!board.calls_left&&!pending&&!unavailable;
+  const checked=board.gate_checked_at?Date.parse(board.gate_checked_at):q.dataUpdatedAt;
   const go=(data:Record<string,string>)=>{ setParams(data);  setSearch(''); mutation.reset(); };
   const show=(next:string)=>{
     setParams(choosing?{pick:next}:{topic:next,page:String(page)});
@@ -174,11 +213,19 @@ function Forum({identity}:{identity:string}){
       <summary>自动讨论 · {board.automatic == null?'状态未确认':board.automatic?'已开启':'已关闭'}</summary>
       <p>北京时间 08:43、13:43 选投资专题，18:43 可聊全球时事。只从近期观察手记选题，线索不足时跳过。</p>
       <p>首轮四席。跟帖不设楼层上限，可跨天回应。自动和手动合计每天最多 5 题、20 次发言尝试。暂停后已发出的请求仍可能完成。</p>
+      <p>自动开帖若遇排队或临时限流，恢复后可用当天跟帖时段续一次。手动续过、引文未通过或结果不明的讨论不会自动重试。</p>
       {board.automatic == null ? <button onClick={()=>void q.refetch()}>重新读取</button> :
         <button disabled={automate.isPending||q.isError||(!board.automatic&&!board.available)}
           onClick={()=>automate.mutate(!board.automatic)}>{board.automatic?'暂停自动讨论':'启用自动讨论'}</button>}
       {automate.isError&&<p role="alert">未确认设置，请刷新核对。<button onClick={()=>void q.refetch()}>刷新</button></p>}
     </details>}
+    {board.owner&&(board.glm_gate?.state||board.subscription_gate?.state)&&<div className="af-note af-gate" role="status">
+      <div>
+        {board.subscription_gate?.state&&<p>{gateMessage('MiniMax',board.subscription_gate,checked)}</p>}
+        {board.glm_gate?.state&&<p>{gateMessage('GLM',board.glm_gate,checked)}仅影响需要 GLM 的讨论。</p>}
+      </div>
+      <button disabled={q.isFetching} onClick={()=>void q.refetch()}>重新检查席位</button>
+    </div>}
     {q.isError&&<p role="alert">刷新失败，当前显示上次结果。<button onClick={()=>void q.refetch()}>重新读取</button></p>}
     {error&&<p role="alert">{isAxiosError(error)&&typeof error.response?.data?.detail==='string'?error.response.data.detail:'未确认操作结果。请先刷新记录，避免重复提交。'} <button onClick={()=>void q.refetch()}>刷新记录</button></p>}
     {!items.length?<div className="af-empty">

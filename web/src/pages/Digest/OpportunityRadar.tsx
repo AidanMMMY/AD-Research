@@ -57,7 +57,7 @@ function itemSummary(review:Review, item:Check) {
 function ThirdEvidence({review, id}:{review: Review; id:string}) {
   const row = thirdConclusion(review,id);
   if (!row) return null;
-  return <div className="review-extra">
+  return <div className="review-extra" data-assessment={row.status}>
     <strong>Kimi 独立三审 · {row.status==='pass'?'通过':row.status==='conflict'?'有分歧':'证据不足'}</strong>
     <blockquote>{row.quote}</blockquote><p>{row.reason}</p>
   </div>;
@@ -72,7 +72,7 @@ const waitNotes: Record<string,string> = {
 export function RadarVerdict({ review, item, scope, material }: { material?: Material; review?: Review; item: string; scope?: string[] }) {
   if (!review || review.status === 'off') return null;
   const check = checkedItem(review, item);
-  const name = item === 'OVERVIEW' ? '主线' : item;
+  const name = item === 'OVERVIEW' ? '主线' : labels[item] ?? item;
   if (!check) {
     const pending = review.status === 'restricted' ? '材料使用受限'
       : review.status === 'insufficient' ? '缺少复核材料' : '暂无完整核对记录';
@@ -106,6 +106,13 @@ function jumpToCheck(key: string) {
   if (target instanceof HTMLDetailsElement) target.open = true;
   target.scrollIntoView({block:'start'});
   target.focus({preventScroll:true});
+}
+
+export function LocalReview({review, item}: {review?: Review; item?: string}) {
+  if (!review || !item) return null;
+  const c = checkedItem(review, item);
+  if (!c || (c.status === 'pass' && (!review.third || thirdConclusion(review, item)?.status === 'pass'))) return null;
+  return <RadarVerdict review={review} item={item} />;
 }
 
 export function ReviewTrail({review, index, material}:{material?:(key:string)=>Material|undefined; review?:Review; index?:Record<string,string>}) {

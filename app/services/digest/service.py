@@ -249,7 +249,10 @@ class DailyDigestService:
             raise ValueError("Incomplete subscription digest")
         if review.enabled():
             with trial.workflow("digest"):
+                from app.services.digest.correction import revise_daily
+
                 meta["review"] = review.review_daily(ctx, result)
+                result = revise_daily(ctx, result, meta)
         # Re-read instead of overwriting an intervening edition.
         current = self.db.scalar(query.with_for_update().execution_options(populate_existing=True))
         if prior:
@@ -266,7 +269,7 @@ class DailyDigestService:
             digest = DailyDigest(report_date=target)
             self.db.add(digest)
         verdict = meta.get("review", {})
-        approved = review.kimi_review.approved(verdict) and result.status == "success"
+        approved = not gaps and review.kimi_review.approved(verdict) and result.status == "success"
         if gaps or (verdict and not approved):
             result.status = "partial"
         digest.started_at = started

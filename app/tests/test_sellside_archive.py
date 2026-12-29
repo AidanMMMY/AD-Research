@@ -74,12 +74,16 @@ def test_private_page_and_file_require_correct_owner_and_current_permission(work
     path = "/api/v1/research-reports/11/private-copy"
     file = path + "/1/file"
     with TestClient(app) as client:
+        search = path + "/1/search"
+        term = {"query": "Personal TEST"}
+        assert client.post(search, json=term).status_code in {401, 403}
         assert client.get(path).status_code in {401, 403}
         app.dependency_overrides[api.get_current_user] = lambda: UserResponse(
             id=2, username="other", role="admin"
         )
         assert client.get(path).status_code == 404
         assert client.get(file).status_code == 404
+        assert client.post(search, json=term).status_code == 404
         app.dependency_overrides[api.get_current_user] = lambda: UserResponse(
             id=1, username="reader", role="user"
         )
@@ -91,6 +95,10 @@ def test_private_page_and_file_require_correct_owner_and_current_permission(work
         assert client.get(path, params={"page": 2}).json()["content"] == ""
         assert client.get(path, params={"page": 4}).status_code == 404
         assert client.get(path, params={"copy_id": 2}).status_code == 404
+        hits = client.post(search, json=term)
+        assert 3 in hits.json()["pages"] and 2 not in hits.json()["pages"]
+        assert set(hits.json()) == {"pages"} and "no-store" in hits.headers["cache-control"]
+        assert client.post(search, json={"query": "  "}).status_code == 422
         assert client.get(file).content == pdf
         owned = db.get(ResearchReportCopy, 1)
         owned.file_bytes = b"corrupt"

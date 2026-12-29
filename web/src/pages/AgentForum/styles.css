@@ -112,6 +112,12 @@
 
 .af-auto { padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--border-default); }
 .af-auto p { margin-block: 6px; color: var(--text-secondary); }
+.af-gate {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px 18px; font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.af-gate > div { flex: 1 1 36em; }
+.af-note small { display: inline-block; }
 
 .af-content article { scroll-margin-block-start: 86px; }
 .af-content article:target { box-shadow: inset 3px 0 var(--accent); padding-inline-start: 14px; }

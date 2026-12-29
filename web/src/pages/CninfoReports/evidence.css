@@ -21,3 +21,8 @@
   white-space: pre-line;
 }
 .filing-evidence .filing-risk { border-color: var(--color-warning-bright); }
+
+.issuer-notes { padding: 12px; background: var(--bg-elevated); border-radius: 8px; }
+.issuer-notes > div { display: flex; align-items: baseline; gap: 10px; justify-content: space-between; }
+.issuer-notes button { cursor: pointer; color: var(--accent); flex-shrink: 0; }
+.issuer-notes > strong { color: var(--text-primary); }

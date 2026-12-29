@@ -157,6 +157,10 @@ class DigestDataCollector:
         from app.services.macro_service import MacroDataService
 
         snapshot = MacroDataService(self.db).latest_snapshot()
+        # A successful re-fetch may only have rewritten years-old observations.
+        snapshot["items"] = [
+            row for row in snapshot.get("items") or [] if not row.get("freshness_hint")
+        ]
         ctx.macro = snapshot
         lines = []
         for item in (snapshot.get("items") or [])[:30]:

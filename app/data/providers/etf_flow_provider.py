@@ -80,6 +80,7 @@ class EtfFlowProvider:
 
     def __init__(self, api_delay: float = _API_DELAY) -> None:
         self._limiter = _RateLimiter(api_delay)
+        self.dated_navs: dict[date, dict[str, float]] = {}
 
     def fetch_etf_spot(self) -> list[dict[str, Any]]:
         """全部 ETF 实时快照 (ak.fund_etf_spot_em)。
@@ -147,6 +148,7 @@ class EtfFlowProvider:
         """
         import akshare as ak
 
+        self.dated_navs.clear()
         for attempt in range(_MAX_RETRIES):
             try:
                 self._limiter.acquire()
@@ -188,6 +190,10 @@ class EtfFlowProvider:
             else:
                 continue
 
+            # Retain dated NAVs separately. Never attach an older NAV to today's quote.
+            for day, column in dated:
+                if (value := _positive(row.get(column))) is not None:
+                    self.dated_navs.setdefault(day, {})[ts_code] = value
             price = _positive(row.get("市价"))
             net_value = _positive(row.get(nav_column))
             if price is None and net_value is None:

@@ -58,6 +58,36 @@ def eligible(db, user):
         yield topic, service.posts(items)
 
 
+def _deferred_round(db, rows, calls):
+    """Use one later reply slot for a known deferral, never replay an uncertain call."""
+    for topic, opening in rows:
+        if topic.shared or topic.active or opening.data.get("via") != "scheduler":
+            continue
+        entries = service.ledger(db, topic)
+        if any(e.kind == "resumed" for e in entries):
+            continue  # At most one continuation, including any manual intervention.
+        last = entries[-1]
+        remaining = len(discussion.ROLES) - len(service.posts(entries))
+        if not 0 < remaining <= service.MAX_CALLS - calls:
+            continue
+        if last.kind not in {"busy", "cooldown"} and not (
+            last.kind == "unavailable"
+            and last.data.get("plan") == "GLM free API"
+            and last.data.get("http") == 429
+            and last.data.get("provider_code") == "1305"
+        ):
+            continue
+        if last.data.get("plan") == "GLM free API" and not discussion.public_tools.glm_enabled():
+            continue
+        delay = last.data.get("cooldown") or 0
+        if service.now() < datetime.fromisoformat(service.iso(last.at)) + timedelta(seconds=delay):
+            continue
+        if remaining >= 3 and discussion.public_tools.glm_gate():
+            continue
+        return topic.id, "resume", topic.version
+    return None
+
+
 def choose(db, user, when, calls, started, launch=False):
     day = when.date()
     rows = db.execute(
@@ -96,7 +126,14 @@ def choose(db, user, when, calls, started, launch=False):
             )
             return choices[0][0], "open", 0
         return None
-    for topic, _ in eligible(db, user):
+    if task := _deferred_round(db, rows, calls):
+        return task
+    for topic, history in eligible(db, user):
+        if (
+            service.needs_glm(len(history), topic.id, topic.version + 1)
+            and discussion.public_tools.glm_gate()
+        ):
+            continue
         return topic.id, "reply", topic.version
     return None
 
@@ -109,15 +146,22 @@ def tick(*, launch=False):
     if not uid.isdecimal() or not 0 < int(uid) <= 2147483647:
         return
     user = SimpleNamespace(id=int(uid))
-    if not opted_in(user.id) or service.trial.state():
+    consent = opted_in(user.id)
+    if not consent:
+        log.info("Forum slot skipped reason=%s", "disabled" if consent is False else "unknown")
+        return
+    if gate := service.trial.state():
+        log.info("Forum slot skipped reason=%s wait=%s", gate.get("state"), gate.get("retry_after"))
         return
     try:
         with service.SessionLocal() as db:
             service.require_owner(db, user)
             day, calls, started = service.totals(db)
             if day != when.date() or calls >= service.MAX_CALLS:
+                log.info("Forum slot skipped reason=budget_or_rollover calls=%s", calls)
                 return
             if db.scalar(select(service.Topic.id).filter_by(active=1)):
+                log.info("Forum slot skipped reason=active_round")
                 return
             if not get_redis_client().set(
                 PREFIX + when.strftime("slot:%Y%m%d%H"), "1", nx=True, ex=90000
@@ -125,9 +169,15 @@ def tick(*, launch=False):
                 return
             task = choose(db, user, when, calls, started, launch=launch)
             if not task:
+                log.info("Forum slot skipped reason=no_eligible_topic calls=%s", calls)
                 return
             seq = service.command(db, user, *task, via="scheduler")
         if seq:
+            log.info("Forum slot started action=%s prior_attempts=%s", task[1], calls)
             service.run(task[0], seq)
     except (HTTPException, RedisError) as exc:
-        log.info("Forum slot skipped (%s)", type(exc).__name__)
+        log.info(
+            "Forum slot skipped reason=%s status=%s",
+            type(exc).__name__,
+            getattr(exc, "status_code", None),
+        )

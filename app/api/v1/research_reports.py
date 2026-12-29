@@ -15,7 +15,7 @@ import logging
 from datetime import date
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
 from app.api.deps import (
     get_current_user,
@@ -223,6 +223,29 @@ def read_private_page(
         "version": copy.version, "sha256": copy.sha256,
         "imported_at": copy.imported_at.isoformat(),
     }
+
+
+@router.post("/{report_id}/private-copy/{copy_id}/search")
+def search_private_pages(
+    report_id: int,
+    copy_id: int,
+    response: Response,
+    query: str = Body(embed=True, min_length=2, max_length=64),
+    current_user: UserResponse = Depends(get_current_user),
+    service: ResearchReportService = Depends(get_research_report_service),
+) -> dict:
+    """Page references only. Never put the reader's search term into URL or shared cache."""
+    response.headers.update(_PRIVATE_HEADERS)
+    term = "".join(query.split()).casefold()
+    if len(term) < 2:
+        raise HTTPException(422, "请至少输入两个非空字符", headers=_PRIVATE_HEADERS)
+    copy = private_copy(service.db, report_id, current_user.id, copy_id)
+    if not copy:
+        raise HTTPException(404, "无可用的个人归档", headers=_PRIVATE_HEADERS)
+    return {"pages": [
+        i for i, page in enumerate(copy.pages, 1)
+        if term in "".join(page.split()).casefold()
+    ]}
 
 
 @router.get("/{report_id}/private-copy/{copy_id}/file", response_class=Response)

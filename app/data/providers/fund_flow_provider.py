@@ -219,6 +219,11 @@ class FundFlowProvider:
 
     # ---- 个股 --------------------------------------------------------------
 
+    def fetch_individual_session(self, target: date) -> list[dict]:
+        from app.data.providers.dated_fund_flow import individual_session
+
+        return individual_session(target)
+
     def fetch_individual_rank(self, indicator: str = "今日") -> list[dict[str, Any]]:
         """全市场个股资金流排行 (ak.stock_individual_fund_flow_rank)。
 
@@ -227,7 +232,7 @@ class FundFlowProvider:
         akshare 失败时降级 push2delay 直连 (仅支持 "今日")。
         """
         rows = self._fetch_individual_rank_akshare(indicator)
-        if not rows:
+        if not any(r.get("trade_date") for r in rows):
             rows = self._fetch_individual_rank_delay(indicator)
         return rows
 
@@ -264,7 +269,7 @@ class FundFlowProvider:
                 continue
             out.append({
                 "ts_code": ts_code,
-                "trade_date": date.today(),  # 当日；历史数据靠 stock_individual_fund_flow 拉
+                "trade_date": _coerce_date(str(row.get("数据日期", ""))),
                 "main_net_inflow": _coerce_float(row.get(f"{prefix}主力净流入-净额")),
                 "main_net_pct": _coerce_float(row.get(f"{prefix}主力净流入-净占比")),
                 "super_large_net": _coerce_float(row.get(f"{prefix}超大单净流入-净额")),
@@ -580,7 +585,7 @@ class FundFlowProvider:
                 "m:0+t:6+f:!2,m:0+t:13+f:!2,m:0+t:80+f:!2,"
                 "m:1+t:2+f:!2,m:1+t:23+f:!2,m:0+t:7+f:!2,m:1+t:3+f:!2"
             ),
-            "fields": "f12,f14,f2,f3,f62,f184,f66,f69,f72,f75,f78,f81,f84,f87",
+            "fields": "f12,f14,f2,f3,f62,f184,f66,f69,f72,f75,f78,f81,f84,f87,f297",
         })
         out: list[dict[str, Any]] = []
         for row in rows:
@@ -589,7 +594,7 @@ class FundFlowProvider:
                 continue
             out.append({
                 "ts_code": ts_code,
-                "trade_date": date.today(),
+                "trade_date": _coerce_date(str(row.get("f297", ""))),
                 "main_net_inflow": _coerce_float(row.get("f62")),
                 "main_net_pct": _coerce_float(row.get("f184")),
                 "super_large_net": _coerce_float(row.get("f66")),
