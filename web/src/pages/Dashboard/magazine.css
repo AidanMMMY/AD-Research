@@ -1,0 +1,88 @@
+.desk-magazine {
+  grid-area: magazine;
+  min-width: 0;
+  padding-block: 9px;
+  overflow-wrap: anywhere;
+  --journal-gap: clamp(18px, 2cqi, 38px);
+}
+
+.desk-magazine header {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  border-bottom: 2px solid var(--text-primary);
+  padding-block: 0 10px;
+}
+
+.desk-magazine h2 { font-size: clamp(18px, 1.4cqi, 23px); font-weight: 700; }
+.desk-magazine header span { font-size: 10px; letter-spacing: 0.16em; font-weight: 600; color: var(--text-secondary); }
+.mag-layout {
+  display: grid;
+  grid-template-areas: "lead forum compare" "notes notes notes";
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 1.12fr) minmax(0, 1fr);
+  padding-top: var(--journal-gap);
+  gap: var(--journal-gap);
+  border-bottom: 1px solid var(--border-default);
+}
+.mag-layout > section { min-width: 0; }
+.mag-layout .forum-pulse { grid-area: forum; }
+.mag-layout :is(.forum-pulse,.mag-compare) { padding-left: var(--journal-gap); border-left: 1px solid var(--border-default); }
+.mag-lead { grid-area: lead; }
+.mag-compare { grid-area: compare; }
+.mag-layout a { text-decoration: none; color: inherit; }
+.mag-layout a.mag-kicker, .mag-sample > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.mag-layout a.mag-kicker { font-weight: 680; font-size: 16px; color: var(--desk-ink); }
+.mag-kicker span { font-size: 12px; font-weight: 500; }
+.mag-layout p { margin: 8px 0 0; font-size: 14px; color: var(--text-secondary); }
+.mag-layout h3 { margin: 0; color: inherit; text-wrap: pretty; }
+.mag-lead h3 { margin-top: 16px; font: 700 clamp(24px, 2.3cqi, 40px)/1.35 "Songti SC", "Noto Serif CJK SC", serif; }
+.mag-samples { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--desk-gap); margin-top: 20px; }
+.mag-sample { border-top: 1px solid var(--border-default); min-width: 0; padding-top: 12px; }
+.mag-sample > div b { font-size: 15px; font-weight: 650; }
+.mag-sample .mag-name { justify-content: start; margin: 16px 0 6px; }
+.mag-sample .mag-name strong { font-size: clamp(17px, 1.35cqi, 23px); font-weight: 620; }
+.mag-numbers { margin-top: 8px; }
+.mag-numbers > span > * { display: block; }
+.mag-sample .mag-numbers b { font-size: clamp(15px, 1.18cqi, 21px); }
+.mag-story { display: block; margin-top: 16px; }
+.mag-story + .mag-story { padding-top: 14px; border-top: 1px solid var(--desk-line); }
+.mag-story strong { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: clamp(15px,1.12cqi,19px); line-height: 1.6; font-weight: 610; margin-top: 4px; }
+.mag-layout a.mag-more { display: inline-block; margin-top: 18px; color: var(--desk-ink); }
+.mag-notes {
+  grid-area: notes;
+  border-top: 1px solid var(--border-default);
+  padding: 18px 0;
+  display: grid;
+  gap: 5px var(--journal-gap);
+  grid-template-columns: minmax(154px, 0.6fr) minmax(0, 2.7fr) minmax(175px, 0.7fr);
+  align-content: start;
+}
+.mag-notes > small { grid-area: 2 / 1; }
+.mag-notes h3 { font-size: 16px; font-weight: 580; line-height: 1.6; }
+.mag-notes .mag-evidence { grid-area: 2 / 2; color: var(--text-secondary); }
+.mag-related { grid-area: 1 / 3 / 3; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--border-default); padding-left: 18px; }
+.mag-layout a:is(:hover,:focus-visible) { color: var(--accent); }
+
+@container desk (width < 1120px) {
+  .mag-layout {
+    grid-template-areas: "lead forum" "notes compare";
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+
+  .mag-notes { display: block; }
+  .mag-notes > small { display: block; margin: 14px 0 4px; }
+  .mag-notes .mag-evidence { display: block; margin-block: 14px; }
+  .mag-related { padding: 12px 0 0; border: none; }
+  .mag-layout .mag-compare { padding-top: 18px; border-top: 1px solid var(--border-default); }
+}
+
+@container desk (width < 720px) {
+  .mag-layout { display: block; padding: 0; }
+  .mag-layout > section, .mag-layout :is(.forum-pulse,.mag-compare) { border: none; border-top: 1px solid var(--border-default); padding: 16px 0; }
+  .mag-layout > .mag-lead { border-top: none; }
+  .mag-sample small { font-size: 11px; }
+  .mag-sample .mag-name { display: block; }
+  .mag-sample .mag-name small { display: block; }
+  .mag-sample > div b { font-size: 14px; }
+  .mag-layout .forum-pulse li:last-child { padding-bottom: 0; }
+}

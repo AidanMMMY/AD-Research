@@ -63,6 +63,7 @@
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(330px, 1fr);
   grid-template-areas:
     "market market digest"
+    "magazine magazine magazine"
     "watch watch watch"
     "news scores flow";
 }
@@ -316,7 +317,7 @@
   .desk-grid {
     --desk-list-height: 652px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "market market" "digest digest" "watch watch" "news news" "scores flow";
+    grid-template-areas: "market market" "digest digest" "magazine magazine" "watch watch" "news news" "scores flow";
   }
 }
 
@@ -330,7 +331,7 @@
 @container desk (max-width: 620px) {
   .desk-grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "watch" "market" "digest" "news" "scores" "flow";
+    grid-template-areas: "market" "digest" "magazine" "watch" "news" "scores" "flow";
     gap: 12px;
   }
 
@@ -431,22 +432,7 @@
   .desk-header > span { font-size: 12px; }
 }
 
-.desk-edition {
-  display: grid;
-  grid-template-columns: auto repeat(4, minmax(0,1fr));
-  align-items: center;
-  gap: 16px;
-  padding-block: 16px;
-  border-block: 1px solid var(--border-default);
-}
-.desk-edition strong { color: var(--section-ink); font-size: 16px; }
-.desk-edition a { padding-left: 16px; border-left: 1px solid var(--border-default); color: var(--text-primary); font-weight: 600; line-height: 1.5; }
-.desk-edition small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 450; margin-bottom: 3px; }
-.desk-edition a:hover { color: var(--accent); }
-@media (width <= 1000px) {
-  .desk-edition { grid-template-columns: 1fr; gap: 12px; }
-  .desk-edition a { padding-left: 0; border: 0; }
-}
+
 
 .desk-greeting p a {
   display: inline-block;

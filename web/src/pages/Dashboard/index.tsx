@@ -1,5 +1,5 @@
 import { BRAND_SLOGAN } from '../../brand';
-import ForumPulse from './ForumPulse';
+import Magazine from './Magazine';
 import './command-center.css';
 
 import { useEffect, useState } from 'react';
@@ -279,19 +279,12 @@ export default function Dashboard() {
       <div className="desk-grid">
         <MarketPanel />
         <DigestSummaryCard />
+        <Magazine />
         <Watchlist />
         <Briefing />
         <Rankings />
         <Flow />
       </div>
-      <nav aria-label="本期看点" className="desk-edition">
-        <strong>本期看点</strong>
-        <Link to="/discovery-editions"><small>选股专题 · A 股与美股周刊</small>谁在稳步上涨，谁在修复跌幅？ ↗</Link>
-        <Link to="/intelligence"><small>过去 24 小时 · AI 速读</small>两篇报道，说的是同一件事吗？ ↗</Link>
-        <Link to="/intelligence?view=deep"><small>近 90 天 · 深度阅读</small>沿着一个主题读下去 ↗</Link>
-        <Link to="/cninfo-reports?peers=liquor-2025"><small>2025 年报 · 白酒三家公司</small>渠道扩张，回款跟上了吗？ ↗</Link>
-      </nav>
-      <ForumPulse />
       <Coverage />
     </div>
   );
