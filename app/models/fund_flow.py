@@ -36,6 +36,15 @@ from app.core.database import Base
 # ---------------------------------------------------------------------------
 
 
+DC_BUCKETS = (
+    "main_net_inflow", "main_net_pct",
+    "super_large_net", "super_large_pct",
+    "large_net", "large_pct",
+    "medium_net", "medium_pct",
+    "small_net", "small_pct",
+)
+
+
 class IndividualFundFlow(Base):
     """个股主力资金流 (按日)。
 
@@ -47,18 +56,24 @@ class IndividualFundFlow(Base):
 
     @classmethod
     def unverified_snapshot(cls):
-        """Old stock/get fallback used quote fields as amounts.
+        """Exclude legacy quote fields and dated all-zero placeholders.
 
-        Isolate only this specific signature. Never delete or overwrite raw
-        rows, or reject a real 2/3-yuan amount from an unrelated source.
+        A zero main flow with nonzero buckets is still a real observation.
+        COALESCE keeps incomplete rows from being lost to SQL three-valued logic.
         """
-        return (
+        from sqlalchemy import and_
+
+        legacy = (
             (cls.source == "eastmoney")
             & cls.main_net_inflow.is_not(None)
             & cls.main_net_inflow.in_((2, 3))
             & cls.super_large_net.is_(None)
             & cls.large_net.is_(None)
         )
+        placeholder = and_(
+            cls.source == "tushare_dc", *(getattr(cls, k) == 0 for k in DC_BUCKETS)
+        )
+        return legacy | func.coalesce(placeholder, False)
 
     id = Column(Integer, primary_key=True, autoincrement=True, comment="ID")
 

@@ -310,3 +310,33 @@ def test_undated_fallback_must_not_acquire_today(db_session, monkeypatch):
     assert job._run_individual() == 1
     assert job._fetch_main_map(DAY) == {"600001.SH": 100}
     assert "excluded 2" in job.sub_task_warnings[0]
+
+
+def test_zero_amounts_are_not_the_same_as_a_missing_session(db_session):
+    from app.models.fund_flow import DC_BUCKETS
+    from app.services.fund_flow_service import list_individual
+
+    zero = dict.fromkeys(DC_BUCKETS, 0)
+    for code, source, change in [
+        ("600001.SH", "tushare_dc", {}),
+        ("600002.SH", "tushare_dc", {"small_net": 1, "medium_net": -1}),
+        ("600003.SH", "eastmoney", {}),
+        ("600004.SH", "tushare_dc", {"medium_net": None}),
+    ]:
+        db_session.add(IndividualFundFlow(
+            ts_code=code, source=source, trade_date=DAY, **(zero | change)
+        ))
+    db_session.commit()
+    result = list_individual(db_session, trade_date=DAY)
+    assert {r["ts_code"] for r in result["items"]} == {"600002.SH", "600003.SH", "600004.SH"}
+    assert db_session.query(IndividualFundFlow).count() == 4
+
+    pro = Mock()
+    record = {"ts_code": "600001.SH", "trade_date": DAY.strftime("%Y%m%d"),
+              "net_amount": 0, "net_amount_rate": 0}
+    for bucket in ("elg", "lg", "md", "sm"):
+        record[f"buy_{bucket}_amount"] = record[f"buy_{bucket}_amount_rate"] = 0
+    pro.moneyflow_dc.return_value = pd.DataFrame([
+        record, dict(record, ts_code="600002.SH", buy_sm_amount=1, buy_md_amount=-1)
+    ])
+    assert [r["ts_code"] for r in flow.individual_session(DAY, pro=pro)] == ["600002.SH"]

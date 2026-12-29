@@ -7,6 +7,7 @@ import re
 from datetime import date
 
 from app.data.providers.fund_flow_provider import _RateLimiter
+from app.models.fund_flow import DC_BUCKETS
 
 _limiter = _RateLimiter(0.5)
 _STOCK = re.compile(r"(?:6\d{5}\.SH|(?:00|30)\d{4}\.SZ|(?:92|8\d|43)\d{4}\.BJ)")
@@ -82,7 +83,7 @@ def individual_session(target: date, *, pro=None) -> list[dict]:
             row[f"{name}_net"] = _number(item.get(f"buy_{field}_amount"), 10_000)
             row[f"{name}_pct"] = _pct(item.get(f"buy_{field}_amount_rate"))
         rows.append(row)
-    return _unique(rows)
+    return [row for row in _unique(rows) if not all(row[k] == 0 for k in DC_BUCKETS)]
 
 
 def etf_shares(target: date, *, pro=None) -> list[dict]:

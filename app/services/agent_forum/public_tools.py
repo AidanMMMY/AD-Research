@@ -50,9 +50,12 @@ def digest_critique(system, prompt, meta):
         or os.getenv("GLM_BASE_URL", "").rstrip("/") != BASE
         or not os.getenv("GLM_API_KEY")
     ):
+        meta["result"] = "configuration"
         return None
     r = get_redis_client()
-    if pause_seconds(r, PAUSE) != 0:
+    wait = pause_seconds(r, PAUSE)
+    if wait != 0:
+        meta.update(result="cooldown" if wait else "unknown", cooldown=wait)
         return None
     return _free_completion(system, prompt, meta, r)
 

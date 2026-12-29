@@ -113,3 +113,37 @@ def test_incomplete_third_review_does_not_trigger_editor(daily):
     meta["review"]["third"]["status"] = "pending"
     assert edit.revise_daily(*daily) is original
     assert "correction" not in meta
+
+
+def test_bad_number_records_only_validated_coordinates(daily, monkeypatch):
+    ctx, original, meta = daily
+
+    def added_number(kind, system, data, models):
+        models[kind] = "MiniMax-M3.1-Flash"
+        return {"summary": {"1": "不可信的新增预测：收益率将达到79%，但现有材料无法证实。"}}
+
+    monkeypatch.setattr(edit.review, "_call", added_number)
+    assert edit.revise_daily(ctx, original, meta) is original
+    r = meta["correction"]
+    assert r["status"] == "rejected"
+    assert r["rejection"] == {"reason": "numbers", "section": "summary", "paragraph": "1"}
+    assert "79%" not in str(r)
+    assert "rejection" not in str(_reader_snapshot(SimpleNamespace(data_snapshot_json=meta)))
+
+
+def test_numeric_integrity_keeps_sign_format_and_count():
+    old = edit._numbers("−1.5%，+3.2％，1,000。")
+    for bad in ("+1.5%", "3.2％", "1000", "−1.5%、−1.5%", "−1.5"):
+        assert edit._numbers(bad) - old
+    assert not edit._numbers("−1.5%，1,000。") - old
+
+
+def test_critic_observes_shared_cooldown(monkeypatch):
+    tools = edit.public_tools
+    monkeypatch.setenv("REPORT_GLM_FREE", "1")
+    monkeypatch.setenv("GLM_BASE_URL", tools.BASE)
+    monkeypatch.setenv("GLM_API_KEY", "unused")
+    monkeypatch.setattr(tools, "get_redis_client", lambda: SimpleNamespace(pttl=lambda k: 125001))
+    receipt = {}
+    assert tools.digest_critique("system", "prompt", receipt) is None
+    assert receipt == {"result": "cooldown", "cooldown": 126}
