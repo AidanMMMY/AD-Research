@@ -807,7 +807,10 @@ def test_member_lenses_and_legacy_host():
 
     seen = set()
     assert len(members.MEMBERS) == 24
-    for label in ["漫游", *(label for member in members.MEMBERS.values() for label in member.desks)]:
+    for label in [
+        "漫游",
+        *(label for member in members.MEMBERS.values() for label in member.desks),
+    ]:
         source = {"category": "自由分享" if label == "漫游" else "专题", "label": label}
         history = []
         for i, slot in enumerate(protocol.ROLES):
@@ -835,8 +838,11 @@ def test_public_pilot_and_scheduled_throttle_rejoin_only_a_future_slot(setup_for
     forum.append(db, t, "reply", {"via": "scheduler"})
     forum.append(db, t, "attempt", {})
     receipt = {
-        "attempt": t.version, "plan": "GLM free API", "http": 429,
-        "provider_code": "1305", "cooldown": 14400,
+        "attempt": t.version,
+        "plan": "GLM free API",
+        "http": 429,
+        "provider_code": "1305",
+        "cooldown": 14400,
     }
     forum.append(db, t, "unavailable", receipt)
     db.commit()
@@ -849,7 +855,9 @@ def test_public_pilot_and_scheduled_throttle_rejoin_only_a_future_slot(setup_for
     assert not list(automation.eligible(db, OWNER))
     monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {})
     assert automation.choose(db, OWNER, when.astimezone(automation.SHANGHAI), 5, 1) == (
-        key, "reply", t.version
+        key,
+        "reply",
+        t.version,
     )
     assert len(calls) == 4
     t.shared = False
@@ -971,3 +979,94 @@ def test_model_diversity_and_actual_seat_receipts(setup_forum, monkeypatch):
     assert not calls[1][1]["已有观点"]
     assert len({p["agent_id"] for p in t["posts"]}) == 3
     assert [forum.needs_glm(i, t["id"], 1) for i in range(4, 10)] == [False, True, False] * 2
+
+
+def test_active_day_protects_late_launches_without_increasing_budget(setup_forum, monkeypatch):
+    """Full acceptance is a stress case. No external tools or model calls."""
+    from sqlalchemy import select
+
+    from app.services.agent_forum import members
+
+    db, _ = setup_forum
+    clock = datetime(2025, 1, 6, 0, 13, tzinfo=automation.SHANGHAI)
+    monkeypatch.setattr(forum, "now", lambda: clock.astimezone(UTC))
+    first = next(iter(forum.candidates_for(OWNER, db).values()))
+    options = {
+        f"{n:032x}": dict(
+            first,
+            question=f"fixture-{n}",
+            label=label,
+            refs=[dict(first["refs"][0], id=n, title=f"fixture-{n}")],
+        )
+        for n, label in enumerate(
+            [desk for profile in members.MEMBERS.values() for desk in profile.desks], 1
+        )
+    }
+    monkeypatch.setattr(forum, "candidates_for", lambda *_: options)
+    monkeypatch.setattr(protocol.public_tools, "glm_enabled", lambda: True)
+    monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {})
+
+    def speak(owner, source, previous, meta, seat, choices):
+        meta["model"] = "isolated"
+        return "ok", {
+            "body": "fixture",
+            "quote": source["refs"][0]["title"],
+            "source": 1,
+            "next": "",
+            "reply_to": None,
+        }
+
+    monkeypatch.setattr(protocol, "speak", speak)
+    automation.configure(db, OWNER, True)
+    for _ in range(96):
+        assert clock.minute in automation.MINUTES
+        automation.tick()
+        first_result = forum.totals(db)
+        automation.tick()
+        assert forum.totals(db) == first_result
+        clock += timedelta(minutes=15)
+    events = db.scalars(select(forum.Entry)).all()
+    attempts = [e for e in events if e.kind == "attempt"]
+    assert sum(e.kind == "published" for e in events) == 12
+    assert sum(e.kind == "reply" for e in events) == 48
+    assert len(attempts) == len({e.slot for e in attempts}) == 96
+    assert len({e.data["agent_id"] for e in attempts}) > 8
+    assert forum.totals(db)[1:] == (0, 0)
+
+
+def test_second_scheduled_panel_is_independent_of_first_glm_failure(throttled_glm, monkeypatch):
+    db, calls, sent = throttled_glm
+    clock = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: clock)
+    automation.configure(db, OWNER, True)
+    automation.tick()
+    first = view(db)["topics"][0]
+    assert first["next_needs_glm"] and len(first["posts"]) == 1 and len(sent) == 1
+    source = first["source"]
+    key = "e" * 32
+    other = dict(source, refs=[dict(source["refs"][0], id=501, title=TITLE + "新进展")])
+    monkeypatch.setattr(forum, "candidates_for", lambda *_: {key: other})
+    clock += timedelta(hours=2)
+    assert automation.choose(db, OWNER, clock.astimezone(automation.SHANGHAI), 2, 1) == (
+        key,
+        "open",
+        0,
+    )
+    seq = forum.command(db, OWNER, key, "open", 0, via="scheduler")
+    pending = next(t for t in view(db)["topics"] if t["id"] == key)
+    assert pending["history"][0]["panel"] == "dual" and not pending["next_needs_glm"]
+    forum.run(key, seq)
+    visible = view(db, OTHER)["topics"]
+    assert [t["id"] for t in visible] == [key]
+    assert [p["model"] for p in visible[0]["posts"]] == [
+        "MiniMax-M3.1-Flash",
+        "DeepSeek-Flash",
+        "DeepSeek-Flash",
+        "MiniMax-M3.1-Flash",
+    ]
+    assert len(calls) == 5 and len(sent) == 1
+    assert not calls[2][1]["已有观点"]
+    with pytest.raises(HTTPException) as exc:
+        forum.command(db, OWNER, first["id"], "resume", first["version"])
+    assert exc.value.status_code == 429
+    assert not forum.scheduled_dual(2)

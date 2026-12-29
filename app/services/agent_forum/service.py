@@ -201,7 +201,10 @@ def board(db, user, page=1, focus=None):
         for topic in result["topics"]:
             if topic["mine"]:
                 topic["next_needs_glm"] = needs_glm(
-                    len(topic["posts"]), topic["id"], topic["version"] + 1
+                    len(topic["posts"]),
+                    topic["id"],
+                    topic["version"] + 1,
+                    dual=dual_panel(groups[topic["id"]]),
                 )
         day, count, started = totals(db)
         options = candidates_for(user, db)
@@ -233,21 +236,32 @@ def commit(db):
         raise HTTPException(409, "讨论状态已变更，请刷新查看") from exc
 
 
-def needs_glm(index, key, seq):
+def scheduled_dual(started):
+    """Alternate panels by opening ordinal, never by provider outcome."""
+    return started % 2 == 1
+
+
+def dual_panel(entries):
+    return bool(entries and entries[0].kind == "opened" and entries[0].data.get("panel") == "dual")
+
+
+def needs_glm(index, key, seq, *, dual=False):
     # The first two seats are inseparable at admission: don't spend the
     # opener if its blind second voice is known to be blocked.
-    return index <= 1 or protocol.speaker(index, [key, seq])[0] == "跨界观察员"
+    if index <= 1:
+        return not dual
+    return protocol.speaker(index, [key, seq])[0] == "跨界观察员"
 
 
-def _gate(index, key, seq):
+def _gate(index, key, seq, *, dual=False):
     gate = trial.state()
-    if not gate and needs_glm(index, key, seq):
+    if not gate and needs_glm(index, key, seq, dual=dual):
         return "GLM", protocol.public_tools.glm_gate()
     return "MiniMax", gate
 
 
-def check_gate(index, key, seq):
-    name, gate = _gate(index, key, seq)
+def check_gate(index, key, seq, *, dual=False):
+    name, gate = _gate(index, key, seq, dual=dual)
     if not gate:
         return
     wait = gate.get("retry_after")
@@ -289,24 +303,31 @@ def command(db, user, key, action, version, via="web"):
         source = candidates_for(user, db).get(key)
         if not source:
             raise HTTPException(409, "选题已更新，请重新选择")
-        check_gate(0, key, 1)
+        dual = via == "scheduler" and scheduled_dual(started)
+        check_gate(0, key, 1, dual=dual)
         t = Topic(id=key, source=source, owner=user.id, version=0, shared=False)
         db.add(t)
         append(
             db,
             t,
             "opened",
-            {"via": via, "source_hash": protocol.fingerprint(source), "protocol": protocol.VERSION},
+            {
+                "via": via,
+                "source_hash": protocol.fingerprint(source),
+                "protocol": protocol.VERSION,
+                "panel": "dual" if dual else "standard",
+            },
             day,
         )
     else:
-        index = len(posts(ledger(db, t)))
+        entries = ledger(db, t)
+        index = len(posts(entries))
         if action == "reply":
             if not t.shared or index < len(protocol.ROLES):
                 raise HTTPException(409, "当前讨论无法追加回复")
         elif t.shared or index >= len(protocol.ROLES):
             raise HTTPException(409, "本轮已结束")
-        check_gate(index, key, t.version + 1)
+        check_gate(index, key, t.version + 1, dual=dual_panel(entries))
         append(db, t, "reply" if action == "reply" else "resumed", {"via": via})
     t.active = 1
     seq = t.version
@@ -348,7 +369,10 @@ def _turn(key, seq):
                     choices.append((candidate.source, history))
                 if len(choices) >= 2:
                     break
-        free = protocol.public_tools.glm_enabled() and (len(previous) == 1 or role == "跨界观察员")
+        dual = dual_panel(entries)
+        free = protocol.public_tools.glm_enabled() and (
+            (len(previous) == 1 and not dual) or role == "跨界观察员"
+        )
         identity, seat = assign(source, previous, seat, choices)
         role = seat[0] if identity else previous[0].get("role", role)
         meta = {
@@ -377,7 +401,7 @@ def _turn(key, seq):
             return None
         # Recheck on every seat after the preceding HTTP request. A local
         # pause does not consume an attempt or expose the unfinished round.
-        gate_name, gate = _gate(len(previous), key, seq)
+        gate_name, gate = _gate(len(previous), key, seq, dual=dual)
         if gate:
             t.active = None
             append(

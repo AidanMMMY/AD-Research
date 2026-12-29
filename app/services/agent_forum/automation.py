@@ -124,10 +124,25 @@ def _deferred_round(db, rows, calls):
         delay = last.data.get("cooldown") or 0
         if service.now() < datetime.fromisoformat(service.iso(last.at)) + timedelta(seconds=delay):
             continue
-        if remaining >= 3 and discussion.public_tools.glm_gate():
+        if (
+            remaining >= 3
+            and not service.dual_panel(entries)
+            and discussion.public_tools.glm_gate()
+        ):
             continue
         return topic.id, "resume", topic.version
     return None
+
+
+def _reserve_for_later(when, started):
+    """Keep one reply per half-hour and one opening per two hours feasible.
+
+    Count only future opportunities today. Unused capacity is released automatically,
+    including the final half-hour. Manual work and resumptions keep their priority.
+    """
+    remaining = 2 * (23 - when.hour) + int(when.minute < 30)
+    openings = min(max(service.MAX_TOPICS - started, 0), (remaining + 3) // 4)
+    return remaining + openings * len(discussion.ROLES)
 
 
 def choose(db, user, when, calls, started, launch=False):
@@ -155,7 +170,7 @@ def choose(db, user, when, calls, started, launch=False):
         (launch or (when.minute in (13, 43) and due))
         and calls + len(discussion.ROLES) <= service.MAX_CALLS
         and started < service.MAX_TOPICS
-        and not discussion.public_tools.glm_gate()
+        and (service.scheduled_dual(started) or not discussion.public_tools.glm_gate())
     ):
         options = service.candidates_for(user, db)
         used = set(db.scalars(select(service.Topic.id).where(service.Topic.id.in_(options))))
@@ -192,7 +207,7 @@ def choose(db, user, when, calls, started, launch=False):
                 )
             )
             return choices[0][0], "open", 0
-    if launch:
+    if launch or service.MAX_CALLS - calls <= _reserve_for_later(when, started):
         return None
     for topic, history in eligible(db, user):
         if (
