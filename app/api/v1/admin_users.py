@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,14 +51,9 @@ def _revoke_proofs(db: Session, user_id: int) -> None:
 
 def _identity_available(db: Session, username: str, email: str | None, uid: int | None = None):
     others = db.query(User.id).filter(User.id != uid)
-    if others.filter(User.username == username).first():
+    if others.filter(User.matches_login(username)).first():
         raise HTTPException(409, "用户名已被使用，请核对用户列表")
-    if (
-        email
-        and others.filter(
-            (func.lower(func.trim(User.email)) == email) | (func.lower(User.username) == email)
-        ).first()
-    ):
+    if email and others.filter(User.matches_login(email)).first():
         raise HTTPException(409, "邮箱已被使用，请核对用户列表")
 
 
@@ -172,7 +166,7 @@ def create_user(
     actor: UserResponse = Depends(require_admin),
 ):
     """Create one account with a server-generated credential."""
-    if data.username == auth_settings.DATA_API_USERNAME:
+    if data.username.lower() == auth_settings.DATA_API_USERNAME.lower():
         raise HTTPException(409, "该用户名为数据服务保留")
     _identity_available(db, data.username, data.email)
     user = User(**data.model_dump())
@@ -237,7 +231,9 @@ def update_user(
     update_data = data.model_dump(exclude_unset=True, exclude={"expected_updated_at"})
     rename = data.username is not None and data.username != user.username
     move = data.email is not None and data.email != user.email
-    if rename and auth_settings.DATA_API_USERNAME in (user.username, data.username):
+    if rename and auth_settings.DATA_API_USERNAME.lower() in (
+        user.username.lower(), data.username.lower()
+    ):
         raise HTTPException(409, "数据服务账号不能改名或复用")
     if rename or move:
         _identity_available(db, data.username or user.username, data.email or user.email, user.id)

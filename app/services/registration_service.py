@@ -104,7 +104,10 @@ def get_user_by_email(db: Session, email: str, *, lock: bool = False) -> User | 
 
 
 def username_taken(db: Session, username: str) -> bool:
-    return db.query(User.id).filter(User.username == username).first() is not None
+    return (
+        username.strip().lower() == auth_settings.DATA_API_USERNAME.lower()
+        or db.query(User.id).filter(User.matches_login(username)).first() is not None
+    )
 
 
 def suggest_usernames(db: Session, username: str) -> list[str]:

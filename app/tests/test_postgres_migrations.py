@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -83,6 +84,34 @@ def test_empty_upgrade_legacy_data_and_restore(postgres):
     assert not sql("SELECT tablename FROM pg_tables WHERE schemaname='public'")
     postgres(*alembic, "upgrade", "head")
     assert sql("SELECT version_num FROM alembic_version") == head
+
+    # Two independent transactions can pass the API availability check at once.
+    def create_name(name):
+        return postgres(
+            "psql",
+            "-XAt",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "BEGIN; INSERT INTO users(username,role,password_hash,is_active,must_change_password) "
+            f"VALUES ('{name}','user','fixture',true,false); SELECT pg_sleep(0.2); COMMIT",
+            check=False,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = list(pool.map(create_name, ("Race_Fold", "rAcE_FOLD")))
+    assert sum(result.returncode == 0 for result in writes) == 1
+    assert any("uq_users_username_folded" in result.stderr for result in writes)
+    assert sql("SELECT count(*) FROM users WHERE lower(username)='race_fold'") == "1"
+    sql("DELETE FROM users WHERE lower(username)='race_fold'")
+    postgres(*alembic, "downgrade", "d28ed1800001")
+    assert not sql("SELECT to_regclass('uq_users_username_folded')")
+    assert create_name("Race_Fold").returncode == create_name("rAcE_FOLD").returncode == 0
+    failed = postgres(*alembic, "upgrade", "head", check=False)
+    assert failed.returncode and "Ambiguous login identifiers" in failed.stderr
+    assert sql("SELECT count(*) FROM users WHERE lower(username)='race_fold'") == "2"
+    sql("DELETE FROM users WHERE lower(username)='race_fold'")
+    postgres(*alembic, "upgrade", "head")
     load_news_models()
     columns = sql(
         "SELECT table_name || '.' || column_name FROM information_schema.columns "

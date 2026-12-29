@@ -1,3 +1,4 @@
+import { BRAND_SLOGAN } from '../../brand';
 import LoginTide from './LoginTide';
 import type { ReactNode } from 'react';
 import AlloyMark from '../AlloyMark';
@@ -24,7 +25,7 @@ export default function AuthPageChrome({
           <div className="login-brand-logo"><AlloyMark />AlloyResearch</div>
           <div className="login-cover">
             <AlloyOrbit />
-            <p>好极了，<span>事情更复杂了。</span></p>
+            <p>{BRAND_SLOGAN[0]}<span>{BRAND_SLOGAN[1]}</span></p>
           </div>
           {marketClocks ?? <span>多市场行情 · 策略回测 · AI 研报</span>}
         </div>

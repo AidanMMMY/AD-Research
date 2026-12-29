@@ -29,7 +29,8 @@ import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from jose import jwt
-from sqlalchemy import func, update
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.account_route import AccountRoute
@@ -102,6 +103,10 @@ def _get_db() -> Generator[Session, None, None]:
 
 def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+# Keep unknown, ambiguous and wrong-password paths on the same bcrypt work factor.
+_DUMMY_LOGIN_HASH = _hash_password(secrets.token_urlsafe(32))
 
 
 def _verify_password(password: str, password_hash: str) -> bool:
@@ -192,20 +197,10 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     """
     client_ip = _client_ip(http_request)
     identity = request.username.strip()
-    # Email and login name consume the same per-account allowance. Exact legacy
-    # names containing @ retain precedence over new email aliases.
-    account = db.query(User).filter(User.username == identity)
-    limiter_name = identity
-    if "@" in identity:
-        exact = db.query(User.id).filter(User.username == identity).first()
-        if not exact:
-            account = db.query(User).filter(func.lower(User.email) == identity.lower())
-            matches = account.with_entities(User.username).limit(2).all()
-            if len(matches) == 1:
-                limiter_name = matches[0][0]
-                account = account.filter(User.username == limiter_name)
-            else:
-                account = account.filter(False)
+    account = db.query(User).filter(User.matches_login(identity))
+    matches = account.with_entities(User.id, User.username).limit(2).all()
+    unique = len(matches) == 1
+    limiter_name = matches[0][1] if unique else identity
     allowed, retry_after = check_login_rate_limit(client_ip, limiter_name)
     if not allowed:
         logger.warning(
@@ -218,8 +213,12 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = account.with_for_update().first()
-    if not user or not _verify_password(request.password, user.password_hash):
+    # Recheck the alias under the account lock. A concurrent rename must not
+    # move this login attempt (or its quota) to a different account.
+    locked = account.populate_existing().limit(2).with_for_update().all() if unique else []
+    user = locked[0] if len(locked) == 1 and locked[0].id == matches[0][0] else None
+    valid = _verify_password(request.password, user.password_hash if user else _DUMMY_LOGIN_HASH)
+    if not valid or not user:
         record(db, user.id if user else None, "login_failed")
         logger.warning(
             "Failed login attempt: %s",
@@ -352,10 +351,21 @@ def register(body: RegisterRequest, http_request: Request, db: Session = Depends
         )
         return {"detail": "verification email sent"}
 
-    user, code, magic_link = registration_service.create_registration(
-        db, email=email, username=body.username, password=body.password
-    )
-    db.commit()
+    # A legacy username containing @ must not become another user's alias.
+    if db.query(User.id).filter(User.matches_name(email)).first():
+        return {"detail": "verification email sent"}
+    try:
+        user, code, magic_link = registration_service.create_registration(
+            db, email=email, username=body.username, password=body.password
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if registration_service.username_taken(db, body.username):
+            raise HTTPException(400, "username already taken") from None
+        if registration_service.get_user_by_email(db, email) is not None:
+            return {"detail": "verification email sent"}
+        raise
     # Arm the 60s cooldown the moment the email goes out — the frontend
     # countdown starts right after this response.
     arm_resend_cooldown(user.email)

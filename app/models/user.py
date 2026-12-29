@@ -14,10 +14,26 @@ class User(Base):
     # Unique *index* (not inline unique=True) so the constraint name stays
     # aligned with the Alembic migration; multiple NULL emails are allowed
     # in both PostgreSQL and SQLite.
-    __table_args__ = (Index("uq_users_email", "email", unique=True),)
-
     id = Column(Integer, primary_key=True, autoincrement=True, comment="User ID")
     username = Column(String(50), nullable=False, unique=True, comment="Login username")
+    __table_args__ = (
+        Index("uq_users_email", "email", unique=True),
+        Index("uq_users_username_folded", func.lower(func.trim(username)), unique=True),
+    )
+
+    @classmethod
+    def matches_name(cls, value: str):
+        # Use the database's case mapping on both sides, including the unique index.
+        return func.lower(func.trim(cls.username)) == func.lower(value.strip())
+
+    @classmethod
+    def matches_login(cls, value: str):
+        name = cls.matches_name(value)
+        if "@" not in value:
+            return name
+        # Legacy names may contain @. Never prefer one account over another.
+        return name | (func.lower(func.trim(cls.email)) == value.strip().lower())
+
     nickname = Column(String(32), nullable=True)
     password_hash = Column(String(255), nullable=False, comment="Bcrypt password hash")
     role = Column(String(20), nullable=False, default="user", comment="User role")

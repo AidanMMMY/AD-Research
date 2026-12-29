@@ -38,7 +38,7 @@ def seed_admin(db: Session) -> None:
         )
         sys.exit(1)
 
-    existing = db.query(User).filter(User.username == username).first()
+    existing = db.query(User.id).filter(User.matches_login(username)).first()
     if existing:
         print(f"[seed] Admin user '{username}' already exists, skipping.")
         return

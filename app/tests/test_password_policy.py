@@ -1032,3 +1032,77 @@ def test_mail_sample_is_separate_and_rate_limited(monkeypatch):
         with pytest.raises(HTTPException) as err:
             mail_samples.deliver("opening", "viewer@example.org", 1)
         assert err.value.status_code == 429 and send.call_count == 1
+
+
+def test_mixed_case_login_and_unique_aliases(db_session, seeded_users, monkeypatch):
+    admin, member = seeded_users["admin"], seeded_users["member"]
+    member.email = "mail@example.org"
+    member.must_change_password = True
+    db_session.commit()
+    monkeypatch.setattr(auth_module.auth_settings, "REGISTRATION_ENABLED", False)
+    with (
+        _AdminClient(db_session, admin) as client,
+        patch("app.api.v1.admin_users.send_notice") as send,
+        patch("app.api.v1.auth.check_login_rate_limit", return_value=(True, 1)) as limit,
+        patch("app.api.v1.auth.clear_login_attempts") as clear,
+    ):
+        app.dependency_overrides[auth_module._get_db] = _override_db(db_session)
+
+        def login(alias, password):
+            return client.post("/api/v1/auth/login", json={"username": alias, "password": password})
+
+        for row, alias, password in [
+            (admin, "PW_ADMIN", ADMIN_PASSWORD),
+            (member, "  Pw_MeMbEr  ", USER_PASSWORD),
+            (member, "MAIL@EXAMPLE.ORG", USER_PASSWORD),
+        ]:
+            response = login(alias, password)
+            assert response.status_code == 200
+            data = response.json()["user"]
+            assert (data["id"], data["username"], data["role"]) == (row.id, row.username, row.role)
+            assert data["must_change_password"] == row.must_change_password
+            assert limit.call_args.args[1] == clear.call_args.args[0] == row.username
+
+        clear.reset_mock()
+        wrong = login("PW_MEMBER", USER_PASSWORD.swapcase())
+        assert limit.call_args.args[1] == member.username
+        unknown = login("Missing", USER_PASSWORD)
+        assert wrong.status_code == unknown.status_code == 401
+        assert wrong.json() == unknown.json()
+        clear.assert_not_called()
+        limit.return_value = (False, 11)
+        for alias in ["Pw_Member", "MAIL@example.org"]:
+            blocked = login(alias, USER_PASSWORD)
+            assert blocked.status_code == 429 and blocked.headers["retry-after"] == "11"
+            assert limit.call_args.args[1] == member.username
+
+        url = "/api/v1/admin/users"
+        for value in ("PW_MEMBER", auth_module.auth_settings.DATA_API_USERNAME.upper()):
+            assert client.post(url, json={"username": value, "email": "free@example.org"}).status_code == 409
+        assert client.put(f"{url}/{member.id}", json={"username": "PW_ADMIN"}).status_code == 409
+        assert client.put(f"{url}/{member.id}", json={"username": "PW_MEMBER"}).status_code == 200
+        send.assert_not_called()
+        limit.return_value = (True, 1)
+        member.is_active = False
+        db_session.commit()
+        assert login("pw_member", USER_PASSWORD).status_code == 401
+
+
+def test_legacy_username_email_ambiguity_denies_both_accounts(db_session, seeded_users):
+    existing = seeded_users["member"]
+    existing.email = "conflict@example.org"
+    seeded_users["admin"].username = "Conflict@example.org"
+    db_session.commit()
+    with (
+        _AdminClient(db_session, seeded_users["admin"]) as client,
+        patch("app.api.v1.auth.check_login_rate_limit", return_value=(True, 1)),
+        patch("app.api.v1.auth._issue_token_pair") as issue,
+    ):
+        app.dependency_overrides[auth_module._get_db] = _override_db(db_session)
+        for value in (USER_PASSWORD, ADMIN_PASSWORD):
+            response = client.post(
+                "/api/v1/auth/login", json={"username": "Conflict@example.org", "password": value}
+            )
+            assert response.status_code == 401
+            assert response.json() == {"detail": "Invalid credentials"}
+        issue.assert_not_called()

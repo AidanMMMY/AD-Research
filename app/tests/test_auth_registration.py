@@ -592,3 +592,10 @@ def test_register_still_201_when_email_send_fails(client, monkeypatch, fixed_cod
     resp = _register(client)
     assert resp.status_code == 201
     assert resp.json() == {"detail": "verification email sent"}
+
+
+def test_signup_does_not_duplicate_name_by_case(client, sent_emails):
+    assert _register(client, username="FirstMember").status_code == 201
+    result = _register(client, email="other@example.org", username="FIRSTMEMBER")
+    assert result.status_code == 400 and result.json()["detail"] == "username already taken"
+    assert len(sent_emails) == 1
