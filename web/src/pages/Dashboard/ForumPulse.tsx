@@ -6,7 +6,7 @@ import RoleAvatar from '../AgentForum/RoleAvatar';
 import { formatDateTime } from '@/utils/datetime';
 import './forum-pulse.css';
 
-type Highlight = { id:string; title:string; label:string; next:string; comment?:boolean; role?:string; at?:string };
+type Highlight = { id:string; title:string; label:string; next:string; comment?:boolean; role?:string; agent_id?:string; at?:string };
 
 export default function ForumPulse() {
   const identity = useAuthStore(s => String(s.user?.id)+'-'+s.session);
@@ -20,7 +20,7 @@ export default function ForumPulse() {
     <Link className="mag-kicker" to="/agent-forum">AI 圆桌 <span>最近讨论 ↗</span></Link>
     {items.length ? <ol>{items.map(t =>
       <li key={t.id}>
-        <RoleAvatar role={t.role}/>
+        <RoleAvatar role={t.role} agentId={t.agent_id}/>
         <Link to={'/agent-forum?topic='+t.id}>
           <small>{t.role||t.label}{t.at&&' · '+formatDateTime(t.at,'MM-DD HH:mm')}</small>
           <strong>{t.title}</strong>

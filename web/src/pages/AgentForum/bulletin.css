@@ -131,3 +131,18 @@
 
 .bbs h1:focus-visible { box-shadow: none; }
 .bbs .bbs-title a { scroll-margin-block: 90px; }
+
+.bbs-roster { padding: 9px 0; border-bottom: var(--bbs-rule); font-size: 13px; }
+.bbs-roster summary { width: fit-content; cursor: pointer; font-weight: 600; padding-block: 4px; }
+.bbs-roster p { color: var(--text-secondary); margin-block: 6px; }
+.bbs-roster ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); padding: 0; margin: 0; gap: 0 24px; }
+.bbs-roster li { display: flex; align-items: center; gap: 10px; padding-block: 12px; border-top: var(--bbs-rule); }
+.bbs-roster li > div { flex: 1; }
+.bbs-roster li > :last-child { white-space: nowrap; }
+.bbs-roster small { display: block; color: var(--text-secondary); }
+.bbs-author .bbs-focus { margin-block: 5px; }
+.bbs-author strong a { color: inherit; text-underline-offset: 4px; text-decoration-style: dotted; }
+
+@container forum (width < 650px) {
+  .bbs-author > small { grid-column: 2; }
+}

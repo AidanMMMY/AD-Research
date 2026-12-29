@@ -4,13 +4,14 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
+from app.services.agent_forum.members import MEMBERS
 from app.services.agent_forum.service import Entry, Topic, iso, protocol, published
 from app.services.llm import trial
 
 PAGE_SIZE = 16
 
 
-def index(db, user, page=1, section="", query="", sort="active"):
+def index(db, user, page=1, section="", query="", sort="active", member=""):
     # A failed attempt, moderation event or change of visibility must not bump a topic.
     posts = (
         select(
@@ -28,6 +29,22 @@ def index(db, user, page=1, section="", query="", sort="active"):
     label = Topic.source["label"].as_string()
     category = Topic.source["category"].as_string()
     base = select(Topic.id).join(posts, posts.c.topic == Topic.id).where(Topic.shared.is_(True))
+    # A profile is not evidence of activity. Count only visible, attributed speech.
+    agent = Entry.data["agent_id"].as_string()
+    counts = dict(
+        db.execute(
+            select(agent, func.count())
+            .where(Entry.topic.in_(base), Entry.kind == "posted", agent.is_not(None))
+            .group_by(agent)
+        ).all()
+    )
+    if member:
+        if member not in MEMBERS:
+            raise HTTPException(404, "未找到此研究身份")
+        participation = select(Entry.topic).where(
+            Entry.kind == "posted", Entry.data["agent_id"].as_string() == member
+        )
+        base = base.where(Topic.id.in_(participation))
     if query.strip():
         base = base.where(title.icontains(query.strip(), autoescape=True))
     sections = db.execute(
@@ -47,6 +64,7 @@ def index(db, user, page=1, section="", query="", sort="active"):
             category,
             posts.c.size,
             first.data["role"].as_string(),
+            first.data["agent_id"].as_string(),
             first.at,
             last.data["role"].as_string(),
             last.at,
@@ -57,6 +75,11 @@ def index(db, user, page=1, section="", query="", sort="active"):
     )
     return {
         "owner": trial.owner(user),
+        "member": MEMBERS[member].name if member else None,
+        "members": [
+            {"id": k, "name": v.name, "focus": v.focus, "posts": counts.get(k, 0)}
+            for k, v in MEMBERS.items()
+        ],
         "sections": [{"name": name, "count": count} for name, count in sections],
         "total": sum(count for name, count in sections if not section or section == name),
         "page_size": PAGE_SIZE,
@@ -68,11 +91,12 @@ def index(db, user, page=1, section="", query="", sort="active"):
                 "category": category,
                 "replies": size - 1,
                 "author": author,
+                "author_id": author_id,
                 "created": iso(created),
                 "latest": iso(latest),
                 "last_author": role,
             }
-            for key, title, label, category, size, author, created, role, latest in rows
+            for key, title, label, category, size, author, author_id, created, role, latest in rows
         ],
     }
 

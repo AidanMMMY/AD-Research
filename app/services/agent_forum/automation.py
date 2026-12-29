@@ -10,7 +10,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 
 from app.core.redis_client import get_redis_client
-from app.services.agent_forum import discussion, service
+from app.services.agent_forum import discussion, members, service
 from app.services.digest.radar import SHANGHAI
 
 log = logging.getLogger(__name__)
@@ -117,9 +117,12 @@ def choose(db, user, when, calls, started, launch=False):
             and (not preferred or src["category"] == "专题")
         ]
         if choices:
+            # Within each time slot prefer a desk that hasn't opened today.
+            covered = {members.lead(t.source) for t, _ in rows}
             choices.sort(
                 key=lambda item: (
                     (item[1]["category"] == "专题") != preferred,
+                    members.lead(item[1]) in covered,
                     -len(item[1]["refs"]),
                     discussion.fingerprint([day.isoformat(), item[0]]),
                 )

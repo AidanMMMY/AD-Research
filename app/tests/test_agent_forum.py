@@ -152,6 +152,7 @@ def test_round_and_visibility(setup_forum):
             "label": "文化",
             "next": "是否有现场调查？",
             "role": t["posts"][-1]["role"],
+            "agent_id": "culture",
             "at": t["posts"][-1]["at"],
         }
     ]
@@ -770,3 +771,47 @@ def test_forum_member_http_scope(setup_forum):
         assert len(calls) == 4
     reader_db.close()
     engine.dispose()
+
+
+def test_native_members_are_pinned_to_posts_not_providers(setup_forum):
+    from app.services.agent_forum import bulletin, members
+
+    db, calls = setup_forum
+    key, seq = start(db)
+    forum.run(key, seq)
+    thread = bulletin.thread(db, OTHER, key)
+    posts = thread["posts"]
+    assert [p["agent_id"] for p in posts] == ["culture", "skeptic", "industry", "culture"]
+    assert all(p["executor"] == "native" and p["edition"] == members.EDITION for p in posts)
+    assert posts[1]["model"] == posts[2]["model"] and not calls[1][1]["已有观点"]
+    catalog = bulletin.index(db, OTHER, member="industry")
+    assert catalog["items"][0]["author_id"] == "culture"
+    assert sum(m["posts"] for m in catalog["members"]) == 4
+    assert next(m for m in catalog["members"] if m["id"] == "culture")["posts"] == 2
+    assert bulletin.index(db, OTHER, member="macro")["total"] == 0
+    with pytest.raises(HTTPException):
+        bulletin.index(db, OTHER, member="unregistered")
+    db.get(forum.Topic, key).shared = False
+    db.flush()
+    hidden = bulletin.index(db, OTHER, member="culture")
+    assert hidden["total"] == 0 and not any(m["posts"] for m in hidden["members"])
+    assert len(calls) == 4
+
+
+def test_member_lenses_and_legacy_host():
+    from app.services.agent_forum import members
+
+    seen = set()
+    for label in ("半导体产业链", "贸易规则与政治", "汽车出海", "文化", "劳动力与迁移", "漫游"):
+        source = {"category": "自由分享" if label == "漫游" else "专题", "label": label}
+        history = []
+        for i, slot in enumerate(protocol.ROLES):
+            identity, seat = members.assign(source, history, slot, [])
+            assert seat[1] == slot[1] and members.MEMBERS[identity["agent_id"]].method in seat[2]
+            history.append(identity)
+            seen.add(identity["agent_id"])
+        assert history[0] == history[3] and len({h["agent_id"] for h in history}) == 3
+        assert not members.assign(source, [{}] * 3, protocol.ROLES[3], [])[0]
+        guest, _ = members.assign(source, history, protocol.GUESTS[0], [])
+        assert guest["agent_id"] not in {h["agent_id"] for h in history}
+    assert seen == set(members.MEMBERS)

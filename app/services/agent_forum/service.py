@@ -15,6 +15,7 @@ from app.models.agent_forum import ForumEntry as Entry
 from app.models.agent_forum import ForumTopic as Topic
 from app.models.user import User
 from app.services.agent_forum import discussion as protocol
+from app.services.agent_forum.members import assign
 from app.services.digest.radar import SHANGHAI
 from app.services.llm import trial
 
@@ -150,6 +151,7 @@ def highlights(db):
             "title": t.source["question"],
             "label": t.source["label"],
             "role": entry.data.get("role"),
+            "agent_id": entry.data.get("agent_id"),
             "at": iso(entry.at),
             "next": entry.data["next"] or entry.data["body"][:100],
             **({"comment": True} if not entry.data["next"] else {}),
@@ -345,9 +347,10 @@ def _turn(key, seq):
                 if len(choices) >= 2:
                     break
         free = protocol.public_tools.glm_enabled() and (len(previous) == 1 or role == "跨界观察员")
-        if len(previous) in (0, 3):
-            role = source["label"] + "观察员" if source["category"] == "专题" else "自由漫游者"
+        identity, seat = assign(source, previous, seat, choices)
+        role = seat[0] if identity else previous[0].get("role", role)
         meta = {
+            **identity,
             "role": role,
             "turn": len(previous) + 1,
             "workflow": kind,
@@ -409,6 +412,11 @@ def _turn(key, seq):
         # A single leased attempt may select another public thread. Commit the
         # handoff and post together, never spend a second attempt on routing.
         chosen = post.pop("_thread", 1) if post else 1
+        if post and post.get("reply_to") and identity:
+            history = previous if chosen == 1 else choices[chosen - 2][1]
+            if history[post["reply_to"] - 1].get("agent_id") == identity["agent_id"]:
+                post, outcome, chosen = None, "rejected", 1
+                meta["validation"] = "self_reply"
         if chosen != 1:
             dest, version = snapshots[chosen - 2]
             target = db.scalar(
@@ -428,6 +436,7 @@ def _turn(key, seq):
                 meta["origin"] = key
         if post:
             post.update(
+                **identity,
                 role=role,
                 model=meta["model"],
                 turn=len(previous) + 1,

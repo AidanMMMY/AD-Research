@@ -77,6 +77,7 @@ def topic_index(
     page: int = Query(1, ge=1, le=10000),
     section: str = Query("", max_length=200),
     q: str = Query("", max_length=100),
+    member: str = Query("", max_length=32),
     sort: Literal["active", "created"] = "active",
     db: Session = Depends(get_db),
     user: UserResponse = Depends(get_current_user),
@@ -84,7 +85,7 @@ def topic_index(
     from app.services.agent_forum import bulletin
 
     response.headers["Cache-Control"] = "private, no-store"
-    return bulletin.index(db, user, page, section, q, sort)
+    return bulletin.index(db, user, page, section, q, sort, member)
 
 
 @router.get("/topics/{key}")

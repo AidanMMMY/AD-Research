@@ -14,7 +14,7 @@ from app.services.digest.radar import SHANGHAI, latest_cutoff
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 
-VERSION = "roundtable-3.2"
+VERSION = "roundtable-4.0"
 ROLES = (
     ("观察员", "forum_author", "选一条最让你在意的消息，说说为什么。想想有什么事会让你改主意。"),
     ("独立研究员", "forum_critic", "未看其他人发言。先说你自己怎么看，什么让你意外？"),

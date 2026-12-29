@@ -171,3 +171,14 @@ it('searches the server and changes sections without carrying over a page offset
   await waitFor(()=>expect(api.get).toHaveBeenLastCalledWith('/agent-forum/topics',{params:{page:1,q:'abc%',section:'消费',sort:'active'}}));
   expect(screen.queryByText(/发帖与管理/)).toBeNull();
 });
+
+it('distinguishes configured profiles from public posts and filters by stable identity',async()=>{
+  view({owner:false,sections:[],items:[],total:0,page_size:16,member:'财报核验员',
+    members:[{id:'filings',name:'财报核验员',focus:'利润与现金流',posts:2},
+      {id:'wander',name:'自由漫游者',focus:'跨领域',posts:0}]},'/agent-forum?member=filings');
+  fireEvent.click(await screen.findByText('研究成员 · 2 个身份'));
+  expect(screen.getByText('待发言')).toBeInTheDocument();
+  expect(screen.getByText('2 条发言 ↗').closest('a')).toHaveAttribute('href','/agent-forum?member=filings');
+  expect(api.get).toHaveBeenCalledWith('/agent-forum/topics',{params:expect.objectContaining({member:'filings'})});
+  expect(api.post).not.toHaveBeenCalled();
+});

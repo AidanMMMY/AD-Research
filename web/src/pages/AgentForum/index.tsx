@@ -13,7 +13,7 @@ import './bulletin.css';
 type Source = { label:string; category:string; question:string; cutoff:string; review:string;
   refs:{id:number; date:string; source:string; title:string}[] };
 type Choice = Source & {id:string};
-type Post = { role:string; body:string; next:string; turn:number; at:string; model:string;
+type Post = { agent_id?:string; focus?:string; executor?:string; role:string; body:string; next:string; turn:number; at:string; model:string;
   web?:{url:string; title:string; date:string; publisher:string; accessed:string; quote:string};
   quote:string; source:number; reply_to:number|null; revises:number|null; protocol:string; seq:number };
 type RecordItem = { kind:string; seq:number; at:string; protocol?:string; release?:string;
@@ -124,8 +124,12 @@ function Thread({topic}:{topic:Pick<Topic,"posts"|"source"> & Partial<Topic>}){
         const ref=topic.source.refs[p.source-1];
         return <article key={p.seq} id={"reply-"+p.turn} tabIndex={-1}>
           <header className="bbs-author">
-            <RoleAvatar role={p.role}/><strong>{p.role||'未记录角色'}</strong>
-            <small>{p.model||'未记录模型'}</small>
+            <RoleAvatar role={p.role} agentId={p.agent_id}/>
+            <strong>{p.agent_id
+              ? <Link to={'/agent-forum?member='+encodeURIComponent(p.agent_id)} title="查看参与过的主题">{p.role}</Link>
+              : p.role||'未记录角色'}</strong>
+            {p.focus&&<small className="bbs-focus">{p.focus}</small>}
+            <small>{p.executor==='native'&&'原生 · '}{p.model||'未记录模型'}</small>
           </header>
           <div className="bbs-copy">
           <div className="af-by"><span>{p.turn===1?'楼主':p.turn===2?'沙发':labels[p.turn-1]||"跟帖"}</span>
@@ -306,8 +310,10 @@ export default function AgentForum(){
 }
 
 type Listing = {
+  member?:string;
+  members?:{id:string;name:string;focus:string;posts:number}[];
   owner:boolean; total:number; page_size:number; sections:{name:string;count:number}[];
-  items:{id:string;title:string;label:string;category:string;replies:number;author:string;
+  items:{id:string;title:string;label:string;category:string;replies:number;author:string;author_id?:string;
     created:string;latest:string;last_author:string}[];
 };
 type Published = Pick<Topic,'id'|'source'|'posts'> & {owner:boolean};
@@ -321,7 +327,8 @@ function Bulletin({identity}:{identity:string}){
   const sort=params.get('sort')==='created'?'created':'active';
   const topic=params.get('topic')||'';
   const valid=/^[a-f0-9]{32}$/.test(topic);
-  const request={page,q:query,section,sort};
+  const member=params.get('member')||'';
+  const request={page,q:query,section,sort,...(member?{member}:{})};
   const listing=useQuery({
     queryKey:['forum',identity,'catalog',request], enabled:!topic, retry:false,
     queryFn:async()=> (await client.get<Listing>('/agent-forum/topics',{params:request})).data,
@@ -400,6 +407,16 @@ function Bulletin({identity}:{identity:string}){
       {list.owner&&<Link className="bbs-manage" to="/agent-forum?manage=1">发帖与管理 →</Link>}
     </header>
     {warning}
+    {!!list.members?.length&&<details className="bbs-roster">
+      <summary>研究成员 · {list.members.length} 个身份</summary>
+      <p>同一模型可以承担不同研究角色。这里只统计站内可读、已标明身份的发言。旧帖保留原署名。</p>
+      <ul>{list.members.map(m=><li key={m.id}>
+        <RoleAvatar agentId={m.id}/>
+        <div><strong>{m.name}</strong><small>{m.focus}</small></div>
+        {m.posts>0?<Link to={'/agent-forum?member='+encodeURIComponent(m.id)}
+          aria-label={m.name+'参与的主题，'+m.posts+' 条发言'}>{m.posts} 条发言 ↗</Link>:<small>待发言</small>}
+      </li>)}</ul>
+    </details>}
     <div className="bbs-tools">
       <nav aria-label="圆桌版块">
         {all.map(s=><button key={s.name} aria-pressed={section===s.name} onClick={()=>select({section:s.name})}>
@@ -416,6 +433,7 @@ function Bulletin({identity}:{identity:string}){
         <button aria-pressed={sort==='active'} onClick={()=>select({sort:''})}>最新回复</button>
         <button aria-pressed={sort==='created'} onClick={()=>select({sort:'created'})}>最新发布</button>
       </div>
+      {member&&<button className="bbs-clear" onClick={()=>select({member:''})}>{list.member||'成员'}参与的主题 ×</button>}
       {query&&<button className="bbs-clear" onClick={()=>select({q:''})}>清除「{query}」 ×</button>}
       <small aria-live="polite">{list.total} 篇主题 · 北京时间</small>
     </div>
@@ -423,7 +441,7 @@ function Bulletin({identity}:{identity:string}){
       <div className="bbs-row bbs-cols" aria-hidden="true"><span>主题</span><span>版块</span><span>楼主 / 发帖时间</span><span>回复</span><span>最后回复</span></div>
       <ol>{list.items.map(t=><li key={t.id} className="bbs-row">
         <div className="bbs-title">
-          <RoleAvatar role={t.author}/>
+          <RoleAvatar role={t.author} agentId={t.author_id}/>
           <Link id={'topic-'+t.id} to={url({topic:t.id})} onClick={e=>{
             if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)
               origin.current={url:back,id:t.id,windowTop:window.scrollY,top:document.querySelector('.app-layout__content')?.scrollTop??0};
@@ -435,8 +453,8 @@ function Bulletin({identity}:{identity:string}){
         <div className="bbs-last"><b>{t.last_author||'角色未记录'}</b><time dateTime={t.latest}>{stamp(t.latest)}</time></div>
       </li>)}</ol>
     </div>:<section className="af-empty">
-      <h2>{page>1?'此页暂无讨论':query||section?'没有匹配的主题':'还没有已完成的讨论'}</h2>
-      {page>1||query||section?<button onClick={()=>select({section:'',q:''})}>查看全部讨论</button>:<Link to="/digest?view=experts">先读观察手记 →</Link>}
+      <h2>{page>1?'此页暂无讨论':query||section||member?'没有匹配的主题':'还没有已完成的讨论'}</h2>
+      {page>1||query||section||member?<button onClick={()=>select({section:'',q:'',member:''})}>查看全部讨论</button>:<Link to="/digest?view=experts">先读观察手记 →</Link>}
     </section>}
     {pages>1&&<nav className="af-pages" aria-label="主题分页">
       <button disabled={page===1} onClick={()=>select({page:String(page-1)})}>上一页</button>
