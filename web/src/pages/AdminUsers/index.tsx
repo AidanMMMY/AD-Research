@@ -13,7 +13,7 @@ import {
   message,
   Popconfirm,
 } from 'antd';
-import { PlusOutlined, DeleteOutlined, KeyOutlined } from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined, EditOutlined, KeyOutlined } from '@ant-design/icons';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
@@ -28,6 +28,19 @@ const ROLE_OPTIONS = [
   { label: '管理员', value: 'admin' },
   { label: '普通用户', value: 'user' },
 ];
+
+const beijing = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function stamp(value?: string | null, label = '', dateOnly = false) {
+  if (!value || !Number.isFinite(Date.parse(value))) return '—';
+  const [date, time] = beijing.format(new Date(value)).split(' ');
+  return <time className="account-time" dateTime={value}>
+    {date}{!dateOnly && <span>{time}{label && ' ' + label}</span>}
+  </time>;
+}
 
 export default function AdminUsers() {
   const { user: currentUser } = useAuthStore();
@@ -243,44 +256,42 @@ export default function AdminUsers() {
 
   const pending = (row: UserAdminItem) => !!row.delivery && row.delivery !== 'completed';
   const eligible = (row: UserAdminItem) => !row.resend_after || Date.parse(row.resend_after) <= now;
-  const stamp = (value?: string | null) =>
-    value
-      ? new Date(value).toLocaleString('zh-CN', {
-          timeZone: 'Asia/Shanghai',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-        })
-      : '—';
-  const deliveryStatus = (row: UserAdminItem) => {
-    if (row.reset_notice && row.delivery === 'completed')
-      return <ThemeTag variant="success">已完成重置改密</ThemeTag>;
-    if (row.delivery === 'completed')
-      return row.must_change_password ? (
-        '重置后待改密'
-      ) : (
-        <ThemeTag variant="success">已完成首登改密</ThemeTag>
-      );
-    if (!row.delivery) return row.must_change_password ? '待改密' : '—';
-    if (!row.is_active) return '启用后可发信';
-    if (row.delivery === 'pending') return <ThemeTag variant="warning">待发送</ThemeTag>;
-    if (row.delivery === 'sending' && !eligible(row)) return '提交中…';
-    if (row.delivery === 'failed' || row.delivery === 'sending') {
-      return <ThemeTag variant="error">提交未确认 · 待重发</ThemeTag>;
-    }
-    if (!row.opening_expires_at || Date.parse(row.opening_expires_at) <= now) {
-      return <ThemeTag variant="warning">临时密码已过期</ThemeTag>;
-    }
-    return (
-      <div className="account-mail-status">
-        <ThemeTag variant="accent">{row.reset_notice ? '重置信' : '开户信'} · 服务器已接收</ThemeTag>
-        <small>{row.opening_attempted_at && stamp(row.opening_attempted_at) + ' 提交 · '}送达未确认</small>
-        <small>{stamp(row.opening_expires_at)} 前有效（北京时间）</small>
-      </div>
-    );
+  const expiry = (row: UserAdminItem) =>
+    row.delivery === 'sent' && row.must_change_password !== false && row.opening_expires_at
+      ? Date.parse(row.opening_expires_at)
+      : NaN;
+  const passwordStatus = (row: UserAdminItem) => {
+    if (row.delivery === 'completed' && !row.must_change_password)
+      return <ThemeTag variant="success">{row.reset_notice ? '已完成重置改密' : '已完成首登改密'}</ThemeTag>;
+    if (expiry(row) <= now) return <ThemeTag variant="warning">临时密码已过期</ThemeTag>;
+    if (row.must_change_password === false || !pending(row)) return row.must_change_password ? '待改密' : '—';
+    if (!row.is_active || row.delivery !== 'sent') return '临时密码未生效';
+    if (!Number.isFinite(expiry(row))) return '有效性未知';
+    return <ThemeTag variant="warning">{row.reset_notice ? '重置待改' : '首登待改'}</ThemeTag>;
   };
+  const mailStatus = (row: UserAdminItem) => {
+    if (!row.delivery) return row.email ? '无回执' : '未绑定邮箱';
+    if (row.delivery === 'completed' && !row.opening_attempted_at) return '无回执';
+    let receipt;
+    if (row.delivery === 'pending') receipt = row.email ? '待发送' : '未绑定邮箱';
+    else if (row.delivery === 'sending' && !eligible(row)) receipt = '提交中…';
+    else if (row.delivery === 'failed' || row.delivery === 'sending')
+      receipt = <ThemeTag variant="error">提交未确认 · 待重发</ThemeTag>;
+    else if (row.delivery === 'sent') receipt = <ThemeTag variant="accent">服务器已接收</ThemeTag>;
+    else receipt = '无独立回执';
+    return <div className="account-mail-status">
+      <small>{row.reset_notice ? '重置信' : '开户信'}</small>{receipt}
+    </div>;
+  };
+  const details = [
+    { title: '密码状态', width: '12%', value: passwordStatus },
+    { title: '邮件通知', width: '14%', value: mailStatus },
+    { title: '最近提交', width: '10%', value: (row: UserAdminItem) => stamp(row.opening_attempted_at) },
+    { title: '临时密码有效期', width: '11%', value: (row: UserAdminItem) =>
+      Number.isFinite(expiry(row)) && row.is_active
+        ? <div className="account-expiry">{stamp(row.opening_expires_at, expiry(row) <= now ? '已过期' : '到期')}</div>
+        : '—' },
+  ];
   const identity = (row: UserAdminItem) => (
     <div className="account-identity">
       <div>
@@ -289,7 +300,7 @@ export default function AdminUsers() {
         {isSelf(row) && <small> · 我</small>}
         {!compact && <small> · ID {row.id}</small>}
       </div>
-      <span>{row.email || '待补邮箱'}</span>
+      <span title={row.email || undefined}>{row.email || '待补邮箱'}</span>
     </div>
   );
   const role = (row: UserAdminItem) => (row.role === 'admin' ? '管理员' : '普通用户');
@@ -306,8 +317,10 @@ export default function AdminUsers() {
     const seconds = row.resend_after ? Math.ceil((Date.parse(row.resend_after) - now) / 1000) : 0;
     return (
       <div className="account-actions">
-        <Button size="small" onClick={() => openEdit(row)}>
-          编辑
+        <Button size="small" type={compact ? 'default' : 'text'}
+          icon={compact ? undefined : <EditOutlined />} aria-label="编辑" title="编辑"
+          onClick={() => openEdit(row)}>
+          {compact ? '编辑' : null}
         </Button>
         {pending(row) ? (
           row.is_active && (
@@ -359,22 +372,14 @@ export default function AdminUsers() {
     );
   };
   const columns = [
-    { title: '账号与邮箱', render: (_: unknown, row: UserAdminItem) => identity(row) },
-    { title: '角色', width: 96, render: (_: unknown, row: UserAdminItem) => role(row) },
-    { title: '状态', width: 76, render: (_: unknown, row: UserAdminItem) => status(row) },
-    {
-      title: '密码与通知',
-      width: 175,
-      render: (_: unknown, row: UserAdminItem) => deliveryStatus(row),
-    },
-    {
-      title: '创建时间',
-      width: 136,
-      dataIndex: 'created_at',
-      render: (value?: string) =>
-        value ? new Date(value).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '—',
-    },
-    { title: '操作', width: 228, render: (_: unknown, row: UserAdminItem) => actions(row) },
+    { title: '账号与邮箱', width: '17%', render: (_: unknown, row: UserAdminItem) => identity(row) },
+    { title: '角色', width: '7%', render: (_: unknown, row: UserAdminItem) => role(row) },
+    { title: '状态', width: '6%', render: (_: unknown, row: UserAdminItem) => status(row) },
+    ...details.map(({ title, width, value }) => ({
+      title, width, render: (_: unknown, row: UserAdminItem) => value(row),
+    })),
+    { title: '创建日', width: '9%', dataIndex: 'created_at', render: (value?: string) => stamp(value, '', true) },
+    { title: '操作', render: (_: unknown, row: UserAdminItem) => actions(row) },
   ];
 
   return (
@@ -397,6 +402,9 @@ export default function AdminUsers() {
           刷新状态
         </Button>
       </div>
+      <p className="account-note account-help">
+        所有时间均为北京时间。最近提交指系统发起邮件提交的时间，服务器接收不代表送达。临时密码自签发起 24 小时有效，重发或改密后失效。
+      </p>
       {error && <Alert type="error" showIcon message="用户列表读取失败，请刷新状态后重试" />}
       {compact ? (
         <div className="account-rows">
@@ -408,25 +416,21 @@ export default function AdminUsers() {
                 {status(row)}
               </div>
               <div className="account-line">
-                <span>
-                  {role(row)} · ID {row.id}
-                </span>
-                {deliveryStatus(row)}
+                <span>{role(row)} · ID {row.id}</span>
+                <small className="account-note">创建日 {stamp(row.created_at, '', true)}</small>
               </div>
-              {row.created_at && (
-                <small className="account-note">
-                  创建于{' '}
-                  {new Date(row.created_at).toLocaleDateString('zh-CN', {
-                    timeZone: 'Asia/Shanghai',
-                  })}
-                </small>
-              )}
+              <dl className="account-facts">
+                {details.map(({ title, value }) => (
+                  <div key={title}><dt>{title}</dt><dd>{value(row)}</dd></div>
+                ))}
+              </dl>
               {actions(row)}
             </article>
           ))}
         </div>
       ) : (
         <Table
+          className="account-table"
           dataSource={users}
           columns={columns}
           rowKey="id"

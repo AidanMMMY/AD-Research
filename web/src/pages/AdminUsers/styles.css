@@ -7,6 +7,7 @@
 }
 
 .account-toolbar {
+  flex-wrap: wrap;
   margin: 16px 0 10px;
 }
 .account-toolbar strong {
@@ -69,9 +70,6 @@
   justify-content: space-between;
   font-size: 13px;
 }
-.account-line .account-mail-status {
-  justify-items: end;
-}
 .account-rows .account-actions {
   gap: 10px;
 }
@@ -125,4 +123,87 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.account-table .account-actions .ant-btn-icon-only {
+  width: 26px;
+  padding-inline: 0;
+}
+
+.account-help {
+  line-height: 1.65;
+  margin: 0 0 12px;
+}
+
+.account-table .account-identity > * {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.account-table .ant-table {
+  font-size: 13px;
+}
+
+.account-table .ant-table-cell {
+  vertical-align: middle;
+}
+
+.account-table .ant-table-content {
+  overflow-x: auto;
+}
+
+.account-table table {
+  min-width: 1120px;
+}
+
+.account-time {
+  display: inline-grid;
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.account-time span,
+.account-facts dt {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.account-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  padding: 10px 0;
+  gap: 12px 8px;
+  border-block: 1px solid var(--border-default);
+  font-size: 13px;
+}
+
+.account-facts dd {
+  margin: 4px 0 0;
+}
+
+.account-rows .account-mail-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.account-rows .account-line > :last-child {
+  flex: none;
+}
+
+.account-rows article {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (width >= 800px) {
+  .account-facts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }

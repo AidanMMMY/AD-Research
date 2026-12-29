@@ -73,7 +73,7 @@ from app.schemas.auth import (
     VerifyRegistrationRequest,
 )
 from app.services import registration_service
-from app.services.password_policy import validate_password
+from app.services.password_policy import opening_password_input, validate_password
 from app.services.registration_service import CodeExpiredError, CodeInvalidError
 from app.services.session_policy import deadline, limits
 from app.services.user_activity import record
@@ -107,6 +107,21 @@ def _hash_password(password: str) -> str:
 
 # Keep unknown, ambiguous and wrong-password paths on the same bcrypt work factor.
 _DUMMY_LOGIN_HASH = _hash_password(secrets.token_urlsafe(32))
+
+
+def _credential_input(user: User | None, value: str) -> str:
+    # A generated password never contains spaces. Choose one exact bcrypt
+    # input even for padded pastes, keeping the login work factor constant.
+    if (
+        user is not None
+        and user.is_active
+        and user.opening_pending
+        and user.opening_allowed
+        and (user.opening_version or 0) > 0
+        and user.opening_attempted_at
+    ):
+        return opening_password_input(value)
+    return value
 
 
 def _verify_password(password: str, password_hash: str) -> bool:
@@ -217,7 +232,9 @@ def login(request: LoginRequest, http_request: Request, db: Session = Depends(_g
     # move this login attempt (or its quota) to a different account.
     locked = account.populate_existing().limit(2).with_for_update().all() if unique else []
     user = locked[0] if len(locked) == 1 and locked[0].id == matches[0][0] else None
-    valid = _verify_password(request.password, user.password_hash if user else _DUMMY_LOGIN_HASH)
+    valid = _verify_password(
+        _credential_input(user, request.password), user.password_hash if user else _DUMMY_LOGIN_HASH
+    )
     if not valid or not user:
         record(db, user.id if user else None, "login_failed")
         logger.warning(
@@ -749,14 +766,15 @@ def change_password(
 
     if not user.is_active or not user.opening_allowed:
         raise HTTPException(403, "开户凭证已失效，请联系管理员重新发送开户信")
-    if not _verify_password(request.old_password, user.password_hash):
+    old_password = _credential_input(user, request.old_password)
+    if not _verify_password(old_password, user.password_hash):
         raise HTTPException(status_code=400, detail="旧密码不正确")
 
     error = validate_password(request.new_password)
     if error:
         raise HTTPException(status_code=422, detail=error)
 
-    if request.new_password == request.old_password:
+    if request.new_password in (old_password, request.old_password):
         raise HTTPException(status_code=422, detail="新密码不能与旧密码相同")
 
     user.password_hash = _hash_password(request.new_password)

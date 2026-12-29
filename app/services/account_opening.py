@@ -49,7 +49,7 @@ def render_notice(
     )
     text = (
         f"AlloyResearch · {fields['title']}\n\n{fields['greeting']}\nFrom your friend, Aidan\n\n"
-        f"用户名：{username}\n临时密码：{password}\n"
+        f"用户名：{username}\n临时密码（请选择并复制密码，不含空格）\n{password}\n\n"
         f"临时密码自签发起 24 小时内有效，重新发送后旧密码立即失效。\n登录并设置新密码：{link}\n新密码至少 8 位，同时包含英文字母和数字。"
         "请勿转发此邮件，改密后请删除。\n"
         "从自选和研究跟踪开始，核对公告变化、检验估值假设，复盘组合风险与投资判断。"

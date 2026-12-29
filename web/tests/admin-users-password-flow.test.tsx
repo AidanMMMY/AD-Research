@@ -281,10 +281,32 @@ describe('AdminUsers 自动密码流程', () => {
       opening_expires_at:new Date(Date.now()+3600000).toISOString(),
     }]});
     renderAdminUsers();
-    expect(await screen.findByText('重置信 · 服务器已接收')).toBeInTheDocument();
-    expect(screen.getByText(/19:49 提交 · 送达未确认/)).toBeInTheDocument();
+    expect(await screen.findByText('服务器已接收')).toBeInTheDocument();
+    expect(screen.getByText('重置信')).toBeInTheDocument();
+    expect(screen.getByText('重置待改')).toBeInTheDocument();
+    expect(screen.getByText('19:49')).toBeInTheDocument();
+    expect(screen.getByText(/服务器接收不代表送达/)).toHaveTextContent('北京时间');
     expect(api.resetPassword).not.toHaveBeenCalled();
     expect(api.resendOpening).not.toHaveBeenCalled();
+  });
+
+  it('本人受保护，已改密不展示旧有效期，无邮箱和禁用状态不会产生可发送入口', async () => {
+    const base = { role: 'user', is_active: true };
+    api.list.mockResolvedValue({ data: [
+      { ...base, id: 1, username: 'admin', email: 'me@example.org', role: 'admin',
+        delivery: 'completed', reset_notice: true, opening_expires_at: '2035-11-18T06:30:00Z' },
+      { ...base, id: 4, username: 'legacy' },
+      { ...base, id: 5, username: 'paused', email: 'paused@example.org',
+        delivery: 'pending', is_active: false },
+    ] });
+    renderAdminUsers();
+    expect(await screen.findByText('已完成重置改密')).toBeInTheDocument();
+    expect(screen.queryByText(/2035/)).toBeNull();
+    expect(screen.getByText('无回执')).toBeInTheDocument();
+    expect(screen.getByText('未绑定邮箱')).toBeInTheDocument();
+    expect(screen.getByText('待发送')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑资料' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /删除用户 admin|发送开户信|重置密码/ })).toBeNull();
   });
 
   it('重置密码不展示明文并防止重复请求', async () => {

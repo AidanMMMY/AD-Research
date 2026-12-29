@@ -29,7 +29,7 @@ from app.schemas.user import (
 from app.services import mail_samples
 from app.services.account_opening import send_notice
 from app.services.mail_samples import SampleKind
-from app.services.password_policy import generate_random_password
+from app.services.password_policy import OPENING_LENGTH, generate_random_password
 from app.services.registration_service import revoke_password_reset_proofs
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ def list_users(
 
 def _new_opening(user: User) -> str:
     """Invalidate the old invitation before any new message can be accepted."""
-    credential = generate_random_password(20)
+    credential = generate_random_password(OPENING_LENGTH)
     user.password_hash = _hash_password(credential)
     user.must_change_password = True
     user.opening_version = (user.opening_version or 0) + 1

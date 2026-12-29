@@ -14,6 +14,7 @@ Used by:
 import secrets
 import string
 
+OPENING_LENGTH = 20
 MIN_LENGTH = 8
 MAX_LENGTH = 64
 # A 64-character limit alone is insufficient for multi-byte UTF-8 input.
@@ -27,6 +28,22 @@ POLICY_HINT = "密码至少 8 位，且需包含英文字母和数字"
 # once, not typed, so look-alike ambiguity is acceptable.
 _GENERATE_SPECIALS = "!@#$%^&*()-_=+[]"
 _GENERATE_ALPHABET = string.ascii_letters + string.digits + _GENERATE_SPECIALS
+
+
+def opening_password_input(value: str) -> str:
+    """Only remove bounded selection padding around a generated credential."""
+    if not OPENING_LENGTH < len(value) <= OPENING_LENGTH + 2:
+        return value
+    candidate = value.strip(" \u00a0")
+    if (
+        len(candidate) == OPENING_LENGTH
+        and all(c in _GENERATE_ALPHABET for c in candidate)
+        and any(c in _GENERATE_SPECIALS for c in candidate)
+        and any(c in string.ascii_letters for c in candidate)
+        and any(c in string.digits for c in candidate)
+    ):
+        return candidate
+    return value
 
 
 def validate_password(password: str) -> str | None:

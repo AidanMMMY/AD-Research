@@ -311,7 +311,8 @@ def test_failed_opening_is_unusable_then_reissued_for_first_change(db_session, s
         assert client.post(endpoint, json={"version": 1}).json()["delivery"] == "sent"
         first = send.call_args.args[2]
         assert rejected != first and login(rejected).status_code == 401
-        opened = login(first).json()
+        assert login(first[:4] + " " + first[4:]).status_code == 401
+        opened = login(" " + first + "\u00a0").json()
         assert opened["user"]["must_change_password"] is True
         headers = {"Authorization": "Bearer " + opened["access_token"]}
         assert client.get("/api/v1/auth/devices", headers=headers).status_code == 403
@@ -319,6 +320,7 @@ def test_failed_opening_is_unusable_then_reissued_for_first_change(db_session, s
         member.opening_expires_at = datetime.now(UTC) - timedelta(seconds=1)
         db_session.commit()
         assert login(first).status_code == 403
+        assert login(" " + first).status_code == 401
         assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
         assert (
             client.post(
@@ -331,7 +333,8 @@ def test_failed_opening_is_unusable_then_reissued_for_first_change(db_session, s
         second = send.call_args.args[2]
         assert second != first and login(first).status_code == 401
         assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
-        access = login(second).json()["access_token"]
+        assert login(" " + first).status_code == 401
+        access = login(second + " ").json()["access_token"]
         headers = {"Authorization": "Bearer " + access}
         incomplete = client.post(
             "/api/v1/auth/change-password", json={"old_password": second}, headers=headers
@@ -340,19 +343,20 @@ def test_failed_opening_is_unusable_then_reissued_for_first_change(db_session, s
         for invalid in ("abc1234", "abcdefgh", "12345678", second):
             result = client.post(
                 "/api/v1/auth/change-password",
-                json={"old_password": second, "new_password": invalid},
+                json={"old_password": " " + second, "new_password": invalid},
                 headers=headers,
             )
             assert result.status_code == 422
         chosen = generate_random_password()
         result = client.post(
             "/api/v1/auth/change-password",
-            json={"old_password": second, "new_password": chosen},
+            json={"old_password": second + "\u00a0", "new_password": chosen},
             headers=headers,
         )
         assert result.status_code == 200
         assert result.json()["reauthenticate"] is True
         assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+        assert login(" " + chosen).status_code == 401
         new_login = login(chosen).json()
         assert not new_login["user"]["must_change_password"]
         headers = {"Authorization": "Bearer " + new_login["access_token"]}
@@ -427,6 +431,16 @@ def test_reset_password_auto_generates_and_flags(db_session, seeded_users):
     db_session.refresh(member)
     assert member.must_change_password is True
     assert auth_module._verify_password(initial, member.password_hash)
+    pasted = " " + initial + "\u00a0"
+    assert auth_module._credential_input(member, pasted) == initial
+    member.is_active = False
+    assert auth_module._credential_input(member, pasted) == pasted
+    member.is_active = True
+    member.opening_status = None
+    assert auth_module._credential_input(member, pasted) == pasted
+    assert auth_module._verify_password(
+        auth_module._credential_input(member, pasted), auth_module._hash_password(pasted)
+    )
     remaining = (
         db_session.query(RefreshToken)
         .filter(RefreshToken.user_id == member.id, RefreshToken.revoked.is_(False))
@@ -1106,3 +1120,21 @@ def test_legacy_username_email_ambiguity_denies_both_accounts(db_session, seeded
             assert response.status_code == 401
             assert response.json() == {"detail": "Invalid credentials"}
         issue.assert_not_called()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_opening_selection_is_one_literal_line(reset):
+    import re
+    from html import unescape
+
+    from app.services.account_opening import render_notice
+    from app.services.password_policy import opening_password_input
+
+    sample = "Demo+&=2[5]*" + "X" * 8
+    html, plain = render_notice("demo", sample, "https://example.org/login", reset=reset)
+    assert len(sample) == 20 and sample not in html
+    assert unescape(re.search(r'<code class="key"[^>]*>(.*?)</code>', html)[1]) == sample
+    assert plain.splitlines().count(sample) == 1
+    assert opening_password_input(" " + sample + "\u00a0") == sample
+    for raw in ("   " + sample, sample + "\t", " " + sample[:-1], "\u200b" + sample):
+        assert opening_password_input(raw) == raw
