@@ -10,7 +10,7 @@ vi.mock('@/stores/auth',()=>({useAuthStore:()=> 'isolated'}));
 vi.mock('@/components/NewsCard',()=>({SOURCE_LABELS:{}}));
 vi.mock('@/components/Sparkline',()=>({default:()=> <svg/>}));
 const sample={week:'2026-12-21',as_of:'2026-12-25',eligible:42,universe:50,
-  pick:{name:'隔离样本',code:'test',quarter:0.25,window:[1,1.25],volatility:0.14}};
+  pick:{name:'隔离样本',code:'test',quarter:0.25,without_best:0.12,window:[1,1.25],volatility:0.14}};
 const story={id:5,title:'题目甲',source:'来源甲',published_at:'2026-12-29T01:25:12Z',event_category:'product'};
 
 function view(){
@@ -18,7 +18,7 @@ function view(){
 }
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 
-it('previews saved snapshots and pairs distinct sources without generating anything',async()=>{
+it('previews saved snapshots and shows separate stories from distinct sources without generating anything',async()=>{
   api.get.mockImplementation(async(path:string)=>{
     if(path.endsWith('preview'))return {data:{markets:{'A股':sample},expected:sample.week,notebook:{cutoff:'2026-12-27',name:'文化',question:'有后续吗？'}}};
     if(path.endsWith('highlights'))return {data:[{id:'f'.repeat(32),title:'讨论',label:'专题',role:'观察员',next:'能否验证？'}]};
@@ -27,7 +27,9 @@ it('previews saved snapshots and pairs distinct sources without generating anyth
   view();
   expect((await screen.findByText('隔离样本')).closest('a')).toHaveAttribute('href','/discovery-editions?market=A股&week=2026-12-21');
   expect(screen.getByText('+25.00%')).toBeVisible();
-  expect(screen.getByText('并排读这两篇 →')).toHaveAttribute('href','/intelligence?view=compare&read=5&read=9');
+  expect(screen.getByText('+12.00%')).toBeVisible();
+  expect(screen.getByText('题目甲').closest('a')).toHaveAttribute('href','/news/5');
+  expect(screen.getByText('题目乙').closest('a')).toHaveAttribute('href','/news/9');
   expect(screen.getByText('待核实问题',{exact:false})).toBeVisible();
   expect(screen.getByText('讨论').closest('a')).toHaveAttribute('href','/agent-forum?topic='+'f'.repeat(32));
   expect(api.get).toHaveBeenCalledTimes(3);
@@ -43,7 +45,7 @@ it('does not fill gaps with an unrelated pair or invent a missing issue',async()
   });
   view();
   expect(await screen.findByText('暂无已完成的讨论')).toBeVisible();
-  expect(screen.getByText('近一天暂无同类跨来源报道')).toBeVisible();
+  expect(screen.getAllByText('题目甲')).toHaveLength(1);
   expect(screen.getAllByText('本期暂时无法读取')).toHaveLength(3);
   expect(screen.queryByText('并排读这两篇 →')).toBeNull();
   expect(api.post).not.toHaveBeenCalled();

@@ -51,6 +51,7 @@ _ZERO_STATS = {
 def _fetch_batch(db, articles) -> dict[str, int]:
     """Fetch full content for ``articles``; return per-run stats."""
     from app.services.news.content_fetcher import ContentFetcher
+    from app.services.news.newsroom import desk
 
     fetcher = ContentFetcher(db)
     stats = dict(_ZERO_STATS)
@@ -58,7 +59,11 @@ def _fetch_batch(db, articles) -> dict[str, int]:
 
     for article in articles:
         try:
-            result = fetcher.fetch(article.id, force=True)
+            key = article.id
+            with desk.working("fetching", [key]):
+                result = fetcher.fetch(key, force=True)
+            if result.success and getattr(result, "persisted", False) is True:
+                desk.committed("stored", [key])
             if result.success:
                 stats["success"] += 1
                 logger.info(

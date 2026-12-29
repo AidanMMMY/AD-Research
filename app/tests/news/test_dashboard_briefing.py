@@ -100,3 +100,51 @@ def test_cached_reading_desk_filters_and_links(db_session):
     assert result["items"][0]["summary_zh"] == "成本增长。"
     assert "full_content" not in result["items"][0]
     assert result["limited"] is False
+
+
+def test_newsroom_tracks_real_calls_only_and_expires(db_session, monkeypatch):
+    from app.services.news import newsroom
+
+    db_session.add_all(
+        [
+            story(201, "Original", title_zh="已翻译", body="not for the feed"),
+            story(202, "duplicate", duplicate_of=201),
+        ]
+    )
+    db_session.flush()
+    desk = newsroom.Newsroom()
+    clock = [1000]
+    monkeypatch.setattr(newsroom, "time", lambda: clock[0])
+    desk.committed("received", [201, 202, 203, 201])
+    with desk.working("translating", [201]):
+        events = desk.snapshot(db_session)["items"]
+        assert [e["kind"] for e in events] == ["translating", "received"]
+        assert events[0]["title"] == "已翻译"
+        assert set(events[0]) == {"title", "kind", "source", "at", "id"}
+        clock[0] += newsroom.LEASE
+        assert [x["kind"] for x in desk.snapshot(db_session)["items"]] == ["received"]
+    clock[0] += newsroom.WINDOW
+    assert not desk.snapshot(db_session)["items"]
+
+
+def test_newsroom_clears_on_failure_and_never_announces_failed_commit(db_session, monkeypatch):
+    from app.services.news import content_fetcher, newsroom, scheduler_fetch_full_content
+
+    article = story(204, "sample")
+    db_session.add(article)
+    db_session.flush()
+    desk = newsroom.Newsroom()
+    monkeypatch.setattr(newsroom, "desk", desk)
+    results = iter([None, False, True])
+
+    def fetch(self, key, force):
+        assert desk.snapshot(db_session)["items"][0]["kind"] == "fetching"
+        saved = next(results)
+        if saved is None:
+            raise OSError()
+        return content_fetcher.FetchResult(True, "extracted", False, persisted=saved)
+
+    monkeypatch.setattr(content_fetcher.ContentFetcher, "fetch", fetch)
+    for expected in [[], [], ["stored"]]:
+        scheduler_fetch_full_content._fetch_batch(db_session, [article])
+        assert [x["kind"] for x in desk.snapshot(db_session)["items"]] == expected

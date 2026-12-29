@@ -10,58 +10,89 @@ import './magazine.css';
 
 type Slice = {
   week:string; as_of:string|null; eligible:number|null; universe:number|null; reason:string|null;
-  pick:{name:string;code:string;quarter:number;volatility:number;window:number[]}|null;
+  pick:{name:string;code:string;quarter:number;volatility:number;window:number[];without_best?:number|null}|null;
 };
 type Lead = {
   expected:string;markets:Partial<Record<'A股'|'US',Slice>>;
   notebook:{cutoff:string;name:string;question:string;finding?:string;evidence?:string;id?:number}|null;
 };
-type Item = {id:number;title:string;title_zh:string|null;source:string;published_at:string;event_category:string|null};
+type Item = {id:number;title:string;title_zh:string|null;source:string;published_at:string;
+  summary_zh:string;importance:number|null};
 const ratio=(v:number)=>(v*100).toFixed(2)+'%';
+const change=(v:number)=>(v>0?'+':'')+ratio(v);
 
 function Sample({market,issue,expected,status}:{market:'A股'|'US';issue?:Slice;expected?:string;status:string}) {
   const pick=issue?.pick;
   const link='/discovery-editions?market='+market+(issue?'&week='+issue.week:'');
   return <Link to={link} className="mag-sample">
     <div><b>{market==='US'?'美股':'A 股'} ↗</b><small>{issue&&issue.week!==expected?'往期 · ':''}{issue?.as_of||issue?.week}</small></div>
-    {issue&&<small>可比 {issue.eligible?.toLocaleString('zh-CN')??'未知'} / {issue.universe?.toLocaleString('zh-CN')??'未知'}</small>}
     {pick?<>
       <div className="mag-name"><strong>{pick.name||pick.code}</strong>{pick.name&&<small>{pick.code}</small>}</div>
-      <Sparkline data={pick.window} height={62} width="100%" strokeWidth={2} />
-      <div className="mag-numbers">
-        <span><small>63 期涨跌</small><b className={pick.quarter>=0?'desk-rise':'desk-fall'}>{pick.quarter>0?'+':''}{ratio(pick.quarter)}</b></span>
-        <span><small>年化波动</small><b>{ratio(pick.volatility)}</b></span>
-      </div>
+      <Sparkline data={pick.window} height={83} width="100%" strokeWidth={2} />
+      <dl>
+        <div><dt>63 期涨跌</dt><dd className={pick.quarter>=0?'desk-rise':'desk-fall'}>{change(pick.quarter)}</dd></div>
+        <div><dt>剔除最佳日</dt><dd>{pick.without_best!=null?change(pick.without_best):'—'}</dd></div>
+        <div><dt>年化波动</dt><dd>{ratio(pick.volatility)}</dd></div>
+      </dl>
     </>:<p role="status">{issue?.reason||status||'暂无符合条件的样本'}</p>}
+    {issue&&<small>可比样本 {issue.eligible?.toLocaleString('zh-CN')??'未知'} / {issue.universe?.toLocaleString('zh-CN')??'未知'}</small>}
   </Link>;
 }
 
-function Compare(){
+function ReadingPicks(){
   const {data,isError,isPending}=useQuery({
     queryKey:['news','reading-desk'],
     queryFn:async({signal})=>(await client.get<{items:Item[]}>('/news/reading-desk',{signal})).data,
-    staleTime:300000,retry:false,refetchOnWindowFocus:false,
+    staleTime:300000,retry:false,refetchOnWindowFocus:false,refetchInterval:300000,
   });
-  const byCategory=new Map<string,Item>();
-  let pair:Item[]=[];
-  for(const row of data?.items??[]){
-    const key=row.event_category;
-    if(!key||key==='other')continue;
-    const first=byCategory.get(key);
-    if(!first)byCategory.set(key,row);
-    else if(first.source!==row.source&&first.id!==row.id){pair=[first,row];break;}
+  // Independent reading suggestions, never evidence pairs. Preserve recency within each tier.
+  const rows = [...(data?.items??[])].sort((a,b)=>(b.importance??0)-(a.importance??0));
+  const titles = new Set<string>();
+  const sources = new Set<string>();
+  const picks:Item[]=[];
+  for(const row of rows){
+    const title=(row.title_zh||row.title).replace(/\s+/g,'').toLowerCase();
+    if(!title||titles.has(title)||sources.has(row.source))continue;
+    titles.add(title);
+    sources.add(row.source);
+    picks.push(row);
+    if(picks.length===3)break;
   }
-  const target='/intelligence?view=compare'+pair.map(r=>'&read='+r.id).join('');
-  return <section className="mag-compare">
-    <Link className="mag-kicker" to={target}>报道对读 <span>过去 24 小时 ↗</span></Link>
-    {pair.length?<><p>同类事件，不同来源。两篇报道在说同一件事吗？</p>
-      {pair.map(row=><Link className="mag-story" key={row.id} to={'/news/'+row.id}>
-        <small>{SOURCE_LABELS[row.source]?.label||row.source} · {formatDateTime(row.published_at,'MM-DD HH:mm')}</small>
-        <strong>{row.title_zh||row.title}</strong>
-      </Link>)}
-      <Link className="mag-more" to={target}>并排读这两篇 →</Link></>:
-      <p role="status">{isPending?'正在查找报道…':isError?'报道暂时无法读取':'近一天暂无同类跨来源报道'}</p>}
+  return <section className="mag-wire" id="journal-reading">
+    <Link className="mag-kicker mag-more" to="/intelligence"><b>04</b> 24 小时速读 <span>全部摘要 ↗</span></Link>
+    {picks.length?picks.map((row,i)=><Link className="mag-story" key={row.id} state={{fromList:'/dashboard'}} to={'/news/'+row.id}>
+      <small>{SOURCE_LABELS[row.source]?.label||row.source} · {formatDateTime(row.published_at,'MM-DD HH:mm')}
+        {row.importance!=null&&' · 重要度 '+row.importance}</small>
+      <strong>{row.title_zh||row.title}</strong>
+      {i===0&&row.summary_zh&&<p>AI 摘要 · {row.summary_zh}</p>}
+    </Link>):<p role="status">{isPending?'正在读取报道…':isError?'报道暂时无法读取':'近一天暂无可用摘要'}</p>}
   </section>;
+}
+
+function Notebook({note,status}:{note?:Lead['notebook'];status:string}){
+  const destination='/digest?view=experts'+(note?'&cutoff='+note.cutoff:'');
+  return <section id="journal-notes" className="mag-notes">
+    <Link className="mag-kicker" to={destination}><b>03</b> 观察手记 <span>{note?.cutoff} ↗</span></Link>
+    {note?<div className="note-essay">
+      <small>{note.name} · {note.finding?'已核对报道标题':'待核实问题'}</small>
+      <h3><Link to={destination}>{note.finding||note.question}</Link></h3>
+      {note.finding&&note.finding!==note.question&&<p>待追踪 · {note.question}</p>}
+      {note.id&&<Link className="mag-evidence" state={{fromList:'/dashboard'}} to={'/news/'+note.id}>原始线索 · {note.evidence||'查阅报道'} ↗</Link>}
+    </div>:<p role="status">{status||'尚无可引用的观察资料'}</p>}
+    <div className="mag-related"><Link to="/intelligence?view=deep">深度阅读 ↗</Link>
+      <Link to="/cninfo-reports?peers=liquor-2025">同业试点 · 白酒三家年报 ↗</Link></div>
+  </section>;
+}
+
+function CoverQuestion({markets}:{markets?:Lead['markets']}){
+  const cn=markets?.['A股']?.pick;
+  const us=markets?.US?.pick;
+  const names=[cn?.name,us?.name].filter(Boolean).join(' 和 ');
+  return <h3><Link to="/discovery-editions">
+    {cn?.name&&us?.name&&names.length<=26&&cn.without_best!=null&&us.without_best!=null
+      ? <>{names} 的涨幅，<wbr/>有多少靠最好的一天？</>
+      : <>错过涨幅最大的一天，<wbr/>还剩多少收益？</>}
+  </Link></h3>;
 }
 
 export default function Magazine(){
@@ -71,28 +102,30 @@ export default function Magazine(){
     queryFn:async({signal})=>(await client.get<Lead>('/discovery-editions/preview',{signal})).data,
     staleTime:300000,retry:false,refetchOnWindowFocus:false,
   });
-  const note=data?.notebook;
   const status=isPending?'正在读取…':isError?'本期暂时无法读取':'';
   return <section className="desk-magazine" aria-label="本期看点">
-    <header><h2>本期看点</h2><span aria-hidden="true">RESEARCH JOURNAL</span></header>
+    <header className="mag-mast">
+      <h2>本期看点</h2>
+      <span aria-hidden="true">RESEARCH JOURNAL</span>
+      <nav aria-label="本期目录">
+        <a href="#journal-discussion">圆桌</a>
+        <a href="#journal-notes">手记</a>
+        <a href="#journal-reading">速读</a>
+        <a href="#desk-data">数据工作台 ↓</a>
+      </nav>
+    </header>
     <div className="mag-layout">
       <section className="mag-lead">
-        <Link to="/discovery-editions" className="mag-kicker">选股专题 <span>每周 · 趋势与波动 ↗</span></Link>
-        <h3>上涨时，谁走得更稳？</h3>
-        <p>各取本市场低波动筛选首例，按各自交易日观察。样本仅供复核。</p>
+        <Link to="/discovery-editions" className="mag-kicker"><b>01</b> 选股专题 <span>每周 · 趋势与波动 ↗</span></Link>
+        <CoverQuestion markets={data?.markets}/>
+        <p>先筛出近 21 期和 63 期都上涨、波动率排在较低一半的股票，再看两个市场中各自 63 期涨幅最大的样本。</p>
         <div className="mag-samples">{(['A股','US'] as const).map(m=>
           <Sample key={m} market={m} expected={data?.expected} issue={data?.markets?.[m]} status={status}/>)}</div>
+        <small>把涨幅最大那天的收益设为零，其余交易日不变。两地交易日可能不同。</small>
       </section>
       <ForumPulse/>
-      <section className="mag-notes">
-        <Link className="mag-kicker" to={'/digest?view=experts'+(note?'&cutoff='+note.cutoff:'')}>观察手记 <span>{note?.cutoff} ↗</span></Link>
-        {note?<><small>{note.name} · {note.finding?'两轮核过原题':'待核实问题'}</small>
-          <h3>{note.finding||note.question}</h3>
-          {note.id&&<Link className="mag-evidence" to={'/news/'+note.id}>原始线索 · {note.evidence} ↗</Link>}</>:<p role="status">{status||'尚无可引用的观察资料'}</p>}
-        <div className="mag-related"><Link to="/intelligence?view=deep">深度阅读 ↗</Link>
-          <Link to="/cninfo-reports?peers=liquor-2025">同业试点 · 白酒三家年报 ↗</Link></div>
-      </section>
-      <Compare/>
+      <Notebook note={data?.notebook} status={status}/>
+      <ReadingPicks/>
     </div>
   </section>;
 }

@@ -911,6 +911,7 @@ class FetchResult:
     # ``ai_cleanup_status`` keeps whatever value it already had so we do
     # not stomp a historical success.
     ai_cleanup_status: str | None = None
+    persisted: bool = False
 
 
 class ContentFetcher:
@@ -1097,14 +1098,17 @@ class ContentFetcher:
             self._record_attempt_outcome(article, succeeded=True)
             try:
                 self.db.commit()
+                persisted = True
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "ContentFetcher: db commit failed for article %s: %s",
                     article_id, exc,
                 )
                 self.db.rollback()
+                persisted = False
             return FetchResult(
                 success=True,
+                persisted=persisted,
                 content=cleaned,
                 cached=False,
                 ai_cleanup_status="cleaned",
@@ -1162,8 +1166,10 @@ class ContentFetcher:
         article.ai_cleaned_at = datetime.now(tz=UTC)
         article.ai_cleanup_status = ai_status
         self._record_attempt_outcome(article, succeeded=True)
+        persisted = False
         try:
             self.db.commit()
+            persisted = True
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "ContentFetcher: db commit failed for article %s: %s",
@@ -1180,6 +1186,7 @@ class ContentFetcher:
             success=True,
             content=content,
             cached=False,
+            persisted=persisted,
             ai_cleanup_status=ai_status,
         )
 

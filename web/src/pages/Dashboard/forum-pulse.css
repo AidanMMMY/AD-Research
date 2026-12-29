@@ -1,14 +1,16 @@
 .forum-pulse ol { list-style: none; margin: 0; padding: 0; }
-.forum-pulse li { display: flex; gap: 12px; align-items: start; padding: 14px 0; }
+.forum-pulse li { display: flex; align-items: start; gap: clamp(12px, 1.1cqi, 20px); padding: clamp(15px, 1.5cqi, 26px) 0; }
 .forum-pulse li + li { border-top: 1px solid var(--desk-line); }
 .forum-pulse li a { min-width: 0; }
-.forum-pulse li svg { width: 31px; height: 31px; flex: none; margin-top: 2px; }
-.forum-pulse li strong, .forum-pulse li span {
+.forum-pulse li svg { width: clamp(36px, 3.2cqi, 54px); height: auto; flex: none; margin-top: 3px; }
+.forum-pulse li strong { display: block; font-size: var(--journal-heading); font-weight: 650; line-height: 1.48; margin-top: 5px; }
+.forum-pulse li span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   overflow: hidden;
-  margin-top: 4px;
+  margin-top: 8px;
+  font-size: clamp(14px, 1cqi, 17px);
+  line-height: 1.72;
+  color: var(--text-secondary);
 }
-.forum-pulse li strong { font-size: clamp(15px, 1.1cqi, 18px); font-weight: 620; }
-.forum-pulse li span { font-size: 13px; line-height: 1.6; color: var(--text-secondary); }

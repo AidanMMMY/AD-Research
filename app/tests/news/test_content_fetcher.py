@@ -159,6 +159,7 @@ def test_fetch_stale_cache_triggers_request(db_session, seeded_article) -> None:
     assert result.success is True
     assert result.cached is False
     assert result.content == fake_md
+    assert result.persisted
     mocked_get.assert_called_once()
     expected_url = f"{JINA_READER_URL}/{seeded_article.url}"
     assert mocked_get.call_args.args[0] == expected_url
@@ -1124,3 +1125,14 @@ def test_article_endpoint_rejects_uncommitted_result(fastapi_client, seeded_arti
         resp = fastapi_client.post(f"/news/{seeded_article.id}/fetch-content")
     assert resp.status_code == 200 and not resp.json()["success"]
     assert "Uncommitted result" not in resp.text
+
+
+def test_extraction_does_not_claim_persistence_after_rollback(db_session, seeded_article):
+    md = "This public article supplies a long enough standalone paragraph for a local test. " * 3
+    with (
+        patch("app.services.news.content_fetcher.httpx.get", return_value=_fake_response(md)),
+        patch.object(db_session, "commit", side_effect=RuntimeError("offline")),
+    ):
+        result = ContentFetcher(db_session).fetch(seeded_article.id, force=True)
+    assert result.success
+    assert not result.persisted

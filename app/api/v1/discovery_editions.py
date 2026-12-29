@@ -102,6 +102,7 @@ def preview(response: Response, db: Session = Depends(get_db)):
             first = lead["items"][0]
             if len(first.get("window", [])) == 64:
                 pick = {k: first[k] for k in ("name", "code", "quarter", "window", "volatility")}
+                pick["without_best"] = first.get("without_best")
         markets[row.market] = {
             "week": row.week,
             "as_of": dates[-1] if dates else None,

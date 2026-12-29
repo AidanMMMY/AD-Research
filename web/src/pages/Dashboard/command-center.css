@@ -32,7 +32,7 @@
   align-items: center;
 }
 
-.desk-header { gap: 18px; padding: 4px 0 21px; }
+.desk-header { gap: 18px; padding: 2px 0 13px; }
 .desk-header h1 { font-size: clamp(26px, 2.45vw, 38px); letter-spacing: -.035em; font-weight: 700; }
 .desk-header > span { white-space: pre; gap: 7px; color: var(--text-secondary); }
 .desk-header form {
@@ -57,13 +57,22 @@
 .desk-header form button { font-size: 15px; border: 1px solid var(--border-default); border-radius: 5px; padding: 0 5px; }
 .desk-header form button:hover { color: var(--accent); }
 
+.desk-cover {
+  display: grid;
+  grid-template-columns: minmax(0, 2.1fr) minmax(330px, 1fr);
+  grid-template-areas: "market digest";
+  gap: var(--desk-gap);
+}
+
+@container desk (width <= 930px) {
+  .desk-cover { grid-template-columns: minmax(0, 1fr); grid-template-areas: "market" "digest"; }
+}
+
 .desk-grid {
   display: grid;
   gap: var(--desk-gap);
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(330px, 1fr);
   grid-template-areas:
-    "market market digest"
-    "magazine magazine magazine"
     "watch watch watch"
     "news scores flow";
 }
@@ -317,7 +326,7 @@
   .desk-grid {
     --desk-list-height: 652px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "market market" "digest digest" "magazine magazine" "watch watch" "news news" "scores flow";
+    grid-template-areas: "watch watch" "news news" "scores flow";
   }
 }
 
@@ -331,7 +340,7 @@
 @container desk (max-width: 620px) {
   .desk-grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "market" "digest" "magazine" "watch" "news" "scores" "flow";
+    grid-template-areas: "watch" "news" "scores" "flow";
     gap: 12px;
   }
 
@@ -411,17 +420,17 @@
   .desk-focus time { font-size: 10px; }
 }
 
-.desk-focus, .desk-focus div, .desk-focus a { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.desk-focus { margin-bottom: 16px; font-size: 13px; }
-.desk-focus div { margin-left: auto; gap: 18px; }
-.desk-focus > a:first-child, .desk-focus a:hover { color: var(--accent); font-weight: 600; }
-.desk-focus b { padding: 3px 9px; border-radius: 12px; background: var(--accent-soft); }
-.desk-focus button { color: var(--text-secondary); background: none; border: none; cursor: pointer; }
+.desk-tools, .desk-tools div, .desk-tools a { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.desk-tools { margin-bottom: 10px; font-size: 13px; }
+.desk-tools div { margin-left: auto; gap: 18px; }
+.desk-tools > a:first-child, .desk-tools a:hover { color: var(--accent); font-weight: 600; }
+.desk-tools b { padding: 3px 9px; border-radius: 12px; background: var(--accent-soft); }
+.desk-tools button { color: var(--text-secondary); background: none; border: none; cursor: pointer; }
 
 @media (width <= 767px) {
-  .desk-focus div { width: 100%; justify-content: space-between; }
-  .desk-focus > a:not(:first-child) { display: none; }
-  .desk-focus { gap: 8px; }
+  .desk-tools div { width: 100%; justify-content: space-between; }
+  .desk-tools > a:not(:first-child) { display: none; }
+  .desk-tools { gap: 8px; }
 }
 
 .desk-greeting h1 { margin: 0; line-height: 1.25; }

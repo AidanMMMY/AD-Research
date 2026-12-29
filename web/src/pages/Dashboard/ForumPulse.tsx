@@ -16,8 +16,8 @@ export default function ForumPulse() {
     staleTime: 60_000, retry: false, refetchOnWindowFocus: false,
   });
   const items = query.data?.slice(0,3) ?? [];
-  return <section className="forum-pulse" aria-label="AI 圆桌最新讨论">
-    <Link className="mag-kicker" to="/agent-forum">AI 圆桌 <span>最近讨论 ↗</span></Link>
+  return <section id="journal-discussion" className="forum-pulse" aria-label="AI 圆桌最新讨论">
+    <Link className="mag-kicker" to="/agent-forum"><b>02</b> AI 圆桌 <span>全部讨论 ↗</span></Link>
     {items.length ? <ol>{items.map(t =>
       <li key={t.id}>
         <RoleAvatar role={t.role} agentId={t.agent_id}/>

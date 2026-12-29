@@ -294,12 +294,14 @@ def _write_to_db(articles: list, *, by_source: dict[str, int] | None = None) -> 
     try:
         normalizer = NewsNormalizer(db)
         written = 0
+        arrived = []
         new_ids: list[int] = []
         for raw in articles:
             try:
                 article = normalizer.normalize(raw)
                 if article is not None:
                     written += 1
+                    arrived.append(article.id)
                     if by_source is not None:
                         by_source[raw.source] = by_source.get(raw.source, 0) + 1
                     if raw.source not in LINK_ONLY_SOURCES:
@@ -312,6 +314,10 @@ def _write_to_db(articles: list, *, by_source: dict[str, int] | None = None) -> 
         raise
     finally:
         db.close()
+
+    from app.services.news.newsroom import desk
+
+    desk.committed("received", arrived)
 
     # Ingest-time full-content fetch (2026-07-21): grab the cleaned body
     # right away so the detail page renders it immediately. Bounded by

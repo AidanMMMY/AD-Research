@@ -95,6 +95,7 @@ def test_publish_frozen_and_partial(db_session, monkeypatch):
     snapshot = preview(Response(), db)
     assert snapshot["markets"]["US"]["eligible"] == 12
     assert snapshot["markets"]["US"]["pick"]["window"][-1] == 163
+    assert snapshot["markets"]["US"]["pick"]["without_best"] == pytest.approx(163 / 101 - 1)
     assert snapshot["markets"]["A股"]["pick"] is None
     assert us["eligible"] == 12
     assert us["excluded"] == {"缺有效量价或因子": 2, "有公司行动待复核": 1}

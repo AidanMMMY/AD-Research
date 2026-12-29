@@ -1,4 +1,5 @@
 import { BRAND_SLOGAN } from '../../brand';
+import Newsroom from './Newsroom';
 import Magazine from './Magazine';
 import './command-center.css';
 
@@ -28,7 +29,7 @@ function ResearchBrief() {
     refetchInterval: 120_000, retry: false,
   });
   const data = query.data;
-  return <nav aria-label="私人研究工具" className="desk-focus">
+  return <nav aria-label="私人研究工具" className="desk-tools">
     <Link to="/research-desk"><ExperimentOutlined /> 研究跟踪
       {data && data.count > 0 && <b>{data.count} 项待核对</b>}
       {data && data.invites > 0 && <b>{data.invites} 个邀请</b>}
@@ -273,19 +274,25 @@ function Coverage() {
 
 export default function Dashboard() {
   return (
-    <div className="research-desk">
+    <div className="research-desk" id="desk-top">
       <DashboardHeader />
       <ResearchBrief />
-      <div className="desk-grid">
+      <Newsroom />
+      <div className="desk-cover">
         <MarketPanel />
         <DigestSummaryCard />
-        <Magazine />
-        <Watchlist />
-        <Briefing />
-        <Rankings />
-        <Flow />
       </div>
-      <Coverage />
+      <Magazine />
+      <section id="desk-data" aria-label="数据工作台">
+        <div className="mag-mast"><h2>数据工作台</h2><a href="#desk-top">回到页首 ↑</a></div>
+        <div className="desk-grid">
+          <Watchlist />
+          <Briefing />
+          <Rankings />
+          <Flow />
+        </div>
+        <Coverage />
+      </section>
     </div>
   );
 }

@@ -19,6 +19,7 @@ from app.core.redis_client import get_redis_client, redis_lock
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 from app.services.news._model_loader import NewsArticle as N
+from app.services.news.newsroom import desk
 from app.services.news.translation_service import (
     _CHINESE_LANGUAGE_CODES,
     translation_is_stale,
@@ -273,12 +274,13 @@ def run_batch():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
         invalid_response = duplicate_keys = 0
         try:
-            answer = provider.complete(
-                json.dumps(material, ensure_ascii=False),
-                system=SYSTEM,
-                max_tokens=min(4096, 1600 + size),
-                temperature=0.1,
-            )
+            with desk.working("translating", targets):
+                answer = provider.complete(
+                    json.dumps(material, ensure_ascii=False),
+                    system=SYSTEM,
+                    max_tokens=min(4096, 1600 + size),
+                    temperature=0.1,
+                )
             decoded = json.loads(
                 re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer, flags=re.I),
                 object_pairs_hook=_unique_fields,
@@ -299,6 +301,7 @@ def run_batch():
             invalid_response = 1
             decoded = {}
         saved = titles = bodies = 0
+        title_ids, body_ids = [], []
         rejections = Counter()
         number_errors = Counter()
         for row in db.scalars(
@@ -322,6 +325,7 @@ def run_batch():
                 if key == "title" and raw == row.title and not row.title_zh and len(text) <= 1000:
                     row.title_zh = text.strip()
                     titles += 1
+                    title_ids.append(row.id)
                 elif (
                     key == "body"
                     and raw == source(row)
@@ -330,6 +334,7 @@ def run_batch():
                     row.translated_zh = text.strip()
                     row.translation_generated_at = datetime.now(UTC).replace(tzinfo=None)
                     bodies += 1
+                    body_ids.append(row.id)
                 else:
                     continue
                 changed = True
@@ -342,6 +347,8 @@ def run_batch():
                 # A valid sibling field must not immediately requeue a failed one.
                 state.set(PREFIX + str(row.id), "partial", ex=900, nx=True)
         db.commit()
+        desk.committed("title", title_ids)
+        desk.committed("body", body_ids)
         trial.record_output("news_translate", len(targets), saved)
         # One row can write two fields. Keep field counts separate from
         # saved rows, and never store translation payloads in scheduler logs.

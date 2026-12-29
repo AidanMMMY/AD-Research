@@ -25,7 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.orm import Session, defer
@@ -495,6 +495,14 @@ def get_market_events(db: Session = Depends(get_db)) -> dict:
     from app.services.news.market_events import market_events
 
     return market_events(db)
+
+
+@router.get("/newsroom")
+def newsroom(response: Response, db: Session = Depends(get_db)) -> dict:
+    from app.services.news.newsroom import desk
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return desk.snapshot(db)
 
 
 @router.get("/reading-desk")

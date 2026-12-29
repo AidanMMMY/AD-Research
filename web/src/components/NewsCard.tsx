@@ -95,6 +95,9 @@ export function EventCategoryTag({ value }: { value: string | null }) {
 }
 
 export const SOURCE_LABELS: Record<string, { emoji: string; label: string }> = {
+  enf_motleyfool: { emoji: '🌐', label: 'The Motley Fool' },
+  zhm_thesun: { emoji: '🌐', label: 'The Sun Daily · 马来西亚' },
+  huxiu: { emoji: '📰', label: '虎嗅' },
   global_retail_dive: { emoji: '🌐', label: 'Retail Dive' },
   global_modern_retail: { emoji: '🌐', label: 'Modern Retail' },
   global_foodnavigator: { emoji: '🌐', label: 'FoodNavigator' },
