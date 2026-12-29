@@ -24,7 +24,7 @@ export default function AuthPageChrome({
           <div className="login-brand-logo"><AlloyMark />AlloyResearch</div>
           <div className="login-cover">
             <AlloyOrbit />
-            <p>市场又在演哪出？<span>先看数据，再讲故事。</span></p>
+            <p>好极了，<span>事情更复杂了。</span></p>
           </div>
           {marketClocks ?? <span>多市场行情 · 策略回测 · AI 研报</span>}
         </div>

@@ -343,3 +343,30 @@ it('places an unresolved summary concern before the draft and identifies a held 
   expect(issue).toHaveTextContent('假设写成事实');
   expect(issue?.nextElementSibling).toHaveTextContent('测试摘要内容');
 });
+
+it('同日目录在按日请求尚未返回时保留正文和焦点，仅去除完全重复的开头标题', async () => {
+  mocked.getLatest.mockResolvedValue({ data: { ...REPORT,
+    content_md: '## 全球市场\n\n**全球市场**\n\n首段仍在。\n\n## 资金流\n\n**资金流变化**\n\n观察第二段。',
+  }} as never);
+  mocked.getByDate.mockImplementationOnce(() => new Promise(() => {}));
+  const view = renderWithProviders(<Digest />);
+  await view.findByText('首段仍在。');
+  expect(view.container.querySelector('.digest-body')?.textContent?.match(/全球市场/g)).toHaveLength(1);
+  expect(view.getByText('资金流变化')).toBeVisible();
+  const target = view.container.querySelector('#digest-sec-1');
+  fireEvent.click(view.container.querySelectorAll('.digest-toc--desktop a')[1]);
+  await waitFor(() => expect(mocked.getByDate).toHaveBeenCalledWith(REPORT.report_date));
+  await waitFor(() => expect(document.activeElement).toBe(target));
+  expect(view.getByText('首段仍在。')).toBeVisible();
+});
+
+it('切换到其他日期时不会继续显示上期正文', async () => {
+  mocked.getLatest.mockResolvedValue({ data: REPORT } as never);
+  mocked.getByDate.mockImplementationOnce(() => new Promise(() => {}));
+  mocked.getList.mockResolvedValue({data:{items:[{report_date:'2026-08-02'},{report_date:'2026-07-30'}],total:2}} as never);
+  const view = renderWithProviders(<Digest />);
+  const prev = await view.findByLabelText('上一篇');
+  await waitFor(() => expect(prev).toHaveProperty('disabled', false));
+  fireEvent.click(prev);
+  await waitFor(() => expect(view.queryByText('美股三大指数齐涨。')).toBeNull());
+});

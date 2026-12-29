@@ -56,7 +56,7 @@ function DashboardHeader() {
     <header className="desk-header" data-onboard="welcome-dashboard">
       <div className="desk-greeting">
         <h1>好极了，事情更复杂了。</h1>
-        <p>刚有了个靠谱的想法，<Link to="/agent-forum" aria-label="几位 AI，进入 AI 圆桌">几位 AI</Link> 就带着<Link to="/intelligence?view=compare" aria-label="证据，进入报道对读">证据</Link>来了。</p>
+        <p><Link to="/agent-forum" aria-label="几位 AI，进入 AI 圆桌">几位 AI</Link> 又带来了<Link to="/intelligence?view=compare" aria-label="证据，进入报道对读">证据</Link>。我们差点就有结论了。</p>
       </div>
       <span><CalendarOutlined />{date}</span>
       <form role="search" onSubmit={e => {

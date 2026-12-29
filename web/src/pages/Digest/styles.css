@@ -34,7 +34,18 @@
   background: var(--color-warning-dim); color: var(--text-primary); font-size: 14px;
   line-height: 1.65; margin-bottom: 8px;
 }
-.digest-layout { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 1120px); gap: 3cqi; margin-top: 28px; }
+.digest-layout {
+  --issue-gap: clamp(24px, 2cqi, 28px);
+
+  display: grid;
+  grid-template-columns: clamp(220px, 17.5cqi, 260px) minmax(0, 1048px);
+  justify-content: center;
+  gap: var(--issue-gap);
+  margin-top: 28px;
+}
+.digest-layout--plain { display: block; }
+.digest-layout--plain .digest-body { max-width: 720px; margin-inline: auto; }
+.digest-section:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .digest-toc--desktop { align-self: start; position: sticky; top: 78px; max-height: 80dvh; overflow: auto; }
 .digest-toc__list { padding: 0; margin: 10px 0; list-style: none; }
 .digest-toc__heading,.issue-notes h3,.issue-notes summary,.digest-toc summary { font-size: 14px; font-weight: 650; margin: 0; }
@@ -45,7 +56,7 @@
 .digest-page summary { cursor: pointer; padding: 10px 0; }
 .digest-body,.digest-copy,.issue-notes { min-width: 0; }
 .digest-section {
-  display: grid; grid-template-columns: minmax(0,720px) minmax(228px,1fr); gap: 3cqi;
+  display: grid; grid-template-columns: minmax(0, 720px) clamp(228px, 100% - 720px - var(--issue-gap), 300px); gap: var(--issue-gap);
   padding-bottom: 32px; scroll-margin-top: 80px;
 }
 .digest-section + .digest-section { padding-top: 32px; border-top: 1px solid var(--border-default); }
@@ -69,10 +80,10 @@
 .issue-table > div { display: flex; justify-content: space-between; gap: 5px; margin-top: 7px; font-size: 13px; }
 .issue-table b,.issue-codes a { font-family: var(--font-mono); }
 .issue-codes a { margin-top: 5px; padding: 3px 6px; border: 1px solid var(--border-default); font-size: 13px; }
-@container issue (width < 1180px) {
-  .digest-layout { display: block; margin-top: 14px; }
+@container issue (width < 1280px) {
+  .digest-layout { display: block; max-width: calc(1020px + var(--issue-gap)); margin: 14px auto 0; }
   .digest-toc--desktop { display: none; }
-  .digest-toc--mobile { display: block; margin: 10px auto 0; border-bottom: 1px solid var(--border-default); }
+  .digest-toc--mobile { display: block; max-width: calc(1020px + clamp(24px, 2cqi, 28px)); margin: 10px auto 0; border-bottom: 1px solid var(--border-default); }
 }
 @container issue (width < 990px) {
   .digest-section,.issue-notes details { display: block; }

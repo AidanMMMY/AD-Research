@@ -47,6 +47,16 @@ interface ContentSection {
   body: string;
   anchor: string;
 }
+
+// Only hide a standalone, identical opening line in the reading view.
+function sectionText({ title, body }: ContentSection) {
+  const [first, ...rest] = body.split('\n');
+  if (rest.join('\n').trim() && [title, '**' + title + '**'].includes(first.trim())) {
+    return rest.join('\n').trimStart();
+  }
+  return body;
+}
+
 /** 把 content_md 按 `## ` 二级标题切成可锚点定位的章节。导出供 vitest 单测。 */
 export function splitContent(md: string): { intro: string; sections: ContentSection[] } {
   const lines = md.split('\n');
@@ -117,8 +127,9 @@ function TocList({ sections, report, active }: TocProps) {
               aria-current={active === i ? 'location' : undefined}
               className="digest-toc__item"
               onClick={e => {
-                e.currentTarget.closest('details')?.removeAttribute('open');
-                document.getElementById(sec.anchor)?.scrollIntoView?.();
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.currentTarget.closest('details')?.removeAttribute('open');
+                }
               }}
             >
               <span className="digest-toc__title">{sec.title}</span>
@@ -159,6 +170,7 @@ function DailyEdition() {
     refetch,
   } = useQuery({
     queryKey: ['digest', 'report', dateParam ?? 'latest'],
+    placeholderData: previous => previous?.report_date === dateParam ? previous : undefined,
     queryFn: () =>
       (dateParam ? digestApi.getByDate(dateParam) : digestApi.getLatest()).then((r) => r.data),
     staleTime: DIGEST_STALE_TIME,
@@ -171,7 +183,7 @@ function DailyEdition() {
     [allFailed, report?.content_md],
   );
 
-  const { hash } = useLocation();
+  const { hash, key: locationKey } = useLocation();
   const [active, setActive] = useState(0);
   const reading = useQuery({
     queryKey: ['digest', 'reading', report?.id, report?.finished_at],
@@ -205,9 +217,11 @@ function DailyEdition() {
   useEffect(() => {
     if (!report?.id) return;
     const target = sections.find(s => '#' + s.anchor === hash)?.anchor;
-    if (target && reading.isPending) return;
-    if (target || hash === '#digest-start') document.getElementById(target ?? 'digest-start')?.scrollIntoView?.();
-  }, [hash, report?.id, sections, reading.isPending]);
+    if (!target && hash !== '#digest-start') return;
+    const node = document.getElementById(target ?? 'digest-start');
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView?.();
+  }, [hash, locationKey, report?.id, sections]);
 
   const goToDate = (date: string) => setSearchParams({ date });
   const goLatest = () => setSearchParams({});
@@ -225,7 +239,7 @@ function DailyEdition() {
 
   return (
     <PageShell maxWidth="full" className="digest-page">
-      <div id="digest-start" data-onboard="digest" />
+      <div id="digest-start" tabIndex={-1} data-onboard="digest" />
       {isPending ? (
         <LoadingBlock size="lg" />
       ) : error && isDigestNotFound(error) ? (
@@ -325,7 +339,7 @@ function DailyEdition() {
             </details>
           )}
 
-          <div className="digest-layout">
+          <div className={sections.length ? 'digest-layout' : 'digest-layout digest-layout--plain'}>
             {/* 桌面端粘性侧栏目录 */}
             {sections.length > 0 && (
               <aside className="digest-toc digest-toc--desktop" aria-label="章节目录">
@@ -342,7 +356,7 @@ function DailyEdition() {
                 </div>
               )}
               {sections.map((sec, i) => (
-                <section key={sec.anchor} id={sec.anchor} className="digest-section">
+                <section key={sec.anchor} id={sec.anchor} tabIndex={-1} className="digest-section">
                   <div className="digest-copy">
                   <h2 className="digest-section__title">{sec.title}</h2>
                   <LocalReview review={report.data_snapshot_json?.review}
@@ -353,7 +367,7 @@ function DailyEdition() {
                     </p>
                   )}
                   <div className="prose-reading">
-                    <Markdown source={digestMarkdown(sec.body)} />
+                    <Markdown source={digestMarkdown(sectionText(sec))} />
                   </div>
                   </div>
                   <Reading report={report} title={sec.title} section={references?.[i]} />
