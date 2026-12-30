@@ -113,3 +113,14 @@
   .digest-nav > strong { display: none; }
   .digest-nav > .ant-btn-link { padding-inline: 2px; margin-left: auto; }
 }
+
+.digest-materials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  margin-block: 6px 14px;
+}
+.digest-materials strong { color: var(--text-primary); }

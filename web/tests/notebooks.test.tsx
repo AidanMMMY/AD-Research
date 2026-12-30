@@ -36,3 +36,18 @@ it('keeps review progress separate from evidence-backed findings and hides unver
   expect(screen.getByText(/跨行业核对尚未启动/)).toBeVisible();
   expect(screen.getByText('未定位到原题')).toBeVisible();
 });
+
+it('offers an anchored question, comparing only prior dated findings with reviewed material',()=>{
+  const item={id:1,source:'source',title:'真实题目',date:'2026-12-23T15:00:00Z'};
+  const desk={name:'养老',question:'入住率有何变化？',risk:'空置',state:'pass',items:[item],quote:item.title,finding:'本期表述'};
+  render(<MemoryRouter><NotebookIssue issue={{
+    cutoff:'2026-12-27',due:'2027-01-03',models:[],truncated:false,coverage:{},open:[],emerging:[],
+    desks:{
+      aging:{...desk,previous:{cutoff:'2026-12-20',finding:'前期表述'}},
+      pets:{...desk,name:'宠物',state:'conflict',question:'是否复购？',previous:{cutoff:'2027-01-03',finding:'未来判断'}},
+    },
+  }}/></MemoryRouter>);
+  expect(screen.getByRole('link',{name:/待核.*宠物/})).toHaveAttribute('href','#desk-pets');
+  expect(screen.getByText('前期表述')).toBeVisible();
+  expect(screen.queryByText('未来判断')).toBeNull();
+});

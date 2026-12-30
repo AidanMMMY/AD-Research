@@ -58,6 +58,7 @@ export interface DigestReport {
   sections_json: DigestSection[];
   data_snapshot_json?: {
     edition?: string;
+    report_date?: string;
     correction?: {status: string; items: string[]; glm_used: boolean};
     coverage_gaps?: string[];
     delivery_gate?: 'eligible' | 'disabled' | 'blocked';
@@ -70,7 +71,7 @@ export interface DigestReport {
     snapshot_at?: string;
     degraded?: string[];
     review?: Review;
-    package_rows?: Record<string, number>;
+    package_rows?: Record<string, number | null>;
   } | null;
   llm_model: string | null;
   finished_at: string | null;

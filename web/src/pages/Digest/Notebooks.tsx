@@ -50,10 +50,21 @@ function displayState(d: Desk) {
     ? 'pass' : 'unanchored';
 }
 
+function earlierDesk(d:Desk, cutoff:string):Desk {
+  const previous = d.previous;
+  const prior = previous?.cutoff;
+  const valid = prior && /^\d{4}-\d{2}-\d{2}$/.test(prior) && prior < cutoff &&
+    Number.isFinite(Date.parse(prior)) && new Date(prior).toISOString().startsWith(prior);
+  return {...d, state:displayState(d), previous:valid && previous.finding?.trim() ? previous : undefined};
+}
+
 export function NotebookIssue({issue, remember}:{issue:Issue; remember?:Remember}) {
-  const entries=Object.entries(issue.desks).map(([key,d])=>[key,{...d,state:displayState(d)}] as const);
+  const entries=Object.entries(issue.desks).map(([key,d])=>[key,earlierDesk(d,issue.cutoff)] as const);
   const passed=entries.filter(([,d])=>d.state==='pass').length;
   const pending=entries.filter(([,d])=>d.state==='pending').length;
+  const questions = entries.filter(([,d]) => d.items.length && ['conflict','unknown'].includes(d.state));
+  const changes = entries.filter(([,d]) => d.state === 'pass' && d.previous &&
+    d.previous.finding.trim() !== d.finding?.trim());
   const review=issue.review;
   const indexCount=Object.values(issue.coverage).reduce((a,b)=>a+b,0);
   return <>
@@ -75,6 +86,14 @@ export function NotebookIssue({issue, remember}:{issue:Issue; remember?:Remember
         <Link to="/news?market=opinion">浏览作者观点 →</Link>
       </div>
     </header>
+    {questions.length + changes.length > 0 && <nav className="field-priority" aria-label="本期复看">
+      {questions.map(([k,d]) => <a href={'#desk-'+k} key={k}>
+        <small>待核 · {d.name}</small>{d.question} ↓
+      </a>)}
+      {changes.map(([k,d]) => <a href={'#desk-'+k} key={k}>
+        <small>对照前期表述 · {d.name}</small>{d.question} ↓
+      </a>)}
+    </nav>}
     {issue.inspection && <>
       <div className="radar-strip"><strong>跨行业假设 · 待证伪</strong><span>
         {issue.inspection.sample>0 && <>选取 {issue.inspection.sample} 条无明确关联的原题，对照 {issue.inspection.issuers} 家有业务证据的公司。</>}
@@ -96,10 +115,13 @@ export function NotebookIssue({issue, remember}:{issue:Issue; remember?:Remember
         {desks[key] && <Link to={'/news?market='+desks[key]}>查阅相关栏目 →</Link>}</div>
       <div>
         <h3>{d.question}</h3>
-        {d.state==='pass' && <p>{d.finding}</p>}
+        {d.state==='pass' && (d.previous ? <div className="field-history">
+          <div><small>此前判断 · {d.previous.cutoff}</small><p>{d.previous.finding}</p></div>
+          <div><small>本期判断 · {issue.cutoff}</small><p>{d.finding}</p></div>
+        </div> : <p>{d.finding}</p>)}
         {(d.state==='conflict' || d.state==='unknown') && d.reason &&
           <p className="digest-correction">模型复核意见 · {d.reason}</p>}
-        {d.previous && <details><summary>上期判断 · {d.previous.cutoff}</summary><p>{d.previous.finding}</p></details>}
+        {d.state!=='pass' && d.previous && <details><summary>此前判断 · {d.previous.cutoff}</summary><p>{d.previous.finding}</p></details>}
         <p><small>反证条件</small> · {d.risk}</p>
       </div>
       <div className="radar-evidence">

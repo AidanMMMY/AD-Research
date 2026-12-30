@@ -1,7 +1,7 @@
 import { dailyMaterial } from './ReviewBrief';
 import Notebooks from './Notebooks';
 import OpportunityRadar, { LocalReview, ReviewTrail, periods, parsePeriod } from './OpportunityRadar';
-import Coverage from './Coverage';
+import Coverage, { SectionMaterials } from './Coverage';
 import Reading from './Reading';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams, Link } from 'react-router-dom';
@@ -359,6 +359,7 @@ function DailyEdition() {
                 <section key={sec.anchor} id={sec.anchor} tabIndex={-1} className="digest-section">
                   <div className="digest-copy">
                   <h2 className="digest-section__title">{sec.title}</h2>
+                  <SectionMaterials report={report} title={sec.title} />
                   <LocalReview review={report.data_snapshot_json?.review}
                     item={report.sections_json?.find(s => s.title === sec.title)?.key} />
                   {report.data_snapshot_json?.sector_erratum?.notice && /板块|今日关注/.test(sec.title) && (

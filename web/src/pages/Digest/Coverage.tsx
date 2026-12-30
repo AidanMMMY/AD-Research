@@ -64,3 +64,36 @@ export default function Coverage({report}: {report: DigestReport}) {
       <span>{automated ? '正文篇幅或章节格式未达标。' : '报告未通过全部完整性检查，具体原因未记录。'}</span>}
   </div>;
 }
+
+// Keys mirror SectionSpec.facts_keys. Packets describe available inputs, never proof of citation.
+const inputs: Record<string, string[]> = {
+  overnight_news: ['news'],
+  macro_policy: ['macro', 'news'],
+  market_recap: ['scores', 'fund_flow', 'news'],
+  sector_rotation: ['sector', 'fund_flow'],
+  watchlist_lens: ['watchlist', 'sentiment', 'news'],
+  outlook_risks: ['sellside', 'news', 'sector'],
+};
+
+export function SectionMaterials({report, title}: {report: DigestReport; title: string}) {
+  const meta = report.data_snapshot_json;
+  const matches = report.sections_json?.filter(s => s.title === title) ?? [];
+  const section = matches.length === 1 ? matches[0] : undefined;
+  const keys = section && Object.prototype.hasOwnProperty.call(inputs, section.key) ? inputs[section.key] : undefined;
+  if (!keys || meta?.edition !== 'm3_daily' || (meta.report_date && meta.report_date !== report.report_date)) {
+    return <p className="digest-materials">本节未能匹配资料快照，请核对原文日期和出处。</p>;
+  }
+  const missing = new Set([...(meta.coverage_gaps ?? []), ...(Array.isArray(meta.degraded) ? meta.degraded : [])]);
+  const time = (s?:string) => s && formatDateTime(s.replace(' ', 'T'), 'MM-DD HH:mm', '');
+  const snapshot = time(meta.snapshot_at);
+  const end = time(meta.window_end);
+  return <div className="digest-materials">
+    <span>{snapshot ? '采集 '+snapshot : '采集时间未知'}{keys.includes('news') && (end ? ' · 资讯截至 '+end : ' · 资讯截止时间未知')}（北京时间）</span>
+    <span>本节资料 · {keys.map((key,i) => {
+      const n = meta.package_rows?.[key];
+      const gap = missing.has(key) || (key === 'news' && missing.has('rated_news'));
+      const status = n === 0 ? '无样本' : gap ? '覆盖不足' : n == null ? '覆盖未知' : '';
+      return <span key={key}>{i > 0 && '、'}{sources[key]}{status && <strong>（{status}）</strong>}</span>;
+    })}</span>
+  </div>;
+}

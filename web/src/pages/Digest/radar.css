@@ -149,3 +149,18 @@
 }
 
 .digest-edit-note { color: var(--text-primary); }
+
+.field-priority, .field-history {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px 20px;
+  margin: 12px 0;
+}
+.field-priority a, .field-history > div {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-default);
+  overflow-wrap: anywhere;
+}
+.field-priority a { color: var(--text-primary); }
+.field-priority small { display: block; color: var(--text-secondary); }
+.field-priority a:is(:hover,:focus-visible) { border-color: var(--accent); }
