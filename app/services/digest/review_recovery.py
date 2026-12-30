@@ -100,6 +100,13 @@ class DailyRecovery:
             raise trial.TrialPaused("Review recovery deferred") from None
 
         self.receipt["status"] = "attempted"
+        if reason == "invalid_json" and stage == "review":
+            # Repeat the same frozen facts and checks, never the malformed response.
+            instruction += (
+                "上次输出未通过 JSON 解析。请重新独立复核，保留所有标准与逐项依据。"
+                "reason 只写简短中文句子，避免英文引号、反斜杠、换行及大段引文。"
+                "只返回一个合法 JSON 对象，检查双引号及括号是否闭合，不加尾逗号或说明。"
+            )
         return send(kind, instruction, json.loads(frozen), models, shared_news)
 
     def validated(self, batch, stage):

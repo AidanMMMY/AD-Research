@@ -43,7 +43,10 @@ def morning(monkeypatch):
     third = Mock(return_value={"status": "pending", "reason": "budget"})
     monkeypatch.setattr(kimi_review, "_judge", third)
 
+    instructions = []
+
     def fake(kind, instruction, data, models):
+        instructions.append(instruction)
         calls.append((kind, json.dumps(data, ensure_ascii=False)))
         models[kind] = kind
         if len(calls) in problems:
@@ -65,6 +68,7 @@ def morning(monkeypatch):
         ctx=ctx,
         clock=clock,
         calls=calls,
+        instructions=instructions,
         problems=problems,
         third=third,
         statuses=statuses,
@@ -74,6 +78,9 @@ def morning(monkeypatch):
 def test_resume_four_of_seven_only_failed_review_and_keep_kimi_pending(morning):
     verdict = morning.run()
     assert len(morning.calls) == 5 and morning.calls[3] == morning.calls[4]
+    assert "未通过 JSON 解析" in morning.instructions[4]
+    assert "未通过 JSON 解析" not in morning.instructions[3]
+    assert "private-draft" not in morning.instructions[4]
     assert [k for k, _ in morning.calls].count("report_evidence") == 2
     assert verdict["recovery"] == {
         "batch": 2,
@@ -142,6 +149,7 @@ def test_gateway_delay_then_identical_evidence_recovered(morning):
     morning.problems[3] = trial.ReviewUpstreamDelay(90)
     verdict = morning.run()
     assert morning.calls[2] == morning.calls[3]
+    assert morning.instructions[2] == morning.instructions[3]
     assert verdict["recovery"]["stage"] == "evidence"
     assert verdict["recovery"]["status"] == "validated"
     morning.clock.sleep.assert_called_once_with(91)
