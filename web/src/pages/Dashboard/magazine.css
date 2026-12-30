@@ -21,12 +21,27 @@
 .mag-mast nav, .mag-mast > a { margin-inline-start: auto; }
 .mag-mast nav, .mag-related { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 22px; }
 .mag-mast a, .mag-related a { padding-block: 6px; font-size: 14px; font-weight: 530; }
-.mag-layout { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--journal-space); }
+.mag-layout {
+  --journal-track: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--journal-space);
+  align-items: start;
+}
+
 .mag-layout > section { min-width: 0; }
-.mag-lead { grid-column: 1/8; }
-.forum-pulse { grid-column: 8/-1; border-left: 1px solid var(--desk-line); padding-left: var(--journal-space); }
-.mag-notes { grid-column: 1/6; }
-.mag-wire { grid-column: 6/-1; border-top: 1px solid var(--border-strong); padding-top: 16px; }
+.mag-wire { border-top: 1px solid var(--border-strong); padding-top: 16px; }
+
+@container desk (width >= 940px) {
+  .mag-layout[data-measured] {
+    grid-auto-rows: var(--journal-track);
+    row-gap: 0;
+  }
+
+  .mag-layout[data-measured] > section { grid-row-end: span var(--journal-rows); }
+  .desk-magazine:has(.mag-layout[data-measured]) + #desk-data > .mag-mast { margin-top: 8px; }
+}
+
 .mag-layout :is(p, h3, dl, dd) { margin: 0; }
 .mag-layout p, .mag-lead > small { color: var(--text-secondary); font-size: clamp(14px, 1cqi, 17px); line-height: 1.75; }
 .mag-layout p[role="status"] { padding-block: 20px; }
@@ -47,6 +62,7 @@
 .mag-kicker span { color: var(--text-secondary); font-weight: 480; font-size: 13px; margin-left: auto; }
 .mag-layout h3 { font: 740 clamp(28px, 2.35cqi, 43px)/1.34 var(--journal-serif); text-wrap: balance; letter-spacing: -.018em; }
 .mag-lead h3 { margin-block: .66em .34em; }
+.mag-lead h3 span { display: inline-block; max-width: 100%; }
 .mag-lead > small { display: block; padding-top: 14px; font-size: 13px; }
 .mag-samples {
   display: grid;
@@ -90,12 +106,12 @@
   border-radius: 4px;
 }
 
-.note-essay { margin-block: clamp(28px, 3.2cqi, 52px); }
+.note-essay { margin-block: clamp(21px, 2cqi, 34px); }
 .note-essay small { color: var(--alloy-lime); font-size: 14px; }
 .note-essay h3 { margin-block: 12px 18px; font-size: clamp(23px, 1.9cqi, 35px); line-height: 1.5; }
 .note-essay p { color: var(--alloy-paper); line-height: 1.85; }
 .note-essay .mag-evidence { display: block; color: var(--text-secondary); margin-top: 20px; }
-.mag-related { margin-top: auto; border-top: 1px solid color-mix(in srgb, var(--alloy-paper) 26%, transparent); padding-top: 10px; justify-content: space-between; }
+.mag-related { border-top: 1px solid color-mix(in srgb, var(--alloy-paper) 26%, transparent); padding-top: 10px; justify-content: space-between; }
 .mag-notes a:focus-visible { outline-color: var(--alloy-lime); }
 .mag-wire .mag-story { display: block; padding-block: 16px; }
 .mag-story + .mag-story { border-top: 1px solid var(--desk-line); }
@@ -105,8 +121,8 @@
 .mag-mast a:hover, .mag-layout a:hover :is(strong, span), .mag-layout :is(h3, .mag-related) a:hover, .mag-evidence:hover { color: var(--desk-ink); }
 
 @container desk (width < 940px) {
-  .mag-layout { display: flex; flex-direction: column; gap: 28px; }
-  .forum-pulse { border-left: 0; padding-left: 0; border-top: 1px solid var(--border-default); padding-top: 18px; }
+  .mag-layout { display: flex; flex-direction: column; align-items: stretch; gap: 28px; }
+  .forum-pulse { border-top: 1px solid var(--border-default); padding-top: 18px; }
   .mag-wire { padding-top: 0; border-top: 0; }
 }
 
@@ -121,4 +137,18 @@
 @container desk (width < 345px) {
   .mag-samples { grid-template-columns: minmax(0, 1fr); }
   .mag-mast > span { display: none; }
+}
+
+/* A missing notebook should not leave a tall column opposite a stack of headlines. */
+@container desk (width >= 940px) {
+  .mag-layout:has(.mag-notes > [role="status"]) .mag-wire:has(.mag-story:nth-of-type(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--desk-pad);
+    padding-top: 10px;
+  }
+
+  .mag-wire :is(.mag-kicker, .mag-kicker + .mag-story) { grid-column: 1 / -1; }
+  .mag-layout:has(.mag-notes > [role="status"]) .mag-story { padding-block: 10px; }
+  .mag-layout:has(.mag-notes > [role="status"]) .mag-story + .mag-story strong { font-size: clamp(15px, 1.15cqi, 20px); }
 }

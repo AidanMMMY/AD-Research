@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import client from '@/api/client';
@@ -90,12 +91,36 @@ function CoverQuestion({markets}:{markets?:Lead['markets']}){
   const names=[cn?.name,us?.name].filter(Boolean).join(' 和 ');
   return <h3><Link to="/discovery-editions">
     {cn?.name&&us?.name&&names.length<=26&&cn.without_best!=null&&us.without_best!=null
-      ? <>{names} 的涨幅，<wbr/>有多少靠最好的一天？</>
-      : <>错过涨幅最大的一天，<wbr/>还剩多少收益？</>}
+      ? <><span>{names} 的涨幅，</span><span>有多少靠最好的一天？</span></>
+      : <><span>错过涨幅最大的一天，</span><span>还剩多少收益？</span></>}
   </Link></h3>;
 }
 
+// Let Grid place the next section in the first free column. The DOM (and
+// keyboard order) stays 01–04. Without measurement the normal grid is usable.
+function useJournalLayout() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const grid = ref.current;
+    if (!grid || typeof ResizeObserver === 'undefined') return;
+    const sections = Array.from(grid.children) as HTMLElement[];
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(grid);
+      const unit = parseFloat(style.getPropertyValue('--journal-track'));
+      const gap = parseFloat(style.columnGap);
+      const spans = sections.map(section => Math.ceil((section.getBoundingClientRect().height + gap) / unit));
+      if (!spans.every(span => Number.isFinite(span) && span > 0)) return;
+      sections.forEach((section, i) => section.style.setProperty('--journal-rows', String(spans[i])));
+      grid.setAttribute('data-measured', '');
+    });
+    sections.forEach(section => observer.observe(section, {box:'border-box'}));
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
+
 export default function Magazine(){
+  const layout = useJournalLayout();
   const identity=useAuthStore(s=>String(s.user?.id)+'-'+s.session);
   const {data,isError,isPending}=useQuery({
     queryKey:['discovery-preview',identity],
@@ -114,7 +139,7 @@ export default function Magazine(){
         <a href="#desk-data">数据工作台 ↓</a>
       </nav>
     </header>
-    <div className="mag-layout">
+    <div className="mag-layout" ref={layout}>
       <section className="mag-lead">
         <Link to="/discovery-editions" className="mag-kicker"><b>01</b> 选股专题 <span>每周 · 趋势与波动 ↗</span></Link>
         <CoverQuestion markets={data?.markets}/>

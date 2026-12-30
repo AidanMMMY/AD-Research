@@ -50,3 +50,39 @@ it('does not fill gaps with an unrelated pair or invent a missing issue',async()
   expect(screen.queryByText('并排读这两篇 →')).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
 });
+
+it('tracks each section as text reflows without changing keyboard order or fetching again', async () => {
+  const disconnect = vi.fn();
+  let measure = () => {};
+  const observed: HTMLElement[] = [];
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { measure = callback; }
+    observe(el: HTMLElement) { observed.push(el); }
+    disconnect = disconnect;
+  });
+  try {
+    api.get.mockImplementation(async(path:string)=>({data:path.endsWith('highlights')?[]:{}}));
+    view();
+    await screen.findByText('暂无已完成的讨论');
+    expect(observed.map(el=>el.className)).toEqual(['mag-lead','forum-pulse','mag-notes','mag-wire']);
+    const grid = observed[0].parentElement!;
+    grid.style.setProperty('--journal-track','4px');
+    grid.style.columnGap='24px';
+    const heights=[400,640,320,300];
+    observed.forEach((el,i)=>vi.spyOn(el,'getBoundingClientRect').mockImplementation(
+      ()=>new DOMRect(0,0,550,heights[i])));
+    measure();
+    expect(grid).toHaveAttribute('data-measured');
+    const rows=()=>observed.map(el=>el.style.getPropertyValue('--journal-rows'));
+    expect(rows()).toEqual(['106','166','86','81']);
+    heights[1]=157;
+    measure();
+    expect(rows()).toEqual(['106','46','86','81']);
+    expect(api.get).toHaveBeenCalledTimes(3);
+    cleanup();
+    expect(disconnect).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});

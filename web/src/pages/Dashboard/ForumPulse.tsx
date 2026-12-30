@@ -21,10 +21,10 @@ export default function ForumPulse() {
     {items.length ? <ol>{items.map(t =>
       <li key={t.id}>
         <RoleAvatar role={t.role} agentId={t.agent_id}/>
-        <Link to={'/agent-forum?topic='+t.id}>
+        <Link to={'/agent-forum?topic='+t.id} title={t.title}>
           <small>{t.role||t.label}{t.at&&' · '+formatDateTime(t.at,'MM-DD HH:mm')}</small>
           <strong>{t.title}</strong>
-          {t.next&&<span>{t.comment?'最近发言':'待核实'} · {t.next}</span>}
+          {t.next&&<span>{t.comment?'发言摘录':'待核实'} · {t.next}</span>}
         </Link>
       </li>)}</ol>
       : <p role="status">{query.isPending?'正在读取讨论…':query.isError?'讨论暂时无法读取':'暂无已完成的讨论'}</p>}
