@@ -85,10 +85,13 @@ def test_strict_job_still_propagates_after_recording(monkeypatch, db_session):
 
 
 def test_failed_article_commit_is_not_a_successful_empty_poll(monkeypatch, db_session):
-    from app.services.news.normalizer import NewsNormalizer
+    from datetime import UTC, datetime
 
-    stub_fetch(monkeypatch, [object()])
-    monkeypatch.setattr(NewsNormalizer, "normalize", lambda self, raw: None)
+    from app.services.news._model_loader import NewsArticle
+    from app.services.news.crawler.types import RawArticle
+
+    raw = RawArticle("test", "https://example.org/commit", "new", datetime.now(UTC))
+    stub_fetch(monkeypatch, [raw])
     writer = database.SessionLocal()
     sessions = iter([database.SessionLocal(), writer])
     monkeypatch.setattr(database, "SessionLocal", lambda: next(sessions))
@@ -100,6 +103,7 @@ def test_failed_article_commit_is_not_a_successful_empty_poll(monkeypatch, db_se
     assert jobs.run_coindesk_crawl() == {"fetched": 0, "written": 0}
     row = db_session.query(ETLLog).one()
     assert (row.status, row.error_msg) == ("failed", "RuntimeError")
+    assert db_session.query(NewsArticle).count() == 0
 
 
 @pytest.mark.parametrize(
