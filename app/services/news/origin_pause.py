@@ -66,8 +66,9 @@ def delay(status, retry):
     return max(floor, min(2**31 - 1, math.ceil(seconds)))
 
 
-def record(url, response):
-    status = response.status_code
+def record(url, response, *, challenge=False):
+    # A confirmed challenge uses the refusal floor. Its HTTP status remains 200.
+    status = 403 if challenge else response.status_code
     if status not in (401, 402, 403, 429, 451, 503) or not enabled():
         return False
     name = host(url)

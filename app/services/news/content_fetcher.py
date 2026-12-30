@@ -782,6 +782,134 @@ def _llm_extract_enabled() -> bool:
     return flag not in ("0", "false")
 
 
+def _is_origin_challenge(html: str) -> bool:
+    """Detect explicit 200 interstitials, not third-party widgets or quoted words."""
+    head = html[:65536].lower()
+    title = re.search(r"<title\b[^>]*>\s*([^<]{1,80})</title\s*>", head)
+    if not title or re.search(r"<article\b", head):
+        return False
+    label = title[1].strip().rstrip(".…")
+    if label == "just a moment":
+        return "/cdn-cgi/challenge-platform/" in head or "window._cf_chl_opt" in head
+    if label == "access denied":
+        return bool(
+            re.search(r"<h1\b[^>]*>\s*access denied\s*</h1>", head)
+            and "you don't have permission" in head
+        )
+    return label in {"security check", "captcha", "请完成安全验证"} and bool(
+        re.search(
+            r"""<iframe\b[^>]*\bsrc\s*=\s*["']https://geo\.captcha-delivery\.com/captcha/""", head
+        )
+    )
+
+
+def _articlebody_probe(html: str, article: NewsArticle) -> str:
+    """Shadow only. Visible DOM candidates are not proof of browser visibility or rights.
+
+    Return a metric name, never article text. No JS, JSON-LD bodies, remote
+    resources, second download, or follow-up work. Bound the parser and input.
+    """
+    if len(html) > 256_000:
+        return "body_probe_skipped"
+    lowered = html.lower()
+    if "articlebody" not in lowered or "itemprop" not in lowered:
+        return "body_probe_absent"
+    if any(
+        word in lowered
+        for word in (
+            *_ANTI_BOT_MARKERS,
+            "paywall",
+            "subscri",
+            "sign in",
+            "log in",
+            "login",
+            "register to read",
+            "会员",
+            "订阅",
+            "登录",
+            "付费",
+            "nosnippet",
+            "noarchive",
+            "members only",
+            "premium content",
+        )
+    ) or re.search(r"""isaccessibleforfree["']?\s*:\s*["']?false""", lowered):
+        return "body_probe_restricted"
+
+    from lxml import etree
+
+    doc = etree.fromstring(
+        html.encode("utf-8"),
+        etree.HTMLParser(encoding="utf-8", no_network=True, remove_comments=True, huge_tree=False),
+    )
+    if doc is None or sum(1 for _ in doc.iter()) > 4096:
+        return "body_probe_skipped"
+    if any(
+        node.get("content", "").strip().lower() != "true"
+        for node in doc.findall(".//*[@itemprop='isAccessibleForFree']")
+    ):
+        return "body_probe_restricted"
+    articles = doc.findall(".//article")
+    bodies = doc.findall(".//*[@itemprop='articleBody']")
+    if len(articles) != 1 or len(bodies) != 1:
+        return "body_probe_unusable"
+    body = bodies[0]
+    if body.tag not in ("div", "section") or articles[0] not in body.iterancestors():
+        return "body_probe_unusable"
+    headings = articles[0].findall(".//h1")
+    if len(headings) != 1:
+        return "body_probe_mismatch"
+    for node in (*body.iterancestors(), *body.iter(), *headings[0].iterancestors(), headings[0]):
+        if (
+            node.tag in ("noscript", "template", "dialog", "details", "aside", "nav")
+            or any(k in node.attrib for k in ("hidden", "style", "inert"))
+            or node.get("aria-hidden", "").lower() == "true"
+            or re.search(
+                r"hidden|invisible|d-none|sr-only|visually-hide", node.get("class", ""), re.I
+            )
+        ):
+            return "body_probe_restricted"
+    links = doc.findall("./head/link[@rel='canonical']")
+    dates = doc.findall("./head/meta[@property='article:published_time']")
+    if (
+        len(links) != 1
+        or links[0].get("href") != article.url
+        or len(headings[0])
+        or (headings[0].text or "").split() != article.title.split()
+        or len(dates) != 1
+        or not article.published_at
+    ):
+        return "body_probe_mismatch"
+    try:
+        stamp = datetime.fromisoformat(dates[0].get("content", ""))
+        published = article.published_at
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=UTC)
+        if stamp.tzinfo is None or stamp.astimezone(UTC) != published:
+            return "body_probe_mismatch"
+    except (ValueError, OverflowError):
+        return "body_probe_mismatch"
+    # Only plain visible paragraph nodes. Avoid accidentally accepting HTML
+    # metadata, captions, scripts, nested widgets or navigation as prose.
+    if (
+        (body.text or "").strip()
+        or not 2 <= len(body) <= 100
+        or any(p.tag != "p" or len(p) or (p.tail or "").strip() for p in body)
+    ):
+        return "body_probe_unusable"
+    paragraphs = [" ".join((p.text or "").split()) for p in body]
+    if len({p for p in paragraphs if len(p) >= 40}) < 2:
+        return "body_probe_unusable"
+    text = "\n\n".join(paragraphs)
+    if (
+        len(text) > 20_000
+        or _clean_jina_body(text, article.title) != text
+        or _extraction_is_junk(text)
+    ):
+        return "body_probe_unusable"
+    return "body_probe_candidate"
+
+
 def _looks_like_real_page(html: str | None) -> bool:
     """判定直连拿到的是真文章页还是反爬拦截壳（独立可测）。
 
@@ -923,8 +1051,9 @@ class ContentFetcher:
     per request and discard.
     """
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, *, observe_body_markers: bool = False) -> None:
         self.db = db
+        self.observe_body_markers = observe_body_markers
         self.origin_outcome: str | None = None
 
     # ------------------------------------------------------------------
@@ -948,6 +1077,8 @@ class ContentFetcher:
         """
         self.origin_outcome = None
         self.local_result = None
+        self.body_probe = None
+        self._probe_eligible = False
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return FetchResult(success=False, content=None, cached=False,
@@ -991,7 +1122,7 @@ class ContentFetcher:
         last_error = "all extraction tiers failed"
 
         html = self._fetch_html(article.url)
-        denied = self.origin_outcome in {"origin_denied", "origin_limited"}
+        denied = self.origin_outcome in {"origin_denied", "origin_limited", "origin_challenge"}
         if denied:
             last_error = self.origin_outcome
         tier1_md: str | None = None
@@ -1020,6 +1151,12 @@ class ContentFetcher:
                         "looks like boilerplate, falling through to Jina",
                         article_id,
                     )
+
+            if not md and self._probe_eligible:
+                try:
+                    self.body_probe = _articlebody_probe(html, article)
+                except Exception:  # Observability cannot affect extraction or retries.
+                    self.body_probe = "body_probe_error"
 
         if not md and not denied:
             try:
@@ -1317,6 +1454,20 @@ class ContentFetcher:
                 response.status_code, url,
             )
             return None
+        if response.status_code == 200 and _is_origin_challenge(response.text):
+            origin_pause.record(url, response, challenge=True)
+            self.origin_outcome = "origin_challenge"
+            return None
+        if getattr(self, "observe_body_markers", False) and response.status_code == 200:
+            try:
+                self._probe_eligible = (
+                    str(response.url) == url
+                    and not getattr(response, "history", ())
+                    and response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                    == "text/html"
+                )
+            except (AttributeError, RuntimeError):
+                self._probe_eligible = False
         self.origin_outcome = "origin_html" if response.text else "origin_empty"
         return response.text or None
 

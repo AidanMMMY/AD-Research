@@ -216,7 +216,12 @@ class NewsNormalizer:
             # clicks "load full text" sees an instant render rather
             # than waiting for the lazy Jina Reader fetch.
             body=full_body,
-            full_content=full_body if _looks_full_article(full_body, source=raw.source) else None,
+            full_content=(
+                full_body
+                if (raw.engagement or {}).get("feed_text_kind") != "feed_summary_recovered"
+                and _looks_full_article(full_body, source=raw.source)
+                else None
+            ),
             content_hash=_simhash_text(full_body),
             author=raw.author,
             language=language,

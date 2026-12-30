@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timezone, tzinfo
 from email.utils import parsedate_to_datetime
 
 from app.services.news.crawler.types import RawArticle
+from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -320,11 +321,13 @@ def parse_rss_items(
             f"{{{_RSS_NAMESPACES['atom']}}}summary",
         )
         body_html = description
+        text_kind = "feed_summary"
         # Prefer full content:encoded if present; for Atom feeds the
         # richer body lives in <content> (atom namespace).
         content_encoded = item.find(f"{{{_RSS_NAMESPACES['content']}}}encoded")
         if content_encoded is not None and content_encoded.text:
             body_html = content_encoded.text.strip()
+            text_kind = "rss_encoded"
         else:
             atom_content = item.find(f"{{{_RSS_NAMESPACES['atom']}}}content")
             if atom_content is not None:
@@ -333,13 +336,21 @@ def parse_rss_items(
                 # the children in that case.
                 if atom_content.text and atom_content.text.strip():
                     body_html = atom_content.text.strip()
+                    text_kind = "atom_content"
                 elif len(atom_content):
+                    text_kind = "atom_content"
                     body_html = "".join(
                         ET.tostring(child, encoding="unicode", method="html")
                         for child in atom_content
                     ).strip()
 
         body = _strip_html(body_html)
+        # Some publishers provide an empty content block alongside a useful
+        # summary. Recover the excerpt without promoting it to full content.
+        if not body and description and text_kind != "feed_summary":
+            body_html = description
+            body = _strip_html(description)
+            text_kind = "feed_summary_recovered"
         author = (
             _find_text(item, "author", f"{{{_RSS_NAMESPACES['dc']}}}creator")
             or _find_text(item, f"{{{_RSS_NAMESPACES['atom']}}}author/{{{_RSS_NAMESPACES['atom']}}}name")
@@ -373,6 +384,9 @@ def parse_rss_items(
                 published_at=published_at,
                 language=language,
                 market=market,
+                engagement=(
+                    {"feed_text_kind": text_kind} if body and source not in LINK_ONLY_SOURCES else {}
+                ),
                 extra={"category": category} if category else {},
             )
         )

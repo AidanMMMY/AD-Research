@@ -20,6 +20,7 @@ This 10-minute job drains whatever the inline pass could not finish
 
 import logging
 import os
+import re
 import time
 from collections import Counter
 from collections.abc import Iterable
@@ -53,6 +54,7 @@ _ZERO_STATS = {
     "ai_failed": 0,
     "origin_network": 0,
     "origin_denied": 0,
+    "origin_challenge": 0,
     "origin_limited": 0,
     "origin_http_error": 0,
     "origin_empty": 0,
@@ -62,6 +64,13 @@ _ZERO_STATS = {
     "local_short_or_junk": 0,
     "local_candidate": 0,
     "local_stored": 0,
+    "body_probe_candidate": 0,
+    "body_probe_absent": 0,
+    "body_probe_skipped": 0,
+    "body_probe_restricted": 0,
+    "body_probe_unusable": 0,
+    "body_probe_mismatch": 0,
+    "body_probe_error": 0,
     "deferred_host": 0,
     "deferred_pause": 0,
 }
@@ -70,67 +79,82 @@ _ZERO_STATS = {
 _host = origin_pause.host
 
 
-def _fetch_batch(db, articles, *, deadline=None, pace=False) -> dict[str, int]:
+def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None) -> dict[str, int]:
     """Fetch full content for ``articles``; return per-run stats."""
     from app.services.news.content_fetcher import ContentFetcher
     from app.services.news.newsroom import desk
 
-    fetcher = ContentFetcher(db)
+    fetcher = ContentFetcher(db, observe_body_markers=source_counts is not None)
     stats = dict(_ZERO_STATS)
     halted = set()
+    bucket = None
+
+    def count(name, delta=1):
+        stats[name] += delta
+        if bucket is not None:
+            bucket[name] += delta
+
     for article in articles:
         if deadline is not None and time.monotonic() >= deadline:
             break
+        if source_counts is not None:
+            source = article.source or ""
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,50}", source):
+                source = "unknown"
+            bucket = source_counts.setdefault(source, Counter())
         host = _host(article.url) if pace or origin_pause.enabled() else ""
         if host in halted:
-            stats["deferred_host"] += 1
+            count("deferred_host")
             continue
-        stats["processed"] += 1
+        count("processed")
         try:
             key = article.id
             with desk.working("fetching", [key]):
                 result = fetcher.fetch(key, force=True)
             outcome = fetcher.origin_outcome
             if outcome == "origin_paused":
-                stats["processed"] -= 1
-                stats["deferred_pause"] += 1
+                count("processed", -1)
+                count("deferred_pause")
                 if host:
                     halted.add(host)
                 continue
             if isinstance(outcome, str) and outcome.startswith("origin_") and outcome in stats:
-                stats[outcome] += 1
-                if host and outcome in ("origin_limited", "origin_denied"):
+                count(outcome)
+                if host and outcome in ("origin_limited", "origin_denied", "origin_challenge"):
                     halted.add(host)
             local = getattr(fetcher, "local_result", None)
             if local in ("local_empty", "local_short_or_junk", "local_candidate"):
-                stats[local] += 1
+                count(local)
+            probe = getattr(fetcher, "body_probe", None)
+            if isinstance(probe, str) and probe.startswith("body_probe_") and probe in stats:
+                count(probe)
             if result.success and getattr(result, "persisted", False) is True:
                 if local == "local_candidate":
-                    stats["local_stored"] += 1
-                stats["stored"] += 1
+                    count("local_stored")
+                count("stored")
                 desk.committed("stored", [key])
             elif outcome == "origin_html":
-                stats["origin_html_unstored"] += 1
+                count("origin_html_unstored")
             if result.success:
-                stats["success"] += 1
+                count("success")
                 logger.info(
                     f"Fetched full content for article {article.id}: " f"{article.title[:30]}"
                 )
             else:
-                stats["failed"] += 1
+                count("failed")
                 logger.warning(f"Failed to fetch article {article.id}: {result.error}")
             # Tally the AI-cleanup outcome regardless of fetch
             # success — a "skipped" fetch is still a data point the
             # dashboard wants to see.
             status = result.ai_cleanup_status
             if status == "cleaned":
-                stats["ai_cleaned"] += 1
+                count("ai_cleaned")
             elif status == "skipped":
-                stats["ai_skipped"] += 1
+                count("ai_skipped")
             elif status == "failed":
-                stats["ai_failed"] += 1
+                count("ai_failed")
         except Exception as e:
-            stats["failed"] += 1
+            count("failed")
             logger.warning(f"Error fetching article {article.id}: {e}")
 
     logger.info(
@@ -198,7 +222,11 @@ def run_scheduled_fetch():
     stats = run_fetch_full_content()
     result = {
         "written": stats["stored"],
-        "per_source": {"scheduled": {k: stats[k] for k in _ZERO_STATS}},
+        "per_source": {
+            "scheduled": {k: stats[k] for k in _ZERO_STATS},
+            # Excludes candidates filtered before selection. Never store URLs or article text.
+            "article_sources": stats.get("article_sources", {}),
+        },
     }
     if not stats["processed"]:
         result.update(skipped=True, skip_reason="origin_pause" if stats["deferred_pause"] else "empty_queue")
@@ -283,7 +311,9 @@ def run_fetch_full_content():
             logger.info("No articles need full content fetch")
             return dict(_ZERO_STATS)
 
-        stats = _fetch_batch(db, list(articles), pace=paced)
+        counts = {}
+        stats = _fetch_batch(db, list(articles), pace=paced, source_counts=counts)
+        stats["article_sources"] = counts
         if paced:
             stats["deferred_pause"] += skipped["deferred_pause"]
         return stats
