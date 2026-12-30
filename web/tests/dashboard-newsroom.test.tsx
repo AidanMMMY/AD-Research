@@ -67,3 +67,21 @@ it('exposes the feed immediately and only animates new events, keeping a keyboar
   await act(async()=>{await client.refetchQueries();});
   expect(await screen.findByText('报道 4')).toBeVisible();
 });
+
+it('keeps the collapsed viewport through empty, live and unavailable responses', async () => {
+  get.mockResolvedValueOnce({data:{items:[]}})
+    .mockResolvedValueOnce({data:{items:[item]}})
+    .mockRejectedValueOnce(new Error('offline'));
+  const client = mount();
+  const toggle = screen.getByRole('button', {name:/处理记录/});
+  const viewport = document.getElementById(toggle.getAttribute('aria-controls')!);
+  expect(viewport).toHaveAttribute('data-expanded', 'false');
+  expect(await screen.findByText('近 15 分钟暂无处理记录')).toBeVisible();
+  await act(async () => { await client.refetchQueries(); });
+  expect(viewport).toContainElement(await screen.findByText('获取正文中'));
+  await act(async () => { await client.refetchQueries(); });
+  expect(viewport).toContainElement(await screen.findByText('动态暂不可用'));
+  expect(viewport).toHaveAttribute('data-expanded', 'false');
+  fireEvent.click(toggle);
+  expect(viewport).toHaveAttribute('data-expanded', 'true');
+});

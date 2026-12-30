@@ -88,7 +88,7 @@ export default function Newsroom(){
       <button ref={header} type="button" aria-expanded={expanded} aria-controls="recent-news-work"
         onClick={()=>setExpanded(v=>!v)}>{expanded?'收起':'处理记录'} <DownOutlined /></button>
     </div>
-    <div id="recent-news-work">
+    <div id="recent-news-work" data-expanded={expanded}>
       {expanded&&<p>每 10 秒刷新，时间为北京时间。进行中的任务优先显示，译文可能仅含摘录。
         {' '}<Link to="/news">全部资讯 →</Link></p>}
       {items.length?<ol ref={track} data-expanded={expanded} onScroll={remember}
