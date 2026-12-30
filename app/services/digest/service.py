@@ -277,6 +277,8 @@ class DailyDigestService:
         digest.data_snapshot_json = {
             **meta, "edition": "m3_daily", "snapshot_at": snapshot.isoformat(),
             "repaired": bool(prior), "coverage_gaps": gaps,
+            "delivery_gate": ("blocked" if not approved else
+                              "eligible" if delivery.enabled() else "disabled"),
         }
         digest.report_metadata_id = self._upsert_report_metadata(digest).id
         if approved:

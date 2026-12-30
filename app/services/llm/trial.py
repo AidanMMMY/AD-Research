@@ -51,6 +51,14 @@ class OutputTruncated(TrialPaused):
     """A verified subscription response exhausted its completion allowance."""
 
 
+class ReviewUpstreamDelay(TrialPaused):
+    """A completed transient gateway error, never a timeout or unknown outcome."""
+
+    def __init__(self, seconds: int):
+        super().__init__("Review upstream unavailable")
+        self.seconds = seconds
+
+
 def enabled():
     return bool(os.getenv("M3_TRIAL_USER_ID", "").strip())
 
@@ -476,6 +484,11 @@ def reservation():
                     raise BatchRejected("Translation batch rejected") from None
                 if isinstance(exc, OutputTruncated):
                     raise OutputTruncated("Subscription output truncated") from None
+                if (
+                    _IN_DIGEST.get() and kind in {"report_evidence", "report_review"}
+                    and reason == "upstream" and status in (502, 503, 529)
+                ):
+                    raise ReviewUpstreamDelay(seconds) from None
                 raise TrialPaused("M3 temporarily unavailable") from None
             else:
                 event.update(result="ok", http=200)

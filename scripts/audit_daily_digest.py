@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 
 from app.core.database import SessionLocal
 from app.models.digest import DailyDigest, ReportDelivery
+from app.services.digest import kimi_review
 from app.services.digest.collector import SHANGHAI
 from app.services.digest.prompts import SECTIONS
 from app.services.digest.service import public_digest_filter
@@ -63,8 +64,45 @@ def audit(session, day: date) -> dict:
         and models[0] != models[1]
         and all(isinstance(m, str) and m.strip() for m in models)
     )
+
+    def label(value, choices):
+        return value if isinstance(value, str) and value in choices.split() else None
+
+    def number(value):
+        return value if type(value) is int and 0 <= value <= len(expected) + 1 else None
+
+    correction = meta.get("correction") or {}
+    first = correction.get("original_review") or verdict
+    retry = (
+        first.get("recovery")
+        or verdict.get("recovery")
+        or (correction.get("candidate_review") or {}).get("recovery")
+        or {}
+    )
+    third = verdict.get("third") or {}
     result.update(
         visible=True,
+        sellside_at_snapshot=(meta.get("package_rows") or {}).get("sellside"),
+        delivery_gate=label(meta.get("delivery_gate"), "eligible blocked disabled"),
+        valid_checks=len(valid),
+        expected_checks=len(expected) + 1,
+        failed_batch=number(verdict.get("failed_batch")),
+        stage=label(verdict.get("stage"), "prepare evidence review"),
+        interruption=label(
+            verdict.get("reason"),
+            "sections duplicate_item oversize output_truncated response missing_items quote finding verdict deferred",
+        ),
+        format_issue=label(verdict.get("response_issue"), "duplicate_key invalid_json"),
+        indexed=verdict.get("evidence_format") == "source_span_v1",
+        retry=label(retry.get("status"), "deferred attempted validated"),
+        retry_batch=number(retry.get("batch")),
+        retry_stage=label(retry.get("stage"), "evidence review"),
+        retry_cause=label(retry.get("cause"), "gateway invalid_json"),
+        correction=label(
+            correction.get("status"), "adopted held pending unavailable already_attempted"
+        ),
+        third=label(third.get("status"), "passed pending held"),
+        third_pass_confirmed=bool(third and complete and kimi_review.approved(verdict)),
         status=report.status,
         metadata_linked=report.report_metadata_id is not None,
         content_chars=len((report.content_md or "").strip()),
@@ -82,6 +120,7 @@ def audit(session, day: date) -> dict:
         ),
         review_trail_complete=complete,
         review_pass_confirmed=complete
+        and ("third" not in verdict or kimi_review.approved(verdict))
         and verdict.get("status") == "passed"
         and all(c.get("status") == "pass" for c in checks),
         legacy_utc_news=bool(

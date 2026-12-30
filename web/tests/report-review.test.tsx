@@ -1,3 +1,5 @@
+import type { DigestReport, Review } from "@/api/digest";
+import Coverage from "@/pages/Digest/Coverage";
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it} from 'vitest';
 import {parsePeriod, RadarVerdict, ReviewTrail} from '@/pages/Digest/OpportunityRadar';
@@ -103,4 +105,32 @@ it('shows an independent objection and does not turn missing or held judgments i
   expect(screen.getByText(/剩余预算不足/)).toBeInTheDocument();
   v.rerender(<ReviewTrail review={{...review,status:'passed',third:{...extra,status:'passed',checks:[]}}}/>);
   expect(screen.getByText(/核对记录不完整/)).toBeInTheDocument();
+});
+
+it('shows completed items independently of accepted claims, coverage and delivery', () => {
+  const review: Review = {
+    status:'pending', stage:'review', failed_batch:2, completed:4, total:7,
+    checks:['pass','conflict','unknown','pass'].map((status,i)=>({
+      key:String(i),status,quote:'原文',finding:'发现',reason:'复核说明',
+    })),
+    recovery:{batch:2, stage:'review',cause:'invalid_json',status:'attempted'},
+  };
+  const report = {
+    data_snapshot_json:{edition:'m3_daily',coverage_gaps:['sellside'],review},
+    status:'partial',sections_json:Array.from({length:6},()=>({status:'success',chars:800})),
+  } as DigestReport;
+  render(<><Coverage report={report}/><ReviewTrail review={review}/></>);
+  expect(screen.getByText(/已核对 4 \/ 7 项，其中 2 项通过/)).toBeVisible();
+  fireEvent.click(screen.getByText(/已核对 4/));
+  expect(screen.getByText(/第 2 批 · 复核稿件阶段/)).toBeVisible();
+  expect(screen.getByText(/已补核一次/)).toBeVisible();
+  expect(screen.getByText('6 节正文齐全')).toBeVisible();
+  expect(screen.getByText(/数据覆盖不足 · 券商研报/)).toBeVisible();
+  expect(screen.getByText('未满足邮件投递条件')).toBeVisible();
+});
+
+it('does not mistake an unavailable third review for a rejection of every item', () => {
+  render(<ReviewTrail review={{status:'pending',total:7,dual_status:'passed',third:{status:'pending',reason:'budget'}}}/>);
+  expect(screen.getByText(/两轮已通过 · 第三审待核/)).toBeVisible();
+  expect(screen.queryByText(/0 \/ 7 项通过/)).toBeNull();
 });

@@ -1,3 +1,4 @@
+import re
 import smtplib
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ def test_review_held_and_incomplete(monkeypatch):
     def check(kind, system, data, models):
         calls.append(kind)
         if kind == "report_evidence":
-            return {key: {"quote": "测试原文", "finding": "测试判断"} for key in data}
+            return {key: {"source": int(re.search(r"\[(\d+)\]", data[key]).group(1)), "finding": "测试判断"} for key in data}
         return {key: {"status": "conflict", "reason": "口径不相同"} for key in data}
 
     monkeypatch.setattr(review, "_call", check)
@@ -176,6 +177,8 @@ def test_readonly_daily_audit(db_session, mode):
         "edition": "m3_daily",
         "package_rows": {"news": 60, "sellside": 0},
         "review": {
+            "input_sha256": "private text",
+            "recovery": {"status":"validated","batch":2,"stage":"review","cause":"private text"},
             "models": ["alpha", "alpha" if mode == "same_model" else "beta"],
             "status": "held" if mode == "held" else "passed",
             "total": 7,
@@ -200,6 +203,9 @@ def test_readonly_daily_audit(db_session, mode):
         return
     assert result["sections_in_order"] and result["legacy_utc_news"]
     assert result["missing_packages"] == ["sellside"]
+    assert result["sellside_at_snapshot"] == 0
+    assert result["retry"] == "validated" and result["retry_batch"] == 2
+    assert result["retry_cause"] is None and not result["third_pass_confirmed"]
     assert result["review_trail_complete"] == (mode in ("pass", "held"))
     assert result["review_pass_confirmed"] == (mode == "pass")
 

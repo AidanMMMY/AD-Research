@@ -8,6 +8,7 @@ import contextlib
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 
 import redis
@@ -43,6 +44,14 @@ def _dedicated_cache_client(url: str) -> redis.Redis:
         socket_connect_timeout=0.5,
         socket_timeout=0.5,
     )
+
+
+_leases: ContextVar[dict[str, str] | None] = ContextVar("redis_lock_leases", default=None)
+
+
+def current_lock_token(lock_name: str) -> str | None:
+    """Local acquisition token only. Callers must still verify ownership against Redis."""
+    return (_leases.get() or {}).get(lock_name)
 
 
 @contextmanager
@@ -87,10 +96,12 @@ def redis_lock(
                 break
             time.sleep(0.5)
 
+    context = _leases.set({**(_leases.get() or {}), lock_name: token}) if acquired else None
     try:
         yield acquired
     finally:
-        if acquired:
+        if context is not None:
+            _leases.reset(context)
             # Atomically delete only if we still own the lock
             lua_script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
             with contextlib.suppress(redis.RedisError):

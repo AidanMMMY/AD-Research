@@ -812,3 +812,18 @@ def test_spare_rating_requires_success_and_free_phase(
     monkeypatch.setattr(jobs, "_rate_pending", process)
     assert jobs.run_news_article_categorization(10, scheduled=scheduled) == expect
     assert process.call_count == max(expect, 1)
+
+
+@pytest.mark.parametrize("status, eligible", [(503, True), (429, False), (401, False), (422, False)])
+def test_transient_daily_gateway_obeys_global_pause(subscription, gate, status, eligible):
+    error = RuntimeError("private")
+    error.status_code = status
+    with pytest.raises(trial.TrialPaused) as caught, trial.workflow("digest"), trial.workflow(
+        "report_review"
+    ), trial.reservation():
+        raise error
+    assert isinstance(caught.value, trial.ReviewUpstreamDelay) is eligible
+    assert gate.ttl(trial.PREFIX + "pause") > 0
+    if eligible:
+        assert caught.value.seconds == 90
+    assert "private" not in str(caught.value)

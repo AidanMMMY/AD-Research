@@ -126,9 +126,21 @@ export function ReviewTrail({review, index, material}:{material?:(key:string)=>M
     (!review.total || passed !== review.total || (index && passed !== Object.keys(index).length) || passed !== checks.length);
   const label = {passed:review.third?'三轮复核通过':'两轮复核通过', held:'存在争议 · 待核', pending:'复核未完成', insufficient:'证据不足', restricted:'材料使用受限'}[review.status];
   return <details className="review-trail" data-ok={review.status==='passed' && !inconsistent}>
-    <summary>{inconsistent ? '核对记录不完整' : label} {review.total ? ' · ' + passed + ' / ' + review.total + ' 项通过' : ''}</summary>
+    <summary>{inconsistent ? '核对记录不完整' : label}
+      {review.third?.status==='pending'
+        ? (review.dual_status === 'passed' ? ' · 两轮已通过 · 第三审待核' : ' · 第三审待核')
+        : review.status==='pending' && !review.third && review.total && review.completed != null
+        ? ` · 已核对 ${review.completed} / ${review.total} 项，其中 ${passed} 项通过`
+        : review.total ? ' · ' + passed + ' / ' + review.total + ' 项通过' : ''}
+    </summary>
+    {review.recovery && <p>第 {review.recovery.batch} 批{review.recovery.stage==='review'?'稿件复核':'证据提取'}遇到
+      {review.recovery.cause==='gateway'?'上游服务异常':'返回格式异常'}。
+      {review.recovery.status==='validated'?'已用同一份材料补核，返回结构校验通过。':
+        review.recovery.status==='deferred'?'补核条件未满足，保留已核对项目。':'已补核一次，仍未取得合格结果。'}</p>}
     {review.status === 'pending' && !review.third && <p>
-      {reviewInterruption(review)}。
+      {review.failed_batch && `第 ${review.failed_batch} 批 · `}{reviewInterruption(review)}。
+      {review.response_issue==='duplicate_key' && '模型返回重复字段，无法判定唯一结果。'}
+      {review.response_issue==='invalid_json' && '模型返回内容无法解析。'}
       {checks.length > 0 && '以下仅列出已完成核对的项目。'}
     </p>}
     {review.third ? <p>第三审 · Kimi K3.1 Pro · {review.third.status==='pending'

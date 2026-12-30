@@ -1,10 +1,11 @@
-"""Two separate subscription requests per block. No tools, fallback or implicit retries."""
+"""Independent evidence and review calls. Daily compensation requires the original lease."""
 
 import json
 import os
 import re
 
-from app.services.digest import kimi_review
+from app.services.digest import evidence_spans, kimi_review
+from app.services.digest.review_recovery import DailyRecovery
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -93,7 +94,11 @@ def _batch_call(kind, instruction, data, models, shared_news):
     return _call(kind, instruction, data, models)
 
 
-def verify(rows, *, specialist=False, shared_news=None):
+def _indexed_call(kind, instruction, data, models, shared_news):
+    return evidence_spans.select_evidence(_call, kind, data, models, shared_news)
+
+
+def verify(rows, *, specialist=False, shared_news=None, recovery=None, indexed=False):
     extract, check = _EXTRACT, _CHECK
     if specialist:
         extract += (
@@ -111,6 +116,7 @@ def verify(rows, *, specialist=False, shared_news=None):
     models = {}
     checks = []
     outcome = "passed"
+    number = 0
     stage = "prepare"
     reason = "duplicate_item"
     try:
@@ -129,10 +135,13 @@ def verify(rows, *, specialist=False, shared_news=None):
             ):
                 batches.append([])
             batches[-1].append(row)
-        for batch in batches:
+        for number, batch in enumerate(batches, 1):
             raw = {key: facts for key, facts, _ in batch}
             stage, reason = "evidence", "response"
-            first = _batch_call(_STEPS[0], extract, raw, models, shared_news)
+            first = _run_step(
+                recovery, number, stage, _STEPS[0], extract, raw, models, shared_news,
+                send=_indexed_call if indexed else _batch_call,
+            )
             reason = "missing_items"
             if not isinstance(first, dict) or first.keys() != raw.keys():
                 raise ValueError("incomplete extraction")
@@ -151,8 +160,11 @@ def verify(rows, *, specialist=False, shared_news=None):
                 if not isinstance(finding, str) or not 4 <= len(finding.strip()) <= 300:
                     raise ValueError("invalid extraction")
                 first[key] = {"quote": quote, "finding": finding}
+            if recovery:
+                recovery.validated(number, stage)
             stage, reason = "review", "response"
-            second = _batch_call(
+            second = _run_step(
+                recovery, number, stage,
                 _STEPS[1],
                 check,
                 {
@@ -186,9 +198,13 @@ def verify(rows, *, specialist=False, shared_news=None):
                         "finding": first[key]["finding"],
                     }
                 )
+            if recovery:
+                recovery.validated(number, stage)
     except Exception as exc:
         # Provider exception text can contain sensitive payload. Never store or emit it.
-        if isinstance(exc, trial.OutputTruncated):
+        if isinstance(exc, evidence_spans.InvalidSelection):
+            reason = exc.args[0]
+        elif isinstance(exc, trial.OutputTruncated):
             reason = "output_truncated"
         elif isinstance(exc, trial.TrialPaused):
             reason = "deferred"
@@ -199,6 +215,7 @@ def verify(rows, *, specialist=False, shared_news=None):
             diagnostic = {"response_issue": "invalid_json"}
         return {
             **diagnostic,
+            **({"failed_batch": number} if number else {}),
             "status": "pending",
             "models": list(models.values()),
             "checks": checks,
@@ -213,6 +230,12 @@ def verify(rows, *, specialist=False, shared_news=None):
         "total": len(rows),
         "models": list(models.values()),
     }
+
+
+def _run_step(recovery, number, stage, *args, send=_batch_call):
+    if recovery is None:
+        return send(*args)
+    return recovery.call(send, *args, batch=number, stage=stage)
 
 
 def review_radar(payload, *, existing=None):
@@ -311,5 +334,16 @@ def review_daily(ctx, result):
         rows.append((spec.key, f"截至 {ctx.window_end.isoformat()}\n" + facts, body))
     rows.append(("summary", result.content_md, result.summary_md))
     news = ctx.facts.get("news") or ""
-    dual = verify(rows, shared_news="news " + news if len(news) > 1000 else None)
+    shared = "news " + news if len(news) > 1000 else None
+    recovery = DailyRecovery.capture(ctx, rows, shared)
+    if recovery:
+        rows, shared = recovery.inputs()
+    indexed = evidence_spans.enabled()
+    dual = verify(rows, shared_news=shared, recovery=recovery, indexed=indexed)
+    if indexed:
+        dual["evidence_format"] = "source_span_v1"
+    if recovery:
+        dual["input_sha256"] = recovery.digest
+        if recovery.receipt:
+            dual["recovery"] = recovery.receipt
     return kimi_review.apply(dual, rows, "day · " + ctx.window_end.isoformat())

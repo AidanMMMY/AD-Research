@@ -60,6 +60,7 @@ export interface DigestReport {
     edition?: string;
     correction?: {status: string; items: string[]; glm_used: boolean};
     coverage_gaps?: string[];
+    delivery_gate?: 'eligible' | 'disabled' | 'blocked';
     news_sample?: { timezone: string; high: number; supplement: number };
     sector_erratum?: { notice: string; corrected_at: string; trade_date: string; returns?: Record<string, number> };
     comparison_dates?: string[];
@@ -142,6 +143,10 @@ export interface RadarTopic {
 
 export type Period = 'week'|'month'|'quarter';
 export interface Review {
+  failed_batch?: number;
+  completed?: number;
+  response_issue?: 'duplicate_key' | 'invalid_json';
+  recovery?: {batch: number; stage: 'review'|'evidence'; cause: 'invalid_json'|'gateway'; status: 'attempted'|'validated'|'deferred'};
   dual_status?: 'held' | 'passed';
   third?: {
     status: 'passed' | 'held' | 'pending'; model?: string; at?: string; reason?: string;

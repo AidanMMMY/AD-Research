@@ -46,6 +46,11 @@ export default function Coverage({report}: {report: DigestReport}) {
     {gaps.size > 0 && <span>数据覆盖不足 · {[...gaps].join('、')}</span>}
     {manual && <span>公开数据补充版 · 未使用自动模型撰稿</span>}
     {automated && <span>{meta.repaired ? '当日补生成 · 原失败记录已保留' : '自动生成'} · 仅用公开资料</span>}
+    {automated && (meta.delivery_gate === 'blocked' || (!meta.delivery_gate &&
+      (gaps.size > 0 || meta.review?.status === 'pending' || meta.review?.status === 'held'))) &&
+      <span>未满足邮件投递条件</span>}
+    {automated && meta.delivery_gate === 'disabled' && <span>生成时未启用邮件投递</span>}
+    {automated && meta.delivery_gate === 'eligible' && <span>符合邮件投递条件 · 不代表已送达</span>}
     {windowEnd && <span>资讯截至北京时间 {windowEnd}</span>}
     {sample?.timezone === 'Asia/Shanghai' && (
       <span>资讯样本 {sample.high + sample.supplement} 条 · 重要度 ≥ 4 共 {sample.high} 条，3 级补充 {sample.supplement} 条 · 按北京时间发布</span>

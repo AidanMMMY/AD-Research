@@ -64,6 +64,9 @@ def _reader_snapshot(digest: DailyDigest):
         return None
     snapshot = dict(digest.data_snapshot_json)
     snapshot.pop("prior_failed_run", None)
+    if isinstance(snapshot.get("review"), dict):
+        snapshot["review"] = dict(snapshot["review"])
+        snapshot["review"].pop("input_sha256", None)
     # Never expose rejected drafts, private editor notes or gateway diagnostics.
     correction = snapshot.pop("correction", None)
     if correction:
