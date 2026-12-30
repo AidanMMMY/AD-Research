@@ -328,3 +328,110 @@ def test_body_probe_skips_healthy_extractions_and_ingest(db_session, monkeypatch
         )
         probe.assert_not_called()
     assert stats["stored"] == int(scheduled)
+
+
+@pytest.mark.parametrize("atom", [False, True])
+def test_long_description_remains_readable_and_eligible_for_retrieval(db_session, atom):
+    from app.services.news.normalizer import NewsNormalizer
+
+    prose = "The trial is subject to regulatory approval. " * 15
+    xml = (
+        f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Test</title>
+        <link href="https://example.org/a"/><summary>{prose}</summary></entry></feed>"""
+        if atom else
+        f"""<rss><channel><item><title>Test</title><link>https://example.org/a</link>
+        <description>{prose}</description></item></channel></rss>"""
+    )
+    [raw] = parse_rss_items(xml, source="feed")
+    article = NewsNormalizer(db_session).normalize(raw)
+    assert article.body == article.summary == prose.strip()
+    assert article.full_content is None and article.fulltext_attempts == 0
+
+
+@pytest.mark.parametrize("atom", [False, True])
+def test_nested_native_body_keeps_paragraphs_and_tails_without_widgets(db_session, atom):
+    from app.services.news.normalizer import NewsNormalizer
+
+    body = ("Lead<div xmlns='http://www.w3.org/1999/xhtml'><p>" + "公开资料。" * 110 +
+            "</p><p>第二段<script>widget()</script>核验</p><p hidden='hidden'>不可读</p>"
+            "<aside>相关推荐</aside><p style='display: none'>隐藏</p></div>尾注")
+    xml = (
+        f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Test</title>
+        <link href="https://example.org/a"/><summary>Intro</summary>
+        <content type="xhtml">{body}</content></entry></feed>"""
+        if atom else
+        f"""<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item>
+        <title>Test</title><link>https://example.org/a</link><description>Intro</description>
+        <content:encoded>{body}</content:encoded></item></channel></rss>"""
+    )
+    [raw] = parse_rss_items(xml, source="feed")
+    article = NewsNormalizer(db_session).normalize(raw)
+    assert article.full_content.startswith("Lead")
+    assert article.full_content.endswith("尾注")
+    assert "\n\n第二段核验" in article.full_content
+    assert not any(s in article.full_content for s in ["不可读", "相关推荐", "隐藏", "widget"])
+
+
+@pytest.mark.parametrize("rich", [
+    '<content type="html">&lt;script&gt;tracking()&lt;/script&gt;</content>',
+    '<content type="audio/mpeg">base64</content>',
+    '<content src="https://example.org/no-request">nope</content>',
+])
+def test_atom_unreadable_does_not_erase_teaser(rich):
+    xml = f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Test</title>
+    <link href="https://example.org/a"/><summary>Intro</summary>{rich}</entry></feed>"""
+    [raw] = parse_rss_items(xml, source="feed")
+    assert raw.body == "Intro" and raw.engagement["feed_text_kind"] == "feed_summary_recovered"
+
+
+def test_rich_preview_with_read_more_does_not_close_queue(db_session):
+    from app.services.news.normalizer import NewsNormalizer
+
+    xml = f"""<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+    <item><title>Test</title><link>https://example.org/a</link><content:encoded>
+    <![CDATA[<p>It&#x2019;s only an excerpt. {"More. " * 90}</p><a>Read more →</a>]]>
+    </content:encoded></item></channel></rss>"""
+    [raw] = parse_rss_items(xml, source="feed")
+    article = NewsNormalizer(db_session).normalize(raw)
+    assert article.body.startswith("It’s")
+    assert article.full_content is None and article.engagement["feed_text_kind"] == "feed_excerpt"
+
+
+@pytest.mark.parametrize(
+    ("full", "status", "expected"),
+    [
+        ("Orders rose. Correction: these are forecasts.", "cleaned",
+         "Orders rose. Correction: these are forecasts."),
+        ("Rejected", "failed", "Orders rose."),
+        ("Orders", "cleaned", "Orders rose."),
+        ("Headline", "cleaned", "Orders rose."),
+        ("  ", None, "Orders rose."),
+    ],
+)
+def test_rating_prefers_usable_content_only(full, status, expected):
+    from app.services.news.sentiment.scheduler_sentiment import _rating_text
+
+    row = SimpleNamespace(title="Headline", body="Orders rose.", summary="Short",
+                          full_content=full, ai_cleanup_status=status)
+    assert _rating_text(row) == expected
+
+
+def test_unattempted_older_article_not_buried_below_retries(db_session, monkeypatch):
+    from datetime import timedelta
+
+    monkeypatch.setenv("NEWS_PACED_FULLTEXT", "1")
+    monkeypatch.setattr(drain, "BATCH_SIZE", 1)
+    monkeypatch.setattr(origin_pause, "paused", lambda hosts: set())
+    for i in range(11):
+        row = add_row(db_session, i)
+        row.fulltext_attempts = 1
+    untouched = add_row(db_session, 100)
+    untouched.published_at = datetime.now(UTC) - timedelta(hours=2)
+    db_session.commit()
+    with (
+        patch.object(drain, "SessionLocal", return_value=db_session),
+        patch.object(db_session, "close"),
+        patch.object(drain, "_fetch_batch", return_value=dict(drain._ZERO_STATS)) as batch,
+    ):
+        drain.run_fetch_full_content()
+        assert batch.call_args.args[1] == [untouched]

@@ -297,7 +297,12 @@ def run_fetch_full_content():
                 n.id, n.url, n.fulltext_attempts, n.ai_cleaned_at
             ).where(n.published_at.between(
                 (now - timedelta(days=1)).replace(tzinfo=None), now.replace(tzinfo=None)
-            )).limit(BATCH_SIZE * 10)
+            )).where(n.duplicate_of.is_(None)).order_by(None).order_by(
+                # Apply first-attempt priority before LIMIT. Otherwise backed-off
+                # recent failures can hide untouched stories for the whole day.
+                (n.fulltext_attempts == 0).desc(), n.ai_cleaned_at.is_(None).desc(),
+                n.published_at.desc(), n.id.desc(),
+            ).limit(BATCH_SIZE * 10)
             skipped = dict(_ZERO_STATS)
             ids = _paced_ids(db.execute(candidates), now, skipped)
             if not ids:

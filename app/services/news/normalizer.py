@@ -226,7 +226,9 @@ class NewsNormalizer:
             body=full_body,
             full_content=(
                 full_body
-                if (raw.engagement or {}).get("feed_text_kind") != "feed_summary_recovered"
+                if (raw.engagement or {}).get("feed_text_kind") not in (
+                    "feed_summary", "feed_summary_recovered", "feed_excerpt"
+                )
                 and _looks_full_article(full_body, source=raw.source)
                 else None
             ),

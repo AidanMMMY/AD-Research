@@ -8,6 +8,7 @@ fields, and never raises — malformed items are skipped with a warning.
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 import xml.etree.ElementTree as ET
@@ -125,23 +126,58 @@ _BLOCK_BOUNDARY_RE = re.compile(
 _BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 
 
+_WIDGETS = {"script", "style", "nav", "noscript", "iframe", "template", "aside", "form", "svg"}
+_UNREADABLE = re.compile(
+    r"<(?:script|style|nav|noscript|iframe|template|aside|form|svg)\b|<!--|\b(?:hidden|style\s*=)", re.I
+)
+_HIDDEN_STYLE = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.I)
+_EXCERPT_END = re.compile(
+    r"(?:…|\.{3}|\[…\]|\[\.\.\.\]|read (?:more|the full (?:story|article))|continue reading|阅读全文|继续阅读|続きを読む)\s*[→»…\.]*$", re.I
+)
+
+
+def _feed_markup(node: ET.Element) -> str:
+    """Keep mixed XML text, inline XHTML and tails, without following external src."""
+    if not len(node):
+        return (node.text or "").strip()
+    # These children are consumed here only. Strip XML namespace prefixes so
+    # XHTML paragraphs and scripts get the same handling as CDATA markup.
+    for child in node.iter():
+        child.tag = child.tag.rsplit("}", 1)[-1]
+    return (html.escape(node.text or "") + "".join(
+        ET.tostring(child, encoding="unicode", method="html") for child in node
+    )).strip()
+
+
 def _strip_html(text: str | None) -> str | None:
     """Drop HTML tags, preserving block-level paragraph breaks as ``\\n\\n``."""
     if not text:
         return None
-    import re
+    # Do not mix templates or non-reading widgets into publisher text.
+    if _UNREADABLE.search(text):
+        from lxml import etree
+        from lxml.html import HTMLParser
 
+        try:
+            root = etree.fromstring(
+                text.encode("utf-8"),
+                HTMLParser(encoding="utf-8", no_network=True, remove_comments=True),
+            )
+            if root is None:
+                return None
+            for node in list(root.iterdescendants()):
+                if (
+                    node.tag in _WIDGETS or "hidden" in node.attrib
+                    or node.get("aria-hidden", "").lower() == "true"
+                    or _HIDDEN_STYLE.search(node.get("style", ""))
+                ):
+                    node.drop_tree()
+            text = etree.tostring(root, encoding="unicode", method="html")
+        except (ValueError, etree.LxmlError):
+            return None
     marked = _BR_RE.sub("\n", text)
     marked = _BLOCK_BOUNDARY_RE.sub("\n\n", marked)
-    no_tags = re.sub(r"<[^>]+>", " ", marked)
-    no_tags = (
-        no_tags.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", '"')
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-    )
+    no_tags = html.unescape(re.sub(r"<[^>]+>", " ", marked)).replace("\xa0", " ")
     # 行内空白折叠但保留段落换行；3+ 连续换行收敛为恰好 \n\n
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in no_tags.split("\n")]
     collapsed = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
@@ -320,37 +356,30 @@ def parse_rss_items(
             f"{{{_RSS_NAMESPACES['rss10']}}}description",
             f"{{{_RSS_NAMESPACES['atom']}}}summary",
         )
-        body_html = description
+        body_html, body = description, _strip_html(description)
         text_kind = "feed_summary"
-        # Prefer full content:encoded if present; for Atom feeds the
-        # richer body lives in <content> (atom namespace).
-        content_encoded = item.find(f"{{{_RSS_NAMESPACES['content']}}}encoded")
-        if content_encoded is not None and content_encoded.text:
-            body_html = content_encoded.text.strip()
-            text_kind = "rss_encoded"
-        else:
-            atom_content = item.find(f"{{{_RSS_NAMESPACES['atom']}}}content")
-            if atom_content is not None:
-                # <content type="html"> may carry escaped markup as
-                # text, or inline XHTML as child elements — serialize
-                # the children in that case.
-                if atom_content.text and atom_content.text.strip():
-                    body_html = atom_content.text.strip()
-                    text_kind = "atom_content"
-                elif len(atom_content):
-                    text_kind = "atom_content"
-                    body_html = "".join(
-                        ET.tostring(child, encoding="unicode", method="html")
-                        for child in atom_content
-                    ).strip()
-
-        body = _strip_html(body_html)
-        # Some publishers provide an empty content block alongside a useful
-        # summary. Recover the excerpt without promoting it to full content.
-        if not body and description and text_kind != "feed_summary":
-            body_html = description
-            body = _strip_html(description)
+        for tag, kind in (
+            (f"{{{_RSS_NAMESPACES['content']}}}encoded", "rss_encoded"),
+            (f"{{{_RSS_NAMESPACES['atom']}}}content", "atom_content"),
+        ):
+            node = item.find(tag)
+            if node is None:
+                continue
             text_kind = "feed_summary_recovered"
+            if kind == "atom_content" and (
+                "src" in node.attrib or node.get("type", "text").split(";")[0].strip().lower()
+                not in {"text", "html", "xhtml", "text/plain", "text/html", "application/xhtml+xml"}
+            ):
+                continue
+            markup = _feed_markup(node)
+            candidate = _strip_html(markup)
+            if candidate:
+                body_html, body = markup, candidate
+                text_kind = "feed_excerpt" if _EXCERPT_END.search(body) else kind
+                break
+        if not body:
+            # Do not let a second, less strict HTML stripper revive hidden text.
+            body_html = None
         author = (
             _find_text(item, "author", f"{{{_RSS_NAMESPACES['dc']}}}creator")
             or _find_text(item, f"{{{_RSS_NAMESPACES['atom']}}}author/{{{_RSS_NAMESPACES['atom']}}}name")

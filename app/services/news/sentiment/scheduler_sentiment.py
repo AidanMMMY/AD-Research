@@ -179,6 +179,19 @@ def run_sentiment_low_latency(window_minutes: int = 5) -> int:
             db.close()
 
 
+def _rating_text(row):
+    """Use the best available lead at claim time; never revive rejected content."""
+    title = (row.title or "").strip()
+    full = (row.full_content or "").strip() if row.ai_cleanup_status != "failed" else ""
+    excerpt = next(
+        (t.strip() for t in (row.body, row.summary) if t and t.strip() not in ("", title)), ""
+    )
+    # Reject a title echo or a parser that only retained a prefix of the feed.
+    if full and full != title and not (len(full) < len(excerpt) and excerpt.startswith(full)):
+        return full
+    return excerpt
+
+
 def _claim_articles(db, limit: int, sources: list[str] | None):
     """Exclude the live queue from catch-up. Avoid charging again on failed persistence."""
     from app.services.news._model_loader import NewsArticle
@@ -201,7 +214,7 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
             "id": row.id,
             "url": row.url or f"news:{row.id}",
             "title": row.title or "",
-            "body": row.body or row.full_content or row.summary or "",
+            "body": _rating_text(row),
             "published_at": row.published_at,
         }
         for row in rows
