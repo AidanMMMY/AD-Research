@@ -1,3 +1,4 @@
+import { sampleDates } from '@/utils/analysisJourney';
 import { CandidateBar } from '@/components/workflow/ResearchTools';
 import './styles.css';
 
@@ -112,6 +113,7 @@ export default function ScoreRanking() {
   };
   const templateOptions = templates?.map((t) => ({ value: String(t.id), label: t.name })) || [];
 
+  const scope = sampleDates(items);
   const validScores = items.map(row => row.composite_score).filter(Number.isFinite);
   const avgScore = validScores.length ? validScores.reduce((sum, score) => sum + score, 0) / validScores.length : undefined;
 
@@ -260,7 +262,7 @@ export default function ScoreRanking() {
                     {avgScore?.toFixed(1) ?? '—'}
                   </div>
                   <div className="score-summary-card__sub">
-                    Top {scoresData.items.length} 均值 · 满分 100
+                    有效 {validScores.length} 只均值 · 满分 100
                   </div>
                 </Panel>
               </ResponsiveGrid>
@@ -342,6 +344,10 @@ export default function ScoreRanking() {
             }
           />
 
+          {!!items.length && <div className="rf-note">
+            <strong>本榜 {items.length} 只 · 评分日 {scope.label}</strong>
+            {' · '}日期未知 {scope.unknown} 只 · 缺评分 {scope.missingScores} 只 · 各市场分开取最近评分日
+          </div>}
           <details className="ad-text-small score-method">
             <summary>独立榜单 · 仅排序前 50 项 · 排名口径</summary>
             本榜不沿用条件筛选的指标阈值，也不限于对比清单中的标的。

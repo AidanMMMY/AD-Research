@@ -1,3 +1,4 @@
+import AnalysisOrigin from '@/pages/ReturnComparison/AnalysisOrigin';
 import { PairSummary } from '@/components/workflow/Analysis';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useState } from 'react';
@@ -16,10 +17,10 @@ import HelpPopover from '@/components/HelpPopover';
 import { useSettingsStore } from '@/stores/settings';
 
 const WINDOW_OPTIONS = [
-  { label: '30日', value: 30 },
-  { label: '60日', value: 60 },
-  { label: '120日', value: 120 },
-  { label: '250日', value: 250 },
+  { label: '30 段', value: 30 },
+  { label: '60 段', value: 60 },
+  { label: '120 段', value: 120 },
+  { label: '250 段', value: 250 },
 ];
 
 const METHOD_OPTIONS = [
@@ -45,8 +46,9 @@ export default function CorrelationAnalysis() {
     <PageShell className="rf-work" maxWidth="wide">
       <PageHeader
         title="相关性分析"
-        description="用收益率核对共同波动。计算窗口取每只标的最近若干段报价，实际配对数可能更少。"
+        description="衡量收益是否同步波动。每只标的取最近若干段报价，实际配对数可能更少。基金是否持有相同股票请看持仓重叠。"
       />
+      <AnalysisOrigin />
       <Panel title="标的与算法" variant="default">
         {/* No FilterToolbar here: the config grid has no toolbar meta, and
             the toolbar's border-bottom would dangle at the panel bottom

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { analysisHref, rememberList, listVisit } from '@/utils/analysisJourney';
+import { useLayoutEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { relatedPath, taskFor } from '@/navigation';
 import { Select } from 'antd';
@@ -48,7 +49,8 @@ export function ResearchLinks({symbol, omit, separate=false}: {symbol?:string|nu
 type Candidate = {code:string; name?:string|null};
 // In-memory only. No cross-account persistence or automated quote fetching.
 const useCandidates = create<{owner:string; items:Candidate[]}>(()=>({owner:'',items:[]}));
-export function CandidateBar({rows}:{rows:Candidate[]}) {
+export function CandidateBar({rows,returnParams}:{rows:Candidate[];returnParams?:URLSearchParams}) {
+  const location = useLocation();
   const owner=useAuthStore(s=>[s.user?.id,s.session].join('/'));
   const state=useCandidates();
   const items=state.owner===owner ? state.items : [];
@@ -58,7 +60,23 @@ export function CandidateBar({rows}:{rows:Candidate[]}) {
     if(code) choices.set(code,{...row,code});
   }
   const codes=items.map(r=>r.code);
-  const query='?codes='+encodeURIComponent(codes.join(','));
+  const isList = location.pathname === '/screen' || location.pathname === '/scores';
+  const via = isList ? location.pathname.slice(1) + '.' + location.key : undefined;
+  const remember = () => {
+    if (via) rememberList(owner, via, returnParams?.toString() ?? location.search);
+  };
+  const ready = rows.length > 0;
+  const returnKey = location.state?.analysisReturn ?? via;
+  useLayoutEffect(() => {
+    const visit = listVisit(owner, via) ?? listVisit(owner, returnKey);
+    if (!ready || !visit) return;
+    const frame = requestAnimationFrame(() => {
+      const content = document.querySelector('.app-layout__content');
+      if (content) content.scrollTop = visit.top;
+      document.getElementById('rf-selection')?.focus({preventScroll:true});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [owner, returnKey, ready, via]);
   if(!choices.size) return null;
   return <div className="rf-pick">
     <label htmlFor="rf-selection">对比清单 <small>{items.length}/10</small></label>
@@ -67,8 +85,8 @@ export function CandidateBar({rows}:{rows:Candidate[]}) {
       value={codes} options={[...choices.values()].map(({code,name})=>({value:code,label:name ? code+' · '+name : code}))}
       onChange={next=>useCandidates.setState({owner,items:next.map(code=>choices.get(code)!)})} />
     {items.length>0 && <div className="rf-links">
-      <Link to={'/comparison'+query}>收益对比</Link>
-      {items.length>1 && <Link to={'/correlation'+query}>相关性</Link>}
+      <Link to={analysisHref('/comparison',codes,via)} onClick={remember}>收益对比</Link>
+      {items.length>1 && <Link to={analysisHref('/correlation',codes,via)} onClick={remember}>相关性</Link>}
       {items.length===1 && <Link to={'/instruments/'+encodeURIComponent(codes[0])}>标的详情</Link>}
     </div>}
   </div>;

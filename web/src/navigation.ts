@@ -1,3 +1,4 @@
+import { validOrigin } from '@/utils/analysisJourney';
 /** Stable routes stay in routes.tsx. This is the task hierarchy shared by the
  * sidebar, mobile dock, section links, breadcrumb and command palette. */
 export interface WorkspaceTask {
@@ -130,6 +131,8 @@ export function relatedPath(target: string, current: string, query: URLSearchPar
       if (Object.prototype.hasOwnProperty.call(markets, value)) carry.set(key, markets[value]);
     } else if (key !== 'type' || ['annual','semi','q1','q3'].includes(value)) carry.set(key, value);
   }
+  const via = from.paths.includes('/comparison') && validOrigin(query.get('via'));
+  if (via) carry.set('via', via);
   return target + (carry.size ? '?' + carry : '');
 }
 

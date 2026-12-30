@@ -31,6 +31,8 @@ export interface ScreenResultItem {
   name_zh?: string | null;
   market: string;
   category?: string;
+  trade_date?: string | null;
+  score_trade_date?: string | null;
   rsi14?: number;
   sharpe_1y?: number;
   volatility_20d?: number;

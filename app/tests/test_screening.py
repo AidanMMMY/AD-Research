@@ -892,3 +892,23 @@ def test_screen_cache_key_uses_resolved_default_template_id(
         f"expected cache key to end with ':{other_tmpl.id}{suffix}', "
         f"got {key_other!r}"
     )
+
+
+def test_screen_keeps_separate_indicator_and_score_dates(db_session, sample_etfs_and_indicators):
+    from app.schemas.screening import ScreenResult
+
+    template = ScoreTemplate(name="Independent dates", weights={"risk": 1.0})
+    db_session.add(template)
+    db_session.flush()
+    db_session.add_all([
+        ETFScore(etf_code="510300", trade_date=date(2024, 5, day),
+                 template_id=template.id, composite_score=0.0)
+        for day in (30, 31)
+    ])
+    db_session.commit()
+    result = ScreeningService(db_session).screen(template_id=template.id)
+    rows = {row.code: row for row in ScreenResult.model_validate(result).items}
+    assert rows["510300"].trade_date == "2024-06-01"
+    assert rows["510300"].score_trade_date == "2024-05-31"
+    assert rows["510300"].composite_score == 0
+    assert rows["510500"].score_trade_date is None

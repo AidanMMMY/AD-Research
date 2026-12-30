@@ -1,3 +1,4 @@
+import { sampleDates, scoreAlignment } from '@/utils/analysisJourney';
 import { CandidateBar } from '@/components/workflow/ResearchTools';
 import { useMemo } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -144,6 +145,8 @@ export default function Screen() {
   }, !pendingInput);
   const results = readableData(resultsQuery);
   const { dataUpdatedAt: resultsUpdatedAt, isFetching: resultsFetching } = resultsQuery;
+  const scope = sampleDates(results?.items ?? []);
+  const alignment = scoreAlignment(results?.items ?? []);
   const isLoading = pendingInput || resultsQuery.isLoading;
   const { openInstrument } = useInstrumentLink(!!results, filters.template_id);
   const { data: categories } = useScreenCategories({ market: filters.market });
@@ -188,6 +191,8 @@ export default function Screen() {
   const columns: ColumnsType<any> = [
     { title: '代码', dataIndex: 'code', width: 100, fixed: 'left', render: (v: string, r: any) => <InstrumentCodeTag code={v} name={r.name} name_zh={r.name_zh} /> },
     { title: '指标交易日', dataIndex: 'trade_date', width: 115, responsive: ['md'], render: value => value ?? '—' },
+    { title: '评分交易日', dataIndex: 'score_trade_date', width: 115, responsive: ['md'],
+      render: (value, row) => value ?? (row.composite_score == null ? '—' : '日期未知') },
     { title: '分类', dataIndex: 'category', width: 100, responsive: ['md'], render: (v: string) => v ? <span className="ad-table-text-secondary">{v}</span> : '-' },
     { title: <HelpPopover termKey="composite_score_filter" mode={mode}>评分</HelpPopover>, dataIndex: 'composite_score', width: 80, sorter: !locked, sortOrder: sortOrderFor('composite_score'), render: (v: number) => <span className="font-mono ad-table-accent">{v?.toFixed(1) ?? '—'}</span> },
     { title: <HelpPopover termKey="rsi14" mode={mode}>RSI</HelpPopover>, dataIndex: 'rsi14', width: 70, responsive: ['md'], sorter: !locked, sortOrder: sortOrderFor('rsi14'), render: (v: number) => <span className="font-mono ad-table-mono">{v?.toFixed(1) ?? '—'}</span> },
@@ -472,7 +477,7 @@ export default function Screen() {
       <PageHeader
         eyebrow="全市场"
         title="全市场筛选器"
-        description={isMobile ? undefined : "按各标的最新指标筛选，排序覆盖全部匹配结果。评分交易日请在评分排名核对。"}
+        description={isMobile ? undefined : "按各标的最新指标筛选，排序覆盖全部匹配结果。评分和指标可能来自不同交易日。"}
         extra={
           <Space size="middle">
             <LastUpdated prefix="结果刷新于" at={results ? resultsUpdatedAt : undefined} loading={resultsFetching && !results} />
@@ -538,7 +543,12 @@ export default function Screen() {
 
       <div className="ad-mt-5">
         {/* 与 ScoreRanking 对齐：SectionHeading + Panel(padding=md) 包裹结果区 */}
-        <CandidateBar rows={(results?.items ?? []).map(r=>({code:r.code,name:r.name_zh||r.name}))} />
+        {!!results?.items.length && <div className="rf-note">
+          <strong>本页 {results.items.length} 只 · 指标日 {scope.label}</strong>
+          {' · '}评分与指标同日 {alignment.same} · 跨日 {alignment.different} · 日期待核 {alignment.unknown} · 缺评分 {scope.missingScores}
+          <div>无指标记录或缺少所设阈值对应数据的标的无法入选。</div>
+        </div>}
+        <CandidateBar returnParams={filterParams(request,page,pageSize)} rows={(results?.items ?? []).map(r=>({code:r.code,name:r.name_zh||r.name}))} />
         <SectionHeading
           title="筛选结果"
           action={
@@ -549,7 +559,7 @@ export default function Screen() {
                 filename={`screen-${
                   [filters.market, filters.category, preset].filter(Boolean).join('-') || 'all'
                 }`}
-                headers={['code', 'name', 'category', 'trade_date', 'composite_score', 'rsi14', 'sharpe_1y', 'return_1m', 'return_3m', 'return_1y', 'volatility_20d']}
+                headers={['code', 'name', 'category', 'trade_date', 'score_trade_date', 'composite_score', 'rsi14', 'sharpe_1y', 'return_1m', 'return_3m', 'return_1y', 'volatility_20d']}
                 successPrefix="已导出本页筛选结果"
               />
             ) : undefined
@@ -560,7 +570,7 @@ export default function Screen() {
         {resultsQuery.isError && !results ? null : results?.items && results.items.length === 0 && !isLoading ? (
           <EmptyState
             title="暂无筛选结果"
-            description="请调整筛选条件或重置后重试"
+            description="无指标记录或筛选字段缺测时无法入选。可放宽条件或重置后重试。"
             action={
               <Button onClick={resetFilters}>
                 重置条件
@@ -605,6 +615,7 @@ export default function Screen() {
                   </div>
                   <div className="mobile-list-item__tags">
                     <span className="mobile-list-item__meta">指标 {record.trade_date ?? '日期未知'}</span>
+                    <span className="mobile-list-item__meta">{record.composite_score == null ? '缺评分' : '评分 ' + (record.score_trade_date ?? '日期未知')}</span>
                     {record.category && (
                       <span className="mobile-list-item__meta">{record.category}</span>
                     )}

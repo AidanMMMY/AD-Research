@@ -269,11 +269,15 @@ def matched_correlations(codes, prices, method):
     n = len(codes)
     matrix = [[None] * n for _ in codes]
     counts = [[0] * n for _ in codes]
+    bounds = [[None] * n for _ in codes]
     for i, left in enumerate(returns):
         for j in range(i, n):
             right = returns[j]
             keys = sorted(left.keys() & right.keys())
             counts[i][j] = counts[j][i] = len(keys)
+            # These are endpoints of matched returns, not an uninterrupted calendar.
+            if keys:
+                bounds[i][j] = bounds[j][i] = [str(keys[0][0]), str(keys[-1][1])]
             # Two observations always give an extreme coefficient.
             if len(keys) < 3:
                 continue
@@ -288,4 +292,10 @@ def matched_correlations(codes, prices, method):
             value = float(np.corrcoef(x, y)[0, 1])
             if isfinite(value):
                 matrix[i][j] = matrix[j][i] = 1.0 if i == j else value
-    return {"codes": codes, "matrix": matrix, "observations": counts, "method": method}
+    return {
+        "codes": codes,
+        "matrix": matrix,
+        "observations": counts,
+        "interval_bounds": bounds,
+        "method": method,
+    }

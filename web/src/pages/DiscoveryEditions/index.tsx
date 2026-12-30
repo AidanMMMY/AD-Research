@@ -1,30 +1,20 @@
-import { useQuery } from '@tanstack/react-query';
+import { analysisCodes } from '@/hooks/useAnalysisCodes';
+import { analysisHref } from '@/utils/analysisJourney';
+import { useEdition, type Story } from './archive';
 import { Link, useSearchParams } from 'react-router-dom';
-import client from '@/api/client';
 import PageShell from '@/components/PageShell';
 import Sparkline from '@/components/Sparkline';
 import './styles.css';
 
-type Pick = {
-  code:string; name:string; month:number; quarter:number; volatility:number;
-  drawdown:number; percentile:number; without_best:number; below_peak:number; window:number[];
-};
-type Story = {
-  id:'steady'|'recovery'; title:string; rule:string; question:string; qualified:number; items:Pick[];
-};
-type Edition = {
-  week:string; published_at:string; version:string; dates:string[]; universe:number;
-  eligible:number; excluded:Record<string,number>; reason:string|null;
-  method:string; source:string; stories:Story[];
-};
-type Archive = { expected:string; weeks:string[]; edition:Edition|null };
 
 const percent = (value:number) => (100*value).toFixed(2) + '%';
 const published = (at:string) => new Date(at).toLocaleString('zh-CN',{
   timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',
 });
 
-function Column({story,dates}:{story:Story;dates:string[]}) {
+function Column({story,dates,picked,toggle}:{
+  story:Story;dates:string[];picked:string[];toggle:(code:string)=>void;
+}) {
   const steady = story.id === 'steady';
   return <article className="edition-story">
     <header>
@@ -42,7 +32,12 @@ function Column({story,dates}:{story:Story;dates:string[]}) {
           <span>展开核对</span><span>21 期</span><span>63 期</span>
           <span>{steady ? '年化波动' : '最大回撤'}</span>
         </div>
-        {story.items.map(row => <details className="edition-pick" key={row.code}>
+        {story.items.map(row => <div className="edition-row" key={row.code}>
+          <label>
+            <input type="checkbox" aria-label={'对比 '+row.code} checked={picked.includes(row.code)}
+              disabled={picked.length >= 10 && !picked.includes(row.code)} onChange={()=>toggle(row.code)} />
+          </label>
+          <details className="edition-pick">
           <summary className="edition-grid">
             <span><strong>{row.name}</strong><small>{row.code}</small></span>
             <span>{percent(row.month)}</span><span>{percent(row.quarter)}</span>
@@ -62,7 +57,7 @@ function Column({story,dates}:{story:Story;dates:string[]}) {
               查看当前行情与披露 ↗
             </Link>
           </div>
-        </details>)}
+        </details></div>)}
       </>}
   </article>;
 }
@@ -71,12 +66,18 @@ export default function DiscoveryEditions() {
   const [params,setParams] = useSearchParams();
   const market = params.get('market') === 'US' ? 'US' : 'A股';
   const week = params.get('week') || undefined;
-  const query = useQuery({
-    queryKey:['discovery-editions',market,week],
-    queryFn: async () => (await client.get<Archive>('/discovery-editions',{params:{market,week}})).data,
-    staleTime:60000, retry:false,
-  });
+  const query = useEdition(market,week);
   const issue = query.data?.edition;
+  const available = new Set(issue?.stories.flatMap(story=>story.items.map(item=>item.code)));
+  const picked = analysisCodes(params.get('picked')).filter(code=>available.has(code)).slice(0,10);
+  const via = 'edition.' + (market === 'US' ? 'US' : 'CN') + '.' + issue?.week;
+  const updateSelection = (codes:string[]) => {
+    const next = new URLSearchParams(params);
+    if (codes.length) next.set('picked',codes.join(','));
+    else next.delete('picked');
+    setParams(next,{replace:true});
+  };
+  const toggle = (code:string) => updateSelection(picked.includes(code) ? picked.filter(c=>c!==code) : [...picked,code]);
   const setIssue = (next:string,date?:string) => setParams(date ? {market:next,week:date} : {market:next});
   return <PageShell className="edition">
     <header className="edition-head">
@@ -112,9 +113,18 @@ export default function DiscoveryEditions() {
         <p>{issue.source}</p>
       </details>
       {issue.reason ? <p role="status" className="edition-empty">{issue.reason}</p>
-        : <div className="edition-stories">
-          {issue.stories.map(story => <Column key={story.id} story={story} dates={issue.dates} />)}
-        </div>}
+        : <>
+          {!!available.size && <nav className="edition-compare" aria-label="专题比较">
+            <strong>勾选对比 · {picked.length}/10</strong>
+            {picked.length ? <>
+              <Link to={analysisHref('/comparison',picked,via)}>收益对比</Link>
+              {picked.length > 1 && <Link to={analysisHref('/correlation',picked,via)}>相关性</Link>}
+              <button type="button" onClick={()=>updateSelection([])}>清空</button>
+            </> : <span>可跨两栏选择。本期用冻结复权价，比较页按当前数据另算。</span>}
+          </nav>}
+          <div className="edition-stories">
+          {issue.stories.map(story => <Column key={story.id} story={story} dates={issue.dates} picked={picked} toggle={toggle} />)}
+        </div></>}
     </div>}
   </PageShell>;
 }

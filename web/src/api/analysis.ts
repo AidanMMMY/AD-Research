@@ -1,9 +1,16 @@
 import client from './client';
 import type { AttributionResponse } from '@/types/backtest';
 
+export type CorrelationResult = {
+  codes: string[];
+  matrix: (number|null)[][];
+  observations?: number[][];
+  interval_bounds?: ([string, string] | null)[][];
+};
+
 export const analysisApi = {
   correlation: (codes: string[], window?: number, method?: 'pearson' | 'spearman') =>
-    client.get<{ codes: string[]; matrix: (number|null)[][]; observations?: number[][] }>('/analysis/correlation', {
+    client.get<CorrelationResult>('/analysis/correlation', {
       params: { codes, window, method },
     }),
   attribution: (id: number) =>

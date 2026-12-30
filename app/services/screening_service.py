@@ -363,6 +363,9 @@ class ScreeningService:
             score_map = {s.etf_code: s for s in scores}
             for item in items:
                 score = score_map.get(item["code"])
+                item["score_trade_date"] = (
+                    score.trade_date.isoformat() if score and score.trade_date else None
+                )
                 if score:
                     item["composite_score"] = float(score.composite_score) if score.composite_score is not None else None
                     item["score_return"] = float(score.score_return) if score.score_return is not None else None

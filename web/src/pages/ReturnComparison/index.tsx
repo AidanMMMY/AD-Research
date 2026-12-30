@@ -1,3 +1,4 @@
+import AnalysisOrigin from '@/pages/ReturnComparison/AnalysisOrigin';
 import { commonEndpoint, ReturnSummary } from '@/components/workflow/Analysis';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useEffect, useMemo, useState } from 'react';
@@ -79,6 +80,8 @@ export default function ReturnComparison() {
     const name = nameMap.get(code);
     return [{ name: name && name !== code ? `${code} ${name}` : code, prices }];
   });
+  const shared = instruments.length ? [...instruments[0].prices.keys()]
+    .filter(day => instruments.every(item=>item.prices.has(day))).sort() : [];
   const comparison = compareReturns(instruments, mode);
   const onlyBase = mode === 'normalized' && comparison &&
     commonEndpoint(comparison.dates, comparison.series) === 0;
@@ -90,6 +93,7 @@ export default function ReturnComparison() {
         title="收益对比"
         description="原币未复权收盘价，不含分红再投资。拆并股和汇率变化可能影响解读。"
       />
+      <AnalysisOrigin />
       {excluded.length > 0 && <p role="status">收益对比限 10 项，未纳入计算 · {excluded.join('、')}</p>}
       <Panel title="标的与区间" variant="default">
         {/* No FilterToolbar wrapper: the grid owns its own layout, and the
@@ -158,6 +162,12 @@ export default function ReturnComparison() {
             );
           })}
         </Space>
+        {!pending && selectedCodes.length > 1 && <p className="rf-note">
+          入图候选 {instruments.length}/{selectedCodes.length} 只 ·
+          {instruments.length < 2 ? '有效标的不足两只，无法横向比较' :
+            <>共同报价 {shared.length} 日{shared.length > 0 && '（'+shared[0]+' 至 '+shared[shared.length-1]+'）'}
+              {mode === 'percentage' && ' · 同日涨跌可能跨不同起始日，严格配对请看相关性'}</>}
+        </p>}
         {!selectedCodes.length ? (
           <EmptyState title="请选择标的" description="请至少选择 1 只标的" />
         ) : pending && !instruments.length ? (

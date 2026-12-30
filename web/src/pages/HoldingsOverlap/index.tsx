@@ -1,9 +1,11 @@
+import { analysisHref } from '@/utils/analysisJourney';
+import AnalysisOrigin from '@/pages/ReturnComparison/AnalysisOrigin';
 import { CandidateBar } from '@/components/workflow/ResearchTools';
 import { useAnalysisCodes } from '@/hooks/useAnalysisCodes';
 import { useMemo, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { Alert, Button, InputNumber, Select } from 'antd';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import Panel from '@/components/Panel';
@@ -18,6 +20,7 @@ import './styles.css';
 const pct = (v: number) => (v * 100).toFixed(2) + '%';
 
 export default function HoldingsOverlap() {
+  const [params] = useSearchParams();
   const options = useEtfOptions();
   const [period, setPeriod] = useState<string>();
   const [parts, setParts] = useState<Record<string, number | null>>({});
@@ -66,8 +69,9 @@ export default function HoldingsOverlap() {
   const missing = codes.filter((_, i) => periods[i].data?.length === 0);
   return <PageShell maxWidth="wide" className="rf-work overlap">
     <PageHeader eyebrow="多标的分析" title="持仓重叠体检"
-      description="不同基金里，哪些股票被重复持有？按共同披露日期核对持仓和组合敞口。"
-      extra={<Link to={'/comparison?' + new URLSearchParams({ codes: codes.join(',') })}>对比已选基金 →</Link>} />
+      description="哪些股票被重复持有？按共同报告期核对已披露的基金持仓。收益同步程度请看相关性。"
+      extra={<Link to={analysisHref('/comparison',codes,params.get('via'))}>对比已选基金 →</Link>} />
+    <AnalysisOrigin />
     {options.data && excluded.length > 0 && <Alert type="info" showIcon
       message="仅支持最多 5 只境内上市 ETF"
       description={'未纳入本次计算（不在可选基金中或超出数量限制）· ' + excluded.join('、')} />}
@@ -91,17 +95,21 @@ export default function HoldingsOverlap() {
         </div>}
       </>}
     </Panel>
+    {codes.length > 1 && periods.every(p => p.isSuccess) && <p className="rf-note">
+      共有 {dates.length} 个相同报告期 · 各基金最近一期{' '}
+      {codes.map((code,i)=>code+' '+(commonPeriods([periods[i].data ?? []])[0] ?? '缺记录')).join('、')}
+    </p>}
     {codes.length > 1 && date && (
       <div className="overlap-controls">
         <b>共同报告期</b>
-        <Select aria-label="共同披露日期" value={date} onChange={setPeriod} options={dates.map(value => ({value, label: value}))} />
-        <span>历史持仓可能已变化。仅使用已确认的净值占比，不将披露持仓放大到 100%。</span>
+        <Select aria-label="共同报告期" value={date} onChange={setPeriod} options={dates.map(value => ({value, label: value}))} />
+        <span>{providers.size === 1 && !snapshots.some(q=>q.isPending || q.isError) && holdingSource(snapshots[0]?.data?.source)+" · "}历史持仓可能已变化。仅使用已确认的净值占比，不将披露持仓放大到 100%。</span>
       </div>
     )}
     {codes.length < 2 ? <p>默认等权。输入相对份数 2、1 即可模拟两只基金按 2∶1 配置。</p>
     : failed ? <QueryFailure subject="同一期持仓" retry={() => [...periods,...snapshots].filter(q => q.isError).forEach(q => void q.refetch())} />
     : periods.some(q => q.isPending) ? <LoadingBlock label="正在匹配披露日期" />
-    : !date ? <Alert type="warning" showIcon message={missing.length ? missing.join('、') + ' 缺少披露记录' : '没有共同披露日期'} description="移除或更换基金后再对比。不同报告期的数据不会混用。" />
+    : !date ? <Alert type="warning" showIcon message={missing.length ? missing.join('、') + ' 缺少披露记录' : '没有共同报告期'} description="移除或更换基金后再对比。不同报告期的数据不会混用。" />
     : snapshots.some(q => q.isPending) ? <LoadingBlock label="正在读取持仓" />
     : blocked.length ? <Alert type="warning" showIcon message="本期暂停计算重叠"
       description={<>{blocked.map(({code, reason}) => <div key={code}>

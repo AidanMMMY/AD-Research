@@ -13,6 +13,7 @@ def test_noncoincident_periods_and_unknown_are_not_zero(method):
     data = {"A": a, "B": b, "flat": dict.fromkeys(a, 12), "late": {k + 10: v for k, v in a.items()}}
     r = matched_correlations([*data, "none"], data, method)
     assert r["observations"][0] == [6, 4, 6, 0, 0]
+    assert r["interval_bounds"][0][3:] == [None, None]
     assert r["matrix"][0][:2] == pytest.approx([1, 1])
     assert r["matrix"][0][2:] == [None, None, None]
     assert r["matrix"][1][0] == r["matrix"][0][1]
@@ -41,6 +42,18 @@ def test_bounded_quote_read_adjustments_and_gap(db_session):
     result = AnalysisService(db_session).correlation_matrix(["A", "B", "A"], window=6)
     assert result["codes"] == ["A", "B"]
     assert result["observations"] == [[6, 4], [4, 6]]
+    assert result["interval_bounds"][0][1] == ["2025-01-03", "2025-01-09"]
+    assert result["interval_bounds"][1][0] == result["interval_bounds"][0][1]
     assert result["matrix"][0][1] == pytest.approx(1)
     result = AnalysisService(db_session).correlation_matrix(["A", "B"], window=2)
     assert result["matrix"][0][1] is None
+    assert result["interval_bounds"][0][1] == ["2025-01-07", "2025-01-09"]
+
+
+def test_pair_bounds_exclude_unmatched_edges_and_keep_interior_gaps():
+    dates = [date(2026, 1, i) for i in range(1, 10)]
+    a = {day: i + 1 for i, day in enumerate(dates)}
+    b = {day: a[day] for day in dates[1:-1] if day != dates[4]}
+    result = matched_correlations(["A", "B"], {"A": a, "B": b}, "pearson")
+    assert result["observations"][0][1] == 4
+    assert result["interval_bounds"][0][1] == ["2026-01-02", "2026-01-08"]

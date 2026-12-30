@@ -50,6 +50,7 @@ class ScreenResultItem(BaseModel):
     market: str | None = None
     category: str | None = None
     trade_date: str | None = None
+    score_trade_date: str | None = None
     sharpe_1y: float | None = None
     volatility_20d: float | None = None
     rsi14: float | None = None
