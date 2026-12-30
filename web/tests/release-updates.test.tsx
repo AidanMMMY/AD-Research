@@ -93,19 +93,28 @@ it('keeps a pressed history link mounted across WebKit focus changes', () => {
   expect(screen.queryByRole('region')).toBeNull();
 });
 
-it('keeps the six December 30 journeys with their evidence anchors and prior issues',()=>{
+it('keeps the release manifest ordered, complete and safe for the weekly email',()=>{
   const all = [releaseNotes,...releaseHistory];
   const ids = all.map(e=>e.id);
   expect(new Set(ids).size).toBe(ids.length);
   expect(ids).toEqual([...ids].sort((a,b)=>b.localeCompare(a,'en',{numeric:true})));
   for (const edition of all) {
+    expect(edition.id).toMatch(/^\d{4}-\d{2}-\d{2}\.[1-9]\d*$/);
     expect(edition.id.split('.')[0]).toBe(edition.date);
+    expect(new Date(edition.date).toISOString().slice(0,10)).toBe(edition.date);
+    expect(edition.items.length).toBeGreaterThan(0);
     expect(new Set(edition.items.map(row=>row.to)).size).toBe(edition.items.length);
     for(const row of edition.items) {
-      expect(row.to).toMatch(/^\/(?![\/\\])\S+$/);
+      expect(row.to).toMatch(/^\/(?!\/)[^\s\\\p{C}]+$/u);
+      expect(new URL(row.to,'https://example.org').origin).toBe('https://example.org');
       expect(row.title.trim() && row.description.trim() && row.action.trim()).toBeTruthy();
     }
   }
+});
+
+it('keeps the six December 30 journeys with their evidence anchors and prior issues',()=>{
+  const all = [releaseNotes,...releaseHistory];
+  const ids = all.map(e=>e.id);
   const dec30=all.filter(e=>e.date==='2026-12-30').flatMap(e=>e.items.map(row=>row.to));
   expect(dec30).toEqual(expect.arrayContaining([
     '/intelligence?view=ai-chain', '/intelligence?view=ai-chain&aiAsOf=2026-12-05#ai-transmission',

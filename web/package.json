@@ -11,7 +11,8 @@
     "lint": "eslint \"src/**/*.{ts,tsx}\" --max-warnings=0",
     "test": "vitest run",
     "test:a11y": "vitest run tests/a11y",
-    "check:ci": "npm run lint:css && tsc --noEmit && vite build",
+    "check:updates": "vitest run tests/release-updates.test.tsx tests/product-updates.test.tsx",
+    "check:ci": "npm run lint:css && tsc --noEmit && npm run check:updates && vite build && node scripts/verify-release-editions.mjs",
     "check:deps": "node -e \"const d=require('./package.json'); for (const dep of ['react','antd']) if (!d.dependencies[dep] && !d.devDependencies[dep]) throw new Error('Missing dep: '+dep);\""
   },
   "dependencies": {

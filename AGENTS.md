@@ -159,6 +159,8 @@ npm run check:ci                  # stylelint + tsc --noEmit + vite build
 - Dockerfile 为多阶段：Node 20 构建前端 → Python 3.11-slim 装 Poetry 依赖；`GIT_SHA` 构建参数注入 `/health` 版本信息；PyPI 默认清华镜像，可用构建参数覆盖
 - 生产事故复盘与运维手册见 `docs/dev-notes/`（如 `20260719-deploy-tripwires.md`）
 
+- 用户可感知的变化随发版核对[更新摘要](docs/dev-notes/20261229-product-updates.md#发版查漏)。已可用的入口写明用途和第一步，保留旧期。未上线、仅内部维护或待验证的变化不凑数。
+
 ## 9. 安全注意事项
 
 - 所有密钥经环境变量注入（`.env`，已在 .gitignore），**禁止硬编码**；`AUTH_SECRET_KEY` 使用已知弱值时，非 development 环境会直接拒绝启动（`app/config.py`）
