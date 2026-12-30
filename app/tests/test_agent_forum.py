@@ -1133,3 +1133,40 @@ def test_forum_audit_distinguishes_publication_from_opening(setup_forum, monkeyp
     hidden = audit(db, date(2025, 1, 7))
     assert hidden["visible_floors_written"] == 0
     assert hidden["accepted_including_drafts"] == 4
+
+
+def test_opening_guide_is_optional_and_stays_with_the_host():
+    src = {"label": "漫游", "category": "自由分享", "question": TITLE, "refs": [{"title": TITLE}]}
+    seat = ("文化观察员", "forum_author", "看看散场后谁还留在街上。")
+    system, _ = protocol.messages(src, [], seat)
+    assert seat[2] in system and protocol.OPENING_GUIDE in system
+    assert "只看到了题录" in system and r"\n\n" in system
+    assert protocol.checked('{"pass":true}', src, []) is None
+    brief = {"body": "只看了题录，散场后酒楼还营业吗？", "quote": TITLE, "source": 1}
+    assert protocol.checked(json.dumps(brief), src, [])["body"] == brief["body"]
+    for count in (1, 2, 3, 4):
+        system, _ = protocol.messages(src, [{"body": "甲", "role": "乙"}] * count)
+        assert protocol.OPENING_GUIDE not in system
+    with pytest.raises(protocol.InvalidPost, match="length"):
+        protocol.checked(json.dumps(dict(brief, body="文" * 1801)), src, [])
+
+
+@pytest.mark.parametrize("count", [4, 11])
+def test_long_opening_survives_followup_and_other_topic_context(count):
+    src = {"label": "漫游", "category": "自由分享", "question": TITLE, "refs": [{"title": TITLE}]}
+    counterexample = "如果没有演出的周末，回头客也愿意专程来吃饭，我就会改口。"
+    body = "只看到题录。\n\n" + "散场后，谁还留在街上？" * 65 + "\n\n" + counterexample
+    assert 700 <= len(body) <= 850 and body.index(counterexample) > 460
+    raw = json.dumps({"body": body, "source": 1, "quote": TITLE}, ensure_ascii=False)
+    opener = dict(protocol.checked(raw, src, []), role="文化观察员")
+    _, blind = protocol.messages(src, [opener])
+    assert json.loads(blind)["已有观点"] == [] and counterexample not in blind
+    history = [opener] + [{"role": "食客", "body": "聊" * 700} for _ in range(count - 1)]
+    other = [dict(opener, body="原" * 1798 + "尾句"), *history[1:]]
+    _, prompt = protocol.messages(src, history, options=[(src, other)])
+    context = json.loads(prompt)
+    floors = context["已有观点"]
+    assert floors[0]["发言"] == body
+    assert context["其他帖子"][0]["已有观点"][0]["发言"] == other[0]["body"]
+    assert [post["楼"] for post in floors] == [1, *range(max(2, count - 4), count + 1)]
+    assert all(len(post["发言"]) == 460 for post in floors[1:])

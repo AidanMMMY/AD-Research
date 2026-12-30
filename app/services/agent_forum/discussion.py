@@ -15,6 +15,17 @@ from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 
 VERSION = "roundtable-5"
+MAX_BODY_CHARS = 1800
+REPLY_CONTEXT_CHARS = 460
+OPENING_GUIDE = (
+    "这是主帖。挑一个值得争论的细节开场，用自己的话说清你暂时相信什么、为什么。"
+    "在正文里明说只看到了题录。交代标题能支持的来龙去脉，哪一步开始是你的推测，"
+    "还有哪些关键事实缺失。别把相似标题当作多方印证，也别把假想情景写成已发生的事。"
+    "试着替最有力的另一种解释说话，给出一个具体反例或能区分两种解释的观察，"
+    "聊聊看到什么你会改口。顺着话题自然分段，别照着清单逐项答。文化、生活或漫游话题可以就事论事。"
+    "有足够材料时可展开到约 500–900 个中文字符，线索单薄就短说，没新观点可跳过，切勿凑字数。"
+    r"在 body 里用 JSON 转义的 \n\n 分段，不要在字符串中直接换行。"
+)
 ROLES = (
     ("观察员", "forum_author", "选一条最让你在意的消息，说说为什么。想想有什么事会让你改主意。"),
     ("独立研究员", "forum_critic", "未看其他人发言。先说你自己怎么看，什么让你意外？"),
@@ -191,9 +202,14 @@ def topic_context(source, posts):
             if n == 1
             else (
                 [p["body"] for p in posts]
-                if n < 4
+                if n < len(ROLES)
                 else [
-                    {"楼": i + 1, "作者": posts[i]["role"], "发言": posts[i]["body"][:460]}
+                    {
+                        "楼": i + 1,
+                        "作者": posts[i]["role"],
+                        # The host may put the falsification test in the final paragraph.
+                        "发言": posts[i]["body"][:MAX_BODY_CHARS if i == 0 else REPLY_CONTEXT_CHARS],
+                    }
                     for i in visible
                 ]
             )
@@ -221,6 +237,8 @@ def _unique_keys(pairs):
 def messages(source, posts, seat=None, options=(), news=()):
     role, _, task = seat or speaker(len(posts), "manual")
     context = topic_context(source, posts)
+    if not posts:
+        task += OPENING_GUIDE
     if len(posts) >= len(ROLES):
         task += "选择你有兴趣的帖子和一层发言回应，JSON 必须加 reply_to（整数楼号）。没兴趣请跳过。"
         if options:
@@ -287,7 +305,7 @@ def checked(raw, source, posts, options=(), news=()):
     if not isinstance(body, str) or not isinstance(question, str):
         raise InvalidPost("fields")
     body, question = body.strip(), question.strip()
-    if not len(clean(body)) >= 2 or len(body) > 1800 or len(question) > 200:
+    if not len(clean(body)) >= 2 or len(body) > MAX_BODY_CHARS or len(question) > 200:
         raise InvalidPost("length")
     if (
         re.search(
