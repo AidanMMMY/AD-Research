@@ -121,6 +121,24 @@ describe('DigestSummaryCard', () => {
     ).toHaveAttribute('href', '/digest?date=2026-08-02');
   });
 
+  it('keeps the same cover and saved pause choice across updates without opening the report', async () => {
+    mocked.getLatestSummary.mockResolvedValue({ data: SUMMARY } as any);
+    const first = renderWithProviders(<DigestSummaryCard />);
+    const graphic = first.container.querySelector('svg[data-entrance="cover"]');
+    const control = first.getByRole('button', {name:'暂停研报封面动画'});
+    expect(control.closest('a')).toBeNull();
+    fireEvent.click(control);
+    await first.findByText('查看研报');
+    expect(first.container.querySelector('svg[data-entrance="cover"]')).toBe(graphic);
+    expect(control).toHaveAccessibleName('继续研报封面动画');
+    first.unmount();
+    const again = renderWithProviders(<DigestSummaryCard />);
+    const resume = again.getByRole('button', {name:'继续研报封面动画'});
+    expect(resume.closest('section')).toHaveAttribute('data-orbit-paused','true');
+    fireEvent.click(resume);
+    expect(resume.closest('section')).toHaveAttribute('data-orbit-paused','false');
+  });
+
   it('404（无报告）：展示发布计划，不推断任务正在运行', async () => {
     mocked.getLatestSummary.mockRejectedValue(notFoundError());
     const { getByText, queryByText } = renderWithProviders(<DigestSummaryCard />);

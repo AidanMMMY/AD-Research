@@ -1,9 +1,10 @@
 import './DigestSummaryCard.css';
 import AlloyOrbit from './AlloyOrbit';
 
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRightOutlined } from '@ant-design/icons';
+import { ArrowRightOutlined, CaretRightFilled, PauseOutlined } from '@ant-design/icons';
 import { digestApi, isDigestNotFound, digestRetry, DIGEST_STALE_TIME } from '@/api/digest';
 import LoadingBlock from '@/components/LoadingBlock';
 
@@ -26,7 +27,19 @@ export function summaryToPlainText(md: string | null | undefined): string {
     .join('；');
 }
 
+const pauseKey = 'alloy:digest-orbit-paused';
+
 export default function DigestSummaryCard() {
+  const [paused, setPaused] = useState(() => {
+    try { return sessionStorage.getItem(pauseKey) === '1'; }
+    catch { return false; }
+  });
+  const toggle = () => {
+    setPaused(!paused);
+    try { sessionStorage.setItem(pauseKey, paused ? '0' : '1'); }
+    catch { /* Motion controls work without storage. */ }
+  };
+  const motionLabel = paused ? '继续研报封面动画' : '暂停研报封面动画';
   // 轻量摘要（staleTime 5min）；useQuery 放在组件内以便测试 mock api 层
   const { data, isPending, error, refetch } = useQuery({
     queryKey: ['digest', 'latest-summary'],
@@ -41,7 +54,7 @@ export default function DigestSummaryCard() {
   }[data.status];
 
   return (
-    <section className="desk-panel digest-summary-card" aria-label="每日研报">
+    <section className="desk-panel digest-summary-card" aria-label="每日研报" data-orbit-paused={paused}>
       <AlloyOrbit entrance="cover" />
       <div className="desk-head">
         <h2>每日研报</h2>
@@ -59,6 +72,10 @@ export default function DigestSummaryCard() {
           <span>查看研报 <ArrowRightOutlined /></span>
         </Link>
       ) : null}
+      <button type="button" className="cover-motion" aria-label={motionLabel} title={motionLabel}
+        onClick={toggle}>
+        {paused ? <CaretRightFilled aria-hidden /> : <PauseOutlined aria-hidden />}
+      </button>
     </section>
   );
 }

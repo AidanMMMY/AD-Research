@@ -35,7 +35,7 @@
   line-height: 1.7;
 }
 
-.digest-summary-card a > span, .digest-summary-card button {
+.digest-summary-card a > span, .digest-summary-card p button {
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -54,7 +54,7 @@
   .digest-summary-card .alloy-orbit { width: 39%; bottom: -18%; right: -6%; max-height: 95%; }
   .digest-summary-card .desk-head { width: 66%; }
   .digest-summary-card > a { max-width: 67%; }
-  .digest-summary-card button { margin: 0; }
+  .digest-summary-card p button { margin: 0; }
   .digest-summary-card a > span { margin-bottom: 0; }
   .digest-summary-card strong { overflow-wrap: anywhere; font-size: 22px; }
 }
@@ -65,4 +65,29 @@
   .digest-summary-card > a { max-width: 100%; }
   .digest-summary-card p { -webkit-line-clamp: 2; width: 62%; }
   .digest-summary-card strong { overflow-wrap: anywhere; font-size: 20px; }
+}
+
+.digest-summary-card .cover-motion {
+  display: none;
+  place-items: center;
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: var(--alloy-lime);
+  color: var(--alloy-night);
+  cursor: pointer;
+}
+.digest-summary-card .cover-motion:is(:hover, :focus-visible) {
+  background: var(--alloy-night);
+  color: var(--alloy-lime);
+  outline-color: var(--alloy-night);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .digest-summary-card .alloy-orbit[data-observed] ~ .cover-motion { display: grid; }
 }

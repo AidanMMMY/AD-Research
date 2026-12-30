@@ -26,10 +26,13 @@ export default function AlloyOrbit({entrance}: {entrance?: 'cover' | 'auth'}) {
       visible = entry.isIntersecting;
       sync();
     });
+    svg.toggleAttribute('data-observed', true);
     observer.observe(svg);
     document.addEventListener('visibilitychange',sync);
     return () => {
       observer.disconnect();
+      svg.removeAttribute('data-observed');
+      svg.removeAttribute('data-in-view');
       document.removeEventListener('visibilitychange',sync);
     };
   },[entrance]);
