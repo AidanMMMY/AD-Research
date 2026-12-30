@@ -14,6 +14,7 @@ import PageShell from '@/components/PageShell';
 import Panel from '@/components/Panel';
 import EmptyState from '@/components/EmptyState';
 import LoadingBlock from '@/components/LoadingBlock';
+import SourceCheck from './SourceCheck';
 import './detail.css';
 
 function RetailSentimentPanel({ symbol }: { symbol: string }) {
@@ -130,6 +131,8 @@ function ArticleView({articleId}: {articleId: number}) {
 }
 
 function Story({item}: {item: NewsArticle}) {
+  const initialCheck = new URLSearchParams(useLocation().search).get('check') === '1';
+  const [checking,setChecking] = useState(initialCheck);
   const cache = useQueryClient();
   const text = articleText(item);
   const id = item.id;
@@ -176,13 +179,8 @@ function Story({item}: {item: NewsArticle}) {
       <h1>{item.title_zh || item.title}</h1>
       {item.title_zh && item.title !== item.title_zh && <p className="story-original">原文标题：{item.title}</p>}
       <ArticleMeta item={item}/>
-      <details className="news-origin"><summary>核对来源与时间</summary>
-        <p>{SOURCE_LABELS[item.source]?.label || item.source} · 北京时间发布 {formatDateTime(item.published_at,'YYYY-MM-DD HH:mm','未知')} · 收录 {formatDateTime(item.fetched_at,'YYYY-MM-DD HH:mm','未知')}</p>
-        <p>原题与译文可能更新，当前没有原站的完整修订记录。摘要中的数字请回原文核实。</p>
-        {item.duplicate_of && <Link to={'/news/'+item.duplicate_of} state={{fromList:'/news/'+id}}>查看系统匹配的较早报道 →</Link>}
-        {originalUrl(item.url) && <a href={item.url} target="_blank" rel="noreferrer"> 查原始出处 ↗</a>}
-      </details>
-      <ArticleReading item={item}
+      <SourceCheck item={item} original={text.original} label={text.label} initial={initialCheck} onChange={setChecking}/>
+      <ArticleReading item={item} hideSummary={checking}
         pending={translation.isPending} actions={<>
           {!text.stored && originalUrl(item.url) && <Button size="small" disabled={disabled} loading={fetchBody.isPending}
             onClick={() => fetchBody.mutate()}>尝试读取正文</Button>}
@@ -206,17 +204,18 @@ function Story({item}: {item: NewsArticle}) {
       <ArticleSignals item={item} />
       {originalUrl(item.url) && <a className="press-original" href={item.url} target="_blank" rel="noopener noreferrer">到来源网站阅读原文 ↗</a>}
     </article>
-    <Related item={item}/>
+    <Related item={item} checking={checking}/>
   </div>;
 }
 
-function Related({item}: {item:NewsArticle}) {
+function Related({item,checking}: {item:NewsArticle;checking:boolean}) {
   const symbols = item.symbols ?? [];
   const [selected, setSelected] = useState('');
   const [discuss, setDiscuss] = useState(false);
   const code = symbols.find(s => s.symbol === selected)?.symbol || (symbols.length === 1 ? symbols[0].symbol : '');
   const topic = item.event_category !== 'other' && item.event_category;
   const related = useQuery({
+    enabled:!checking,
     queryKey: ['news-reading',item.id,code,topic,item.source],
     queryFn: async () => (await newsApi.list({
       page:1, page_size:6, compact:true,
@@ -232,16 +231,17 @@ function Related({item}: {item:NewsArticle}) {
         <small>{s.match_type === 'us_issuer' ? '实体名称' : s.match_type === 'filing_metadata' ? '公告标的' :
           s.symbol.endsWith('.US') ? '原文明确代码' : '文中提及'}</small>
         {symbols.length > 1 && <button type="button" aria-pressed={code === s.symbol}
-          onClick={() => {setSelected(code === s.symbol ? '' : s.symbol);setDiscuss(false);}}>相关资讯</button>}
+          onClick={() => {setSelected(code === s.symbol ? '' : s.symbol);setDiscuss(false);}}>{checking?'选择标的':'相关资讯'}</button>}
       </div>)}
       {code && <div className="press-symbol-tools">
+        <Link to={'/research-desk?symbol='+encodeURIComponent(code)}>起草跟踪判断</Link>
         <Link to={'/news?symbol=' + encodeURIComponent(code)}>全部标的资讯</Link>
         <Link to={'/sentiment?tab=instrument&code=' + encodeURIComponent(code)}>情绪样本</Link>
         <button type="button" aria-expanded={discuss} onClick={() => setDiscuss(!discuss)}>近七日讨论</button>
       </div>}
       {discuss && code && <RetailSentimentPanel symbol={code}/>}
     </section>
-    <section>
+    {!checking && <section>
       <h2>{code ? code + ' · 最新资讯' : topic ? '同类事件 · 最新' : '同一来源 · 最新'}</h2>
       {related.isLoading ? <LoadingBlock size="sm"/> : related.isError ?
         <Button onClick={() => void related.refetch()}>重试加载相关资讯</Button> :
@@ -250,6 +250,6 @@ function Related({item}: {item:NewsArticle}) {
           {row.title_zh || row.title}
           <small>{SOURCE_LABELS[row.source]?.label || row.source} {formatDateTime(row.published_at,'MM-DD HH:mm','')}</small>
         </Link>)}
-    </section>
+    </section>}
   </aside>;
 }

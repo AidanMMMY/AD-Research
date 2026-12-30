@@ -58,7 +58,7 @@ function DashboardHeader() {
     <header className="desk-header" data-onboard="welcome-dashboard">
       <div className="desk-greeting">
         <h1>{BRAND_SLOGAN.join('')}</h1>
-        <p><Link to="/agent-forum" aria-label="几位 AI，进入 AI 圆桌">几位 AI</Link> 又带来了<Link to="/intelligence?view=compare" aria-label="证据，进入报道对读">证据</Link>。我们差点就有结论了。</p>
+        <p><Link to="/agent-forum" aria-label="几位 AI，进入 AI 圆桌">几位 AI</Link> 又带来了<Link to="/intelligence?view=compare" aria-label="证据，查找报道并核对原文">证据</Link>。我们差点就有结论了。</p>
       </div>
       <span><CalendarOutlined />{date}</span>
       <form role="search" onSubmit={e => {

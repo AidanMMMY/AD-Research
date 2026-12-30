@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useLayoutEffect } from 'react';
+import {useAuthStore} from '@/stores/auth';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import client from '@/api/client';
 import PageShell from '@/components/PageShell';
 import { EventCategoryTag, SOURCE_LABELS } from '@/components/NewsCard';
@@ -18,7 +20,11 @@ type Edition = { start:string; end:string; items:Item[]; limited:boolean };
 const when = (s:string) => formatDateTime(s, 'MM-DD HH:mm', '时间待核');
 const byline = (a:Item) => (SOURCE_LABELS[a.source]?.label || a.source)+' · '+when(a.published_at);
 
+// Keep the last reading position in this tab only. Shared links carry no scroll state.
+let visit: {key:string; session:number; id:string; offset:number} | undefined;
 function Reading() {
+  const {key}=useLocation();
+  const session=useAuthStore(s=>s.session);
   const [params,setParams] = useSearchParams();
   const {data,isLoading,isError,refetch,isFetching} = useQuery({
     queryKey:['news','reading-desk'],
@@ -30,11 +36,37 @@ function Reading() {
   const requested = new Set(params.getAll('read').filter(id => /^[1-9]\d*$/.test(id)));
   const topics = [...new Set(items.map(a=>a.event_category).filter((v):v is string=>!!v))];
   const topic = topics.find(t=>t===params.get('event')) || '';
-  const shown = items.filter(a=>!topic || topic===a.event_category);
+  const manual = requested.size>0 || params.get('manual')==='1';
+  const lookup = comparing && !manual;
+  const query=params.get('q') ?? '';
+  const term=query.trim().toLowerCase();
+  const shown = items.filter(a=>(!topic || topic===a.event_category) &&
+    (!term ? !lookup : [a.title,a.title_zh,a.summary_zh].some(t=>t?.toLowerCase().includes(term))));
+  const remember = (id:string,link:HTMLElement) => {
+    visit={key,session,id,offset:link.getBoundingClientRect().top};
+  };
+  useLayoutEffect(()=>{
+    if(!data || visit?.key!==key || visit.session!==session) return;
+    const saved=visit;
+    const frame=requestAnimationFrame(()=>{
+      const link=document.getElementById(saved.id);
+      if(link) {
+        link.focus({preventScroll:true});
+        link.scrollIntoView?.({block:'center'});
+        const delta=link.getBoundingClientRect().top-saved.offset;
+        const content=document.querySelector('.app-layout__content');
+        if(content && content.scrollHeight>content.clientHeight && /auto|scroll/.test(getComputedStyle(content).overflowY)) content.scrollTop+=delta;
+        else window.scrollBy(0,delta);
+      }
+      visit=undefined;
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[data,key,session]);
   const picked = items.filter(a=>requested.has(String(a.id))).slice(0,2);
   const toggle = (a:Item) => {
     const next = new URLSearchParams(params);
     next.delete('read');
+    if(picked.length===1 && picked.includes(a)) next.set('manual','1');
     for (const item of picked.includes(a) ? picked.filter(x=>x!==a) : [...picked,a].slice(-2)) {
       next.append('read', String(item.id));
     }
@@ -46,14 +78,29 @@ function Reading() {
         {data.limited && ' · 仅筛最近 300 条摘要记录'}</span>}
       <button type="button" onClick={()=>void refetch()} disabled={isFetching}>{isLoading?'读取中…':'刷新'}</button>
     </div>
+    {!!items.length && <div className="wire-find">
+      <input type="search" aria-label="查找报道" maxLength={100} placeholder="输入公司、事件或原题关键词" value={query}
+        onChange={e=>{
+          const next=new URLSearchParams(params);
+          if(e.target.value) next.set('q',e.target.value); else next.delete('q');
+          setParams(next,{replace:true,preventScrollReset:true});
+        }} />
+      {term && <span role="status">{shown.length} 条匹配 · 仅标题与摘要</span>}
+      <button type="button" aria-pressed={manual} onClick={()=>{
+        const next=new URLSearchParams(params);
+        if (manual) {next.delete('manual');next.delete('read');}
+        else next.set('manual','1');
+        setParams(next,{replace:true});
+      }}>{manual?'退出对读并清除选择':'手动对读'}</button>
+    </div>}
     {isError && <p role="alert">读取失败，请刷新重试。{data && '当前保留上次读取的内容。'}</p>}
     {data && !items.length && <p>近 24 小时暂无可展示摘要。<Link to="/news">看原始报道 →</Link></p>}
     {data && !isError && Array.from(requested).some(id => !items.some(a => String(a.id) === id)) &&
       <p role="status">有已选报道不在当前摘要窗口内，请重新选择。没有自动补入其他报道。</p>}
-    {!!items.length && <div className={comparing ? 'wire-reading-grid wire-reading-review' : 'wire-reading-grid'}>
-      <aside id="reading-selection" tabIndex={-1} aria-label="已选报道">
+    {!!items.length && <div className={manual ? 'wire-reading-grid wire-reading-review' : 'wire-reading-grid'}>
+      {manual && <aside id="reading-selection" tabIndex={-1} aria-label="已选报道">
         <h2>已选报道 · {picked.length} / 2</h2>
-        <p aria-live="polite">{!picked.length ? '挑两篇报道，对照不同来源的说法。' :
+        <p aria-live="polite">{!picked.length ? '已找到两篇相关材料？选择它们并排读摘要。' :
           picked.length===1 ? '再选一篇，可跨主题对照。' :
           picked[0].source===picked[1].source ? '两篇来自同一来源。' : '不同来源也可能引用同一份材料。'}</p>
         <div className="wire-reading-pair">{picked.map(a=><section key={a.id}>
@@ -63,25 +110,29 @@ function Reading() {
         </section>)}</div>
         {picked.length===2 && <ReviewDraft label="找出分歧" question="先判断两篇是否讨论同一件事。只比较摘要中可见的陈述，区分时间差、不同口径、实质冲突与共同遗漏。列出需查原文的疑点。"
           evidence={picked.map(a=>a.published_at+' · '+(SOURCE_LABELS[a.source]?.label || a.source)+' · '+a.title+' · AI 摘要 '+a.summary_zh)} />}
-      </aside>
+      </aside>}
       <div>
-        <div className="wire-reading-tools" role="group" aria-label="摘要主题">
+        {(!lookup || topic) && <div className="wire-reading-tools" role="group" aria-label="摘要主题">
           {['',...topics].map(t=>
             <button type="button" key={t} aria-pressed={topic===t} onClick={()=>{
               const next = new URLSearchParams(params);
               if(t) next.set('event',t); else next.delete('event');
               setParams(next,{replace:true});
             }}>{t?<EventCategoryTag value={t}/>:'全部'}</button>)}
-        </div>
-        {!shown.length && <p>这个主题在当前窗口暂无摘要，切回全部查看。</p>}
+        </div>}
+        {lookup && !term ? <p>也可从<Link to="/news">最新资讯</Link>打开任一篇文章，直接核查原文。或<Link to="/intelligence">浏览全部摘要 →</Link></p> :
+          !shown.length && <p>当前范围没有匹配的摘要。{topic && '可切回全部主题，或'}<Link to={'/news?q='+encodeURIComponent(query.trim())}>查资讯库 →</Link></p>}
         {shown.map(a=><article key={a.id}>
           {picked.length === 2 && picked.includes(a) &&
             <a className="wire-reading-return" href="#reading-selection">查看已选的两篇报道 ↑</a>}
-          <div className="wire-reading-line"><small>{byline(a)}{a.importance!=null && ' · 重要度 '+a.importance}</small>
-            <button type="button" aria-pressed={picked.includes(a)} disabled={picked.length===2 && !picked.includes(a)}
-              onClick={()=>toggle(a)}>{picked.includes(a)?'已选中':'加入对读'}</button></div>
-          <h2><Link state={{fromList:'/intelligence'}} to={'/news/'+a.id}>{a.title_zh || a.title}</Link></h2>
+          <div className="wire-reading-line"><small><span>{byline(a)}</span>{a.importance!=null && <span>重要度 {a.importance}</span>}</small>
+            {manual && <button type="button" aria-pressed={picked.includes(a)} disabled={picked.length===2 && !picked.includes(a)}
+              onClick={()=>toggle(a)}>{picked.includes(a)?'已选中':'加入对读'}</button>}</div>
+          <h2><Link id={'story-'+a.id} onClick={e=>remember('story-'+a.id,e.currentTarget)} state={{fromList:'/intelligence'}} to={'/news/'+a.id}>{a.title_zh || a.title}</Link></h2>
           <p><small>AI 摘要</small> {a.summary_zh}</p>
+          <Link id={'check-'+a.id} className="wire-check" to={'/news/'+a.id+'?check=1'}
+            aria-label={'核查这条说法 · '+(a.title_zh || a.title)}
+            onClick={e=>remember('check-'+a.id,e.currentTarget)} state={{fromList:'/intelligence'}}>核查这条说法 →</Link>
           {a.title_zh && a.title_zh!==a.title && <details><summary>原文标题</summary><p dir="auto">{a.title}</p></details>}
         </article>)}
       </div>
@@ -104,15 +155,14 @@ export default function Intelligence() {
   };
   return <PageShell className="wire-reading" maxWidth="full">
     <nav aria-label="阅读方式" className="wire-reading-tools">
-      <Link to={destination('')} aria-current={!deep&&!bookmarks&&!comparing?'page':undefined}>24 小时摘要</Link>
-      <Link to={destination('compare')} aria-current={comparing?'page':undefined}>核对两篇</Link>
+      <Link to={destination('')} aria-current={!deep&&!bookmarks?'page':undefined}>24 小时摘要</Link>
       <Link to={destination('deep')} aria-current={deep?'page':undefined}>深度阅读</Link>
-      <Link to={destination('bookmarks')} aria-current={bookmarks?'page':undefined}>我的收藏</Link>
+      <Link to={destination('bookmarks')} aria-current={bookmarks?'page':undefined}>深读收藏</Link>
     </nav>
-    <h1>{comparing?'两篇报道，说的是同一件事吗？':bookmarks?'我的收藏':deep?'从一个主题读下去':'过去一天，哪些事值得细读？'}</h1>
-    <p>{comparing?'先核对时间、消息出处和原文。两篇摘要不能证明消息已获独立证实。需要辅助时可预览问题，带入助手后手动发送。':
+    <h1>{comparing?(params.has('read') || params.get('manual')==='1'?'手动对读':'想核实哪条消息？'):bookmarks?'深读收藏':deep?'从一个主题读下去':'过去一天，哪些事值得细读？'}</h1>
+    <p>{comparing?'在最近 24 小时的摘要里查找报道，逐句回到同篇原文。关键词匹配不能证明消息属实。':
       bookmarks?'这里与教程中心共用深度阅读收藏。':deep?'近 90 天 · 按来源归类的研究与方法文章，与教程中心共用已读和收藏。':
-      '仅收录已有中文摘要的报道，按发布时间倒序。摘要可能遗漏条件或混淆时间，请点标题查证。'}</p>
+      '仅收录已有中文摘要的报道，按发布时间倒序。点标题读报道，核查时可逐句回看原文。'}</p>
     {deep?<KnowledgeFeed/>:bookmarks?<MyBookmarks/>:<Reading/>}
   </PageShell>;
 }

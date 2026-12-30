@@ -39,7 +39,7 @@ export default function PeerBusiness({ companies, issuer, choose, openReport }: 
             {[report.name, '白酒', '开瓶率', '经销商 打款'].map(q =>
               <Link key={q} to={'/news?' + new URLSearchParams({from: articleDay, to: articleDay, q})}>{q}</Link>)}
           </div>
-          <p><Link to="/news/9481817">12 月 23 日 · 虎嗅谈开瓶率与打款</Link>{' '}{profile.mention}
+          <p><Link to="/news/9481817?check=1" state={{fromList:'/cninfo-reports'}}>12 月 23 日 · 虎嗅谈开瓶率与打款</Link>{' '}{profile.mention}
             后续报道不能证明 2025 年现金变化的原因。</p>
         </div>
       </> : <p>{report?.name ?? '该公司'} · 年报未匹配已核原件，暂不展示主营业务与资讯线索。</p>}

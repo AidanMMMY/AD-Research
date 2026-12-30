@@ -27,18 +27,20 @@ function start(path:string) {
 
 it('preserves both selected articles and the topic across reading, review and bookmarks',async()=>{
   start('/intelligence?event=product');
-  fireEvent.click((await screen.findAllByText('加入对读'))[0]);
+  fireEvent.click(await screen.findByText('手动对读'));
+  fireEvent.click(screen.getAllByText('加入对读')[0]);
   fireEvent.click(screen.getAllByText('加入对读')[0]);
   const nav = (name:string) => fireEvent.click(screen.getByRole('link',{name}));
-  nav('核对两篇');
+  nav('深度阅读');
+  nav('24 小时摘要');
   expect(screen.getAllByText('查看报道')).toHaveLength(2);
-  nav('我的收藏');
+  nav('深读收藏');
   expect(await screen.findByText('还没有收藏')).toBeTruthy();
-  expect(screen.getByTestId('path').textContent).toBe('/intelligence?event=product&read=10&read=20&view=bookmarks');
+  expect(screen.getByTestId('path').textContent).toBe('/intelligence?event=product&manual=1&read=10&read=20&view=bookmarks');
   nav('深度阅读');
   nav('24 小时摘要');
   expect(await screen.findAllByText('已选中')).toHaveLength(2);
-  expect(screen.getByTestId('path').textContent).toBe('/intelligence?event=product&read=10&read=20');
+  expect(screen.getByTestId('path').textContent).toBe('/intelligence?event=product&manual=1&read=10&read=20');
   expect(client.post).not.toHaveBeenCalled();
 });
 
@@ -48,5 +50,17 @@ it('warns when one saved source left the window and never substitutes another',a
   expect(screen.getAllByText('查看报道')).toHaveLength(1);
   expect(screen.getByText('查看报道')).toHaveAttribute('href','/news/30');
   expect(screen.queryByText('带入 AI 助手')).toBeNull();
+  expect(client.post).not.toHaveBeenCalled();
+});
+
+it('does not present unrelated stories as evidence when entering via the home slogan',async()=>{
+  start('/intelligence?view=compare');
+  const input=await screen.findByRole('searchbox',{name:'查找报道'});
+  expect(screen.queryAllByRole('article')).toHaveLength(0);
+  fireEvent.change(input,{target:{value:'摘要20'}});
+  expect(screen.getAllByRole('article')).toHaveLength(1);
+  expect(screen.getByRole('link',{name:/核查这条说法/})).toHaveAttribute('href','/news/20?check=1');
+  expect(screen.queryByText('加入对读')).toBeNull();
+  expect(client.get).toHaveBeenCalledTimes(1);
   expect(client.post).not.toHaveBeenCalled();
 });

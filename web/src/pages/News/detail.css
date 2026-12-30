@@ -24,3 +24,23 @@
 @container story (width < 450px) {
   .press-grid .story-reading .ad-markdown p { padding-inline-end: .5em; }
 }
+
+.source-check { margin-block: 12px; border-block: 1px solid var(--border-default); }
+.source-check summary { scroll-margin-top: 84px; padding-block: 12px; cursor: pointer; font-weight: 600; color: var(--section-ink); }
+.source-check > div { padding-block: 4px 18px; font-size: 15px; line-height: 1.7; }
+.source-check p { margin: 5px 0 12px; }
+.source-check small,.source-check .check-limit { color: var(--text-secondary); font-size: 13px; }
+.source-check blockquote { margin: 8px 0 12px; padding: 10px 14px; border-inline-start: 3px solid var(--section-ink); background: var(--section-fill); max-height: 16em; overflow: auto; }
+.source-check input,.check-steps button {
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  background: var(--card-bg);
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.source-check input { display: block; width: 100%; margin-block: 10px; font-size: 16px; }
+.check-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; }
+.check-steps button { cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
+.check-steps button:disabled { cursor: default; opacity: .55; }
+.check-steps button[aria-pressed="true"] { color: var(--section-ink); border-color: currentcolor; }
+.check-next { cursor: pointer; background: none; color: var(--section-ink); border: none; padding: 7px 12px; }
