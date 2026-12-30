@@ -4,7 +4,8 @@ import { Alert, Button, Checkbox, Input, Modal, Segmented, Tag, message } from '
 import { PlusOutlined, CalendarOutlined, LockOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { deskSelection, relatedPath } from '@/navigation';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { aiDraft, aiReference, trialPath } from '@/components/AITransmission/evidence';
 import { deskKey, fetchDesk, saveDesk, type Invitation, type Selection, type ResearchCase, type Verdict } from '@/api/researchDesk';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
@@ -117,7 +118,7 @@ function DuePicker({today, review = false}: {today: string; review?: boolean}) {
 export default function ResearchDesk() {
   const [params] = useSearchParams();
   const owner = useAuthStore(s => [s.user?.id,s.session].join('/'));
-  return <DeskWorkspace owner={owner} key={[owner,params.get('symbol'), params.get('report'), params.get('track'), params.get('question')].join(':')} />;
+  return <DeskWorkspace owner={owner} key={[owner,params.get('symbol'), params.get('report'), params.get('track'), params.get('question'), params.getAll('aiAsOf')].join(':')} />;
 }
 
 function DeskWorkspace({owner}:{owner:string}) {
@@ -135,11 +136,15 @@ function DeskWorkspace({owner}:{owner:string}) {
   const fromLiquor = params.get('question') === 'liquor-2025' && params.get('track') !== '1'
     ? questionSource(symbol) : undefined;
   const {state} = useLocation();
-  const [excerpt] = useState(()=>fromLiquor || params.get('track') === '1' ? undefined :
+  const navigate = useNavigate();
+  const fromAI = aiDraft(symbol, params);
+  const aiOrigin = fromAI && trialPath(fromAI.day, state?.aiFrom);
+  const fixedIssuer = !!fromLiquor || !!fromAI;
+  const [excerpt] = useState(()=>fixedIssuer || params.get('track') === '1' ? undefined :
     readExcerpt(focused ? params.get('case_code') || '' : symbol, focused, state));
   const [dialog, setDialog] = useState<Dialog | null | undefined>(() => symbol
     ? {kind:'new', excerpt, starter:fromLiquor
-      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : undefined} : (focused && excerpt ? undefined : null));
+      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : fromAI} : (focused && excerpt ? undefined : null));
   const [ticker, setTicker] = useState(symbol);
   const [tracking, setTracking] = useState(params.get('track') === '1');
   const [selection, select] = useState<Selection | null>(null);
@@ -176,6 +181,10 @@ function DeskWorkspace({owner}:{owner:string}) {
   }, [focused, query.data, search]);
   const close = () => {
     setDialog(null);
+    if (aiOrigin && dialog?.kind === 'new') {
+      navigate(aiOrigin, {replace:true});
+      return;
+    }
     if (symbol) setParams({}, {replace:true});
   };
   const mutation = useMutation({mutationFn:saveDesk, onSuccess: async (result, action) => {
@@ -206,7 +215,8 @@ function DeskWorkspace({owner}:{owner:string}) {
     setTracking(withTarget);
     select(null);
     mutation.reset();
-    setVerdict(next.kind === 'review' && cashReference(next.item.symbol, next.item.thesis) ? 'uncertain' : 'keep');
+    setVerdict(next.kind === 'review' && (cashReference(next.item.symbol, next.item.thesis) ||
+      aiReference(next.item.symbol, next.item.thesis)) ? 'uncertain' : 'keep');
     setDialog(next);
   };
   if (query.isError) return <PageShell className="rf-work"><QueryFailure subject="研究跟踪" retry={query.refetch} /></PageShell>;
@@ -342,14 +352,16 @@ function DeskWorkspace({owner}:{owner:string}) {
           {dialog.starter && <small>以下是可编辑的假设。请核对标的和日期，确认后才会保存。</small>}
           {fromLiquor && <small>保留判断末行的出处，保存后可回查原页。{' '}
             <Link to={cashQuestionPath(symbol)} target="_blank" rel="noreferrer">另开三家年报证据 ↗</Link></small>}
+          {aiOrigin && <small>保留末行出处可回查当期外部原件。请按披露日期自行追加核对记录。{' '}
+            <Link to={aiOrigin} target="_blank" rel="noreferrer">另开产业链证据 ↗</Link></small>}
           {dialog.excerpt && <AttachedExcerpt text={dialog.excerpt}/>}
-          <label htmlFor="rd-symbol">标的代码<Input readOnly={!!fromLiquor || !!dialog.excerpt} value={ticker} onChange={e => {
+          <label htmlFor="rd-symbol">标的代码<Input readOnly={fixedIssuer || !!dialog.excerpt} value={ticker} onChange={e => {
             setTicker(e.target.value.toUpperCase().trim()); setInitialReport(undefined); select(null);
           }} required maxLength={20} id="rd-symbol" name="symbol" placeholder="例如 000333.SZ、AAPL.US" /></label>
-          {!fromLiquor && !dialog.excerpt && <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>}
+          {!fixedIssuer && !dialog.excerpt && <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>}
           {tracking && <Targets key={ticker} symbol={ticker} initialReport={initialReport} selection={selection} onSelect={select} />}
-          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={fromLiquor ? 6 : 3} maxLength={dialog.excerpt ? 1198-dialog.excerpt.length : 1200} placeholder="我预期什么变化？为什么？" /></label>
-          <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" defaultValue={dialog.starter?.contrary} name="contrary" rows={fromLiquor ? 3 : 2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
+          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={fixedIssuer ? 6 : 3} maxLength={dialog.excerpt ? 1198-dialog.excerpt.length : 1200} placeholder="我预期什么变化？为什么？" /></label>
+          <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" defaultValue={dialog.starter?.contrary} name="contrary" rows={fixedIssuer ? 3 : 2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
           <DuePicker today={data.today} />
           <small>仅自己可见。原始记录保留，后续可以追加修正或结束跟踪。</small>
         </>}

@@ -126,3 +126,18 @@ it('rejects a response for a different window without showing stale articles or 
   expect(screen.queryByText('光互连签约样例')).toBeNull();
   expect(client.get).toHaveBeenCalledTimes(1);
 });
+
+it('opens the dated research question in place and keeps the selected segment on close',async()=>{
+  open('/intelligence?view=ai-chain&window=7d&segment=network');
+  await screen.findByText('光互连签约样例');
+  expect(screen.queryByText(/起草 WEC/)).toBeNull();
+  fireEvent.click(screen.getByRole('link',{name:/回看两期披露/}));
+  expect(screen.getByText(/起草 WEC/)).toBeVisible();
+  fireEvent.click(screen.getByText('截至 11 月 7 日'));
+  expect(screen.queryByText(/申请材料齐备/)).toBeNull();
+  fireEvent.click(screen.getByText(/收起研究问题/));
+  expect(path()).toBe('/intelligence?view=ai-chain&window=7d&segment=network');
+  expect(screen.getByRole('link',{name:/回看两期披露/})).toBeVisible();
+  expect(client.get).toHaveBeenCalledTimes(1);
+  expect(client.post).not.toHaveBeenCalled();
+});

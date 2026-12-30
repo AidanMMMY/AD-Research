@@ -1,0 +1,72 @@
+.ait {
+  container: transmission / inline-size;
+  margin-block: 20px;
+  padding-block: 16px;
+  border-block: 1px solid var(--border-default);
+  scroll-margin-top: 85px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.ait-top, .ait-top > div, .ait-sources, .ait h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.ait-top { justify-content: space-between; }
+.ait-top > div { gap: 4px; }
+.ait small, .ait-sources, .ait h3 span { font-size: 13px; color: var(--text-secondary); font-weight: 400; }
+.ait a, .ait summary { color: var(--section-ink); cursor: pointer; }
+.ait-top a { padding: 6px 9px; border-radius: 6px; color: var(--text-secondary); font-size: 13px; }
+.ait a:hover, .ait summary:hover { text-decoration: underline; }
+.ait :is(a, summary):focus-visible { outline: 2px solid var(--section-ink); outline-offset: 3px; }
+.ait h2 { font-size: clamp(18px, 2.25cqi, 24px); line-height: 1.45; margin: 12px 0 4px; }
+.ait h3 { font-weight: 650; font-size: 17px; margin: 0; }
+.ait p { margin: 6px 0; }
+.ait .ait-unit { white-space: nowrap; }
+.ait-columns { display: grid; gap: 18px; margin-block: 14px; }
+.ait-columns article { min-width: 0; border-block-start: 1px solid var(--border-default); padding-block-start: 14px; }
+.ait-columns p, .ait details p { max-width: 66ch; }
+.ait-sources { margin-top: 10px; }
+.ait-track { display: inline-block; margin-top: 10px; font-weight: 600; }
+.ait details { border-top: 1px solid var(--border-default); padding-top: 10px; color: var(--text-secondary); }
+.ait details p { max-width: 86ch; }
+.ait-update { color: var(--text-secondary); font-size: 15px; }
+
+@container transmission (min-width: 740px) {
+  .ait-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(24px, 3cqi, 48px); }
+}
+
+.ai-chain .ait-intro {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-top: 14px;
+  border-inline-start: 3px solid var(--section-ink);
+  background: color-mix(in srgb, var(--section-ink) 6%, transparent);
+  text-decoration: none;
+  color: var(--section-ink);
+  font-size: 13px;
+}
+
+.ait-intro strong {
+  font-size: 16px;
+  line-height: 1.5;
+  flex: 1 1 400px;
+  color: var(--text-primary);
+}
+
+.ait-intro:hover strong, .ait-intro:focus-visible strong { text-decoration: underline; }
+.ait-top a[aria-current="date"] { color: var(--section-ink); box-shadow: inset 0 -2px; }
+
+@container wire-reading (max-width: 559px) {
+  .ai-chain .ait-intro { display: grid; grid-template-columns: 1fr auto; }
+  .ait-intro strong { grid-area: 2 / 1 / auto / -1; }
+  .ait-top a { padding-inline: 4px; }
+}

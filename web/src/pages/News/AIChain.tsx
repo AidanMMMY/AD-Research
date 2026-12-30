@@ -1,4 +1,5 @@
-import type { MouseEvent, ReactNode } from 'react';
+import type { MouseEvent } from 'react';
+import { TransmissionPanel } from '@/components/AITransmission';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchAIChain, type ChainSegment, type ChainStory } from '@/api/aiChain';
@@ -85,7 +86,7 @@ function Story({item, labels, remember}: StoryProps) {
   </article>;
 }
 
-export default function AIChain({children}: {children?: ReactNode}) {
+export default function AIChain() {
   const [params,setParams] = useSearchParams();
   const {state} = useLocation();
   const navigate = useNavigate();
@@ -139,7 +140,7 @@ export default function AIChain({children}: {children?: ReactNode}) {
         <p>同标题或同链接折叠了 {data.merged_count} 条。近似转载仍可能重复，来源数按渠道统计，不能当作独立核证。库内有正文也不保证原文完整。</p>
       </details>
     </>}
-    {children}
+    <TransmissionPanel filtersReady={!isLoading}/>
     {data && (key && !segment ? <p role="status">找不到该环节，请选择「全部环节」。</p> :
       <div className="chain-grid">
         <section id="chain-news" tabIndex={-1} aria-labelledby="chain-title">
