@@ -229,3 +229,28 @@ def test_forward_migration_rejects_an_unknown_version_before_stopping():
             timeout=12,
         )
         assert (proc.returncode == 0) is ok, proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("clock", "delay"),
+    [
+        ("3 19 57 29", 0),
+        ("3 19 57 30", 240),
+        ("3 19 59 59", 91),
+        ("3 20 01 30", 0),
+        ("6 19 59 59", 0),
+        ("7 06 29 08", 142),
+        ("1 08 00 09", 81),
+    ],
+)
+def test_scheduler_handoff_window(clock, delay):
+    result = subprocess.run(
+        ["bash", "-c", 'source "$1/wait-for-dispatch.sh"; shift; dispatch_delay "$@"',
+         "test", str(DEPLOY), *clock.split()],
+        check=True, capture_output=True, text=True,
+    )
+    assert int(result.stdout) == delay
+    script = (DEPLOY / "update.sh").read_text()
+    assert script.index("wait-for-dispatch.sh") < script.rindex("wait-for-tasks.sh") < script.index(
+        "docker compose stop -t"
+    )
