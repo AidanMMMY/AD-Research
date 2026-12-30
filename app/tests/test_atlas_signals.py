@@ -125,7 +125,7 @@ def test_syndication_and_tracking_are_not_new_evidence(db_session):
     assert [r["id"] for r in signals(db, _SH, "水井坊")] == [7, 5, 3, 2]
 
 
-def test_one_bounded_select_and_publication_order(db_session):
+def test_watermark_and_single_bounded_lookup_in_publication_order(db_session):
     db = db_session
     _stock(db)
     _article(db, 1, "水井坊公告，晚发布的旧关联", published_at=_BASE + timedelta(days=2))
@@ -141,7 +141,10 @@ def test_one_bounded_select_and_publication_order(db_session):
     rows = signals(db, _SH, "水井坊")
     assert [r["id"] for r in rows] == [2, 3, 4, 5, 6, 7]
     assert datetime.fromisoformat(rows[0]["date"]).tzinfo == UTC
-    assert len(statements) == 1 and "LIMIT" in statements[0]
+    assert len(statements) == 2
+    assert "max(news_article.id)" in statements[0].lower()
+    assert "BETWEEN" in statements[1] and "LIMIT" in statements[1]
+    assert "max(news_article.id)" not in statements[1].lower()
 
 
 def test_no_unbounded_history_for_sparse_security(db_session):
@@ -150,3 +153,14 @@ def test_no_unbounded_history_for_sparse_security(db_session):
     _article(db_session, 100005, "没有公司证据")
     db_session.flush()
     assert signals(db_session, _SH, "水井坊") == []
+
+
+def test_recent_range_includes_first_id_but_not_concurrent_inserts(db_session, monkeypatch):
+    _stock(db_session)
+    assert signals(db_session, _SH, "水井坊") == []
+    for article_id in (1, 2, 100001, 100002):
+        _article(db_session, article_id, f"水井坊公告第{article_id}期")
+    db_session.flush()
+    # Simulate an article arriving after reading the max ID but before fetching the links.
+    monkeypatch.setattr(db_session, "scalar", lambda statement: 100001)
+    assert [row["id"] for row in signals(db_session, _SH, "水井坊")] == [100001, 2]

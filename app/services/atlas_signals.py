@@ -72,13 +72,18 @@ def signals(db: Session, code: str, name: str) -> list[dict]:
     a, link, stock = NewsArticle, NewsArticleSymbol, ETFInfo
     # Bound the source material before rechecking the text. No news-wide text search,
     # private collections, translations or model-generated summaries.
+    # Resolve the ceiling once. With a scalar subquery PostgreSQL cannot
+    # estimate the size of this range and can read all historical links
+    # for a popular ticker before applying the cutoff. Bound both ends
+    # to the same watermark even if new articles arrive between reads.
+    ceiling = db.scalar(select(func.max(a.id)))
+    if ceiling is None:
+        return []
     candidates = (
         select(link.article_id, link.match_type, link.symbol)
-        # Bound the primary-key walk even for symbols with no recent matches.
         .where(
             link.symbol == code,
-            link.article_id
-            > select(func.max(a.id)).correlate(None).scalar_subquery() - _RECENT_IDS,
+            link.article_id.between(ceiling - _RECENT_IDS + 1, ceiling),
         )
         .order_by(link.article_id.desc())
         .limit(_CANDIDATES)
