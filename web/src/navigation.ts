@@ -21,7 +21,7 @@ export const primary: WorkspaceGroup[] = [
   {label: '市场', short:'市场', icon:'CompassOutlined', tasks:[
     {label:'全球速览', paths:['/global','/macro','/futures','/crypto']},
     {label:'资金与板块', paths:['/fund-flow','/sector-rotation','/microstructure']},
-    {label:'情报中心', paths:['/news','/intelligence','/digest','/sentiment','/search-trends','/listing-preview']},
+    {label:'情报中心', paths:['/news','/intelligence','/deep-reading','/digest','/sentiment','/search-trends','/listing-preview']},
   ]},
   {label:'发现', short:'发现', icon:'FilterOutlined', tasks:[
     {label:'标的库', paths:['/instruments']},
@@ -106,6 +106,14 @@ export function relatedPath(target: string, current: string, query: URLSearchPar
   const carry = new URLSearchParams();
   const from = taskFor(current)?.task;
   if (!from?.paths.includes(target)) return target;
+  if ((current === '/intelligence' && target === '/deep-reading') ||
+      (current === '/deep-reading' && target === '/intelligence')) {
+    // Repeated read IDs are intentional. Keep the search selection across sibling tabs.
+    for (const [key,value] of query) {
+      if (['event','read','manual','q','topic','difficulty'].includes(key)) carry.append(key,value);
+    }
+    return target + (carry.size ? '?' + carry : '');
+  }
   if (from.paths.includes('/research-desk')) return researchPath(target, current, query);
   if (target === '/discovery-editions' || current === '/discovery-editions') {
     const value = query.get('market');

@@ -23,8 +23,7 @@ export default function MyBookmarks() {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const feed = new URLSearchParams(search);
-  if (pathname === '/intelligence') feed.set('view', 'deep');
-  else feed.delete('tab');
+  feed.delete('view');
   const { toggleBookmark, markRead } = useArticleStateActions();
 
   const {
@@ -80,7 +79,7 @@ export default function MyBookmarks() {
         <EmptyState
           title="还没有收藏"
           description="在知识文章上点书签，稍后就能在这里继续读。"
-          action={<Link to={{pathname,search:feed.toString()}}>{pathname === '/intelligence' ? '浏览深度阅读' : '浏览知识库'} →</Link>}
+          action={<Link to={{pathname,search:feed.toString()}}>浏览深度阅读 →</Link>}
         />
       ) : (
         <>

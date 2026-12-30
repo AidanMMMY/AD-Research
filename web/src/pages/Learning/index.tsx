@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Tag, Space, Button, Collapse, Input, Tabs } from 'antd';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Tag, Space, Button, Collapse, Input } from 'antd';
 import {
   ReadOutlined,
   ExperimentOutlined,
@@ -17,8 +17,6 @@ import EmptyState from '@/components/EmptyState';
 import HelpPopover from '@/components/HelpPopover';
 import ThemeTag from '@/components/ThemeTag';
 import DailyLesson from '@/components/DailyLesson';
-import KnowledgeFeed from './KnowledgeFeed';
-import MyBookmarks from './MyBookmarks';
 import { useSettingsStore } from '@/stores/settings';
 import './styles.css';
 import { getAllTerms, type TermEntry } from '@/utils/termDictionary';
@@ -93,19 +91,11 @@ const SCENARIOS: Scenario[] = [
 
 export default function Learning() {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const location = useLocation();
   const wantsTermsPanel = params.get('panel') === 'terms';
   const [panelOpen, setPanelOpen] = useState(wantsTermsPanel);
   const tab = params.get('tab');
-  const activeTab = wantsTermsPanel ? 'path' : tab === 'bookmarks' || tab === 'path' ? tab : 'feed';
-  const changeTab = (next: string) => {
-    const query = new URLSearchParams(params);
-    if (next === 'feed') query.delete('tab');
-    else query.set('tab', next);
-    if (next !== 'path') query.delete('panel');
-    setParams(query, {replace:true});
-  };
-
   // Adjust state during render (React docs pattern) instead of a
   // setState-in-effect: re-open the panel when the user re-arrives
   // with ?panel=terms.
@@ -127,95 +117,75 @@ export default function Learning() {
     else el.setAttribute('inert', '');
   }, [panelOpen]);
 
+  // Keep old filtered links and the tutorial glossary / weekly update links intact.
+  if (!wantsTermsPanel && !params.has('updates') && (tab === 'feed' || tab === 'bookmarks' ||
+    (!tab && (params.has('topic') || params.has('difficulty'))))) {
+    const next = new URLSearchParams(params);
+    next.delete('tab');
+    if (tab === 'bookmarks') next.set('view','bookmarks');
+    return <Navigate replace state={location.state} to={{pathname:'/deep-reading',search:next.toString(),hash:location.hash}}/>;
+  }
   return (
     <PageShell maxWidth="wide">
-      <PageHeader
-        eyebrow="学习与助手"
-        title="教程中心"
-        description="每日一课、场景教程、术语速查，外加按主题组织的投研知识库。挑一个最关心的开始。"
-      />
-
-      <Tabs
-        activeKey={activeTab}
-        onChange={changeTab}
+      <PageHeader eyebrow="学习与助手" title="教程中心"
+        description="从每日一课开始，按场景练习，随时查阅投研术语。" />
+      <p className="ad-mb-5">原知识库文章已归入情报中心。
+        <Link to="/deep-reading">深度阅读 →</Link>{' · '}
+        <Link to="/deep-reading?view=bookmarks">深读收藏 →</Link>
+      </p>
+      <Panel
+        variant="default"
+        padding="md"
         className="ad-mb-5"
-        items={[
-          {
-            key: 'feed',
-            label: '知识库',
-            children: <KnowledgeFeed />,
-          },
-          {
-            key: 'bookmarks',
-            label: '深读收藏',
-            children: <MyBookmarks />,
-          },
-          {
-            key: 'path',
-            label: '学习路径',
-            children: (
-              <>
-                {/* 今日一课 — K15 手写课程组件，此前是孤儿组件
-                    (无任何页面引用)，2026-08-02 在学习中心复活。
-                    组件自身不带边框，需托管在 Panel 内。 */}
-                <Panel
-                  variant="default"
-                  padding="md"
-                  className="ad-mb-5"
-                  title={
-                    <span>
-                      <BulbOutlined className="ad-icon-accent" /> 今日一课
-                    </span>
-                  }
-                >
-                  <DailyLesson />
-                </Panel>
+        title={
+          <span>
+            <BulbOutlined className="ad-icon-accent" /> 今日一课
+          </span>
+        }
+      >
+        <DailyLesson />
+      </Panel>
 
-                <div className="learning-scenarios">
-                  {SCENARIOS.map((s) => (
-                    <ScenarioCard key={s.id} scenario={s} onJump={navigate} />
-                  ))}
-                </div>
+      <div className="learning-scenarios">
+        {SCENARIOS.map((s) => (
+          <ScenarioCard key={s.id} scenario={s} onJump={navigate} />
+        ))}
+      </div>
 
-                {/* 术语速查 — 折叠面板形式。
-                    P2 将升级为真正的图谱视图。 */}
-                <div className="learning-terms-wrap ad-mt-5">
-                  <Space className="ad-mb-2">
-                    <Button
-                      type={panelOpen ? 'primary' : 'default'}
-                      icon={<PartitionOutlined />}
-                      onClick={() => setPanelOpen((v) => !v)}
-                      aria-expanded={panelOpen}
-                      aria-controls="learning-terms-region"
-                    >
-                      {panelOpen ? '收起术语速查' : '展开术语速查'}
-                    </Button>
-                    {/* L2（2026-08-03）：内部里程碑代号（M20/P1/P2）不
-                        暴露给用户。 */}
-                    <span className="ad-text-small ad-text-tertiary">
-                      常用投研术语一屏速查
-                    </span>
-                  </Space>
+      {/* 术语速查 — 折叠面板形式。
+          P2 将升级为真正的图谱视图。 */}
+      <div className="learning-terms-wrap ad-mt-5">
+        <Space className="ad-mb-2">
+          <Button
+            type={panelOpen ? 'primary' : 'default'}
+            icon={<PartitionOutlined />}
+            onClick={() => setPanelOpen((v) => !v)}
+            aria-expanded={panelOpen}
+            aria-controls="learning-terms-region"
+          >
+            {panelOpen ? '收起术语速查' : '展开术语速查'}
+          </Button>
+          {/* L2（2026-08-03）：内部里程碑代号（M20/P1/P2）不
+              暴露给用户。 */}
+          <span className="ad-text-small ad-text-tertiary">
+            常用投研术语一屏速查
+          </span>
+        </Space>
 
-                  {/* Spatial consistency: the panel stays mounted so height/opacity
-                      animate from the live size on close — no jump, no reflow. The
-                      `aria-hidden` mirror communicates the closed state to AT.
-                      L3（2026-08-03）：关闭态 inert —— 面板内链接/输入框
-                      移出 Tab 序（aria-hidden 只挡读屏，不挡键盘）。 */}
-                  <div
-                    id="learning-terms-region"
-                    ref={termsRegionRef}
-                    className={`learning-terms-region ${panelOpen ? 'learning-terms-region--open' : 'learning-terms-region--closed'}`}
-                    aria-hidden={!panelOpen}
-                  >
-                    <TermQuickReference initialOpen={wantsTermsPanel} />
-                  </div>
-                </div>
-              </>
-            ),
-          },
-        ]}
-      />
+        {/* Spatial consistency: the panel stays mounted so height/opacity
+            animate from the live size on close — no jump, no reflow. The
+            `aria-hidden` mirror communicates the closed state to AT.
+            L3（2026-08-03）：关闭态 inert —— 面板内链接/输入框
+            移出 Tab 序（aria-hidden 只挡读屏，不挡键盘）。 */}
+        <div
+          id="learning-terms-region"
+          ref={termsRegionRef}
+          className={`learning-terms-region ${panelOpen ? 'learning-terms-region--open' : 'learning-terms-region--closed'}`}
+          aria-hidden={!panelOpen}
+        >
+          <TermQuickReference initialOpen={wantsTermsPanel} />
+        </div>
+      </div>
     </PageShell>
   );
 }

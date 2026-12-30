@@ -80,7 +80,7 @@ function Notebook({note,status}:{note?:Lead['notebook'];status:string}){
       {note.finding&&note.finding!==note.question&&<p>待追踪 · {note.question}</p>}
       {note.id&&<Link className="mag-evidence" state={{fromList:'/dashboard'}} to={'/news/'+note.id}>原始线索 · {note.evidence||'查阅报道'} ↗</Link>}
     </div>:<p role="status">{status||'尚无可引用的观察资料'}</p>}
-    <div className="mag-related"><Link to="/intelligence?view=deep">深度阅读 ↗</Link>
+    <div className="mag-related"><Link to="/deep-reading">深度阅读 ↗</Link>
       <Link to="/cninfo-reports?peers=liquor-2025">同业试点 · 白酒三家年报 ↗</Link></div>
   </section>;
 }

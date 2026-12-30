@@ -1,16 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLayoutEffect } from 'react';
 import {useAuthStore} from '@/stores/auth';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import client from '@/api/client';
 import PageShell from '@/components/PageShell';
 import { EventCategoryTag, SOURCE_LABELS } from '@/components/NewsCard';
 import ReviewDraft from '@/components/ReviewDraft';
 import { formatDateTime } from '@/utils/datetime';
-import MyBookmarks from '../Learning/MyBookmarks';
-import KnowledgeFeed from '../Learning/KnowledgeFeed';
 import AIChain from './AIChain';
-import '../Learning/styles.css';
 import './reading.css';
 
 type Item = {
@@ -159,9 +156,13 @@ function Reading() {
 export default function Intelligence() {
   const [params]=useSearchParams();
   const view = params.get('view');
-  const deep = view === 'deep';
+  const location = useLocation();
+  if (view === 'deep' || view === 'bookmarks') {
+    const next = new URLSearchParams(params);
+    if (view === 'deep') next.delete('view');
+    return <Navigate replace state={location.state} to={{pathname:'/deep-reading',search:next.toString(),hash:location.hash}}/>;
+  }
   const chain = view === 'ai-chain';
-  const bookmarks = view === 'bookmarks';
   const comparing = view === 'compare';
   // Keep the reading context across views, including both repeated read IDs.
   const destination = (mode: string) => {
@@ -172,18 +173,14 @@ export default function Intelligence() {
   };
   return <PageShell className="wire-reading" maxWidth="full">
     <nav aria-label="阅读方式" className="wire-reading-tools">
-      <Link to={destination('')} aria-current={!deep&&!bookmarks&&!chain?'page':undefined}>24 小时摘要</Link>
+      <Link to={destination('')} aria-current={!chain?'page':undefined}>24 小时摘要</Link>
       <Link to={destination('ai-chain')} aria-current={chain?'page':undefined}>AI 产业链</Link>
-      <Link to={destination('deep')} aria-current={deep?'page':undefined}>深度阅读</Link>
-      <Link to={destination('bookmarks')} aria-current={bookmarks?'page':undefined}>深读收藏</Link>
     </nav>
     {chain ? <AIChain /> : <>
-    <h1>{comparing?(params.has('read') || params.get('manual')==='1'?'手动对读':'想核实哪条消息？'):bookmarks?'深读收藏':deep?'从一个主题读下去':'过去一天，哪些事值得细读？'}</h1>
+    <h1>{comparing?(params.has('read') || params.get('manual')==='1'?'手动对读':'想核实哪条消息？'):'过去一天，哪些事值得细读？'}</h1>
     <p>{comparing?'在最近 24 小时的摘要里查找报道，逐句回到同篇原文。关键词匹配不能证明消息属实。':
-      bookmarks?'这里保存你在深度阅读或教程中心手动收藏的文章。阅读速读摘要不会自动收藏。':
-      deep?'近 90 天的知识库文章，主题与难度按来源划分。点书签存入「深读收藏」，与教程中心共用。':
-      '按报道发布时间倒序，只列已有中文摘要的资讯。点标题看报道，想收藏知识文章请切到「深度阅读」。'}</p>
-    {deep?<KnowledgeFeed/>:bookmarks?<MyBookmarks/>:<Reading/>}
+      '按报道发布时间倒序，只列已有中文摘要的资讯。点标题看报道，长文和收藏请到「深度阅读」。'}</p>
+    <Reading/>
     </>}
   </PageShell>;
 }

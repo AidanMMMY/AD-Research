@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import DeepReading from '@/pages/News/DeepReading';
 import Intelligence from '@/pages/News/Intelligence';
 import OnboardingTour, {FirstVisitHint} from '@/components/OnboardingTour';
 
@@ -38,6 +39,7 @@ function read(path:string) {
   render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{staleTime:60000}}})}>
     <MemoryRouter initialEntries={[path]}>
       <Routes>
+        <Route path="/deep-reading" element={<DeepReading/>}/>
         <Route path="/intelligence" element={<Intelligence/>}/>
         <Route path="/news/:id" element={<Detail/>}/>
       </Routes>
@@ -48,7 +50,7 @@ function read(path:string) {
 it('keeps the reading filters through the empty-bookmark path and refreshes a cached empty collection on save',async()=>{
   read('/intelligence?view=bookmarks&topic=industry&difficulty=advanced');
   const link=await screen.findByRole('link',{name:/浏览深度阅读/});
-  expect(link).toHaveAttribute('href','/intelligence?view=deep&topic=industry&difficulty=advanced');
+  expect(link).toHaveAttribute('href','/deep-reading?topic=industry&difficulty=advanced');
   fireEvent.click(link);
   const save=await screen.findByRole('button',{name:/收藏（稍后读）/});
   expect(screen.getByRole('button',{name:'行业研究'})).toHaveAttribute('aria-pressed','true');

@@ -59,12 +59,14 @@ it('keeps page destinations as links with a current page, keyboard focus and URL
     <SectionLinks admin={false} />
   </MemoryRouter>);
   const links = screen.getAllByRole('link');
-  expect(links).toHaveLength(6);
+  expect(links).toHaveLength(7);
+  expect(links[2]).toHaveAttribute('href','/deep-reading');
+  expect(links[2]).toHaveAccessibleName(/深度阅读/);
   expect(screen.queryByRole('tab')).toBeNull();
-  expect(links[2]).toHaveAttribute('aria-current','page');
-  expect(links[2]).toHaveAttribute('href','/digest?date=2026-12-25#news');
-  links[2].focus();
-  for (const [key, index] of [['End',5],['ArrowLeft',4],['Home',0],['ArrowRight',1]] as const) {
+  expect(links[3]).toHaveAttribute('aria-current','page');
+  expect(links[3]).toHaveAttribute('href','/digest?date=2026-12-25#news');
+  links[3].focus();
+  for (const [key, index] of [['End',6],['ArrowLeft',5],['Home',0],['ArrowRight',1]] as const) {
     fireEvent.keyDown(document.activeElement!, {key});
     expect(links[index]).toHaveFocus();
   }
