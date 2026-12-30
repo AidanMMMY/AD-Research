@@ -25,7 +25,7 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import String, case, cast, func, select
+from sqlalchemy import String, case, cast, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -36,6 +36,15 @@ from app.models.sec_filing import SecFiling
 from app.services.sec_evidence import filing_evidence
 
 logger = logging.getLogger(__name__)
+
+
+# These exact pairs were incorrect in the historical hand-maintained directory.
+# Keep the rows intact. Other CIKs (including past parents) remain discoverable.
+_REJECTED_PAIRS = (("PEP", "0000077360"), ("LOW", "0000060672"), ("TXN", "0000097210"))
+
+
+def reportable_issuer():
+    return tuple_(SecFiling.ticker, SecFiling.cik).not_in(_REJECTED_PAIRS)
 
 
 # Form types worth ingesting — mirrors ``sec_edgar_provider._TARGET_FORM_TYPES``
@@ -70,6 +79,8 @@ class SecFilingService:
         return self._sync_issuer(ticker, mapping[ticker])
 
     def _sync_issuer(self, ticker: str, cik: str) -> int:
+        if (ticker, cik) in _REJECTED_PAIRS:
+            raise ValueError("rejected issuer mapping")
         payload = self.provider.fetch_submissions(cik)
         if not isinstance(payload, dict) or not isinstance(
             (payload.get("filings") or {}).get("recent"), dict
@@ -77,6 +88,13 @@ class SecFilingService:
             raise ValueError("invalid submissions")
         if payload.get("cik") is not None and str(payload["cik"]).zfill(10) != str(cik).zfill(10):
             raise ValueError("issuer mismatch")
+        # The directory and submissions must agree when SEC supplies share symbols.
+        if "tickers" in payload:
+            symbols = payload["tickers"]
+            if not isinstance(symbols, list) or ticker.replace(".", "-") not in {
+                v.upper().replace(".", "-") for v in symbols if isinstance(v, str)
+            }:
+                raise ValueError("issuer ticker mismatch")
         forms = payload["filings"]["recent"].get("form")
         if not isinstance(forms, list):
             raise ValueError("missing form list")
@@ -117,7 +135,7 @@ class SecFilingService:
         if not accession_number:
             return False
         filing = self.db.scalar(select(SecFiling).where(SecFiling.accession_number == accession_number))
-        if filing is None:
+        if filing is None or (filing.ticker, filing.cik) in _REJECTED_PAIRS:
             return False
         try:
             facts = self.provider.fetch_company_facts(filing.cik)
@@ -131,6 +149,8 @@ class SecFilingService:
 
     def save_verified_metrics(self, filing: SecFiling, issuer: Any, observations: list) -> bool:
         """Cross-check each period and accession independently, even within one issuer."""
+        if (filing.ticker, filing.cik) in _REJECTED_PAIRS:
+            return False
         if not issuer or str(issuer).zfill(10) != str(filing.cik).zfill(10):
             return False
         metrics = [
@@ -184,8 +204,7 @@ class SecFilingService:
             sort_by = "filing_date"
         sort_dir_norm = sort_dir.lower() if sort_dir.lower() in ("asc", "desc") else "desc"
 
-        stmt = select(SecFiling)
-
+        stmt = select(SecFiling).where(reportable_issuer())
 
         if ticker:
             stmt = stmt.where(SecFiling.ticker == ticker.strip().upper().removesuffix(".US"))
@@ -252,7 +271,7 @@ class SecFilingService:
     def get_filing(self, filing_id: int) -> dict[str, Any] | None:
         """Return one SEC filing detail by id, including extracted metrics."""
         filing = self.db.get(SecFiling, filing_id)
-        if filing is None:
+        if filing is None or (filing.ticker, filing.cik) in _REJECTED_PAIRS:
             return None
         return self._detail(filing)
 
@@ -262,7 +281,7 @@ class SecFilingService:
             return None
         stmt = select(SecFiling).where(SecFiling.accession_number == accession_number)
         filing = self.db.execute(stmt).scalar_one_or_none()
-        if filing is None:
+        if filing is None or (filing.ticker, filing.cik) in _REJECTED_PAIRS:
             return None
         return self._detail(filing)
 
@@ -282,6 +301,7 @@ class SecFilingService:
         stmt = (
             select(SecFiling)
             .where(
+                reportable_issuer(),
                 SecFiling.id != filing.id,
                 SecFiling.cik == filing.cik,
                 SecFiling.report_period == filing.report_period,
@@ -295,29 +315,26 @@ class SecFilingService:
 
     def get_coverage(self) -> dict[str, Any]:
         """Return coverage stats for the dashboard."""
-        total = self.db.execute(select(func.count(SecFiling.id))).scalar() or 0
-        tracked = self.db.execute(
-            select(func.count(func.distinct(SecFiling.ticker)))
-        ).scalar() or 0
-        latest = self.db.execute(select(func.max(SecFiling.filing_date))).scalar()
-
-        by_form: dict[str, int] = {}
-        rows = self.db.execute(
-            select(SecFiling.form_type, func.count(SecFiling.id)).group_by(SecFiling.form_type)
-        ).all()
-        for form, count in rows:
-            if form:
-                by_form[form] = int(count)
-
-        status_counts = dict(
-            self.db.execute(
-                select(SecFiling.extraction_status, func.count(SecFiling.id)).group_by(
-                    SecFiling.extraction_status
-                )
-            ).all()
-        )
-
-        empty = self.db.scalar(select(func.count()).select_from(SecFiling).where(empty_success())) or 0
+        # Summarize the same visible population as the paginated list.
+        visible = reportable_issuer()
+        total, tracked, latest = self.db.execute(
+            select(
+                func.count(SecFiling.id),
+                func.count(func.distinct(SecFiling.ticker)),
+                func.max(SecFiling.filing_date),
+            ).where(visible)
+        ).one()
+        by_form = dict(self.db.execute(
+            select(SecFiling.form_type, func.count(SecFiling.id))
+            .where(visible).group_by(SecFiling.form_type)
+        ).all())
+        status_counts = dict(self.db.execute(
+            select(SecFiling.extraction_status, func.count(SecFiling.id))
+            .where(visible).group_by(SecFiling.extraction_status)
+        ).all())
+        empty = self.db.scalar(
+            select(func.count()).select_from(SecFiling).where(visible, empty_success())
+        ) or 0
         return {
             "total_filings": int(total),
             "tracked_tickers": int(tracked),
@@ -415,6 +432,8 @@ class SecFilingService:
 
         unique = {}
         for row in records:
+            if (row["ticker"], row["cik"]) in _REJECTED_PAIRS:
+                raise ValueError("rejected issuer mapping")
             if unique.setdefault(row["accession_number"], row) != row:
                 raise ValueError("conflicting submission")
         dialect = self.db.get_bind().dialect.name

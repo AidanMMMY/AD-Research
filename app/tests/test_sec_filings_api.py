@@ -447,3 +447,70 @@ def test_sec_instrument_links_require_current_issuer_and_us_stock(client, db_ses
     monkeypatch.setattr(provider, "_TICKER_CACHE_PATH", tmp_path / "missing")
     assert not any(links().values())
     request.assert_not_called()
+
+
+def test_mismapped_issuer_is_quarantined_without_changing_raw_rows(client, db_session):
+    from app.data.pipelines.sec_edgar import SecEdgarPipeline
+    from app.data.providers.sec_edgar_provider import SecEdgarProvider
+
+    mapping = SecEdgarProvider.cached_tickers()
+    assert [mapping[k] for k in ("PEP", "LOW", "TXN")] == [
+        "0000077476", "0000060667", "0000097476",
+    ]
+    bad = "0000077360-26-999999"
+    good = "0000077476-26-999999"
+    _seed_filings(db_session, [
+        _filing_row("PEP", "0000077360", accession=bad),
+        _filing_row("PEP", "0000077476", accession=good, extraction_status="failed"),
+    ])
+    base = "/api/v1/sec-filings"
+    old = db_session.query(SecFiling).filter_by(accession_number=bad).one()
+    assert client.get(f"{base}/{old.id}").status_code == 404
+    assert client.get(f"{base}/by-accession/{bad}").status_code == 404
+    assert client.get(f"{base}/by-accession/{good}").status_code == 200
+    page = client.get(base, params={"ticker": "PEP"}).json()
+    assert page["total"] == 1 and page["items"][0]["cik"] == "0000077476"
+    assert client.get(base + "/coverage").json()["total_filings"] == 1
+    provider = MagicMock()
+    service = SecFilingService(db_session, provider)
+    assert not service.extract_metrics_for_filing(bad)
+    provider.fetch_company_facts.assert_not_called()
+    assert not service.save_verified_metrics(old, old.cik, [])
+    pipeline = SecEdgarPipeline(db_session)
+    pipeline.service = service
+    assert pipeline._extract_pending() == 0
+    provider.fetch_company_facts.assert_not_called()
+    assert db_session.query(SecFiling).count() == 2
+
+
+def test_submissions_check_registrant_and_actual_listed_symbols(db_session):
+    provider = MagicMock()
+    service = SecFilingService(db_session, provider)
+    with pytest.raises(ValueError, match="rejected issuer"):
+        service._sync_issuer("PEP", "0000077360")
+    provider.fetch_submissions.assert_not_called()
+    provider.fetch_submissions.return_value = {
+        "cik": "0000077360", "tickers": ["PNR"], "filings": {"recent": {"form": []}}
+    }
+    with pytest.raises(ValueError, match="ticker mismatch"):
+        service._sync_issuer("OTHER", "0000077360")
+    provider.fetch_submissions.return_value = {
+        "cik": "0001067983", "tickers": ["BRK-A", "BRK-B"], "filings": {"recent": {"form": []}}
+    }
+    assert service._sync_issuer("BRK.B", "0001067983") == 0
+
+
+def test_xom_new_parent_does_not_relabel_valid_historical_filing(client, db_session):
+    from app.data.providers.sec_edgar_provider import SecEdgarProvider
+    from app.services.atlas_depth import depth
+
+    assert SecEdgarProvider.cached_tickers()["XOM"] == "0002115436"
+    old = "0000034088-25-999999"
+    _seed_filings(db_session, [
+        _filing_row("XOM", "0000034088", accession=old, filing_date=date(2025, 10, 31)),
+    ])
+    assert depth(db_session, "XOM.US") == []
+    page = client.get("/api/v1/sec-filings?ticker=XOM").json()
+    assert page["total"] == 1
+    assert page["items"][0]["cik"] == "0000034088"
+    assert page["items"][0]["instrument_code"] is None

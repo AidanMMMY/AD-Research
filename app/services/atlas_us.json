@@ -86,6 +86,18 @@
    ],
    "products": []
   },
+  "ACN.US": {
+   "name": "Accenture",
+   "cik": "0001467373",
+   "id": "Q338825",
+   "description": "multinational management consulting, technology services and outsourcing company",
+   "fields": [
+    "management consulting industry",
+    "专业服务产业",
+    "信息技术"
+   ],
+   "products": []
+  },
   "ADBE.US": {
    "name": "Adobe Inc.",
    "cik": "0000796343",
@@ -1814,6 +1826,16 @@
    ],
    "products": []
   },
+  "FISV.US": {
+   "name": "Fiserv",
+   "cik": "0000798354",
+   "id": "Q1420513",
+   "description": "American financial services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": []
+  },
   "FITB.US": {
    "name": "Fifth Third Bancorp",
    "cik": "0000035527",
@@ -2720,6 +2742,18 @@
     "电"
    ]
   },
+  "LOW.US": {
+   "name": "Lowe's",
+   "cik": "0000060667",
+   "id": "Q1373493",
+   "description": "American home improvement retail chain",
+   "fields": [
+    "五金店"
+   ],
+   "products": [
+    "家用电器"
+   ]
+  },
   "LRCX.US": {
    "name": "Lam Research",
    "cik": "0000707549",
@@ -3521,6 +3555,25 @@
     "天然气"
    ]
   },
+  "PEP.US": {
+   "name": "PepsiCo",
+   "cik": "0000077476",
+   "id": "Q334800",
+   "description": "软饮料公司",
+   "fields": [
+    "快速消费品",
+    "食品产业",
+    "饮料产业"
+   ],
+   "products": [
+    "Diet Pepsi",
+    "Mauby",
+    "Paso de los Toros",
+    "Punica",
+    "七喜",
+    "佳得乐"
+   ]
+  },
   "PFE.US": {
    "name": "Pfizer",
    "cik": "0000078003",
@@ -3570,6 +3623,16 @@
    "description": "insurance company",
    "fields": [
     "机动车辆保险"
+   ],
+   "products": []
+  },
+  "PH.US": {
+   "name": "Parker Hannifin",
+   "cik": "0000076334",
+   "id": "Q1470619",
+   "description": "American technology firm",
+   "fields": [
+    "制造业"
    ],
    "products": []
   },
@@ -4353,6 +4416,18 @@
    ],
    "products": []
   },
+  "TXN.US": {
+   "name": "Texas Instruments",
+   "cik": "0000097476",
+   "id": "Q193412",
+   "description": "American multinational semiconductor design and manufacturing company",
+   "fields": [
+    "半导体产业",
+    "电子学",
+    "电子计算器"
+   ],
+   "products": []
+  },
   "TXT.US": {
    "name": "Textron",
    "cik": "0000217346",
@@ -4638,6 +4713,18 @@
    "products": [
     "人力资源管理系统",
     "企业资源计划软体"
+   ]
+  },
+  "WDC.US": {
+   "name": "Western Digital",
+   "cik": "0000106040",
+   "id": "Q738770",
+   "description": "American computer storage corporation",
+   "fields": [
+    "电脑数据存贮器"
+   ],
+   "products": [
+    "硬盘盘片"
    ]
   },
   "WEC.US": {

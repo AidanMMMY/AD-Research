@@ -120,7 +120,10 @@ def build(companies, directory, facts, relations, local, extra=()):
         ):
             continue
         fields = labels[f["firm"]]
-        desc = cc.convert(f.get("chinese", f["desc"])).strip()
+        desc = cc.convert(f.get("chinese", "")).strip()
+        # A generic two-character description like 公司 has no business content.
+        if len(desc) < 4 or "世界领先" in desc:
+            desc = f["desc"].strip()
         if not 4 <= len(desc) <= 160 or re.search(r"[@<>\r\n]|://|www\.", desc):
             continue
         out[code] = {

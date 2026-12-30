@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.data.providers.sec_edgar_provider import SecAccessPaused, SecEdgarProvider
 from app.models.sec_filing import SecFiling
-from app.services.sec_filing_service import SecFilingService, empty_success
+from app.services.sec_filing_service import SecFilingService, empty_success, reportable_issuer
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +118,7 @@ class SecEdgarPipeline(ETLPipeline):
         if limit <= 0:
             return 0
         stmt = select(SecFiling.id, SecFiling.cik).where(
-            (SecFiling.extraction_status == "pending") | empty_success()
+            reportable_issuer(), (SecFiling.extraction_status == "pending") | empty_success()
         )
         fresh = max(1, limit - limit // 5)
         rows = list(self.db.execute(

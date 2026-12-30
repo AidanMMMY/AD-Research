@@ -19,7 +19,7 @@ from app.models.sec_filing import SecFiling
 from app.services.cninfo_report_service import _DEFAULT_PDF_DIR
 from app.services.filing_changes import _source_url, title_year
 from app.services.filing_evidence import MAX_PDF, REVISION, physical
-from app.services.sec_filing_service import filing_index
+from app.services.sec_filing_service import filing_index, reportable_issuer
 
 _VERIFIED = json.loads(Path(__file__).with_name("atlas_verified.json").read_text(encoding="utf8"))
 _CN = ZoneInfo("Asia/Shanghai")
@@ -205,6 +205,7 @@ def _us(db: Session, ticker: str) -> list[dict]:
     rows = db.execute(
         select(m.form_type, m.filing_date, m.report_period, m.accession_number)
         .where(
+            reportable_issuer(),
             m.ticker == ticker,
             m.cik == cik,
             m.source == "sec_edgar",
