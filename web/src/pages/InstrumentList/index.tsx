@@ -8,6 +8,7 @@ import {
   ArrowDownOutlined, ArrowUpOutlined, CheckOutlined, CloseOutlined, EllipsisOutlined,
   FilterOutlined, ReloadOutlined, SearchOutlined, StarFilled, StarOutlined,
 } from '@ant-design/icons';
+import { hasCompanyAtlas } from '@/api/atlas';
 import { favoriteApi } from '@/api/favorite';
 import { useInstrumentList, useInstrumentMarkets } from '@/hooks/useInstrumentList';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -174,8 +175,10 @@ export default function InstrumentList() {
     const summary = [item.name, item.name_zh, code, item.listing_market, item.exchange, item.fund_manager, ...classification].filter(Boolean).join(' · ');
     const date = item.quote_date;
     const asOf = date || '无日线';
+    const atlas = hasCompanyAtlas(item);
     const actions = [
       {key: 'detail',label: '标的详情'},
+      ...(atlas ? [{key: 'atlas', label: '公司百科'}] : []),
       {key: 'evidence',label: '研究与披露'},
       {key: 'peer',label: peer ? '同类 · ' + peer.value : '暂无同类分类',disabled:!peer},
       {key: 'compare',label: checked ? '移出对比' : '加入对比'},
@@ -186,7 +189,7 @@ export default function InstrumentList() {
       if (key === 'compare') { setPicking(true); pick(code); return; }
       remember(code);
       if (key === 'track') navigate('/research-desk?symbol=' + encodeURIComponent(code));
-      else navigate(detail + (key === 'evidence' ? '?tab=evidence' : ''), {state:from});
+      else navigate(detail + (key === 'evidence' || key === 'atlas' ? '?tab=' + key : ''), {state:from});
     }
     return <tr key={code} id={'lib-' + code} className={checked ? 'lib-picked' : undefined}
       onClick={event => {
@@ -228,6 +231,8 @@ export default function InstrumentList() {
       </td>
       <td className="lib-date">{date || '—'}</td>
       <td className="lib-actions">
+        {atlas && <Link className="lib-atlas" state={from} onClick={() => remember(code)}
+          to={detail+'?tab=atlas'} aria-label={name+' 公司百科'}>百科</Link>}
         <Link state={from} onClick={() => remember(code)} to={detail+'?tab=evidence'} aria-label={name+' 研究与披露'}>研究</Link>
         <Dropdown menu={{items:actions,onClick:({key})=>act(key)}} trigger={['click']} placement="bottomRight">
           <button type="button" aria-label={name+' 更多操作'}><EllipsisOutlined /></button>

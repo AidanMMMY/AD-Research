@@ -160,6 +160,7 @@ _ETL_JOB_LOCK_MAP: dict[str, str | list[str]] = {
     "us_etf_discovery": "us_etf_discovery",
     "us_stock_discovery": "us_stock_discovery",
     "us_stock_enrichment": "us_stock_enrichment",
+    "atlas_cn_business": "atlas_cn_business",
     "crypto_daily_etl": "crypto_daily_pipeline",
     "weekly_pool_reports": "weekly_pool_reports",
     "research_notebooks": "research_notebooks",
@@ -599,6 +600,16 @@ def run_a_share_stock_fundamental(target_date: date | None = None):
                 f"[Scheduler] A-stock fundamental ETL (target={target_date}): "
                 f"success={result.success}, records={result.records}"
             )
+
+
+@record_etl("atlas_cn_business", source="tushare")
+def run_atlas_cn_business():
+    from app.services.atlas_profiles import refresh
+
+    with redis_lock("atlas_cn_business", expire_seconds=600) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "collector_busy"}
+        return refresh()
 
 
 def run_a_share_stock_discovery():
@@ -2455,6 +2466,12 @@ def init_scheduler():
         max_instances=1,
     )
 
+    scheduler.add_job(
+        run_atlas_cn_business,
+        trigger=CronTrigger(day_of_week="mon", hour=1, minute=47, timezone="Asia/Shanghai"),
+        id="atlas_cn_business", name="公司百科 · 沪深主营资料",
+        replace_existing=True, max_instances=1,
+    )
     scheduler.add_job(
         run_us_stock_enrichment,
         trigger=CronTrigger(hour=2, minute=30, timezone="Asia/Shanghai"),

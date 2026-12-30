@@ -1,0 +1,4785 @@
+{
+ "as_of": "2026-12-31",
+ "sha256": [
+  "2d77a78a569d00c0ecc915d982c023d3a91598f21045877dd975c364eb276c0f",
+  "2817f828cf0e79fb23607fcaf96c13ed0577c2c01ed611d170ffddc762bf7e9c",
+  "96019d3a3f45aad6237592bcadd4cd82cee87a38cc977180c0391bf1d658a949",
+  "c2bce2b2419d0c6138295a0ec171e7bf64eb855b3b6247a633f60a9b9f456773"
+ ],
+ "items": {
+  "A.US": {
+   "name": "Agilent Technologies",
+   "cik": "0001090872",
+   "id": "Q393762",
+   "description": "American life sciences company that provides instruments, software, services, and consumables for the entire laboratory workflow",
+   "fields": [
+    "测量工具",
+    "电子工业",
+    "高效液相色谱法"
+   ],
+   "products": [
+    "multi-well plate",
+    "plate reader",
+    "科学仪器",
+    "软件"
+   ]
+  },
+  "AAPL.US": {
+   "name": "Apple Inc.",
+   "cik": "0000320193",
+   "id": "Q312",
+   "description": "美国的跨国科技公司",
+   "fields": [
+    "消费电子行业",
+    "软件产业"
+   ],
+   "products": [
+    "AirPods",
+    "Apple Pay",
+    "Apple TV",
+    "IPod",
+    "Siri智能音箱",
+    "iMac"
+   ]
+  },
+  "ABBV.US": {
+   "name": "AbbVie",
+   "cik": "0001551152",
+   "id": "Q14662364",
+   "description": "美国生物技术公司（AbbVie）",
+   "fields": [
+    "医药产业",
+    "生物技术"
+   ],
+   "products": [
+    "医疗药物",
+    "疗法"
+   ]
+  },
+  "ABNB.US": {
+   "name": "Airbnb",
+   "cik": "0001559720",
+   "id": "Q63327",
+   "description": "美国民宿出租网站",
+   "fields": [
+    "观光产业"
+   ],
+   "products": []
+  },
+  "ABT.US": {
+   "name": "Abbott Laboratories",
+   "cik": "0000001800",
+   "id": "Q306764",
+   "description": "American global health care and medical device products company",
+   "fields": [
+    "medical technology industry"
+   ],
+   "products": []
+  },
+  "ACGL.US": {
+   "name": "Arch Capital Group",
+   "cik": "0000947484",
+   "id": "Q28155430",
+   "description": "Bermuda public limited liability company",
+   "fields": [
+    "保险"
+   ],
+   "products": []
+  },
+  "ADBE.US": {
+   "name": "Adobe Inc.",
+   "cik": "0000796343",
+   "id": "Q11463",
+   "description": "美国跨国电脑软体公司",
+   "fields": [
+    "人工智能",
+    "信息技术",
+    "软件产业",
+    "软件开发"
+   ],
+   "products": [
+    "Adobe Aero",
+    "Adobe After Effects",
+    "Adobe Audition",
+    "Adobe Capture",
+    "Adobe Character Animator",
+    "Adobe Color"
+   ]
+  },
+  "ADI.US": {
+   "name": "Analog Devices",
+   "cik": "0000006281",
+   "id": "Q484930",
+   "description": "American company",
+   "fields": [
+    "半导体产业"
+   ],
+   "products": [
+    "半导体"
+   ]
+  },
+  "ADM.US": {
+   "name": "Archer Daniels Midland",
+   "cik": "0000007084",
+   "id": "Q632694",
+   "description": "总部位于美国明尼亚波利斯的跨国食品生产、加工公司",
+   "fields": [
+    "食品加工"
+   ],
+   "products": [
+    "乙醇",
+    "果干",
+    "玉米糖浆",
+    "甜味剂",
+    "生物燃料",
+    "饲料"
+   ]
+  },
+  "ADP.US": {
+   "name": "Automatic Data Processing",
+   "cik": "0000008670",
+   "id": "Q489080",
+   "description": "American human resources management company",
+   "fields": [
+    "人力资源管理",
+    "会计服务",
+    "软件产业"
+   ],
+   "products": [
+    "企业资源计划",
+    "会计软体",
+    "关联式资料库管理系统",
+    "数据库管理系统",
+    "软件",
+    "软件即服务"
+   ]
+  },
+  "AEE.US": {
+   "name": "Ameren",
+   "cik": "0001002910",
+   "id": "Q462984",
+   "description": "electric power and natural gas utility holding company based in St. Louis, Missouri, U.S.",
+   "fields": [
+    "公用事业",
+    "电力行业",
+    "能源工业"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "AEP.US": {
+   "name": "American Electric Power",
+   "cik": "0000004904",
+   "id": "Q464092",
+   "description": "electric utility company in the United States",
+   "fields": [
+    "公用事业",
+    "发电"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "AFL.US": {
+   "name": "Aflac",
+   "cik": "0000004977",
+   "id": "Q26311",
+   "description": "largest provider of supplemental insurance in the United States",
+   "fields": [],
+   "products": []
+  },
+  "AIG.US": {
+   "name": "American International Group",
+   "cik": "0000005272",
+   "id": "Q212235",
+   "description": "American multinational insurance corporation",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "insurance contract"
+   ]
+  },
+  "AIZ.US": {
+   "name": "Assurant",
+   "cik": "0001267238",
+   "id": "Q4810399",
+   "description": "Global provider of risk management products and services",
+   "fields": [
+    "保险"
+   ],
+   "products": []
+  },
+  "AJG.US": {
+   "name": "Arthur J. Gallagher & Co.",
+   "cik": "0000354190",
+   "id": "Q4799191",
+   "description": "insurance brokerage and risk management services company",
+   "fields": [],
+   "products": []
+  },
+  "AKAM.US": {
+   "name": "Akamai Technologies",
+   "cik": "0001086222",
+   "id": "Q415598",
+   "description": "美国计算机网络公司",
+   "fields": [
+    "互联网产业",
+    "网页寄存服务"
+   ],
+   "products": []
+  },
+  "ALB.US": {
+   "name": "Albemarle Corporation",
+   "cik": "0000915913",
+   "id": "Q127074",
+   "description": "American specialty chemicals manufacturing company",
+   "fields": [
+    "化学工业"
+   ],
+   "products": []
+  },
+  "ALGN.US": {
+   "name": "Align Technology",
+   "cik": "0001097149",
+   "id": "Q30272258",
+   "description": "company in San Jose, United States",
+   "fields": [],
+   "products": [
+    "隐形牙箍"
+   ]
+  },
+  "ALL.US": {
+   "name": "Allstate",
+   "cik": "0000899051",
+   "id": "Q2645636",
+   "description": "American insurance company",
+   "fields": [
+    "保险"
+   ],
+   "products": []
+  },
+  "ALLE.US": {
+   "name": "Allegion",
+   "cik": "0001579241",
+   "id": "Q16738121",
+   "description": "Irish-American security company",
+   "fields": [],
+   "products": []
+  },
+  "AMAT.US": {
+   "name": "Applied Materials",
+   "cik": "0000006951",
+   "id": "Q621610",
+   "description": "美国半导体公司",
+   "fields": [],
+   "products": [
+    "硬件"
+   ]
+  },
+  "AMCR.US": {
+   "name": "Amcor",
+   "cik": "0001748790",
+   "id": "Q460307",
+   "description": "Australian-American company in the packaging industry",
+   "fields": [
+    "product packaging industry"
+   ],
+   "products": [
+    "包装"
+   ]
+  },
+  "AMD.US": {
+   "name": "Advanced Micro Devices",
+   "cik": "0000002488",
+   "id": "Q128896",
+   "description": "美国半导体设计公司",
+   "fields": [
+    "半导体产业",
+    "电气工业",
+    "资讯业"
+   ],
+   "products": [
+    "AMD microprocessor",
+    "图形处理器",
+    "影像撷取卡",
+    "微处理器",
+    "硬件",
+    "芯片组"
+   ]
+  },
+  "AME.US": {
+   "name": "Ametek",
+   "cik": "0001037868",
+   "id": "Q470317",
+   "description": "US manufacturer of electronic instruments and electromechanical devices",
+   "fields": [
+    "制造业"
+   ],
+   "products": []
+  },
+  "AMGN.US": {
+   "name": "Amgen",
+   "cik": "0000318154",
+   "id": "Q470517",
+   "description": "American multinational biopharmaceutical company",
+   "fields": [
+    "医药产业"
+   ],
+   "products": [
+    "依瑞奈尤单抗"
+   ]
+  },
+  "AMP.US": {
+   "name": "Ameriprise Financial",
+   "cik": "0000820027",
+   "id": "Q2843129",
+   "description": "financial services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "投资"
+   ]
+  },
+  "AMT.US": {
+   "name": "American Tower",
+   "cik": "0001053507",
+   "id": "Q4745263",
+   "description": "American communications infrastructure company",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "AMZN.US": {
+   "name": "Amazon",
+   "cik": "0001018724",
+   "id": "Q3884",
+   "description": "美国互联网公司",
+   "fields": [
+    "Web服务",
+    "电子商务",
+    "网页寄存服务",
+    "零售"
+   ],
+   "products": [
+    "Amazon Appstore",
+    "Amazon Echo",
+    "Amazon Prime Video",
+    "Amazon S3",
+    "Amazon.com",
+    "ComiXology"
+   ]
+  },
+  "ANET.US": {
+   "name": "Arista Networks",
+   "cik": "0001596532",
+   "id": "Q2861324",
+   "description": "American technology company",
+   "fields": [
+    "计算机网络"
+   ],
+   "products": [
+    "网路硬体"
+   ]
+  },
+  "AON.US": {
+   "name": "Aon plc",
+   "cik": "0000315293",
+   "id": "Q739518",
+   "description": "British multinational corporation",
+   "fields": [
+    "专业服务"
+   ],
+   "products": []
+  },
+  "AOS.US": {
+   "name": "A. O. Smith",
+   "cik": "0000091142",
+   "id": "Q4648219",
+   "description": "American manufacturer of residential and commercial water heaters and boilers",
+   "fields": [
+    "水利产业"
+   ],
+   "products": [
+    "热水器"
+   ]
+  },
+  "APH.US": {
+   "name": "Amphenol",
+   "cik": "0000820313",
+   "id": "Q474621",
+   "description": "company",
+   "fields": [
+    "电子学"
+   ],
+   "products": [
+    "电子连接器"
+   ]
+  },
+  "APO.US": {
+   "name": "Apollo Global Management",
+   "cik": "0001858681",
+   "id": "Q619121",
+   "description": "American private equity firm",
+   "fields": [
+    "资产管理"
+   ],
+   "products": [
+    "私募股权基金"
+   ]
+  },
+  "APTV.US": {
+   "name": "Aptiv",
+   "cik": "0001521332",
+   "id": "Q643626",
+   "description": "automotive parts technology company",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": []
+  },
+  "ATO.US": {
+   "name": "Atmos Energy",
+   "cik": "0000731802",
+   "id": "Q4817084",
+   "description": "American energy company",
+   "fields": [],
+   "products": [
+    "天然气"
+   ]
+  },
+  "AVGO.US": {
+   "name": "Broadcom",
+   "cik": "0001730168",
+   "id": "Q790060",
+   "description": "美国半导体公司",
+   "fields": [
+    "半导体产业"
+   ],
+   "products": [
+    "半导体"
+   ]
+  },
+  "AVY.US": {
+   "name": "Avery Dennison",
+   "cik": "0000008818",
+   "id": "Q790650",
+   "description": "美国跨国公司",
+   "fields": [
+    "product packaging industry"
+   ],
+   "products": []
+  },
+  "AWK.US": {
+   "name": "American Water Works",
+   "cik": "0001410636",
+   "id": "Q467238",
+   "description": "company",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "水"
+   ]
+  },
+  "AXP.US": {
+   "name": "American Express",
+   "cik": "0000004962",
+   "id": "Q194360",
+   "description": "美国跨国金融服务公司",
+   "fields": [
+    "支付卡产业",
+    "金融服务"
+   ],
+   "products": []
+  },
+  "AZO.US": {
+   "name": "AutoZone",
+   "cik": "0000866787",
+   "id": "Q4826087",
+   "description": "retailer of aftermarket automotive parts",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": [
+    "汽车部件"
+   ]
+  },
+  "BA.US": {
+   "name": "Boeing",
+   "cik": "0000012927",
+   "id": "Q66",
+   "description": "美国飞机制造商",
+   "fields": [
+    "军火工业",
+    "天基经济",
+    "航天工业",
+    "航空产业",
+    "航空器建造"
+   ],
+   "products": [
+    "AH-64阿帕契直升机",
+    "C-17运输机",
+    "CH-47直升机",
+    "F-15鹰式战斗机",
+    "F/A-18黄蜂式战斗攻击机",
+    "P-8波赛顿海上巡逻机"
+   ]
+  },
+  "BAC.US": {
+   "name": "Bank of America",
+   "cik": "0000070858",
+   "id": "Q487907",
+   "description": "American multinational banking and financial services corporation",
+   "fields": [
+    "金融业",
+    "金融服务"
+   ],
+   "products": [
+    "保险",
+    "资产管理",
+    "金融信用",
+    "金融服务"
+   ]
+  },
+  "BALL.US": {
+   "name": "Ball Corporation",
+   "cik": "0000009389",
+   "id": "Q4034815",
+   "description": "American manufacturer of packaging materials",
+   "fields": [
+    "机械工程"
+   ],
+   "products": [
+    "Mason jar"
+   ]
+  },
+  "BAX.US": {
+   "name": "Baxter International",
+   "cik": "0000010456",
+   "id": "Q761965",
+   "description": "美国制药公司",
+   "fields": [
+    "医疗器械"
+   ],
+   "products": []
+  },
+  "BBY.US": {
+   "name": "Best Buy",
+   "cik": "0000764478",
+   "id": "Q533415",
+   "description": "美国消费电子零售商",
+   "fields": [
+    "零售"
+   ],
+   "products": [
+    "消费电子产品"
+   ]
+  },
+  "BDX.US": {
+   "name": "Becton Dickinson",
+   "cik": "0000010795",
+   "id": "Q813780",
+   "description": "American multinational medical technology company",
+   "fields": [
+    "生物技术"
+   ],
+   "products": []
+  },
+  "BF.B.US": {
+   "name": "Brown–Forman",
+   "cik": "0000014693",
+   "id": "Q392221",
+   "description": "American-owned spirit and wine producer and distributor",
+   "fields": [
+    "饮料产业"
+   ],
+   "products": []
+  },
+  "BIIB.US": {
+   "name": "Biogen",
+   "cik": "0000875045",
+   "id": "Q864338",
+   "description": "美国生物技术公司",
+   "fields": [
+    "医药产业"
+   ],
+   "products": []
+  },
+  "BKNG.US": {
+   "name": "Booking Holdings",
+   "cik": "0001075531",
+   "id": "Q18674747",
+   "description": "Online travel & related services company",
+   "fields": [
+    "travel industry"
+   ],
+   "products": [
+    "缤客"
+   ]
+  },
+  "BKR.US": {
+   "name": "Baker Hughes",
+   "cik": "0001701605",
+   "id": "Q804353",
+   "description": "energy technology company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": []
+  },
+  "BMY.US": {
+   "name": "Bristol Myers Squibb",
+   "cik": "0000014272",
+   "id": "Q266423",
+   "description": "美国跨国制药公司",
+   "fields": [
+    "医药产业"
+   ],
+   "products": []
+  },
+  "BR.US": {
+   "name": "Broadridge Financial Solutions",
+   "cik": "0001383312",
+   "id": "Q4972280",
+   "description": "American corporate services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": []
+  },
+  "BRK.B.US": {
+   "name": "Berkshire Hathaway",
+   "cik": "0001067983",
+   "id": "Q217583",
+   "description": "美国跨国企业集团控股公司",
+   "fields": [
+    "保险",
+    "综合企业",
+    "航空产业"
+   ],
+   "products": []
+  },
+  "BRO.US": {
+   "name": "Brown & Brown",
+   "cik": "0000079282",
+   "id": "Q4976010",
+   "description": "American insurance company",
+   "fields": [
+    "损害保险"
+   ],
+   "products": []
+  },
+  "BSX.US": {
+   "name": "Boston Scientific",
+   "cik": "0000885725",
+   "id": "Q894585",
+   "description": "美国跨国医疗器械制造商",
+   "fields": [
+    "interventional cardiology",
+    "介入性放射学",
+    "医疗器材",
+    "电生理学",
+    "神经刺激"
+   ],
+   "products": []
+  },
+  "BX.US": {
+   "name": "Blackstone Inc.",
+   "cik": "0001393818",
+   "id": "Q880942",
+   "description": "跨国公司",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "另类投资",
+    "私人股权投资"
+   ]
+  },
+  "C.US": {
+   "name": "Citigroup",
+   "cik": "0000831001",
+   "id": "Q219508",
+   "description": "总部位于美国纽约的金融投资集团",
+   "fields": [
+    "金融服务",
+    "银行"
+   ],
+   "products": [
+    "bank credit",
+    "保险"
+   ]
+  },
+  "CAH.US": {
+   "name": "Cardinal Health",
+   "cik": "0000721371",
+   "id": "Q902397",
+   "description": "Healthcare company",
+   "fields": [
+    "医疗卫生"
+   ],
+   "products": []
+  },
+  "CAT.US": {
+   "name": "Caterpillar Inc.",
+   "cik": "0000018230",
+   "id": "Q459965",
+   "description": "设计、制造、销售和销售机械和发动机的美国公司。",
+   "fields": [
+    "机械工程"
+   ],
+   "products": []
+  },
+  "CBRE.US": {
+   "name": "CBRE Group",
+   "cik": "0001138118",
+   "id": "Q1023013",
+   "description": "company",
+   "fields": [
+    "real estate industry"
+   ],
+   "products": [
+    "商业不动产"
+   ]
+  },
+  "CCL.US": {
+   "name": "Carnival Corporation",
+   "cik": "0000815097",
+   "id": "Q1044059",
+   "description": "总部位于美国佛罗里达州的跨国企业，为全球最大的邮轮公司",
+   "fields": [],
+   "products": []
+  },
+  "CDNS.US": {
+   "name": "Cadence Design Systems",
+   "cik": "0000813672",
+   "id": "Q608776",
+   "description": "美国公司",
+   "fields": [
+    "软件产业"
+   ],
+   "products": []
+  },
+  "CDW.US": {
+   "name": "CDW Corporation",
+   "cik": "0001402057",
+   "id": "Q1023155",
+   "description": "company",
+   "fields": [
+    "B2B"
+   ],
+   "products": [
+    "软件"
+   ]
+  },
+  "CF.US": {
+   "name": "CF Industries",
+   "cik": "0001324404",
+   "id": "Q905806",
+   "description": "North American manufacturer and distributor of agricultural fertilizers",
+   "fields": [
+    "化学工业"
+   ],
+   "products": [
+    "肥料"
+   ]
+  },
+  "CFG.US": {
+   "name": "Citizens Financial Group",
+   "cik": "0000759944",
+   "id": "Q5122694",
+   "description": "American bank headquartered in Providence, Rhode Island",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "金融服务"
+   ]
+  },
+  "CHD.US": {
+   "name": "Church & Dwight",
+   "cik": "0000313927",
+   "id": "Q5116536",
+   "description": "American consumer goods company",
+   "fields": [
+    "快速消费品"
+   ],
+   "products": [
+    "洗衣剂"
+   ]
+  },
+  "CHRW.US": {
+   "name": "C.H. Robinson",
+   "cik": "0001043277",
+   "id": "Q931200",
+   "description": "American transportation and logistics company",
+   "fields": [
+    "物流"
+   ],
+   "products": []
+  },
+  "CHTR.US": {
+   "name": "Charter Communications",
+   "cik": "0001091667",
+   "id": "Q2961234",
+   "description": "American cable services provider",
+   "fields": [
+    "电信业"
+   ],
+   "products": [
+    "有线电视"
+   ]
+  },
+  "CI.US": {
+   "name": "Cigna",
+   "cik": "0001739940",
+   "id": "Q642271",
+   "description": "美国医疗保健公司",
+   "fields": [
+    "保健管理"
+   ],
+   "products": [
+    "医疗保险"
+   ]
+  },
+  "CINF.US": {
+   "name": "Cincinnati Financial",
+   "cik": "0000020286",
+   "id": "Q5120253",
+   "description": "US holding company",
+   "fields": [
+    "保险"
+   ],
+   "products": []
+  },
+  "CL.US": {
+   "name": "Colgate-Palmolive",
+   "cik": "0000021665",
+   "id": "Q609466",
+   "description": "美国跨国消费品公司",
+   "fields": [
+    "个人护理"
+   ],
+   "products": [
+    "漱口水",
+    "牙刷",
+    "牙膏"
+   ]
+  },
+  "CLX.US": {
+   "name": "Clorox",
+   "cik": "0000021076",
+   "id": "Q910368",
+   "description": "American worldwide manufacturer and marketer of consumer and professional products",
+   "fields": [
+    "食品产业"
+   ],
+   "products": []
+  },
+  "CMCSA.US": {
+   "name": "Comcast",
+   "cik": "0001166691",
+   "id": "Q1113804",
+   "description": "American multinational telecommunications conglomerate",
+   "fields": [
+    "电信业"
+   ],
+   "products": [
+    "有线电视"
+   ]
+  },
+  "CME.US": {
+   "name": "CME Group",
+   "cik": "0001156375",
+   "id": "Q1023876",
+   "description": "futures company and one of the largest options and futures exchanges, located in Chicago, Illinois, United States",
+   "fields": [
+    "金融"
+   ],
+   "products": []
+  },
+  "CMG.US": {
+   "name": "Chipotle Mexican Grill",
+   "cik": "0001058090",
+   "id": "Q465751",
+   "description": "美国连锁快餐店墨西哥餐厅",
+   "fields": [
+    "快餐"
+   ],
+   "products": [
+    "德墨料理"
+   ]
+  },
+  "CMI.US": {
+   "name": "Cummins",
+   "cik": "0000026172",
+   "id": "Q173476",
+   "description": "美国发动机生产商",
+   "fields": [
+    "机械工业"
+   ],
+   "products": []
+  },
+  "CMS.US": {
+   "name": "CMS Energy",
+   "cik": "0000811156",
+   "id": "Q5013012",
+   "description": "electric and gas company in Jackson, Michigan, US",
+   "fields": [],
+   "products": [
+    "电"
+   ]
+  },
+  "CNC.US": {
+   "name": "Centene Corporation",
+   "cik": "0001071739",
+   "id": "Q5059102",
+   "description": "American multinational healthcare company",
+   "fields": [
+    "医疗卫生"
+   ],
+   "products": []
+  },
+  "CNP.US": {
+   "name": "CenterPoint Energy",
+   "cik": "0001130310",
+   "id": "Q1053560",
+   "description": "electric and natural gas utility",
+   "fields": [
+    "发电"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "COF.US": {
+   "name": "Capital One",
+   "cik": "0000927628",
+   "id": "Q1034654",
+   "description": "美国金融控股公司",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "零售银行"
+   ]
+  },
+  "COHR.US": {
+   "name": "Coherent Corp.",
+   "cik": "0000820318",
+   "id": "Q15109887",
+   "description": "American technology company",
+   "fields": [],
+   "products": []
+  },
+  "COIN.US": {
+   "name": "Coinbase",
+   "cik": "0001679788",
+   "id": "Q16972754",
+   "description": "American company that operates a cryptocurrency exchange platform",
+   "fields": [
+    "cryptocurrency industry",
+    "加密货币交易所",
+    "比特币",
+    "金融科技"
+   ],
+   "products": [
+    "加密货币"
+   ]
+  },
+  "COO.US": {
+   "name": "Cooper Companies (The)",
+   "cik": "0000711404",
+   "id": "Q1129792",
+   "description": "global medical device company",
+   "fields": [
+    "医疗器材"
+   ],
+   "products": []
+  },
+  "COP.US": {
+   "name": "ConocoPhillips",
+   "cik": "0001163165",
+   "id": "Q214763",
+   "description": "American oil and gas company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "汽油"
+   ]
+  },
+  "COR.US": {
+   "name": "Cencora",
+   "cik": "0001140859",
+   "id": "Q470156",
+   "description": "US drug wholesale company company",
+   "fields": [
+    "医药产业"
+   ],
+   "products": [
+    "医疗药物"
+   ]
+  },
+  "COST.US": {
+   "name": "Costco",
+   "cik": "0000909832",
+   "id": "Q715583",
+   "description": "美国跨国量贩企业，经营连锁会员仓储俱乐部",
+   "fields": [
+    "零售"
+   ],
+   "products": [
+    "现购自运"
+   ]
+  },
+  "CPAY.US": {
+   "name": "Corpay",
+   "cik": "0001175454",
+   "id": "Q16838618",
+   "description": "Global spend management company",
+   "fields": [
+    "金融服务",
+    "金融科技"
+   ],
+   "products": [
+    "Expense management",
+    "Procure-to-pay",
+    "corporate travel management",
+    "travel management company",
+    "virtual card",
+    "信用卡"
+   ]
+  },
+  "CPRT.US": {
+   "name": "Copart",
+   "cik": "0000900075",
+   "id": "Q16951448",
+   "description": "online vehicle auction",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": []
+  },
+  "CPT.US": {
+   "name": "Camden Property Trust",
+   "cik": "0000906345",
+   "id": "Q5025803",
+   "description": "real estate investment trust",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "公寓"
+   ]
+  },
+  "CRH.US": {
+   "name": "CRH plc",
+   "cik": "0000849395",
+   "id": "Q1053299",
+   "description": "爱尔兰建筑材料公司",
+   "fields": [
+    "建筑材料"
+   ],
+   "products": [
+    "建筑材料",
+    "水泥"
+   ]
+  },
+  "CRL.US": {
+   "name": "Charles River Laboratories",
+   "cik": "0001100682",
+   "id": "Q5082076",
+   "description": "major US biomedical company",
+   "fields": [],
+   "products": []
+  },
+  "CRM.US": {
+   "name": "Salesforce",
+   "cik": "0001108524",
+   "id": "Q941127",
+   "description": "American cloud-based software company",
+   "fields": [
+    "云端运算",
+    "企业级软件",
+    "客户关系管理",
+    "智能代理",
+    "电子邮件行销"
+   ],
+   "products": [
+    "B2B e-commerce",
+    "Freemium software",
+    "Heroku",
+    "Salesforce",
+    "Small business software",
+    "customer data platform"
+   ]
+  },
+  "CRWD.US": {
+   "name": "CrowdStrike",
+   "cik": "0001535527",
+   "id": "Q24890758",
+   "description": "American cybersecurity technology company",
+   "fields": [
+    "计算机安全"
+   ],
+   "products": []
+  },
+  "CSCO.US": {
+   "name": "Cisco",
+   "cik": "0000858877",
+   "id": "Q173395",
+   "description": "美国跨国科技公司",
+   "fields": [
+    "基础设施平台",
+    "电信业",
+    "网路硬体"
+   ],
+   "products": [
+    "CMTS",
+    "住宅网关",
+    "数位视讯转换盒",
+    "无线接取器",
+    "缆线数据机",
+    "网路交换器"
+   ]
+  },
+  "CSGP.US": {
+   "name": "CoStar Group",
+   "cik": "0001057352",
+   "id": "Q16988748",
+   "description": "美国科技公司",
+   "fields": [
+    "real estate industry",
+    "住宅不动产",
+    "信息技术",
+    "商业不动产"
+   ],
+   "products": []
+  },
+  "CSX.US": {
+   "name": "CSX Corporation",
+   "cik": "0000277948",
+   "id": "Q1024454",
+   "description": "American holding company focused on rail transportation and real estate in North America, among other industries",
+   "fields": [
+    "铁路运输"
+   ],
+   "products": []
+  },
+  "CTAS.US": {
+   "name": "Cintas",
+   "cik": "0000723254",
+   "id": "Q1092571",
+   "description": "American business services providing uniforms, safety, hygiene and more",
+   "fields": [
+    "第三产业"
+   ],
+   "products": []
+  },
+  "CTSH.US": {
+   "name": "Cognizant",
+   "cik": "0001058290",
+   "id": "Q1107035",
+   "description": "American multinational information technology",
+   "fields": [
+    "consulting industry",
+    "信息技术产业"
+   ],
+   "products": []
+  },
+  "CVS.US": {
+   "name": "CVS Health",
+   "cik": "0000064803",
+   "id": "Q624375",
+   "description": "company",
+   "fields": [
+    "零售"
+   ],
+   "products": [
+    "医疗保险"
+   ]
+  },
+  "CVX.US": {
+   "name": "Chevron Corporation",
+   "cik": "0000093410",
+   "id": "Q319642",
+   "description": "总部位于美国加州圣拉蒙市的跨国能源公司",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "lithium grease"
+   ]
+  },
+  "D.US": {
+   "name": "Dominion Energy",
+   "cik": "0000715957",
+   "id": "Q677464",
+   "description": "company",
+   "fields": [
+    "能源工业"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "DAL.US": {
+   "name": "Delta Air Lines",
+   "cik": "0000027904",
+   "id": "Q188920",
+   "description": "美国航空公司",
+   "fields": [
+    "空中交通",
+    "航空"
+   ],
+   "products": []
+  },
+  "DASH.US": {
+   "name": "DoorDash",
+   "cik": "0001792789",
+   "id": "Q20714323",
+   "description": "美国网上订餐公司",
+   "fields": [
+    "外送",
+    "物流"
+   ],
+   "products": []
+  },
+  "DD.US": {
+   "name": "DuPont",
+   "cik": "0001666700",
+   "id": "Q221062",
+   "description": "美国化学公司",
+   "fields": [
+    "化学工业"
+   ],
+   "products": []
+  },
+  "DDOG.US": {
+   "name": "Datadog",
+   "cik": "0001561550",
+   "id": "Q16248637",
+   "description": "US IT company",
+   "fields": [
+    "IT performance management"
+   ],
+   "products": []
+  },
+  "DE.US": {
+   "name": "Deere & Company",
+   "cik": "0000315189",
+   "id": "Q496302",
+   "description": "美国公司",
+   "fields": [
+    "机械工业"
+   ],
+   "products": [
+    "伸缩臂叉装机",
+    "平地机",
+    "拖拉机",
+    "挖土机",
+    "柴油引擎",
+    "滑移装载机"
+   ]
+  },
+  "DELL.US": {
+   "name": "Dell Technologies",
+   "cik": "0001571996",
+   "id": "Q27500963",
+   "description": "American multinational technology company",
+   "fields": [
+    "信息技术"
+   ],
+   "products": [
+    "硬件",
+    "网路硬体"
+   ]
+  },
+  "DG.US": {
+   "name": "Dollar General",
+   "cik": "0000029534",
+   "id": "Q145168",
+   "description": "discount variety store chain in the USA",
+   "fields": [
+    "零售"
+   ],
+   "products": []
+  },
+  "DGX.US": {
+   "name": "Quest Diagnostics",
+   "cik": "0001022079",
+   "id": "Q7271456",
+   "description": "medical research company",
+   "fields": [
+    "医疗卫生"
+   ],
+   "products": []
+  },
+  "DHI.US": {
+   "name": "D. R. Horton",
+   "cik": "0000882184",
+   "id": "Q5203782",
+   "description": "U.S, homebuilding company",
+   "fields": [
+    "建筑施工"
+   ],
+   "products": []
+  },
+  "DHR.US": {
+   "name": "Danaher Corporation",
+   "cik": "0000313616",
+   "id": "Q1159256",
+   "description": "American conglomerate",
+   "fields": [
+    "综合企业"
+   ],
+   "products": []
+  },
+  "DIS.US": {
+   "name": "Walt Disney Company (The)",
+   "cik": "0001744489",
+   "id": "Q7414",
+   "description": "美国多元化跨国大众传媒公司",
+   "fields": [
+    "休闲产业",
+    "动画",
+    "娱乐产业",
+    "媒体产业",
+    "游乐园"
+   ],
+   "products": [
+    "video game",
+    "广播",
+    "软件",
+    "音乐"
+   ]
+  },
+  "DLR.US": {
+   "name": "Digital Realty",
+   "cik": "0001297996",
+   "id": "Q5275969",
+   "description": "American datacenter company",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "数据中心"
+   ]
+  },
+  "DLTR.US": {
+   "name": "Dollar Tree",
+   "cik": "0000935703",
+   "id": "Q5289230",
+   "description": "美国折扣店公司",
+   "fields": [
+    "零售"
+   ],
+   "products": []
+  },
+  "DOC.US": {
+   "name": "Healthpeak Properties",
+   "cik": "0000765880",
+   "id": "Q16975567",
+   "description": "real estate investment trust",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "DOV.US": {
+   "name": "Dover Corporation",
+   "cik": "0000029905",
+   "id": "Q16974527",
+   "description": "American conglomerate manufacturer of industrial products",
+   "fields": [
+    "机械工程"
+   ],
+   "products": []
+  },
+  "DOW.US": {
+   "name": "Dow Inc.",
+   "cik": "0001751788",
+   "id": "Q62739842",
+   "description": "American chemical company",
+   "fields": [
+    "化学工业"
+   ],
+   "products": []
+  },
+  "DPZ.US": {
+   "name": "Domino's",
+   "cik": "0001286681",
+   "id": "Q839466",
+   "description": "一家上市公司",
+   "fields": [
+    "餐饮业",
+    "餐馆"
+   ],
+   "products": [
+    "比萨饼"
+   ]
+  },
+  "DRI.US": {
+   "name": "Darden Restaurants",
+   "cik": "0000940944",
+   "id": "Q742196",
+   "description": "American multi-brand restaurant operator",
+   "fields": [
+    "系统餐饮"
+   ],
+   "products": []
+  },
+  "DTE.US": {
+   "name": "DTE Energy",
+   "cik": "0000936340",
+   "id": "Q5206232",
+   "description": "energy company based in Detroit",
+   "fields": [
+    "能源工业"
+   ],
+   "products": []
+  },
+  "DUK.US": {
+   "name": "Duke Energy",
+   "cik": "0001326160",
+   "id": "Q1264404",
+   "description": "American electric power and natural gas holding company",
+   "fields": [
+    "发电",
+    "能源供应"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "DVA.US": {
+   "name": "DaVita",
+   "cik": "0000927066",
+   "id": "Q5207184",
+   "description": "renal dialysis center chain based in the United States",
+   "fields": [
+    "医疗产业"
+   ],
+   "products": []
+  },
+  "DVN.US": {
+   "name": "Devon Energy",
+   "cik": "0001090012",
+   "id": "Q1206980",
+   "description": "company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "石油"
+   ]
+  },
+  "DXCM.US": {
+   "name": "Dexcom",
+   "cik": "0001093557",
+   "id": "Q15109865",
+   "description": "company that develops, manufactures and distributes continuous glucose monitoring systems",
+   "fields": [],
+   "products": [
+    "医疗器材",
+    "感应器"
+   ]
+  },
+  "EBAY.US": {
+   "name": "eBay Inc.",
+   "cik": "0001065088",
+   "id": "Q58024",
+   "description": "美国跨国网络公司",
+   "fields": [
+    "电子商务",
+    "零售"
+   ],
+   "products": []
+  },
+  "ECL.US": {
+   "name": "Ecolab",
+   "cik": "0000031462",
+   "id": "Q1282031",
+   "description": "American global provider of water, hygiene and energy technologies",
+   "fields": [
+    "综合企业"
+   ],
+   "products": []
+  },
+  "ED.US": {
+   "name": "Consolidated Edison",
+   "cik": "0001047862",
+   "id": "Q1127536",
+   "description": "energy company in the United States",
+   "fields": [
+    "能源工业"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "EFX.US": {
+   "name": "Equifax",
+   "cik": "0000033185",
+   "id": "Q5384453",
+   "description": "consumer credit reporting agency",
+   "fields": [],
+   "products": []
+  },
+  "EIX.US": {
+   "name": "Edison International",
+   "cik": "0000827052",
+   "id": "Q662095",
+   "description": "public utility holding company",
+   "fields": [
+    "发电"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "ELV.US": {
+   "name": "Elevance Health",
+   "cik": "0001156039",
+   "id": "Q677488",
+   "description": "American healthcare company",
+   "fields": [
+    "医疗保险"
+   ],
+   "products": [
+    "医疗保险"
+   ]
+  },
+  "EMR.US": {
+   "name": "Emerson Electric",
+   "cik": "0000032604",
+   "id": "Q1335585",
+   "description": "American multinational corporation",
+   "fields": [
+    "电气工业"
+   ],
+   "products": []
+  },
+  "EOG.US": {
+   "name": "EOG Resources",
+   "cik": "0000821189",
+   "id": "Q1275577",
+   "description": "American oil and natural gas company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "天然气",
+    "石油"
+   ]
+  },
+  "EQIX.US": {
+   "name": "Equinix",
+   "cik": "0001101239",
+   "id": "Q851641",
+   "description": "data center and colocation infrastructure provider",
+   "fields": [
+    "互联网"
+   ],
+   "products": [
+    "数据中心"
+   ]
+  },
+  "ES.US": {
+   "name": "Eversource Energy",
+   "cik": "0000072741",
+   "id": "Q3344199",
+   "description": "publicly traded, Fortune 500 energy company",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "ESS.US": {
+   "name": "Essex Property Trust",
+   "cik": "0000920522",
+   "id": "Q27964091",
+   "description": "American Real Estate Investment Trusts",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "公寓"
+   ]
+  },
+  "ETN.US": {
+   "name": "Eaton Corporation",
+   "cik": "0001551182",
+   "id": "Q48872",
+   "description": "multinational power management company",
+   "fields": [
+    "制造业"
+   ],
+   "products": []
+  },
+  "ETR.US": {
+   "name": "Entergy",
+   "cik": "0000065984",
+   "id": "Q1344587",
+   "description": "American energy company",
+   "fields": [
+    "energy company"
+   ],
+   "products": []
+  },
+  "EVRG.US": {
+   "name": "Evergy",
+   "cik": "0001711269",
+   "id": "Q7987107",
+   "description": "United States utility company",
+   "fields": [
+    "公共供电"
+   ],
+   "products": [
+    "发电"
+   ]
+  },
+  "EW.US": {
+   "name": "Edwards Lifesciences",
+   "cik": "0001099800",
+   "id": "Q16966841",
+   "description": "American medical technology company",
+   "fields": [
+    "医疗器材"
+   ],
+   "products": []
+  },
+  "EXC.US": {
+   "name": "Exelon",
+   "cik": "0001109357",
+   "id": "Q1383669",
+   "description": "energy company headquartered in Chicago",
+   "fields": [
+    "能源工业"
+   ],
+   "products": [
+    "电功率"
+   ]
+  },
+  "EXE.US": {
+   "name": "Expand Energy",
+   "cik": "0000895126",
+   "id": "Q2962826",
+   "description": "American energy company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "石油"
+   ]
+  },
+  "EXPD.US": {
+   "name": "Expeditors International",
+   "cik": "0000746515",
+   "id": "Q1384324",
+   "description": "American worldwide logistics and freight forwarding company",
+   "fields": [
+    "物流"
+   ],
+   "products": []
+  },
+  "EXPE.US": {
+   "name": "Expedia Group",
+   "cik": "0001324424",
+   "id": "Q8085893",
+   "description": "American-based parent company to several global online travel brands",
+   "fields": [
+    "旅游科技"
+   ],
+   "products": []
+  },
+  "EXR.US": {
+   "name": "Extra Space Storage",
+   "cik": "0001289490",
+   "id": "Q5422162",
+   "description": "American self-storage company",
+   "fields": [
+    "迷你自存仓"
+   ],
+   "products": [
+    "迷你自存仓"
+   ]
+  },
+  "F.US": {
+   "name": "Ford Motor Company",
+   "cik": "0000037996",
+   "id": "Q44294",
+   "description": "美国汽车制造商",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": [
+    "卡车",
+    "载客汽车"
+   ]
+  },
+  "FANG.US": {
+   "name": "Diamondback Energy",
+   "cik": "0001539838",
+   "id": "Q65091423",
+   "description": "U.S. energy company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "石油"
+   ]
+  },
+  "FAST.US": {
+   "name": "Fastenal",
+   "cik": "0000815556",
+   "id": "Q3067119",
+   "description": "美国公司",
+   "fields": [],
+   "products": []
+  },
+  "FCX.US": {
+   "name": "Freeport-McMoRan",
+   "cik": "0000831259",
+   "id": "Q1453620",
+   "description": "总部位于美国亚利桑纳州凤凰城的跨国矿业公司",
+   "fields": [
+    "采矿业"
+   ],
+   "products": []
+  },
+  "FDS.US": {
+   "name": "FactSet",
+   "cik": "0001013237",
+   "id": "Q1885491",
+   "description": "American financial data company",
+   "fields": [
+    "软件产业"
+   ],
+   "products": []
+  },
+  "FDX.US": {
+   "name": "FedEx",
+   "cik": "0001048911",
+   "id": "Q459477",
+   "description": "美国快递公司",
+   "fields": [
+    "交通运输业",
+    "物流"
+   ],
+   "products": [
+    "特快专递"
+   ]
+  },
+  "FE.US": {
+   "name": "FirstEnergy",
+   "cik": "0001031296",
+   "id": "Q1419248",
+   "description": "electric utility headquartered in Akron, Ohio",
+   "fields": [
+    "公共供电"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "FFIV.US": {
+   "name": "F5, Inc.",
+   "cik": "0001048695",
+   "id": "Q3029296",
+   "description": "Multi-cloud cybersecurity and application delivery company",
+   "fields": [
+    "技术"
+   ],
+   "products": [
+    "计算机网络"
+   ]
+  },
+  "FIS.US": {
+   "name": "Fidelity National Information Services",
+   "cik": "0001136893",
+   "id": "Q1411295",
+   "description": "company",
+   "fields": [
+    "金融科技"
+   ],
+   "products": []
+  },
+  "FITB.US": {
+   "name": "Fifth Third Bancorp",
+   "cik": "0000035527",
+   "id": "Q130624258",
+   "description": "American bank holding company",
+   "fields": [],
+   "products": []
+  },
+  "FIX.US": {
+   "name": "Comfort Systems USA",
+   "cik": "0001035983",
+   "id": "Q5151691",
+   "description": "American HVAC company",
+   "fields": [
+    "暖通空调"
+   ],
+   "products": []
+  },
+  "FLEX.US": {
+   "name": "Flex Ltd.",
+   "cik": "0000866374",
+   "id": "Q1140680",
+   "description": "Singaporean–American multinational electronics manufacturing company",
+   "fields": [
+    "电子学"
+   ],
+   "products": []
+  },
+  "FOX.US": {
+   "name": "Fox Corporation (Class B)",
+   "cik": "0001754301",
+   "id": "Q60238941",
+   "description": "美国媒体公司",
+   "fields": [
+    "媒体产业"
+   ],
+   "products": []
+  },
+  "FOXA.US": {
+   "name": "Fox Corporation (Class A)",
+   "cik": "0001754301",
+   "id": "Q60238941",
+   "description": "美国媒体公司",
+   "fields": [
+    "媒体产业"
+   ],
+   "products": []
+  },
+  "FRT.US": {
+   "name": "Federal Realty Investment Trust",
+   "cik": "0000034903",
+   "id": "Q27988152",
+   "description": "Real Estate Investment Trust in the United States",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "商场"
+   ]
+  },
+  "FSLR.US": {
+   "name": "First Solar",
+   "cik": "0001274494",
+   "id": "Q1138888",
+   "description": "American company dedicated to the production of photovoltaic modules",
+   "fields": [
+    "Natur-Aktien-Index",
+    "太阳能光伏"
+   ],
+   "products": []
+  },
+  "FTNT.US": {
+   "name": "Fortinet",
+   "cik": "0001262039",
+   "id": "Q2749364",
+   "description": "network security corporation",
+   "fields": [
+    "计算机安全"
+   ],
+   "products": [
+    "网路硬体",
+    "软件"
+   ]
+  },
+  "FTV.US": {
+   "name": "Fortive",
+   "cik": "0001659166",
+   "id": "Q27919383",
+   "description": "industrial conglomerate company",
+   "fields": [],
+   "products": []
+  },
+  "GD.US": {
+   "name": "General Dynamics",
+   "cik": "0000040533",
+   "id": "Q502940",
+   "description": "American aerospace and defense manufacturing conglomerate",
+   "fields": [
+    "国防工业",
+    "机械工程",
+    "航空航天工业",
+    "造船"
+   ],
+   "products": []
+  },
+  "GE.US": {
+   "name": "GE Aerospace",
+   "cik": "0000040545",
+   "id": "Q1485061",
+   "description": "American aircraft engine supplier",
+   "fields": [
+    "航空航天工业"
+   ],
+   "products": [
+    "喷气发动机"
+   ]
+  },
+  "GILD.US": {
+   "name": "Gilead Sciences",
+   "cik": "0000882095",
+   "id": "Q663596",
+   "description": "American biopharmaceutical company",
+   "fields": [
+    "医药产业"
+   ],
+   "products": [
+    "AmBisome",
+    "Atripla",
+    "Cayston",
+    "Complera",
+    "Descovy",
+    "Emtriva"
+   ]
+  },
+  "GIS.US": {
+   "name": "General Mills",
+   "cik": "0000040704",
+   "id": "Q629998",
+   "description": "American consumer goods manufacturer",
+   "fields": [
+    "食品产业"
+   ],
+   "products": [
+    "谷类早餐"
+   ]
+  },
+  "GL.US": {
+   "name": "Globe Life",
+   "cik": "0000320335",
+   "id": "Q7825574",
+   "description": "American financial services company",
+   "fields": [
+    "人寿保险",
+    "金融业"
+   ],
+   "products": []
+  },
+  "GLW.US": {
+   "name": "Corning Inc.",
+   "cik": "0000024741",
+   "id": "Q5842736",
+   "description": "American manufacturer of glass & ceramics",
+   "fields": [
+    "制造业",
+    "生物技术"
+   ],
+   "products": []
+  },
+  "GM.US": {
+   "name": "General Motors",
+   "cik": "0001467858",
+   "id": "Q81965",
+   "description": "美国汽车公司",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": [
+    "汽车"
+   ]
+  },
+  "GNRC.US": {
+   "name": "Generac",
+   "cik": "0001474735",
+   "id": "Q5531627",
+   "description": "American industrial company",
+   "fields": [
+    "制造业"
+   ],
+   "products": []
+  },
+  "GOOG.US": {
+   "name": "Alphabet Inc. (Class C)",
+   "cik": "0001652044",
+   "id": "Q20800404",
+   "description": "Google创建的美国持股公司和企业集团",
+   "fields": [
+    "信息技术"
+   ],
+   "products": []
+  },
+  "GOOGL.US": {
+   "name": "Alphabet Inc. (Class A)",
+   "cik": "0001652044",
+   "id": "Q20800404",
+   "description": "Google创建的美国持股公司和企业集团",
+   "fields": [
+    "信息技术"
+   ],
+   "products": []
+  },
+  "GPC.US": {
+   "name": "Genuine Parts Company",
+   "cik": "0000040987",
+   "id": "Q5533818",
+   "description": "auto/industrial/electronic parts",
+   "fields": [],
+   "products": []
+  },
+  "GPN.US": {
+   "name": "Global Payments",
+   "cik": "0001123360",
+   "id": "Q5570544",
+   "description": "American technology company",
+   "fields": [],
+   "products": []
+  },
+  "GRMN.US": {
+   "name": "Garmin",
+   "cik": "0001121788",
+   "id": "Q30338591",
+   "description": "parent company of the Garmin group",
+   "fields": [],
+   "products": []
+  },
+  "GS.US": {
+   "name": "Goldman Sachs",
+   "cik": "0000886982",
+   "id": "Q193326",
+   "description": "美国跨国投资银行与金融服务企业",
+   "fields": [
+    "金融业",
+    "金融服务"
+   ],
+   "products": [
+    "投资银行",
+    "资产管理"
+   ]
+  },
+  "GWW.US": {
+   "name": "W. W. Grainger",
+   "cik": "0000277135",
+   "id": "Q1627894",
+   "description": "American industrial supply company",
+   "fields": [],
+   "products": []
+  },
+  "HAL.US": {
+   "name": "Halliburton",
+   "cik": "0000045012",
+   "id": "Q656165",
+   "description": "美国的跨国公司",
+   "fields": [
+    "石油"
+   ],
+   "products": []
+  },
+  "HAS.US": {
+   "name": "Hasbro",
+   "cik": "0000046080",
+   "id": "Q501476",
+   "description": "美国公司",
+   "fields": [
+    "游戏产业"
+   ],
+   "products": [
+    "Tactical role-playing game",
+    "卡片游戏",
+    "图版游戏",
+    "战争游戏",
+    "玩具",
+    "电子游戏"
+   ]
+  },
+  "HBAN.US": {
+   "name": "Huntington Bancshares",
+   "cik": "0000049196",
+   "id": "Q798819",
+   "description": "银行控股公司总部设在俄亥俄州",
+   "fields": [
+    "金融服务",
+    "银行业"
+   ],
+   "products": []
+  },
+  "HCA.US": {
+   "name": "HCA Healthcare",
+   "cik": "0000860730",
+   "id": "Q1630431",
+   "description": "American healthcare facilities company",
+   "fields": [
+    "医疗卫生"
+   ],
+   "products": []
+  },
+  "HD.US": {
+   "name": "Home Depot (The)",
+   "cik": "0000354950",
+   "id": "Q864407",
+   "description": "美国家庭装饰与建材零售商",
+   "fields": [
+    "五金店",
+    "零售"
+   ],
+   "products": [
+    "家用电器"
+   ]
+  },
+  "HII.US": {
+   "name": "Huntington Ingalls Industries",
+   "cik": "0001501585",
+   "id": "Q7257522",
+   "description": "American shipbuilding company",
+   "fields": [
+    "造船"
+   ],
+   "products": []
+  },
+  "HLT.US": {
+   "name": "Hilton Worldwide",
+   "cik": "0001585689",
+   "id": "Q1057464",
+   "description": "总部位于美国维吉尼亚州泰森斯的跨国酒店集团",
+   "fields": [
+    "接待业"
+   ],
+   "products": [
+    "加盟连锁",
+    "度假村",
+    "饭店"
+   ]
+  },
+  "HON.US": {
+   "name": "Honeywell Technologies",
+   "cik": "0000773840",
+   "id": "Q898208",
+   "description": "跨国企业集团",
+   "fields": [
+    "供应链",
+    "制造业",
+    "化学工业",
+    "医疗产业",
+    "工业安全"
+   ],
+   "products": []
+  },
+  "HOOD.US": {
+   "name": "Robinhood Markets",
+   "cik": "0001783879",
+   "id": "Q18155123",
+   "description": "American financial services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": []
+  },
+  "HPE.US": {
+   "name": "Hewlett Packard Enterprise",
+   "cik": "0001645590",
+   "id": "Q19923099",
+   "description": "美国信息技术公司",
+   "fields": [
+    "信息技术产业",
+    "情报・通讯业",
+    "计算机硬件行业",
+    "软件产业"
+   ],
+   "products": [
+    "server computer",
+    "云端运算",
+    "存储区域网络",
+    "网路硬体",
+    "网路附加储存",
+    "超级计算机"
+   ]
+  },
+  "HRL.US": {
+   "name": "Hormel Foods",
+   "cik": "0000048465",
+   "id": "Q1454852",
+   "description": "American food processing company",
+   "fields": [
+    "食品加工"
+   ],
+   "products": [
+    "午餐肉"
+   ]
+  },
+  "HSIC.US": {
+   "name": "Henry Schein",
+   "cik": "0001000228",
+   "id": "Q905086",
+   "description": "American distributor of health care products and services",
+   "fields": [],
+   "products": []
+  },
+  "HST.US": {
+   "name": "Host Hotels & Resorts",
+   "cik": "0001070750",
+   "id": "Q1630559",
+   "description": "international hotel company in Bethesda, Maryland, United States",
+   "fields": [
+    "旅店业"
+   ],
+   "products": []
+  },
+  "HSY.US": {
+   "name": "Hershey Company (The)",
+   "cik": "0000047111",
+   "id": "Q1056637",
+   "description": "美国巧克力制造商",
+   "fields": [],
+   "products": []
+  },
+  "HUBB.US": {
+   "name": "Hubbell Incorporated",
+   "cik": "0000048898",
+   "id": "Q21036456",
+   "description": "electric and electronic products manufacturer",
+   "fields": [
+    "电子工业"
+   ],
+   "products": [
+    "electrical components"
+   ]
+  },
+  "HUM.US": {
+   "name": "Humana",
+   "cik": "0000049071",
+   "id": "Q910866",
+   "description": "American managed health care company",
+   "fields": [
+    "保险业"
+   ],
+   "products": []
+  },
+  "HWM.US": {
+   "name": "Howmet Aerospace",
+   "cik": "0000004281",
+   "id": "Q25104597",
+   "description": "American industrial company",
+   "fields": [
+    "航空航天工业"
+   ],
+   "products": []
+  },
+  "ICE.US": {
+   "name": "Intercontinental Exchange",
+   "cik": "0001571949",
+   "id": "Q841458",
+   "description": "financial company based in Atlanta, Georgia",
+   "fields": [],
+   "products": []
+  },
+  "IDXX.US": {
+   "name": "Idexx Laboratories",
+   "cik": "0000874716",
+   "id": "Q1758392",
+   "description": "American multinational corporation",
+   "fields": [
+    "医疗卫生"
+   ],
+   "products": []
+  },
+  "IEX.US": {
+   "name": "IDEX Corporation",
+   "cik": "0000832101",
+   "id": "Q5970002",
+   "description": "publicly listed company that makes fluidics systems and specialty engineered products",
+   "fields": [
+    "制造业"
+   ],
+   "products": [
+    "浮子"
+   ]
+  },
+  "IFF.US": {
+   "name": "International Flavors & Fragrances",
+   "cik": "0000051253",
+   "id": "Q1666568",
+   "description": "American corporation which produces flavors and fragrances",
+   "fields": [
+    "特用化学品"
+   ],
+   "products": [
+    "香料"
+   ]
+  },
+  "ILMN.US": {
+   "name": "Illumina, Inc.",
+   "cik": "0001110803",
+   "id": "Q2068984",
+   "description": "开发遗传变异分析系统的美国公司",
+   "fields": [
+    "生物技术"
+   ],
+   "products": [
+    "NovaSeq 6000",
+    "NovaSeq X",
+    "NovaSeq X Plus"
+   ]
+  },
+  "INCY.US": {
+   "name": "Incyte",
+   "cik": "0000879169",
+   "id": "Q6015591",
+   "description": "American pharmaceutical company",
+   "fields": [
+    "医药产业"
+   ],
+   "products": []
+  },
+  "INTC.US": {
+   "name": "Intel",
+   "cik": "0000050863",
+   "id": "Q248",
+   "description": "美国跨国半导体生产公司",
+   "fields": [
+    "半导体产业",
+    "电气工业"
+   ],
+   "products": []
+  },
+  "INTU.US": {
+   "name": "Intuit",
+   "cik": "0000896878",
+   "id": "Q1318848",
+   "description": "American business that specializes in financial software",
+   "fields": [
+    "企业级软件"
+   ],
+   "products": [
+    "QuickBooks",
+    "TurboTax"
+   ]
+  },
+  "IP.US": {
+   "name": "International Paper",
+   "cik": "0000051434",
+   "id": "Q202972",
+   "description": "American pulp and paper company",
+   "fields": [
+    "造纸业"
+   ],
+   "products": [
+    "包装",
+    "纸"
+   ]
+  },
+  "IQV.US": {
+   "name": "IQVIA",
+   "cik": "0001478242",
+   "id": "Q305473",
+   "description": "American multinational company serving the combined industries of health information technology and clinical research",
+   "fields": [
+    "医药产业"
+   ],
+   "products": []
+  },
+  "IRM.US": {
+   "name": "Iron Mountain",
+   "cik": "0001020569",
+   "id": "Q1673079",
+   "description": "American information management company",
+   "fields": [
+    "电脑数据存贮器"
+   ],
+   "products": []
+  },
+  "ISRG.US": {
+   "name": "Intuitive Surgical",
+   "cik": "0001035267",
+   "id": "Q2743863",
+   "description": "American corporation",
+   "fields": [],
+   "products": [
+    "达芬奇外科手术系统"
+   ]
+  },
+  "IT.US": {
+   "name": "Gartner",
+   "cik": "0000749251",
+   "id": "Q174198",
+   "description": "company",
+   "fields": [
+    "市场调查"
+   ],
+   "products": []
+  },
+  "ITW.US": {
+   "name": "Illinois Tool Works",
+   "cik": "0000049826",
+   "id": "Q1510378",
+   "description": "company that produces engineered fasteners and components, equipment and consumable systems, and specialty products",
+   "fields": [
+    "制造业"
+   ],
+   "products": []
+  },
+  "IVZ.US": {
+   "name": "Invesco",
+   "cik": "0000914208",
+   "id": "Q522617",
+   "description": "US investment management company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "投资管理"
+   ]
+  },
+  "JBHT.US": {
+   "name": "J.B. Hunt",
+   "cik": "0000728535",
+   "id": "Q4041705",
+   "description": "American trucking and logistics company",
+   "fields": [],
+   "products": []
+  },
+  "JBL.US": {
+   "name": "Jabil",
+   "cik": "0000898293",
+   "id": "Q2171646",
+   "description": "American electronics business from St. Petersburg Florida",
+   "fields": [
+    "电子学"
+   ],
+   "products": []
+  },
+  "JCI.US": {
+   "name": "Johnson Controls",
+   "cik": "0000833444",
+   "id": "Q667865",
+   "description": "Irish tax-registered corporation",
+   "fields": [],
+   "products": [
+    "暖通空调控制系统"
+   ]
+  },
+  "JKHY.US": {
+   "name": "Jack Henry & Associates",
+   "cik": "0000779152",
+   "id": "Q6113060",
+   "description": "American technology company",
+   "fields": [],
+   "products": []
+  },
+  "JNJ.US": {
+   "name": "Johnson & Johnson",
+   "cik": "0000200406",
+   "id": "Q333718",
+   "description": "美国跨国医疗器械，制药和消费品包装制造商",
+   "fields": [
+    "medical technology industry",
+    "医药产业"
+   ],
+   "products": [
+    "医疗器材",
+    "医疗药物"
+   ]
+  },
+  "JPM.US": {
+   "name": "JPMorgan Chase",
+   "cik": "0000019617",
+   "id": "Q192314",
+   "description": "美国跨国银行和金融服务控股公司",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "bank credit",
+    "保险",
+    "资产管理"
+   ]
+  },
+  "KEYS.US": {
+   "name": "Keysight Technologies",
+   "cik": "0001601046",
+   "id": "Q17551096",
+   "description": "Test equipment manufacturer",
+   "fields": [],
+   "products": []
+  },
+  "KHC.US": {
+   "name": "Kraft Heinz",
+   "cik": "0001637459",
+   "id": "Q19681433",
+   "description": "美国食品公司",
+   "fields": [
+    "快速消费品",
+    "食品产业"
+   ],
+   "products": [
+    "horseradish sauce",
+    "番茄酱",
+    "酱"
+   ]
+  },
+  "KIM.US": {
+   "name": "Kimco Realty",
+   "cik": "0000879101",
+   "id": "Q6410043",
+   "description": "American real estate investment trust",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "KKR.US": {
+   "name": "KKR & Co.",
+   "cik": "0001404912",
+   "id": "Q1570773",
+   "description": "私募股权基金经理",
+   "fields": [
+    "投资管理",
+    "私人股本公司",
+    "资产管理"
+   ],
+   "products": []
+  },
+  "KLAC.US": {
+   "name": "KLA Corporation",
+   "cik": "0000319201",
+   "id": "Q624649",
+   "description": "美国半导体公司",
+   "fields": [
+    "电子学"
+   ],
+   "products": []
+  },
+  "KMB.US": {
+   "name": "Kimberly-Clark",
+   "cik": "0000055785",
+   "id": "Q1741634",
+   "description": "American multinational company",
+   "fields": [
+    "个人护理"
+   ],
+   "products": [
+    "Andrex",
+    "Kotex",
+    "好奇 (品牌)",
+    "舒洁"
+   ]
+  },
+  "KMI.US": {
+   "name": "Kinder Morgan",
+   "cik": "0001506307",
+   "id": "Q931032",
+   "description": "company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": []
+  },
+  "KO.US": {
+   "name": "Coca-Cola Company (The)",
+   "cik": "0000021344",
+   "id": "Q3295867",
+   "description": "跨国饮料公司",
+   "fields": [
+    "快速消费品",
+    "饮料产业"
+   ],
+   "products": [
+    "Fanta Orange",
+    "健怡可口可乐",
+    "可口可乐",
+    "无酒精饮料",
+    "软性饮料",
+    "酒"
+   ]
+  },
+  "KR.US": {
+   "name": "Kroger",
+   "cik": "0000056873",
+   "id": "Q153417",
+   "description": "American multinational retailing company",
+   "fields": [
+    "零售"
+   ],
+   "products": [
+    "大型零售店"
+   ]
+  },
+  "L.US": {
+   "name": "Loews Corporation",
+   "cik": "0000060086",
+   "id": "Q826526",
+   "description": "American conglomerate",
+   "fields": [],
+   "products": [
+    "保险"
+   ]
+  },
+  "LDOS.US": {
+   "name": "Leidos",
+   "cik": "0001336920",
+   "id": "Q502132",
+   "description": "defense, aviation, information technology, and biomedical research company based in Reston, Virginia, United States",
+   "fields": [
+    "国防合约商",
+    "航空航天工程"
+   ],
+   "products": []
+  },
+  "LEN.US": {
+   "name": "Lennar",
+   "cik": "0000920760",
+   "id": "Q16981175",
+   "description": "American home construction and real estate company",
+   "fields": [
+    "建筑施工"
+   ],
+   "products": []
+  },
+  "LH.US": {
+   "name": "Labcorp",
+   "cik": "0000920148",
+   "id": "Q6466630",
+   "description": "clinical laboratory company",
+   "fields": [
+    "医疗卫生"
+   ],
+   "products": []
+  },
+  "LHX.US": {
+   "name": "L3Harris",
+   "cik": "0000202058",
+   "id": "Q30291091",
+   "description": "company in Melbourne, United States",
+   "fields": [
+    "geospatial industry",
+    "军火工业",
+    "国防工业"
+   ],
+   "products": []
+  },
+  "LII.US": {
+   "name": "Lennox International",
+   "cik": "0001069202",
+   "id": "Q224751",
+   "description": "HVAC company",
+   "fields": [
+    "暖通空调"
+   ],
+   "products": [
+    "暖通空调"
+   ]
+  },
+  "LIN.US": {
+   "name": "Linde plc",
+   "cik": "0001707925",
+   "id": "Q682759",
+   "description": "multinational industrial gases and engineering company founded in Germany in 1879",
+   "fields": [
+    "化学工业"
+   ],
+   "products": []
+  },
+  "LMT.US": {
+   "name": "Lockheed Martin",
+   "cik": "0000936468",
+   "id": "Q7240",
+   "description": "美国航空航天和国防制造商，全球最大的国防承包商",
+   "fields": [
+    "信息安全",
+    "军火工业",
+    "电子工业",
+    "航空航天工业"
+   ],
+   "products": [
+    "Battery, Zinc Bromine flow（ZnBr）"
+   ]
+  },
+  "LNG.US": {
+   "name": "Cheniere Energy",
+   "cik": "0000003570",
+   "id": "Q27926500",
+   "description": "American liquified natural gas company",
+   "fields": [],
+   "products": []
+  },
+  "LNT.US": {
+   "name": "Alliant Energy",
+   "cik": "0000352541",
+   "id": "Q4732492",
+   "description": "public utility holding company based in Madison,WI, US",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "LRCX.US": {
+   "name": "Lam Research",
+   "cik": "0000707549",
+   "id": "Q1342041",
+   "description": "美国公司",
+   "fields": [],
+   "products": []
+  },
+  "LUV.US": {
+   "name": "Southwest Airlines",
+   "cik": "0000092380",
+   "id": "Q503308",
+   "description": "美国的低成本航空公司",
+   "fields": [
+    "空中交通"
+   ],
+   "products": []
+  },
+  "LVS.US": {
+   "name": "Las Vegas Sands",
+   "cik": "0001300514",
+   "id": "Q1506045",
+   "description": "美国娱乐公司",
+   "fields": [
+    "旅游",
+    "赌博"
+   ],
+   "products": [
+    "度假村"
+   ]
+  },
+  "LYB.US": {
+   "name": "LyondellBasell",
+   "cik": "0001489393",
+   "id": "Q899255",
+   "description": "chemical company",
+   "fields": [],
+   "products": [
+    "化学物质"
+   ]
+  },
+  "LYV.US": {
+   "name": "Live Nation Entertainment",
+   "cik": "0001335258",
+   "id": "Q1061903",
+   "description": "总部位于美国比佛利山的跨国娱乐公司",
+   "fields": [
+    "演艺界"
+   ],
+   "products": []
+  },
+  "MA.US": {
+   "name": "Mastercard",
+   "cik": "0001141391",
+   "id": "Q489921",
+   "description": "金融机构",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "信用卡",
+    "借记卡",
+    "顺利卡"
+   ]
+  },
+  "MAA.US": {
+   "name": "Mid-America Apartment Communities",
+   "cik": "0000912595",
+   "id": "Q27988239",
+   "description": "real estate investment trust operating throughout the southeastern, southwestern, and mid-Atlantic United States",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "公寓"
+   ]
+  },
+  "MAR.US": {
+   "name": "Marriott International",
+   "cik": "0001048286",
+   "id": "Q1141173",
+   "description": "跨国酒店管理公司",
+   "fields": [
+    "接待业",
+    "观光产业"
+   ],
+   "products": [
+    "加盟连锁",
+    "度假村",
+    "饭店"
+   ]
+  },
+  "MAS.US": {
+   "name": "Masco",
+   "cik": "0000062996",
+   "id": "Q6782872",
+   "description": "manufacturer of products for the home improvement and home construction markets",
+   "fields": [],
+   "products": []
+  },
+  "MCD.US": {
+   "name": "McDonald's",
+   "cik": "0000063908",
+   "id": "Q38076",
+   "description": "源自美国的跨国连锁速食餐厅",
+   "fields": [
+    "food and tobacco industry",
+    "住宿和餐饮服务活动",
+    "快餐业",
+    "餐饮业"
+   ],
+   "products": [
+    "McFiesta",
+    "McMelt Cheddar",
+    "McNifico Bacon",
+    "McWrap",
+    "apple turnover",
+    "chicken burger"
+   ]
+  },
+  "MCHP.US": {
+   "name": "Microchip Technology",
+   "cik": "0000827054",
+   "id": "Q1545076",
+   "description": "American integrated circuit company",
+   "fields": [
+    "半导体产业",
+    "电子学"
+   ],
+   "products": [
+    "微控制器"
+   ]
+  },
+  "MCK.US": {
+   "name": "McKesson",
+   "cik": "0000927653",
+   "id": "Q570473",
+   "description": "U.S. healthcare company",
+   "fields": [
+    "分销",
+    "医疗产业"
+   ],
+   "products": [
+    "医疗药物"
+   ]
+  },
+  "MCO.US": {
+   "name": "Moody's Corporation",
+   "cik": "0001059556",
+   "id": "Q675585",
+   "description": "信用评级机构",
+   "fields": [
+    "金融服务"
+   ],
+   "products": []
+  },
+  "MDLZ.US": {
+   "name": "Mondelez International",
+   "cik": "0001103982",
+   "id": "Q12857502",
+   "description": "美国食品公司",
+   "fields": [
+    "食品产业"
+   ],
+   "products": [
+    "comfit"
+   ]
+  },
+  "MDT.US": {
+   "name": "Medtronic",
+   "cik": "0001613103",
+   "id": "Q642189",
+   "description": "medical device company",
+   "fields": [
+    "medical technology industry"
+   ],
+   "products": [
+    "医疗器材"
+   ]
+  },
+  "MET.US": {
+   "name": "MetLife",
+   "cik": "0001099219",
+   "id": "Q607131",
+   "description": "总部位于美国纽约的跨国保险公司",
+   "fields": [
+    "保险业"
+   ],
+   "products": [
+    "保险"
+   ]
+  },
+  "META.US": {
+   "name": "Meta Platforms",
+   "cik": "0001326801",
+   "id": "Q380",
+   "description": "美国线上社群媒体和社交网路服务公司",
+   "fields": [
+    "信息技术"
+   ],
+   "products": [
+    "Facebook",
+    "Facebook Custom Audience",
+    "Facebook Messenger",
+    "Meta 像素",
+    "软件"
+   ]
+  },
+  "MGM.US": {
+   "name": "MGM Resorts",
+   "cik": "0000789570",
+   "id": "Q568532",
+   "description": "American multinational hotel, sports and entertainment company",
+   "fields": [
+    "接待业"
+   ],
+   "products": [
+    "赌场"
+   ]
+  },
+  "MKC.US": {
+   "name": "McCormick & Company",
+   "cik": "0000063754",
+   "id": "Q1915049",
+   "description": "spice, herb, and flavoring manufacturing company headquartered in Sparks, Maryland",
+   "fields": [
+    "食品产业"
+   ],
+   "products": [
+    "香辛料"
+   ]
+  },
+  "MLM.US": {
+   "name": "Martin Marietta Materials",
+   "cik": "0000916076",
+   "id": "Q6776123",
+   "description": "American Materials Company",
+   "fields": [
+    "采矿业"
+   ],
+   "products": []
+  },
+  "MMM.US": {
+   "name": "3M",
+   "cik": "0000066740",
+   "id": "Q159433",
+   "description": "美国公司",
+   "fields": [
+    "消费品行业",
+    "职业安全",
+    "采矿业"
+   ],
+   "products": []
+  },
+  "MNST.US": {
+   "name": "Monster Beverage",
+   "cik": "0000865752",
+   "id": "Q1945295",
+   "description": "American beverage company",
+   "fields": [
+    "饮料产业"
+   ],
+   "products": [
+    "能量饮料"
+   ]
+  },
+  "MO.US": {
+   "name": "Altria",
+   "cik": "0000764180",
+   "id": "Q445007",
+   "description": "总部位于美国的跨国烟草公司",
+   "fields": [
+    "烟商",
+    "食品产业"
+   ],
+   "products": [
+    "烟叶",
+    "烟草制品"
+   ]
+  },
+  "MPC.US": {
+   "name": "Marathon Petroleum",
+   "cik": "0001510295",
+   "id": "Q458363",
+   "description": "American petroleum refining, marketing, and transportation company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": []
+  },
+  "MPWR.US": {
+   "name": "Monolithic Power Systems",
+   "cik": "0001280452",
+   "id": "Q22058448",
+   "description": "U.S. information technology company",
+   "fields": [
+    "半导体产业"
+   ],
+   "products": []
+  },
+  "MRK.US": {
+   "name": "Merck & Co.",
+   "cik": "0000310158",
+   "id": "Q247489",
+   "description": "美国制药企业",
+   "fields": [
+    "医药产业"
+   ],
+   "products": [
+    "加卫苗"
+   ]
+  },
+  "MRNA.US": {
+   "name": "Moderna",
+   "cik": "0001682852",
+   "id": "Q17081612",
+   "description": "美国生物科技公司",
+   "fields": [
+    "biotechnology industry",
+    "医药产业"
+   ],
+   "products": [
+    "医疗药物"
+   ]
+  },
+  "MS.US": {
+   "name": "Morgan Stanley",
+   "cik": "0000895421",
+   "id": "Q334204",
+   "description": "美国投资银行",
+   "fields": [
+    "金融业",
+    "金融服务"
+   ],
+   "products": [
+    "投资银行"
+   ]
+  },
+  "MSCI.US": {
+   "name": "MSCI",
+   "cik": "0001408198",
+   "id": "Q768773",
+   "description": "美国金融服务提供商",
+   "fields": [],
+   "products": []
+  },
+  "MSFT.US": {
+   "name": "Microsoft",
+   "cik": "0000789019",
+   "id": "Q2283",
+   "description": "美国的跨国电脑科技公司",
+   "fields": [
+    "消费电子行业",
+    "科技产业",
+    "软件产业",
+    "软件开发"
+   ],
+   "products": [
+    "Azure",
+    "Microsoft Dynamics",
+    "Microsoft Servers",
+    "Microsoft Surface",
+    "Skype",
+    "Windows"
+   ]
+  },
+  "MSI.US": {
+   "name": "Motorola Solutions",
+   "cik": "0000068505",
+   "id": "Q634815",
+   "description": "全球领先的关键任务安全与保障解决方案提供商",
+   "fields": [
+    "public security industry"
+   ],
+   "products": [
+    "DMR",
+    "automatic number plate recognition camera",
+    "closed-circuit television camera",
+    "entry control system",
+    "专业移动无线电",
+    "对讲机"
+   ]
+  },
+  "MTB.US": {
+   "name": "M&T Bank",
+   "cik": "0000036270",
+   "id": "Q3272257",
+   "description": "美国银行控股公司",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "零售银行"
+   ]
+  },
+  "MTD.US": {
+   "name": "Mettler Toledo",
+   "cik": "0001037646",
+   "id": "Q680186",
+   "description": "public company",
+   "fields": [],
+   "products": [
+    "科学仪器",
+    "计重秤"
+   ]
+  },
+  "MU.US": {
+   "name": "Micron Technology",
+   "cik": "0000723125",
+   "id": "Q1197548",
+   "description": "美光记忆体台湾",
+   "fields": [],
+   "products": [
+    "电脑记忆体"
+   ]
+  },
+  "NCLH.US": {
+   "name": "Norwegian Cruise Line Holdings",
+   "cik": "0001513761",
+   "id": "Q60767471",
+   "description": "cruise holding company",
+   "fields": [],
+   "products": []
+  },
+  "NDAQ.US": {
+   "name": "Nasdaq, Inc.",
+   "cik": "0001120193",
+   "id": "Q1472929",
+   "description": "美国跨国金融服务公司",
+   "fields": [
+    "金融服务",
+    "金融科技"
+   ],
+   "products": [
+    "证券交易所",
+    "金融科技",
+    "金融衍生工具"
+   ]
+  },
+  "NDSN.US": {
+   "name": "Nordson Corporation",
+   "cik": "0000072331",
+   "id": "Q1998662",
+   "description": "American multinational corporation",
+   "fields": [],
+   "products": []
+  },
+  "NEE.US": {
+   "name": "NextEra Energy",
+   "cik": "0000753308",
+   "id": "Q967868",
+   "description": "American energy company",
+   "fields": [
+    "energy company"
+   ],
+   "products": []
+  },
+  "NFLX.US": {
+   "name": "Netflix",
+   "cik": "0001065280",
+   "id": "Q116452644",
+   "description": "American media company",
+   "fields": [
+    "DVD-by-mail",
+    "流媒体",
+    "电影制作",
+    "电影发行",
+    "电视制作"
+   ],
+   "products": [
+    "FAST Speed Test",
+    "FAST.com",
+    "Netflix",
+    "Netflix Direct",
+    "OTT服务",
+    "流媒体"
+   ]
+  },
+  "NI.US": {
+   "name": "NiSource",
+   "cik": "0001111711",
+   "id": "Q1984481",
+   "description": "Utility corporation based in Indiana, USA",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "天然气"
+   ]
+  },
+  "NKE.US": {
+   "name": "Nike, Inc.",
+   "cik": "0000320187",
+   "id": "Q483915",
+   "description": "美国体育用品公司",
+   "fields": [
+    "工业",
+    "服装业",
+    "零售"
+   ],
+   "products": [
+    "服装",
+    "运动用品",
+    "鞋具"
+   ]
+  },
+  "NOC.US": {
+   "name": "Northrop Grumman",
+   "cik": "0001133421",
+   "id": "Q329953",
+   "description": "American aerospace and defense technology corporation",
+   "fields": [
+    "军火工业",
+    "电子工业",
+    "航空产业",
+    "航空航天工业",
+    "造船"
+   ],
+   "products": []
+  },
+  "NOW.US": {
+   "name": "ServiceNow",
+   "cik": "0001373715",
+   "id": "Q7455653",
+   "description": "American technology company",
+   "fields": [
+    "企业级软件"
+   ],
+   "products": []
+  },
+  "NRG.US": {
+   "name": "NRG Energy",
+   "cik": "0001013871",
+   "id": "Q6955139",
+   "description": "American energy company",
+   "fields": [
+    "公共供电"
+   ],
+   "products": []
+  },
+  "NSC.US": {
+   "name": "Norfolk Southern",
+   "cik": "0000702165",
+   "id": "Q20858163",
+   "description": "holding company formed in 1982 for Norfolk and Western Railway and Southern Railway",
+   "fields": [],
+   "products": []
+  },
+  "NTAP.US": {
+   "name": "NetApp",
+   "cik": "0001002047",
+   "id": "Q727883",
+   "description": "company",
+   "fields": [],
+   "products": []
+  },
+  "NTRS.US": {
+   "name": "Northern Trust",
+   "cik": "0000073124",
+   "id": "Q970695",
+   "description": "American financial services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "资产管理"
+   ]
+  },
+  "NUE.US": {
+   "name": "Nucor",
+   "cik": "0000073309",
+   "id": "Q1645081",
+   "description": "steel production company",
+   "fields": [
+    "钢铁冶金学"
+   ],
+   "products": [
+    "钢",
+    "钢筋"
+   ]
+  },
+  "NVDA.US": {
+   "name": "Nvidia",
+   "cik": "0001045810",
+   "id": "Q182477",
+   "description": "美国的跨国科技公司",
+   "fields": [
+    "半导体产业"
+   ],
+   "products": [
+    "图形处理器",
+    "芯片组",
+    "软件"
+   ]
+  },
+  "NVR.US": {
+   "name": "NVR, Inc.",
+   "cik": "0000906163",
+   "id": "Q6955706",
+   "description": "American home construction company based in Virginia",
+   "fields": [],
+   "products": []
+  },
+  "NWS.US": {
+   "name": "News Corp (Class B)",
+   "cik": "0001564708",
+   "id": "Q14289857",
+   "description": "总部位于美国纽约的跨国媒体集团",
+   "fields": [
+    "大众媒体",
+    "新闻学"
+   ],
+   "products": [
+    "报纸"
+   ]
+  },
+  "NWSA.US": {
+   "name": "News Corp (Class A)",
+   "cik": "0001564708",
+   "id": "Q14289857",
+   "description": "总部位于美国纽约的跨国媒体集团",
+   "fields": [
+    "大众媒体",
+    "新闻学"
+   ],
+   "products": [
+    "报纸"
+   ]
+  },
+  "NXPI.US": {
+   "name": "NXP Semiconductors",
+   "cik": "0001413447",
+   "id": "Q1155668",
+   "description": "荷兰半导体企业",
+   "fields": [
+    "电子学"
+   ],
+   "products": []
+  },
+  "O.US": {
+   "name": "Realty Income",
+   "cik": "0000726728",
+   "id": "Q7301386",
+   "description": "real estate investment trust in the United States",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "ODFL.US": {
+   "name": "Old Dominion",
+   "cik": "0000878927",
+   "id": "Q7083862",
+   "description": "American transportation company",
+   "fields": [
+    "货运业"
+   ],
+   "products": []
+  },
+  "OKE.US": {
+   "name": "Oneok",
+   "cik": "0001039684",
+   "id": "Q11074156",
+   "description": "Oklahoma based energy company",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "天然气"
+   ]
+  },
+  "OKTA.US": {
+   "name": "Okta, Inc.",
+   "cik": "0001660134",
+   "id": "Q55627388",
+   "description": "美国资讯科技公司",
+   "fields": [
+    "软件产业"
+   ],
+   "products": []
+  },
+  "OMC.US": {
+   "name": "Omnicom Group",
+   "cik": "0000029989",
+   "id": "Q1519267",
+   "description": "US global media, marketing and corporate communications holding company",
+   "fields": [
+    "公共关系",
+    "大众媒体",
+    "广告代理商"
+   ],
+   "products": []
+  },
+  "ON.US": {
+   "name": "ON Semiconductor",
+   "cik": "0001097864",
+   "id": "Q1671509",
+   "description": "安森美专注于提供行业领先的智能电源和智能传感解决方案，帮助我们的客户解决最具挑战的难题，提升汽车和工业市场市场终端产品的安全性、可持续性和高能效属性。",
+   "fields": [
+    "半导体产业"
+   ],
+   "products": []
+  },
+  "ORCL.US": {
+   "name": "Oracle Corporation",
+   "cik": "0001341439",
+   "id": "Q19900",
+   "description": "美国跨国计算机公司",
+   "fields": [
+    "信息技术咨询",
+    "软件开发"
+   ],
+   "products": [
+    "API management",
+    "关联式资料库管理系统",
+    "数据库管理系统",
+    "软件"
+   ]
+  },
+  "ORLY.US": {
+   "name": "O'Reilly Automotive",
+   "cik": "0000898173",
+   "id": "Q7071951",
+   "description": "American automotive parts company",
+   "fields": [
+    "零售"
+   ],
+   "products": []
+  },
+  "OTIS.US": {
+   "name": "Otis Worldwide",
+   "cik": "0001781335",
+   "id": "Q1134069",
+   "description": "American elevator and escalator manufacturer",
+   "fields": [],
+   "products": [
+    "电动扶梯",
+    "电梯"
+   ]
+  },
+  "OXY.US": {
+   "name": "Occidental Petroleum",
+   "cik": "0000797468",
+   "id": "Q2013357",
+   "description": "美国企业",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "石油"
+   ]
+  },
+  "PANW.US": {
+   "name": "Palo Alto Networks",
+   "cik": "0001327567",
+   "id": "Q7128508",
+   "description": "美国滑落安全公司",
+   "fields": [
+    "计算机安全"
+   ],
+   "products": [
+    "PAN-OS",
+    "Secure Access Service Edge",
+    "extended detection and response",
+    "防火墙"
+   ]
+  },
+  "PAYX.US": {
+   "name": "Paychex",
+   "cik": "0000723531",
+   "id": "Q946080",
+   "description": "American company",
+   "fields": [],
+   "products": []
+  },
+  "PCAR.US": {
+   "name": "Paccar",
+   "cik": "0000075362",
+   "id": "Q1477661",
+   "description": "American company",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": [
+    "卡车"
+   ]
+  },
+  "PEG.US": {
+   "name": "Public Service Enterprise Group",
+   "cik": "0000788784",
+   "id": "Q930919",
+   "description": "company",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "天然气"
+   ]
+  },
+  "PFE.US": {
+   "name": "Pfizer",
+   "cik": "0000078003",
+   "id": "Q206921",
+   "description": "美国制药公司",
+   "fields": [
+    "医药产业"
+   ],
+   "products": [
+    "原料药",
+    "氟康唑",
+    "西地那非",
+    "辉瑞-BioNTech 2019冠状病毒病疫苗",
+    "阿托伐他汀"
+   ]
+  },
+  "PFG.US": {
+   "name": "Principal Financial Group",
+   "cik": "0001126328",
+   "id": "Q3403513",
+   "description": "financial services company",
+   "fields": [],
+   "products": [
+    "退休计划"
+   ]
+  },
+  "PG.US": {
+   "name": "Procter & Gamble",
+   "cik": "0000080424",
+   "id": "Q212405",
+   "description": "美国日用品公司",
+   "fields": [
+    "医药产业",
+    "快速消费品"
+   ],
+   "products": [
+    "Always (品牌)",
+    "Bounty",
+    "Charmin",
+    "碧浪"
+   ]
+  },
+  "PGR.US": {
+   "name": "Progressive Corporation",
+   "cik": "0000080661",
+   "id": "Q7248721",
+   "description": "insurance company",
+   "fields": [
+    "机动车辆保险"
+   ],
+   "products": []
+  },
+  "PHM.US": {
+   "name": "PulteGroup",
+   "cik": "0000822416",
+   "id": "Q7259716",
+   "description": "homebuilding company founded in 1950",
+   "fields": [],
+   "products": []
+  },
+  "PKG.US": {
+   "name": "Packaging Corporation of America",
+   "cik": "0000075677",
+   "id": "Q16983334",
+   "description": "packaging and Logistics Firm",
+   "fields": [
+    "造纸厂"
+   ],
+   "products": [
+    "皮楞纸"
+   ]
+  },
+  "PLD.US": {
+   "name": "Prologis",
+   "cik": "0001045609",
+   "id": "Q16983765",
+   "description": "multinational logistics real estate investment trust",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "商业不动产"
+   ]
+  },
+  "PLTR.US": {
+   "name": "Palantir Technologies",
+   "cik": "0001321655",
+   "id": "Q2047336",
+   "description": "美国科技企业",
+   "fields": [
+    "data analytics software industry",
+    "公开来源情报",
+    "大监视",
+    "计算机与网络的监视"
+   ],
+   "products": []
+  },
+  "PM.US": {
+   "name": "Philip Morris International",
+   "cik": "0001413329",
+   "id": "Q1852556",
+   "description": "American global cigarette and tobacco company",
+   "fields": [
+    "快速消费品",
+    "烟商"
+   ],
+   "products": [
+    "nicotine pouch",
+    "smokeless tobacco",
+    "加热烟草制品",
+    "电子烟",
+    "雪茄",
+    "香烟"
+   ]
+  },
+  "PNC.US": {
+   "name": "PNC Financial Services",
+   "cik": "0000713676",
+   "id": "Q38928",
+   "description": "纽交所上市公司",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "金融"
+   ]
+  },
+  "PNR.US": {
+   "name": "Pentair",
+   "cik": "0000077360",
+   "id": "Q7165001",
+   "description": "Irish tax-resident US water treatment company",
+   "fields": [],
+   "products": []
+  },
+  "PNW.US": {
+   "name": "Pinnacle West Capital",
+   "cik": "0000764622",
+   "id": "Q26110522",
+   "description": "American corporation",
+   "fields": [
+    "公共供电"
+   ],
+   "products": []
+  },
+  "PPG.US": {
+   "name": "PPG Industries",
+   "cik": "0000079879",
+   "id": "Q48754",
+   "description": "global supplier of glass, paint, coatings and chemical products",
+   "fields": [
+    "chemical product",
+    "涂料",
+    "玻璃"
+   ],
+   "products": []
+  },
+  "PPL.US": {
+   "name": "PPL Corporation",
+   "cik": "0000922224",
+   "id": "Q2044512",
+   "description": "American energy company",
+   "fields": [
+    "公共供电"
+   ],
+   "products": []
+  },
+  "PRU.US": {
+   "name": "Prudential Financial",
+   "cik": "0001137774",
+   "id": "Q2114414",
+   "description": "American life insurance company",
+   "fields": [
+    "人寿保险",
+    "金融业"
+   ],
+   "products": [
+    "人寿保险"
+   ]
+  },
+  "PSA.US": {
+   "name": "Public Storage",
+   "cik": "0001393311",
+   "id": "Q1156045",
+   "description": "US international self storage company",
+   "fields": [
+    "不动产投资信托",
+    "迷你自存仓"
+   ],
+   "products": []
+  },
+  "PSX.US": {
+   "name": "Phillips 66",
+   "cik": "0001534701",
+   "id": "Q1656230",
+   "description": "American energy and logistics company",
+   "fields": [
+    "downstream",
+    "石油产业"
+   ],
+   "products": []
+  },
+  "PWR.US": {
+   "name": "Quanta Services",
+   "cik": "0001050915",
+   "id": "Q7268886",
+   "description": "American Corporation",
+   "fields": [],
+   "products": []
+  },
+  "PYPL.US": {
+   "name": "PayPal",
+   "cik": "0001633917",
+   "id": "Q135683211",
+   "description": "US holding company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": []
+  },
+  "QCOM.US": {
+   "name": "Qualcomm",
+   "cik": "0000804328",
+   "id": "Q544847",
+   "description": "美国半导体公司",
+   "fields": [
+    "半导体产业",
+    "无线电",
+    "电信"
+   ],
+   "products": [
+    "BREW",
+    "硬件",
+    "网路硬体",
+    "软件",
+    "高通骁龙"
+   ]
+  },
+  "RCL.US": {
+   "name": "Royal Caribbean Group",
+   "cik": "0000884887",
+   "id": "Q427881",
+   "description": "cruise holding company",
+   "fields": [
+    "邮轮公司"
+   ],
+   "products": []
+  },
+  "RDDT.US": {
+   "name": "Reddit",
+   "cik": "0001713445",
+   "id": "Q111759432",
+   "description": "American company that operates Reddit",
+   "fields": [],
+   "products": [
+    "Reddit"
+   ]
+  },
+  "REG.US": {
+   "name": "Regency Centers",
+   "cik": "0000910606",
+   "id": "Q7308000",
+   "description": "U.S. real estate company",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "商场"
+   ]
+  },
+  "REGN.US": {
+   "name": "Regeneron Pharmaceuticals",
+   "cik": "0000872589",
+   "id": "Q7308054",
+   "description": "美国药厂",
+   "fields": [
+    "医药产业"
+   ],
+   "products": []
+  },
+  "RF.US": {
+   "name": "Regions Financial Corporation",
+   "cik": "0001281761",
+   "id": "Q917131",
+   "description": "美国银行控股公司",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "金融"
+   ]
+  },
+  "RJF.US": {
+   "name": "Raymond James Financial",
+   "cik": "0000720005",
+   "id": "Q7298901",
+   "description": "American Investment Bank and Financial Services Firm",
+   "fields": [
+    "投资"
+   ],
+   "products": []
+  },
+  "RKT.US": {
+   "name": "Rocket Companies",
+   "cik": "0001805284",
+   "id": "Q105887484",
+   "description": "Detroit-based, publicly-traded home ownership and fintech company focused on mortgages and financial freedom",
+   "fields": [],
+   "products": []
+  },
+  "RL.US": {
+   "name": "Ralph Lauren Corporation",
+   "cik": "0001037038",
+   "id": "Q1641437",
+   "description": "美国服装和生活方式上市公司",
+   "fields": [
+    "服装业"
+   ],
+   "products": [
+    "服装",
+    "生活用品",
+    "鞋具",
+    "香水"
+   ]
+  },
+  "RMD.US": {
+   "name": "ResMed",
+   "cik": "0000943819",
+   "id": "Q7314903",
+   "description": "manufacturer of CPAP masks, machines and products that diagnose, treat or help manage respiratory conditions",
+   "fields": [
+    "医学"
+   ],
+   "products": []
+  },
+  "ROK.US": {
+   "name": "Rockwell Automation",
+   "cik": "0001024478",
+   "id": "Q1529234",
+   "description": "provider of industrial automation, and power, and control and information solutions",
+   "fields": [],
+   "products": [
+    "信息技术",
+    "自动化"
+   ]
+  },
+  "ROL.US": {
+   "name": "Rollins, Inc.",
+   "cik": "0000084839",
+   "id": "Q7361273",
+   "description": "American pest control company",
+   "fields": [
+    "病虫害防治"
+   ],
+   "products": []
+  },
+  "ROP.US": {
+   "name": "Roper Technologies",
+   "cik": "0000882835",
+   "id": "Q16932392",
+   "description": "company in Sarasota, United States",
+   "fields": [
+    "综合企业"
+   ],
+   "products": []
+  },
+  "RSG.US": {
+   "name": "Republic Services",
+   "cik": "0001060391",
+   "id": "Q7314415",
+   "description": "solid waste management company in the U.S.",
+   "fields": [
+    "废物管理"
+   ],
+   "products": []
+  },
+  "RTX.US": {
+   "name": "RTX Corporation",
+   "cik": "0000101829",
+   "id": "Q89368734",
+   "description": "American multinational aerospace and defense conglomerate",
+   "fields": [
+    "军火工业",
+    "航空航天工业"
+   ],
+   "products": []
+  },
+  "RVTY.US": {
+   "name": "Revvity",
+   "cik": "0000031791",
+   "id": "Q120467527",
+   "description": "global life sciences and diagnostics company",
+   "fields": [
+    "生物技术"
+   ],
+   "products": []
+  },
+  "SBAC.US": {
+   "name": "SBA Communications",
+   "cik": "0001034054",
+   "id": "Q7388926",
+   "description": "operator of mobile telecommunication infrastructure",
+   "fields": [
+    "电信业"
+   ],
+   "products": []
+  },
+  "SBUX.US": {
+   "name": "Starbucks",
+   "cik": "0000829224",
+   "id": "Q37158",
+   "description": "来自美国西雅图的咖啡连锁店",
+   "fields": [
+    "咖啡产业"
+   ],
+   "products": [
+    "咖啡",
+    "星冰乐"
+   ]
+  },
+  "SCHW.US": {
+   "name": "Charles Schwab Corporation",
+   "cik": "0000316709",
+   "id": "Q1066028",
+   "description": "American financial services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": []
+  },
+  "SHW.US": {
+   "name": "Sherwin-Williams",
+   "cik": "0000089800",
+   "id": "Q48881",
+   "description": "American paint and coatings manufacturing company",
+   "fields": [
+    "化学工业"
+   ],
+   "products": []
+  },
+  "SJM.US": {
+   "name": "J.M. Smucker Company (The)",
+   "cik": "0000091419",
+   "id": "Q7742790",
+   "description": "American food manufacturer",
+   "fields": [],
+   "products": []
+  },
+  "SNA.US": {
+   "name": "Snap-on",
+   "cik": "0000091440",
+   "id": "Q1631922",
+   "description": "American tool manufacturer",
+   "fields": [
+    "制造业"
+   ],
+   "products": []
+  },
+  "SNPS.US": {
+   "name": "Synopsys",
+   "cik": "0000883241",
+   "id": "Q2303478",
+   "description": "American software company",
+   "fields": [
+    "软件产业"
+   ],
+   "products": []
+  },
+  "SO.US": {
+   "name": "Southern Company",
+   "cik": "0000092122",
+   "id": "Q2304693",
+   "description": "US electricity corporation",
+   "fields": [
+    "电力行业",
+    "能源工业"
+   ],
+   "products": [
+    "电"
+   ]
+  },
+  "SOLV.US": {
+   "name": "Solventum",
+   "cik": "0001964738",
+   "id": "Q124795355",
+   "description": "美国医疗保健公司，2024年从3M分拆成立",
+   "fields": [
+    "medical technology industry",
+    "医疗卫生",
+    "卫生信息技术"
+   ],
+   "products": [
+    "医疗器材",
+    "医疗软体",
+    "齿科材料"
+   ]
+  },
+  "SPG.US": {
+   "name": "Simon Property Group",
+   "cik": "0001063761",
+   "id": "Q2287759",
+   "description": "American commercial real estate company and real estate investment trust",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "SRE.US": {
+   "name": "Sempra",
+   "cik": "0001032208",
+   "id": "Q7449804",
+   "description": "North American electric and gas utility holding company",
+   "fields": [
+    "公用事业"
+   ],
+   "products": [
+    "天然气"
+   ]
+  },
+  "STE.US": {
+   "name": "Steris",
+   "cik": "0001757898",
+   "id": "Q80947821",
+   "description": "medical device company",
+   "fields": [
+    "医疗产业"
+   ],
+   "products": []
+  },
+  "STLD.US": {
+   "name": "Steel Dynamics",
+   "cik": "0001022671",
+   "id": "Q7605667",
+   "description": "American materials company",
+   "fields": [
+    "钢铁冶金学"
+   ],
+   "products": [
+    "钢"
+   ]
+  },
+  "STT.US": {
+   "name": "State Street Corporation",
+   "cik": "0000093751",
+   "id": "Q2037125",
+   "description": "US-based international financial services holding company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "资产管理"
+   ]
+  },
+  "STX.US": {
+   "name": "Seagate Technology",
+   "cik": "0001137789",
+   "id": "Q705392",
+   "description": "美国数据存储公司、制造商",
+   "fields": [
+    "电脑数据存贮器"
+   ],
+   "products": [
+    "固态硬盘",
+    "希捷",
+    "混合型硬碟",
+    "硬盘",
+    "软件"
+   ]
+  },
+  "STZ.US": {
+   "name": "Constellation Brands",
+   "cik": "0000016918",
+   "id": "Q1128160",
+   "description": "American alcoholic beverage manufacturer",
+   "fields": [
+    "酒业"
+   ],
+   "products": [
+    "葡萄酒"
+   ]
+  },
+  "SWK.US": {
+   "name": "Stanley Black & Decker",
+   "cik": "0000093556",
+   "id": "Q706094",
+   "description": "美国公司",
+   "fields": [
+    "拼装",
+    "电动工具"
+   ],
+   "products": [
+    "实体工具"
+   ]
+  },
+  "SWKS.US": {
+   "name": "Skyworks Solutions",
+   "cik": "0000004127",
+   "id": "Q7538146",
+   "description": "American semiconductor manufacturer",
+   "fields": [
+    "半导体产业"
+   ],
+   "products": []
+  },
+  "SYF.US": {
+   "name": "Synchrony Financial",
+   "cik": "0001601712",
+   "id": "Q18387139",
+   "description": "American financial services company",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "信用卡"
+   ]
+  },
+  "SYK.US": {
+   "name": "Stryker Corporation",
+   "cik": "0000310764",
+   "id": "Q2357515",
+   "description": "American medical technologies company",
+   "fields": [
+    "医学科技"
+   ],
+   "products": [
+    "医疗器材"
+   ]
+  },
+  "SYY.US": {
+   "name": "Sysco",
+   "cik": "0000096021",
+   "id": "Q2376711",
+   "description": "食品服务分销公司",
+   "fields": [
+    "批发"
+   ],
+   "products": []
+  },
+  "T.US": {
+   "name": "AT&T",
+   "cik": "0000732717",
+   "id": "Q35476",
+   "description": "美国跨国电讯公司",
+   "fields": [
+    "postal and telecommunications services",
+    "电信业"
+   ],
+   "products": [
+    "卫星电视",
+    "固网电信",
+    "宽带因特网连接",
+    "宽频",
+    "数字电视",
+    "移动电话"
+   ]
+  },
+  "TDG.US": {
+   "name": "TransDigm Group",
+   "cik": "0001260221",
+   "id": "Q7833612",
+   "description": "的发展,分销和制造商用和军用航空航天部件",
+   "fields": [
+    "制造业",
+    "航空航天工业"
+   ],
+   "products": []
+  },
+  "TDY.US": {
+   "name": "Teledyne Technologies",
+   "cik": "0001094285",
+   "id": "Q7696127",
+   "description": "American industrial company",
+   "fields": [
+    "综合企业"
+   ],
+   "products": [
+    "软件"
+   ]
+  },
+  "TEL.US": {
+   "name": "TE Connectivity",
+   "cik": "0001385157",
+   "id": "Q663452",
+   "description": "Swiss-domiciled technology company",
+   "fields": [
+    "电子学"
+   ],
+   "products": [
+    "电子学"
+   ]
+  },
+  "TER.US": {
+   "name": "Teradyne",
+   "cik": "0000097210",
+   "id": "Q2404292",
+   "description": "company",
+   "fields": [],
+   "products": [
+    "电子测试设备"
+   ]
+  },
+  "TGT.US": {
+   "name": "Target Corporation",
+   "cik": "0000027419",
+   "id": "Q1046951",
+   "description": "American retailer and supermarket chain",
+   "fields": [
+    "大型零售店",
+    "连锁店",
+    "零售"
+   ],
+   "products": []
+  },
+  "TJX.US": {
+   "name": "TJX Companies",
+   "cik": "0000109198",
+   "id": "Q1285819",
+   "description": "American multinational off-price department store corporation v",
+   "fields": [
+    "零售"
+   ],
+   "products": []
+  },
+  "TMUS.US": {
+   "name": "T-Mobile US",
+   "cik": "0001283699",
+   "id": "Q3511885",
+   "description": "美国无线网络运营商",
+   "fields": [
+    "电信业",
+    "移动电话产业"
+   ],
+   "products": []
+  },
+  "TPR.US": {
+   "name": "Tapestry, Inc.",
+   "cik": "0001116132",
+   "id": "Q56273715",
+   "description": "美国跨国奢侈品时装控股公司",
+   "fields": [
+    "服装业",
+    "服装配饰"
+   ],
+   "products": []
+  },
+  "TRMB.US": {
+   "name": "Trimble Inc.",
+   "cik": "0000864749",
+   "id": "Q2297063",
+   "description": "American technology company",
+   "fields": [],
+   "products": [
+    "软件"
+   ]
+  },
+  "TROW.US": {
+   "name": "T. Rowe Price",
+   "cik": "0001113169",
+   "id": "Q3511946",
+   "description": "美国公有投资公司",
+   "fields": [
+    "资产管理"
+   ],
+   "products": []
+  },
+  "TSCO.US": {
+   "name": "Tractor Supply",
+   "cik": "0000916365",
+   "id": "Q15109925",
+   "description": "American retail chain",
+   "fields": [
+    "零售"
+   ],
+   "products": []
+  },
+  "TSLA.US": {
+   "name": "Tesla, Inc.",
+   "cik": "0001318605",
+   "id": "Q478214",
+   "description": "美国汽车、能源存储、太阳能公司",
+   "fields": [
+    "太阳能产业",
+    "汽车工业",
+    "电池产业"
+   ],
+   "products": []
+  },
+  "TSN.US": {
+   "name": "Tyson Foods",
+   "cik": "0000100493",
+   "id": "Q1325987",
+   "description": "food manufacturing company",
+   "fields": [
+    "农业",
+    "肉品加工"
+   ],
+   "products": [
+    "plant proteins",
+    "家禽",
+    "快餐",
+    "肉类食物"
+   ]
+  },
+  "TTWO.US": {
+   "name": "Take-Two Interactive",
+   "cik": "0000946581",
+   "id": "Q94933",
+   "description": "美国电子游戏发行商、开发商和发行商",
+   "fields": [
+    "电子游戏产业"
+   ],
+   "products": [
+    "电子游戏",
+    "软件"
+   ]
+  },
+  "TWLO.US": {
+   "name": "Twilio",
+   "cik": "0001447669",
+   "id": "Q7858039",
+   "description": "US technology company",
+   "fields": [
+    "网际协议通话技术",
+    "软件产业",
+    "软件开发"
+   ],
+   "products": []
+  },
+  "TXT.US": {
+   "name": "Textron",
+   "cik": "0000217346",
+   "id": "Q2140315",
+   "description": "American industrial conglomerate",
+   "fields": [
+    "汽车工业"
+   ],
+   "products": []
+  },
+  "TYL.US": {
+   "name": "Tyler Technologies",
+   "cik": "0000860731",
+   "id": "Q48802335",
+   "description": "American Technology Company",
+   "fields": [
+    "软件产业"
+   ],
+   "products": []
+  },
+  "UAL.US": {
+   "name": "United Airlines Holdings",
+   "cik": "0000100517",
+   "id": "Q871700",
+   "description": "美国航空控股公司",
+   "fields": [
+    "空中交通"
+   ],
+   "products": []
+  },
+  "UBER.US": {
+   "name": "Uber",
+   "cik": "0001543151",
+   "id": "Q780442",
+   "description": "总部位于美国加利福尼亚州旧金山的食品配送和运输网络公司",
+   "fields": [
+    "信息技术",
+    "载客运输"
+   ],
+   "products": []
+  },
+  "UDR.US": {
+   "name": "UDR, Inc.",
+   "cik": "0000074208",
+   "id": "Q27988153",
+   "description": "real estate investment firm",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": [
+    "公寓"
+   ]
+  },
+  "UHS.US": {
+   "name": "Universal Health Services",
+   "cik": "0000352915",
+   "id": "Q7893967",
+   "description": "American hospital management company",
+   "fields": [],
+   "products": []
+  },
+  "ULTA.US": {
+   "name": "Ulta Beauty",
+   "cik": "0001403568",
+   "id": "Q7880076",
+   "description": "American chain of beauty stores",
+   "fields": [
+    "化妆品工业"
+   ],
+   "products": []
+  },
+  "UNH.US": {
+   "name": "UnitedHealth Group",
+   "cik": "0000731766",
+   "id": "Q2103926",
+   "description": "总部设在美国明尼苏达州明尼托卡的跨国健康保险及卫生资讯公司",
+   "fields": [
+    "医疗保险"
+   ],
+   "products": []
+  },
+  "UNP.US": {
+   "name": "Union Pacific Corporation",
+   "cik": "0000100885",
+   "id": "Q20183163",
+   "description": "American railroad company",
+   "fields": [
+    "运输",
+    "铁路运输"
+   ],
+   "products": []
+  },
+  "UPS.US": {
+   "name": "United Parcel Service",
+   "cik": "0001090727",
+   "id": "Q155026",
+   "description": "美国快递公司",
+   "fields": [
+    "宅配",
+    "物流"
+   ],
+   "products": []
+  },
+  "URI.US": {
+   "name": "United Rentals",
+   "cik": "0001067701",
+   "id": "Q7889101",
+   "description": "American equipment rental company",
+   "fields": [
+    "equipment rental"
+   ],
+   "products": []
+  },
+  "USB.US": {
+   "name": "U.S. Bancorp",
+   "cik": "0000036104",
+   "id": "Q739084",
+   "description": "美国银行控股公司",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "信用卡",
+    "投资",
+    "私人股权投资",
+    "金融信用",
+    "金融分析"
+   ]
+  },
+  "V.US": {
+   "name": "Visa Inc.",
+   "cik": "0001403161",
+   "id": "Q328840",
+   "description": "跨国金融公司",
+   "fields": [
+    "金融服务"
+   ],
+   "products": [
+    "信用卡"
+   ]
+  },
+  "VEEV.US": {
+   "name": "Veeva Systems",
+   "cik": "0001393052",
+   "id": "Q24204493",
+   "description": "cloud computing company",
+   "fields": [
+    "软件产业"
+   ],
+   "products": []
+  },
+  "VLO.US": {
+   "name": "Valero Energy",
+   "cik": "0001035002",
+   "id": "Q1283291",
+   "description": "American petroleum company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "燃料"
+   ]
+  },
+  "VMC.US": {
+   "name": "Vulcan Materials Company",
+   "cik": "0001396009",
+   "id": "Q1685287",
+   "description": "American construction materials company",
+   "fields": [
+    "list of building materials"
+   ],
+   "products": []
+  },
+  "VMRK.US": {
+   "name": "Vivmark Residential",
+   "cik": "0000906107",
+   "id": "Q187740",
+   "description": "publicly traded real estate investment trust that invests in apartments",
+   "fields": [
+    "real estate industry"
+   ],
+   "products": []
+  },
+  "VRSK.US": {
+   "name": "Verisk Analytics",
+   "cik": "0001442145",
+   "id": "Q7921370",
+   "description": "American data analytics and risk assessment firm",
+   "fields": [
+    "数据分析",
+    "风险评估"
+   ],
+   "products": []
+  },
+  "VRSN.US": {
+   "name": "Verisign",
+   "cik": "0001014473",
+   "id": "Q734338",
+   "description": "American Internet company",
+   "fields": [
+    "互联网",
+    "电信"
+   ],
+   "products": [
+    "软件"
+   ]
+  },
+  "VRTX.US": {
+   "name": "Vertex Pharmaceuticals",
+   "cik": "0000875320",
+   "id": "Q2744099",
+   "description": "American pharmaceutical company",
+   "fields": [
+    "biotechnology industry",
+    "医疗产业",
+    "医药产业"
+   ],
+   "products": [
+    "医疗药物"
+   ]
+  },
+  "VST.US": {
+   "name": "Vistra Corp.",
+   "cik": "0001692819",
+   "id": "Q104158381",
+   "description": "US electricity company",
+   "fields": [],
+   "products": []
+  },
+  "VTR.US": {
+   "name": "Ventas",
+   "cik": "0000740260",
+   "id": "Q19865761",
+   "description": "real estate investment trust that owns and manages health care facilities",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "VTRS.US": {
+   "name": "Viatris",
+   "cik": "0001792044",
+   "id": "Q101983981",
+   "description": "美国制药公司",
+   "fields": [
+    "医疗产业",
+    "医药产业"
+   ],
+   "products": []
+  },
+  "VZ.US": {
+   "name": "Verizon",
+   "cik": "0000732712",
+   "id": "Q467752",
+   "description": "American broadband and telecommunications company",
+   "fields": [
+    "电信业"
+   ],
+   "products": []
+  },
+  "WAT.US": {
+   "name": "Waters Corporation",
+   "cik": "0001000697",
+   "id": "Q1322011",
+   "description": "company",
+   "fields": [],
+   "products": [
+    "Empower",
+    "Sep-Pak",
+    "UPLC"
+   ]
+  },
+  "WDAY.US": {
+   "name": "Workday, Inc.",
+   "cik": "0001327811",
+   "id": "Q8034666",
+   "description": "美国人力财务软件厂商",
+   "fields": [
+    "软件产业"
+   ],
+   "products": [
+    "人力资源管理系统",
+    "企业资源计划软体"
+   ]
+  },
+  "WEC.US": {
+   "name": "WEC Energy Group",
+   "cik": "0000783325",
+   "id": "Q8027166",
+   "description": "American energy company providing electricity and natural gas to 4.4 million customers",
+   "fields": [],
+   "products": []
+  },
+  "WELL.US": {
+   "name": "Welltower",
+   "cik": "0000766704",
+   "id": "Q20486917",
+   "description": "Real estate investment trust",
+   "fields": [
+    "不动产投资信托"
+   ],
+   "products": []
+  },
+  "WFC.US": {
+   "name": "Wells Fargo",
+   "cik": "0000072971",
+   "id": "Q744149",
+   "description": "美国跨国银行和金融服务公司",
+   "fields": [
+    "金融业",
+    "金融服务",
+    "银行业"
+   ],
+   "products": [
+    "insurance contract"
+   ]
+  },
+  "WM.US": {
+   "name": "Waste Management",
+   "cik": "0000823768",
+   "id": "Q2552219",
+   "description": "美国公司",
+   "fields": [
+    "废弃物管理行业"
+   ],
+   "products": []
+  },
+  "WMB.US": {
+   "name": "Williams Companies",
+   "cik": "0000107263",
+   "id": "Q930639",
+   "description": "American energy company",
+   "fields": [
+    "石油产业"
+   ],
+   "products": [
+    "天然气"
+   ]
+  },
+  "WRB.US": {
+   "name": "W. R. Berkley Corporation",
+   "cik": "0000011544",
+   "id": "Q1369955",
+   "description": "commercial lines property & casualty insurance holding company organized in Delaware and based in Greenwich, Connecticut",
+   "fields": [
+    "保险"
+   ],
+   "products": []
+  },
+  "WTW.US": {
+   "name": "Willis Towers Watson",
+   "cik": "0001140536",
+   "id": "Q21189883",
+   "description": "global insurance company",
+   "fields": [
+    "保险中介",
+    "咨询公司",
+    "风险管理"
+   ],
+   "products": []
+  },
+  "WY.US": {
+   "name": "Weyerhaeuser",
+   "cik": "0000106535",
+   "id": "Q1780382",
+   "description": "American timber company",
+   "fields": [
+    "造纸业"
+   ],
+   "products": [
+    "林产物"
+   ]
+  },
+  "WYNN.US": {
+   "name": "Wynn Resorts",
+   "cik": "0001174922",
+   "id": "Q2274089",
+   "description": "American gaming, hospitality and entertainment company",
+   "fields": [],
+   "products": [
+    "赌场"
+   ]
+  },
+  "XEL.US": {
+   "name": "Xcel Energy",
+   "cik": "0000072903",
+   "id": "Q1486956",
+   "description": "American utilities company",
+   "fields": [
+    "公用事业"
+   ],
+   "products": []
+  },
+  "XYL.US": {
+   "name": "Xylem Inc.",
+   "cik": "0001524472",
+   "id": "Q3146975",
+   "description": "large American water technology provider",
+   "fields": [
+    "制造业"
+   ],
+   "products": []
+  },
+  "XYZ.US": {
+   "name": "Block, Inc.",
+   "cik": "0001512673",
+   "id": "Q110778747",
+   "description": "American financial services company",
+   "fields": [
+    "mobile payment industry",
+    "金融服务"
+   ],
+   "products": []
+  },
+  "YUM.US": {
+   "name": "Yum! Brands",
+   "cik": "0001041061",
+   "id": "Q668737",
+   "description": "American fast food company",
+   "fields": [
+    "fast food industry",
+    "系统餐饮",
+    "零售"
+   ],
+   "products": []
+  }
+ }
+}

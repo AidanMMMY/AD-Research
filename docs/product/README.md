@@ -12,7 +12,7 @@
 
 这里是平台建设的主索引。用户的研究笔记、持仓及私人资料留在应用内。历史决策只追加，旧审计不作为今天的运行状态。
 
-**从这里接手**　[交付与待办](status.md) · [公司业务百科路线](business-atlas.md) · [主体与 SEC 披露核对](issuer-readiness.md) · [阶段与看板](#阶段与看板) · [同业样本及验收](pilot.md) · [架构决策](decisions.md) · [代码地图](#代码地图) · [历史证据](#历史证据)
+**从这里接手**　[交付与待办](status.md) · [公司百科 P0 · 三层验收](business-atlas.md#三层验收) · [主体与 SEC 披露核对](issuer-readiness.md) · [阶段与看板](#阶段与看板) · [同业样本及验收](pilot.md) · [架构决策](decisions.md) · [代码地图](#代码地图) · [历史证据](#历史证据)
 
 **12 月 29 日**　[AI 圆桌、首页与模拟授权](../dev-notes/20261229-roundtable-release.md) · [选股专题](../dev-notes/20261229-discovery-editions.md) · [美股快照](../dev-notes/20261228-us-profile-pilot.md) · [私有研报](../dev-notes/20261229-sellside-custody.md) · [功能周报](../dev-notes/20261229-product-updates.md)
 

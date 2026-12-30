@@ -1,0 +1,72 @@
+.company-atlas {
+  --atlas-action: color-mix(in srgb, var(--accent) 78%, var(--text-primary));
+  --atlas-muted: color-mix(in srgb, var(--text-secondary) 90%, var(--text-primary));
+
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  padding-bottom: 28px;
+}
+
+.atlas-meta, .atlas-source {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--atlas-muted);
+  font-size: 13px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+
+.atlas-meta {
+  column-gap: 24px;
+  border-bottom: 1px solid var(--border-default);
+  padding-bottom: 12px;
+}
+
+.atlas-meta b { color: var(--text-primary); font-weight: 570; margin-left: 4px; }
+.atlas-meta > :last-child { margin-left: auto; }
+.atlas-columns { display: grid; gap: 24px; padding-top: 22px; }
+.atlas-columns > * { min-width: 0; }
+.company-atlas h2 { margin: 0; font-size: 18px; line-height: 1.5; font-weight: 650; }
+.company-atlas p { margin: 8px 0 0; max-width: 52em; line-height: 1.8; font-size: 15px; }
+.atlas-business summary { width: fit-content; color: var(--atlas-action); cursor: pointer; line-height: 2.4; font-size: 14px; }
+.atlas-business p { font-size: clamp(16px, 1.3cqi, 19px); white-space: pre-line; }
+.company-atlas .atlas-note { color: var(--atlas-muted); font-size: 14px; line-height: 1.65; }
+.atlas-source { margin-top: 9px; }
+.atlas-source a { color: var(--atlas-action); }
+.atlas-depth { margin-top: 26px; }
+.atlas-depth article, .atlas-signals > a { border-top: 1px solid var(--border-default); padding-block: 16px; }
+.atlas-depth article:first-of-type, .atlas-signals > a:first-of-type { margin-top: 12px; }
+.atlas-depth h3 { margin: 0; font-weight: 620; line-height: 1.6; font-size: 16px; }
+.atlas-depth h3 span {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 550;
+  vertical-align: 1px;
+  margin-right: 9px;
+  color: var(--atlas-muted);
+  background: var(--bg-hover);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.atlas-depth [data-basis="verified"] {
+  color: var(--atlas-action);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.atlas-signals > a { display: block; color: inherit; text-decoration: none; }
+.atlas-signals strong { display: block; font-size: 15px; font-weight: 590; line-height: 1.6; }
+.atlas-signals a:is(:hover, :focus-visible) strong { color: var(--atlas-action); text-decoration: underline; text-underline-offset: 4px; }
+.company-atlas a:focus-visible { outline: 2px solid var(--atlas-action); outline-offset: 3px; }
+
+@container instrument (width >= 820px) {
+  .atlas-columns { grid-template-columns: minmax(0, 1.7fr) minmax(295px, 1fr); gap: 2.4cqi; }
+  .atlas-signals { border-left: 1px solid var(--border-default); padding-left: 2.4cqi; }
+}
+
+@container instrument (width < 820px) {
+  .atlas-meta > :last-child { margin-left: 0; }
+  .atlas-columns { padding-top: 16px; }
+}

@@ -121,7 +121,8 @@
 .lib-delta sup { position: absolute; top: 5px; right: -7px; }
 .lib-positive { color: var(--color-rise); }
 .lib-negative { color: var(--color-fall); }
-.lib-results .lib-actions { width: 85px; }
+.lib-results .lib-actions { width: 124px; }
+.lib-actions .lib-atlas { margin-right: 10px; }
 .lib-actions > a { color: var(--lib-action); font-size: 13px; }
 .lib-actions > button { font-size: 19px; vertical-align: middle; color: var(--lib-muted); height: 44px; width: 36px; margin-left: 6px; }
 .lib-meta button { margin-left: 9px; color: var(--lib-action); min-height: 32px; }
@@ -131,7 +132,7 @@
 .lib-foot { line-height: 1.6; padding-top: 10px; }
 
 @container listings (max-width: 975px) {
-  .lib-results .lib-date { display: none; }
+  .lib-results .lib-date, .lib-actions .lib-atlas { display: none; }
   .lib-results .lib-delta small { display: block; }
   .lib-results .lib-price, .lib-results .lib-size, .lib-results .lib-delta { width: 97px; }
   .lib-results .lib-category { width: 15%; }
@@ -191,5 +192,5 @@
   .lib-results :is(.lib-price, .lib-delta) { width: 10%; }
   .lib-results .lib-size { width: 11%; }
   .lib-results .lib-date { width: 10%; }
-  .lib-results .lib-actions { width: clamp(92px, 7cqi, 128px); }
+  .lib-results .lib-actions { width: clamp(124px, 8cqi, 152px); }
 }

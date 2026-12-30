@@ -23,6 +23,8 @@ import Panel from '@/components/Panel';
 import PageShell from '@/components/PageShell';
 import MarketMetrics from './MarketMetrics';
 import Evidence from './Evidence';
+import CompanyAtlas from './CompanyAtlas';
+import { hasCompanyAtlas } from '@/api/atlas';
 import AISetupBanner, { useAIStatus } from '@/components/AISetupBanner';
 import ReturnTag from '@/components/ReturnTag';
 import EmptyState from '@/components/EmptyState';
@@ -80,6 +82,7 @@ const INSTRUMENT_TYPE_LABELS: Record<string, string> = {
  */
 const DETAIL_TABS = [
   { key: 'market', label: '行情与指标' },
+  { key: 'atlas', label: '公司百科' },
   { key: 'score', label: '评分' },
   { key: 'evidence', label: '研究与披露' },
   { key: 'ai', label: 'AI 情绪' },
@@ -165,7 +168,8 @@ export default function InstrumentDetail() {
   /* Tab 状态入 URL query 支持深链（P1-6）；非法值回落默认 market。
      默认 tab 不写 query，保持旧链接 /instruments/:code 语义不变。 */
   const tabParam = searchParams.get('tab');
-  const activeTab: DetailTabKey = DETAIL_TABS.some((t) => t.key === tabParam)
+  const showAtlas = hasCompanyAtlas(instrument);
+  const activeTab: DetailTabKey = (tabParam !== 'atlas' || showAtlas) && DETAIL_TABS.some((t) => t.key === tabParam)
     ? (tabParam as DetailTabKey)
     : 'market';
   const handleTabChange = (key: string) => {
@@ -327,8 +331,8 @@ export default function InstrumentDetail() {
 
   const metaParts = [
     instrument.category,
-    instrument.sector,
-    instrument.industry,
+    activeTab !== 'atlas' && instrument.sector,
+    activeTab !== 'atlas' && instrument.industry,
     instrument.venue_as_of ? instrument.exchange+' · 名录 '+instrument.venue_as_of :
       instrument.exchange || (instrument.market==='US' ? '交易所待核' : null),
     instrument.fund_manager,
@@ -545,6 +549,11 @@ export default function InstrumentDetail() {
               </>
             ),
           },
+          ...(showAtlas ? [{
+            key: 'atlas',
+            label: '公司百科',
+            children: activeTab === 'atlas' ? <CompanyAtlas code={instrument.code} /> : null,
+          }] : []),
           {
             key: 'score',
             label: '评分',
