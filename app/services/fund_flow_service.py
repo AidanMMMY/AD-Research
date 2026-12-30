@@ -16,7 +16,7 @@ from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.data.lhb import compare_daily, disclosure_window
-from app.data.pipelines.fund_flow import FundFlowPipeline
+from app.data.pipelines.fund_flow import FundFlowPipeline, _shanghai_today
 from app.models.etf import ETFInfo
 from app.models.fund_flow import (
     EtfFundFlow,
@@ -196,12 +196,29 @@ def list_market(
 
     返回 ``market='ALL'``（沪深整体，来自 akshare）以及派生的
     ``market='SH'`` / ``market='SZ'`` 净流入。
-    当未指定 ``trade_date`` 时，取表中最新交易日。
+    当未指定日期时，按最新独立汇总或可验证沪深个股样本择日。
     """
     _ = days  # 保留参数以兼容旧契约；实际按日期查询
 
+    flow = IndividualFundFlow
+    suspect = flow.unverified_snapshot()
     if not trade_date:
-        trade_date = _latest_trade_date(db, MarketFundFlow)
+        # A missing upstream ALL quote must not pin both local samples to yesterday.
+        # Seek only newer rows and use one common date for all three amounts.
+        cutoff = _shanghai_today()
+        trade_date = db.scalar(
+            select(func.max(MarketFundFlow.trade_date)).where(MarketFundFlow.trade_date <= cutoff)
+        )
+        if trade_date != cutoff:
+            recent = select(flow.trade_date).where(
+                flow.trade_date <= cutoff,
+                flow.main_net_inflow.is_not(None),
+                ~suspect,
+                or_(flow.ts_code.endswith(".SH"), flow.ts_code.endswith(".SZ")),
+            )
+            if trade_date:
+                recent = recent.where(flow.trade_date > trade_date)
+            trade_date = db.scalar(recent.order_by(flow.trade_date.desc()).limit(1)) or trade_date
 
     if not trade_date:
         return {"items": [], "total": 0}
@@ -217,8 +234,6 @@ def list_market(
 
     # Recalculate derived amounts and counts from the same set of observations.
     # Reading a stored subtotal plus a later row count can imply false coverage.
-    flow = IndividualFundFlow
-    suspect = flow.unverified_snapshot()
     sample = db.execute(
         select(
             func.count(flow.id).filter(suspect).label("excluded"),

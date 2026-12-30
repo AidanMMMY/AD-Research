@@ -216,7 +216,11 @@ function Flow() {
         <h2><LineChartOutlined />资金流向</h2>
         <Link to="/fund-flow">监控<RightOutlined /></Link>
       </div>
-      {total == null ? <PanelMessage query={market}>暂无沪深资金数据</PanelMessage> :
+      {total == null ? <PanelMessage query={market}>
+        {market.data?.trade_date && (market.data.sh_main_net_inflow != null || market.data.sz_main_net_inflow != null)
+          ? <Link to={'/fund-flow?date='+market.data.trade_date}>{market.data.trade_date} · 全市场汇总缺失，查看沪深分项 →</Link>
+          : '暂无沪深资金数据'}
+      </PanelMessage> :
         <div className="desk-inflow">
           <small>沪深主力净流入 · {market.data?.trade_date}</small>
           <strong className={tone(total)}>{total < 0 ? '−' : total > 0 ? '+' : ''}{formatAmount(Math.abs(total))}元</strong>

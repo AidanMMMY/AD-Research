@@ -166,3 +166,35 @@ def test_sparse_market_rerun_preserves_prior_dated_observation(db_session):
     assert job._upsert_market([{**row, "main_net_inflow": 3}]) == 1
     assert job._upsert_market([row]) == 0
     assert db_session.query(MarketFundFlow).one().main_net_inflow == 3
+
+
+def test_default_market_can_advance_on_local_evidence_without_carrying_a_total(db_session, monkeypatch):
+    monkeypatch.setattr("app.services.fund_flow_service._shanghai_today", lambda: DAY)
+    prior = DAY - timedelta(days=1)
+    db_session.add_all([
+        MarketFundFlow(trade_date=prior, market="ALL", source="akshare", main_net_inflow=42),
+        individual("920001.BJ", 9),
+        individual("600001.SH", None),
+        individual("000011.SZ", 4, DAY + timedelta(days=1)),
+        IndividualFundFlow(ts_code="600002.SH", trade_date=DAY, source="eastmoney", main_net_inflow=2),
+    ])
+    db_session.commit()
+    assert list_market(db_session)["items"][0]["trade_date"] == prior.isoformat()
+    db_session.add(individual("000001.SZ", 0))
+    db_session.commit()
+    current = MarketFundFlowOut.model_validate(list_market_fund_flow(None, 30, db_session))
+    assert current.trade_date == DAY
+    assert current.total_main_net_inflow is None and current.total_main_net_pct is None
+    assert current.sz_main_net_inflow == 0 and current.sz_sample_count == 1
+    assert current.sh_main_net_inflow is None and current.sh_sample_count == 0
+    assert list_market(db_session, trade_date=prior)["items"][0]["total_main_net_inflow"] == 42
+    assert db_session.query(MarketFundFlow).count() == 1
+
+
+def test_latest_verified_sample_is_readable_without_any_market_rows(db_session, monkeypatch):
+    monkeypatch.setattr("app.services.fund_flow_service._shanghai_today", lambda: DAY)
+    db_session.add(individual("600001.SH", 11))
+    db_session.commit()
+    item = list_market(db_session)["items"][0]
+    assert item["trade_date"] == DAY.isoformat()
+    assert item["sh_main_net_inflow"] == 11 and item["total_main_net_inflow"] is None

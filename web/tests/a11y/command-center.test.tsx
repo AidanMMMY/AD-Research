@@ -19,7 +19,7 @@ vi.mock('@/hooks/useMarketStream', () => ({
 
 afterEach(cleanup);
 
-function renderDashboard() {
+function renderDashboard(day?:string) {
   // Exercise real components, query hooks and navigation without external IO.
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
   const points = [
@@ -38,7 +38,7 @@ function renderDashboard() {
   client.setQueryData(['digest', 'latest-summary'], {
     report_date: '2026-12-15', status: 'partial', title: '每日研报摘要',
   });
-  client.setQueryData(['fund-flow', 'market', 'today'], { sh_main_net_inflow: 120000000, sz_main_net_inflow: 30000000 });
+  client.setQueryData(['fund-flow', 'market', 'today'], { trade_date:day, sh_main_net_inflow: 120000000, sz_main_net_inflow: 30000000 });
   client.setQueryData(['scores', { limit: 25 }], {
     trade_date: '2026-12-14', items: [{ etf_code: 'AAPL.US', return_1m: 0.035, composite_score: 0 }],
   });
@@ -50,6 +50,10 @@ function renderDashboard() {
 }
 
 describe('投研工作台', () => {
+  it('links dated exchange samples without fabricating a combined flow', () => {
+    const view=renderDashboard('2026-12-30');
+    expect(view.getByRole('link',{name:/全市场汇总缺失/})).toHaveAttribute('href','/fund-flow?date=2026-12-30');
+  });
   it('真实页面的搜索、走势图和导航入口可访问', async () => {
     const view = renderDashboard();
     expect(view.getByRole('searchbox', { name: '搜索标的' })).toBeInTheDocument();
