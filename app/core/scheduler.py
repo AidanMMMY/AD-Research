@@ -2571,6 +2571,15 @@ def init_scheduler():
         replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=120,
     )
     # ── Research Reports ──
+    from app.data.pipelines.sellside_recent import run as collect_sellside_recent
+
+    scheduler.add_job(
+        collect_sellside_recent,
+        trigger=CronTrigger(hour="6,17", minute=10, timezone="Asia/Shanghai"),
+        id="sellside_recent",
+        name="券商研报近两日目录",
+        coalesce=True, replace_existing=True, max_instances=1,
+    )
     scheduler.add_job(
         run_research_reports_daily,
         trigger=CronTrigger(hour=18, minute=0, timezone="Asia/Shanghai"),

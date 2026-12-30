@@ -22,11 +22,14 @@ Incrementality:
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.redis_client import get_redis_client
 from app.data.pipelines.base import ETLPipeline, ETLResult
+from app.data.pipelines.sellside_recent import PAUSE, defer_source
 from app.data.providers.eastmoney_research_provider import EastMoneyResearchProvider
 from app.data.providers.sellside_directory import supplement
 from app.services.research_report_service import ResearchReportService
@@ -53,8 +56,15 @@ class ResearchReportsPipeline(ETLPipeline):
         result = ETLResult()
         self._create_log()
         try:
+            guard = get_redis_client() if os.getenv("SELLSIDE_RECENT_ENABLED") == "1" else None
+            if guard and guard.exists(PAUSE):
+                result.error = result.defer_retry = "source_cooldown"
+                self._update_log(status="skipped", error=result.error)
+                return result
             self.provider.last_batch = {}
             records = self.extract()
+            if guard and self.provider.last_batch.get("stopped_http"):
+                defer_source(guard, self.provider.retry_after)
             upserts = self.transform(records)
             written = self.load(upserts)
             extra = supplement(self.db)
@@ -70,7 +80,7 @@ class ResearchReportsPipeline(ETLPipeline):
                     "symbols": stats, "raw_rows": len(records),
                     "withheld": self.service.conflict_count, "report_rc": extra,
                 }
-            # Do not retry an entire batch of up to 200 source lookups.
+            # Do not retry an entire batch of up to 198 source lookups.
             if not written and stats.get("failed") and stats["failed"] == stats["attempted"]:
                 result.error = result.defer_retry = "all_attempted_symbols_failed"
                 self._update_log(status="failed", records=written, error=result.error)
@@ -104,7 +114,7 @@ class ResearchReportsPipeline(ETLPipeline):
         coverage and re-runs stay idempotent via the unique
         constraint.
         """
-        return self.service.fetch_recent_report_rows(limit=200)
+        return self.service.fetch_recent_report_rows(limit=198)
 
     def transform(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Identity transform — service already normalized the rows.

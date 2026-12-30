@@ -112,6 +112,7 @@ class EastMoneyResearchProvider:
         self.last_batch: dict[str, int] = {}
         self._failure: int | None = None
         self._schema_issue: str | None = None
+        self.retry_after = ""
 
     def _get_ak(self):
         if self._ak is None:
@@ -130,11 +131,13 @@ class EastMoneyResearchProvider:
         """
         self._failure = None
         self._schema_issue = None
+        self.retry_after = ""
         try:
             ak = self._get_ak()
             df = ak.stock_research_report_em(symbol=symbol)
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
+            self.retry_after = getattr(getattr(exc, "response", None), "headers", {}).get("Retry-After", "")
             self._failure = status if isinstance(status, int) else 0
             if isinstance(exc, KeyError):
                 # Empty upstream data and a malformed result can both surface as
