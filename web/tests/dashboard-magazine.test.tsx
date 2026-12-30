@@ -71,15 +71,23 @@ it('tracks each section as text reflows without changing keyboard order or fetch
     const heights=[400,640,320,300];
     observed.forEach((el,i)=>vi.spyOn(el,'getBoundingClientRect').mockImplementation(
       ()=>new DOMRect(0,0,550,heights[i])));
+    const schedule = vi.spyOn(window, 'requestAnimationFrame');
     measure();
+    measure();
+    expect(schedule).toHaveBeenCalledTimes(1);
+    await new Promise(requestAnimationFrame);
     expect(grid).toHaveAttribute('data-measured');
     const rows=()=>observed.map(el=>el.style.getPropertyValue('--journal-rows'));
     expect(rows()).toEqual(['106','166','86','81']);
     heights[1]=157;
     measure();
+    await new Promise(requestAnimationFrame);
     expect(rows()).toEqual(['106','46','86','81']);
     expect(api.get).toHaveBeenCalledTimes(3);
+    const cancel=vi.spyOn(window,'cancelAnimationFrame');
+    measure();
     cleanup();
+    expect(cancel).toHaveBeenCalledTimes(1);
     expect(disconnect).toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();

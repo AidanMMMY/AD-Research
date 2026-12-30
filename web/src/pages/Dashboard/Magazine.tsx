@@ -104,17 +104,32 @@ function useJournalLayout() {
     const grid = ref.current;
     if (!grid || typeof ResizeObserver === 'undefined') return;
     const sections = Array.from(grid.children) as HTMLElement[];
-    const observer = new ResizeObserver(() => {
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
       const style = getComputedStyle(grid);
       const unit = parseFloat(style.getPropertyValue('--journal-track'));
       const gap = parseFloat(style.columnGap);
       const spans = sections.map(section => Math.ceil((section.getBoundingClientRect().height + gap) / unit));
       if (!spans.every(span => Number.isFinite(span) && span > 0)) return;
-      sections.forEach((section, i) => section.style.setProperty('--journal-rows', String(spans[i])));
-      grid.setAttribute('data-measured', '');
+      sections.forEach((section, i) => {
+        const rows = String(spans[i]);
+        if (section.style.getPropertyValue('--journal-rows') !== rows) {
+          section.style.setProperty('--journal-rows', rows);
+        }
+      });
+      if (!grid.hasAttribute('data-measured')) grid.setAttribute('data-measured', '');
+    };
+    // WebKit can re-enter resize delivery on a column change. Batch writes
+    // outside delivery, including when fonts and several queries settle together.
+    const observer = new ResizeObserver(() => {
+      if (frame === null) frame = requestAnimationFrame(measure);
     });
     sections.forEach(section => observer.observe(section, {box:'border-box'}));
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, []);
   return ref;
 }
