@@ -131,3 +131,21 @@ it('takes an existing user to the outstanding evidence without creating anything
   expect(screen.getByRole('heading',{name:'新披露预期'})).toBeTruthy();
   expect(client.request).not.toHaveBeenCalled();
 });
+
+it('opens an editable private draft for a reviewed issuer only, without saving',async()=>{
+  show('/research-desk?symbol=600779.SH&question=liquor-2025');
+  expect(await screen.findByLabelText('标的代码')).toHaveValue('600779.SH');
+  const draft=(screen.getByLabelText('我的判断') as HTMLTextAreaElement).value;
+  expect(draft).toContain('待验证假设');
+  expect(draft).toContain('巨潮公告 1225259544，合并现金流量表第 82 页');
+  expect(client.request).not.toHaveBeenCalled();
+  fireEvent.submit(document.querySelector('.rd-form')!);
+  await waitFor(()=>expect(client.request).toHaveBeenCalledWith(expect.objectContaining({
+    method:'post',url:'/research-desk/cases',data:expect.objectContaining({symbol:'600779.SH',thesis:draft}),
+  })));
+});
+it('does not attach the annual report hypothesis to unrelated issuers',async()=>{
+  show('/research-desk?symbol=000333.SZ&question=liquor-2025');
+  expect(await screen.findByLabelText('我的判断')).toHaveValue('');
+  expect(client.request).not.toHaveBeenCalled();
+});

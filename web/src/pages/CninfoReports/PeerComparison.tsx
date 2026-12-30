@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import client from '@/api/client';
+import CashQuestion from './CashQuestion';
 import PeerBusiness from './PeerBusiness';
 import './peers.css';
 
@@ -8,7 +9,7 @@ const labels = {sales:'营业收入',profit:'归母净利润',operating:'经营�
 type Field = keyof typeof labels;
 type Amount = Exclude<Field,'margin'>;
 type Fact = {current:string;prior:string;growth:string|null;table:string;label:string;header:number;page:number};
-type Issuer = {unit_multiplier?:number; hk?:string[]; identity_page?:number;
+export type Issuer = {unit_multiplier?:number; hk?:string[]; identity_page?:number;
   operations?:{announcement:string;label:string;volume:number;total:number;scope:string;annual:number}; name:string;symbol:string;issue?:string;cells?:Record<Amount,Fact>;date?:string;url?:string;
   source?:string;report_id?:number;announcement?:string;sha256?:string;title?:string;margin?:string|null};
 type Snapshot = {as_of:string;companies:Issuer[]};
@@ -114,8 +115,10 @@ export default function PeerComparison({openReport}:{openReport:(id:number)=>voi
             <Link to={'/news?q='+encodeURIComponent(c.name)}>查阅相关资讯 →</Link>
           </div>)}
           <Link to="/digest?view=radar">跟踪海外经营线索 →</Link>
-        </> : <PeerBusiness companies={data.companies} issuer={params.get('issuer')}
-          choose={symbol=>select(symbol,selected?.field)} openReport={openReport} />}
+        </> : <>
+          <CashQuestion companies={data.companies} asOf={data.as_of} />
+          <PeerBusiness companies={data.companies} issuer={params.get('issuer')}
+          choose={symbol=>select(symbol,selected?.field)} openReport={openReport} /></>}
       </>}
     </div>
   </section>;

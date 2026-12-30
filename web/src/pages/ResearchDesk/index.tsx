@@ -10,6 +10,7 @@ import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import LoadingBlock from '@/components/LoadingBlock';
 import QueryFailure from '@/components/QueryFailure';
+import { questionSource } from '../CninfoReports/liquorEvidence';
 import Targets, { Excerpt, outcomes } from './Targets';
 import './styles.css';
 
@@ -19,6 +20,10 @@ const verdicts: Record<Verdict, string> = {
 const cashFlowQuestion = {
   thesis: '下一份定期报告中，若营业收入同比增长，经营活动产生的现金流量净额也会同比增加。',
   contrary: '同一报告期、同一合并口径下，营业收入同比增长，经营现金流量净额却持平或减少。',
+};
+const liquorQuestion = {
+  thesis: '白酒三家 · 截至 2026-12-26 的 2025 合并年报对照。待验证假设：该公司销售收现下降可能与回款放慢有关。下一份可比报告若营收稳定、销售收现同比下降且应收增加，将支持这一解释。',
+  contrary: '若同口径销售收现恢复、应收未增，而经营付现增加，优先核查采购和税费。核对合同负债和季节性，记录披露日与页码。仅有媒体转述则证据不足。',
 };
 type Dialog = { kind: 'new'; starter?: typeof cashFlowQuestion } | { kind: 'mail' | 'bind' | 'unbind' } | { kind: 'verify'; address: string } | { kind: 'review' | 'invite'; item: ResearchCase }
   | { kind: 'reply'; invite: Invitation } | { kind: 'revoke'; id: number };
@@ -100,7 +105,7 @@ function DuePicker({today, review = false}: {today: string; review?: boolean}) {
 
 export default function ResearchDesk() {
   const [params] = useSearchParams();
-  return <DeskWorkspace key={[params.get('symbol'), params.get('report'), params.get('track')].join(':')} />;
+  return <DeskWorkspace key={[params.get('symbol'), params.get('report'), params.get('track'), params.get('question')].join(':')} />;
 }
 
 function DeskWorkspace() {
@@ -115,7 +120,11 @@ function DeskWorkspace() {
     setSearch('');
     setParams(value === 'active' ? {} : {view:value}, {replace:true});
   };
-  const [dialog, setDialog] = useState<Dialog | null>(() => symbol ? {kind:'new'} : null);
+  const fromLiquor = params.get('question') === 'liquor-2025' && params.get('track') !== '1'
+    ? questionSource(symbol) : undefined;
+  const [dialog, setDialog] = useState<Dialog | null>(() => symbol
+    ? {kind:'new', starter:fromLiquor
+      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : undefined} : null);
   const [ticker, setTicker] = useState(symbol);
   const [tracking, setTracking] = useState(params.get('track') === '1');
   const [selection, select] = useState<Selection | null>(null);
@@ -299,14 +308,15 @@ function DeskWorkspace() {
       closable={!mutation.isPending} keyboard={!mutation.isPending}>
       <form key={dialog.kind} className="rd-form" onSubmit={e => {e.preventDefault();submit(e.currentTarget);}}>
         {dialog.kind === 'new' && <>
-          {dialog.starter && <small>以下是可编辑的假设。请选择标的和核对日期，确认后才会保存。</small>}
-          <label htmlFor="rd-symbol">标的代码<Input value={ticker} onChange={e => {
+          {dialog.starter && <small>以下是可编辑的假设。请核对标的和日期，确认后才会保存。</small>}
+          {fromLiquor && <Link to="/cninfo-reports?peers=liquor-2025">回看三家年报证据 →</Link>}
+          <label htmlFor="rd-symbol">标的代码<Input readOnly={!!fromLiquor} value={ticker} onChange={e => {
             setTicker(e.target.value.toUpperCase().trim()); setInitialReport(undefined); select(null);
           }} required maxLength={20} id="rd-symbol" name="symbol" placeholder="例如 000333.SZ、AAPL.US" /></label>
-          <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>
+          {!fromLiquor && <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>}
           {tracking && <Targets key={ticker} symbol={ticker} initialReport={initialReport} selection={selection} onSelect={select} />}
-          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={3} maxLength={1200} placeholder="我预期什么变化？为什么？" /></label>
-          <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" defaultValue={dialog.starter?.contrary} name="contrary" rows={2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
+          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={fromLiquor ? 6 : 3} maxLength={1200} placeholder="我预期什么变化？为什么？" /></label>
+          <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" defaultValue={dialog.starter?.contrary} name="contrary" rows={fromLiquor ? 3 : 2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
           <DuePicker today={data.today} />
           <small>仅自己可见。原始记录保留，后续可以追加修正或结束跟踪。</small>
         </>}

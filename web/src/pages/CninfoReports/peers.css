@@ -122,3 +122,25 @@
   .peer-business .peer-links a,
   .peer-business #peer-business-content button { display: inline-flex; align-items: center; min-height: 38px; }
 }
+
+.peer-question {
+  grid-column: 1 / -1;
+  padding: 18px 0;
+  border-top: 1px solid var(--border-default);
+  line-height: 1.65;
+}
+.peer-question h3 { font-size: clamp(17px, 1.5cqi, 23px); font-weight: 630; margin: 5px 0; }
+.cash-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; align-items: start; }
+.cash-grid article { padding-top: 10px; border-top: 2px solid var(--border-default); min-width: 0; }
+.cash-grid header, .cash-grid dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; }
+.cash-grid header { font-weight: 600; }
+.cash-grid dl { margin: 9px 0; }
+.cash-grid dl div:nth-child(even) { color: var(--text-secondary); font-size: 12px; padding-left: 1em; }
+.cash-grid dd { margin: 0; }
+.peer-question summary { cursor: pointer; padding-block: 7px; }
+.peer-question summary:hover { text-decoration: underline; }
+.cash-check { margin-top: 8px; }
+.cash-check p { max-width: 72em; }
+@container (width < 900px) {
+  .cash-grid { grid-template-columns: minmax(0,1fr); }
+}

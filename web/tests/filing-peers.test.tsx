@@ -114,3 +114,23 @@ it('keeps the page references and internal report when the upstream link is unav
   fireEvent.click(panel.getByRole('button', {name:'打开站内年报'}));
   expect(open).toHaveBeenCalledWith(30);
 });
+
+it('reconciles cash-flow subtotals, tracks the comparative year and links both pages', async()=>{
+  businessView();
+  const panel=within(await screen.findByRole('region',{name:'现金流研究问题'}));
+  expect(panel.getByText(/为什么只有今世缘/)).toBeVisible();
+  expect(panel.getByText('-21.20')).toBeVisible();
+  expect(panel.getByText('+8.30')).toBeVisible();
+  expect(panel.getByText('-24.17')).toBeVisible();
+  expect(panel.getByText(/回款放慢 · 未知/)).toBeInTheDocument();
+  expect(panel.getByRole('link',{name:'起草口子窖跟踪判断 →'})).toHaveAttribute('href','/research-desk?symbol=603589.SH&question=liquor-2025');
+  for (const page of [80,81]) expect(panel.getAllByText('第 '+page+' 页 ↗')[0]).toHaveAttribute('href',
+    'https://static.cninfo.com.cn/finalpage/2026-04-23/1225145285.PDF#page='+page);
+});
+it.each([{sha256:'replaced'}, {cells:{...peerSamples[0].cells,operating:{...peerSamples[0].cells.operating,prior:'0.00'}}}])(
+  'withholds the group conclusion on a changed original or subtotal',async override=>{
+    businessView(override);
+    const panel=within(await screen.findByRole('region',{name:'现金流研究问题'}));
+    expect(panel.getByText(/暂不比较/)).toBeVisible();
+    expect(panel.queryByRole('link')).toBeNull();
+  });
