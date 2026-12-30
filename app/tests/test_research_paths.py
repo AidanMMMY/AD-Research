@@ -183,3 +183,15 @@ def test_batch_rejection_diagnostics_do_not_retain_payloads_or_relax_checks():
         assert bt._rejection("Test +9", value) == reason
         assert not bt.valid("Test +9", value)
     assert bt.valid("Test +9", "测试 +9")
+
+
+def test_protected_translation_preserves_numbers_without_repairing_bad_output():
+    source = "Oil -3.5% and gold +8%, range 2026-12-25"
+    marked = bt._protect({"t1": source})["t1"]
+    assert "⟦-3.5%⟧" in marked
+    text = bt._unprotect(marked, "⟦2026-12-25⟧ 黄金⟦+8%⟧，油价⟦-3.5%⟧")
+    assert bt.valid(source, text) and "⟦" not in text
+    for bad in (marked + "⟦+8%⟧", marked.replace("+8%", "-8%"), marked + "⟧"):
+        assert bt._unprotect(marked, bad) is None
+    assert not bt.valid(source, bt._unprotect(marked, text + "新增10人"))
+    assert bt._protect({"b2": "1" * 5800}) == {}

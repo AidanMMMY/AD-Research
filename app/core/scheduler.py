@@ -1592,6 +1592,16 @@ def run_microstructure_daily():
             )
 
 
+@record_etl("etf_shares_previous")
+def run_previous_etf_shares():
+    """One dated read before market open. No spot prices or new snapshots."""
+    with redis_lock("fund_flow_daily", expire_seconds=600) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "collector_busy"}
+        with SessionLocal() as db:
+            return FundFlowPipeline(db).complete_previous_shares()
+
+
 def run_fund_flow_daily():
     """Refresh A-share fund-flow tables (daily 17:30 Asia/Shanghai).
 
@@ -1720,10 +1730,32 @@ def run_global_indices_refresh():
 def run_us_profile_pilot():
     """Bounded daily refresh after US close. Stop when the reviewed directory expires."""
     from app.scripts.us_profile import refresh
+    from app.services.us_profile import CORE
 
     with redis_lock("us_profile_pilot", expire_seconds=600) as acquired:
         if acquired:
-            refresh(["AAPL.US","MSFT.US","NVDA.US","TSLA.US"],apply=True)
+            refresh(list(CORE), apply=True)
+
+
+@record_etl("us_profile_rotation")
+def run_us_profile_rotation():
+    from app.scripts.us_profile import refresh
+    from app.services.us_profile import NY, is_closed, plan_common, rotating_batch
+
+    now = datetime.now(UTC)
+    day = now.astimezone(NY).date()
+    if is_closed(day):
+        return {"skipped": True, "skip_reason": "closed"}
+    with redis_lock("us_profile_pilot", expire_seconds=600) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "collector_busy"}
+        with SessionLocal() as db:
+            plan = plan_common(db, now)
+        batch = rotating_batch(plan, day)
+        if not batch:
+            return {"skipped": True, "skip_reason": "no_verified_candidates"}
+        outcomes = refresh(batch, apply=True)
+        return {"written": list(outcomes.values()).count("updated"), "per_source": outcomes}
 
 
 def run_discovery_weekly():
@@ -1807,7 +1839,29 @@ def run_paper_trade_market_update():
             print(f"[Scheduler] Paper trade market update: {updated} positions refreshed")
 
 
-def run_paper_trade_auto():
+def _paper_window():
+    return datetime.now(ZoneInfo("Asia/Shanghai"))
+
+
+def _paper_key(day):
+    return f"ad:paper:signals:{day.isoformat()}"
+
+
+def _publish_signal_completion(day, close, result):
+    # Only invoked by the scheduled close-gated producer, inside the pipeline lock.
+    if (
+        not isinstance(result, dict)
+        or type(result.get("written")) is not int
+        or result["written"] <= 0
+        or any(result.get(k) for k in ("failed", "error", "skipped", "partial_reason"))
+        or day != _paper_window().date()
+        or close != _latest_a_share_close()
+    ):
+        return
+    get_redis_client().set(_paper_key(day), close.isoformat(), ex=86400)
+
+
+def run_paper_trade_auto(*, require_signals=False):
     """Auto-execute paper trades from today's BUY/SELL signals.
 
     Runs once daily after signal generation.  Each BUY signal allocates ~10%
@@ -1816,18 +1870,38 @@ def run_paper_trade_auto():
     Waits for the daily_pipeline lock (held by signal generation at 09:00)
     to be released before executing, ensuring signals are fully generated.
     """
-    # Wait for signal generation to complete before trading
-    with redis_lock(_LOCK_DAILY_PIPELINE, expire_seconds=3600, wait_timeout=3600) as acquired:
+    # A free lock alone does not prove that a deferred signal run has finished.
+    day = _paper_window().date()
+    with redis_lock(
+        _LOCK_DAILY_PIPELINE, expire_seconds=3600, wait_timeout=None if require_signals else 3600
+    ) as acquired:
         if not acquired:
-            print(
-                "⚠️ [SCHEDULER_WARN] Paper trade auto skipped: signal generation still running after 1h"
-            )
+            logging.getLogger(__name__).info("paper_trade_auto deferred: pipeline busy")
             return
+        if require_signals:
+            key = _paper_key(day)
+            client = get_redis_client()
+            if client.get(key) != _latest_a_share_close().isoformat():
+                logging.getLogger(__name__).info("paper_trade_auto deferred: signals not ready")
+                return
+            if client.exists(key + ":claimed"):
+                return
 
     with paper_trade_lease() as lease:
         if lease is None:
             print("⚠️ [SCHEDULER_WARN] Paper trade auto skipped: lock in use")
             return
+        if require_signals:
+            # Consume only after obtaining the lease. A crash after claiming must
+            # be reviewed, never replay an ambiguous account batch automatically.
+            stamp = _paper_window()
+            if (
+                stamp.date() != day
+                or not 570 <= stamp.hour * 60 + stamp.minute < 720
+                or client.get(key) != _latest_a_share_close().isoformat()
+                or not client.set(key + ":claimed", "1", nx=True, ex=86400)
+            ):
+                return
         with PaperRunProgress() as progress:
             # Fetch account IDs in a short session; each account trades in its own
             # session so a long-running trade does not hold a connection.
@@ -1979,7 +2053,14 @@ def run_signal_generation(
             logger.warning("Signal generation could not acquire the pipeline lock")
             return
 
-        return _run_signal_generation_locked(active_strategies, etfs, target_date)
+        scheduled = require_close and target_date is None
+        if scheduled:
+            day = _paper_window().date()
+            get_redis_client().delete(_paper_key(day))
+        result = _run_signal_generation_locked(active_strategies, etfs, target_date)
+        if scheduled:
+            _publish_signal_completion(day, gated_date, result)
+        return result
 
 
 @record_etl("signal_generation")
@@ -2473,7 +2554,8 @@ def init_scheduler():
     )
     scheduler.add_job(
         run_paper_trade_auto,
-        trigger=CronTrigger(hour=9, minute=30, timezone="Asia/Shanghai"),
+        kwargs={"require_signals": True},
+        trigger=CronTrigger(hour="9-11", minute=30, timezone="Asia/Shanghai"),
         id="paper_trade_auto",
         name="模拟仓信号自动交易",
         replace_existing=True,
@@ -2551,6 +2633,12 @@ def init_scheduler():
         coalesce=True,
         misfire_grace_time=90,
         max_instances=1,
+    )
+    scheduler.add_job(
+        run_us_profile_rotation,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=18, minute=12, timezone="America/New_York"),
+        id="us_profile_rotation", name="美股市值与股本 · 已核验普通股轮转",
+        replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=180,
     )
     scheduler.add_job(
         run_us_profile_pilot,
@@ -3300,6 +3388,12 @@ def init_scheduler():
     )
     # ── Fund Flow (方案 C) ── daily 17:30 Asia/Shanghai
     # A 股盘后 2.5h (留 2h 给 microstructure 19:30 之前完成)
+    scheduler.add_job(
+        run_previous_etf_shares,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=8, minute=45, timezone="Asia/Shanghai"),
+        id="etf_shares_previous", name="ETF 前一交易日份额补全",
+        replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=180,
+    )
     scheduler.add_job(
         run_fund_flow_daily,
         trigger=CronTrigger(hour=17, minute=30, timezone="Asia/Shanghai"),

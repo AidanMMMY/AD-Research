@@ -117,6 +117,7 @@ def test_ambiguous_model_verdict_is_not_accepted(monkeypatch):
     verdict = review.verify([("a", "测试证据", "草稿")])
     assert verdict["status"] == "pending" and verdict["checks"] == []
     assert verdict["stage"] == "review" and verdict["reason"] == "response"
+    assert verdict["response_issue"] == "duplicate_key"
     assert not responses and "不能覆盖" not in str(verdict)
 
 

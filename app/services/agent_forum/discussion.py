@@ -201,6 +201,23 @@ def topic_context(source, posts):
     }
 
 
+CORRECTIONS = {
+    "json": "上次格式无法解析。用单行 JSON，发言内引语用中文引号，英文双引号必须转义。",
+    "number": "上次出现无引文依据的数字。本轮用定性分析，删掉无依据的数值与楼层号。",
+    "source": "上次原题编号无效。请先选一条原题，照抄序号和原题，再写回应。",
+    "quote": "上次引文无法定位。逐字复制选中标题，保留原始语言和标点。",
+    "fields": "上次字段类型有误。发言及追问分别为单一字符串。",
+    "length": "上次长度不合要求。只展开一个具体分歧，追问限一个短句。",
+}
+
+
+def _unique_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise InvalidPost("duplicate_key")
+    return obj
+
+
 def messages(source, posts, seat=None, options=(), news=()):
     role, _, task = seat or speaker(len(posts), "manual")
     context = topic_context(source, posts)
@@ -222,6 +239,11 @@ def messages(source, posts, seat=None, options=(), news=()):
         "quote 照抄该序号的原题全文。body 和 next 不写帖子编号、原题序号或列表编号。"
         "题内数字仅供核对，不是额外事实。引文没有的数值不得猜测，也不得转写成汉字规避核对。"
     )
+    task += "只交一行合法 JSON。引语用中文引号，原题中的英文双引号务必按 JSON 转义。"
+    if len(posts) >= len(ROLES):
+        task += "reply_to 必须直接取自所选帖已有观点的楼字段。"
+    else:
+        task += f"本帖 source 可选整数为 {list(range(1, len(source['refs']) + 1))}。"
     return SYSTEM + "\n你的身份是" + role + "。" + task, json.dumps(context, ensure_ascii=False)
 
 
@@ -236,7 +258,7 @@ class InvalidPost(ValueError):
 def checked(raw, source, posts, options=(), news=()):
     raw = raw.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, re.S)
-    data = json.loads(fenced[1] if fenced else raw)
+    data = json.loads(fenced[1] if fenced else raw, object_pairs_hook=_unique_keys)
     if not isinstance(data, dict):
         raise InvalidPost("object")
     if data.get("pass") is True:
@@ -327,6 +349,8 @@ def speak(owner, source, posts, meta, seat=None, options=()):
             news = public_tools.headlines(term, datetime.now(UTC))
             meta["search_results"] = len(news)
     system, prompt = messages(source, posts, seat, options, news)
+    if meta.get("correction") in CORRECTIONS:
+        system += CORRECTIONS[meta["correction"]]
     meta["prompt_hash"] = fingerprint([system, prompt])
     with trial.scope(owner, kind):
         if not trial.workflows() or trial.request_kind() != kind:

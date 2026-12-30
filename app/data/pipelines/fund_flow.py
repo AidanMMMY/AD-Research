@@ -415,6 +415,31 @@ class FundFlowPipeline(ETLPipeline):
             self.sub_task_warnings.append(f"fund_share {day}: {type(exc).__name__}")
             return []
 
+    def complete_previous_shares(self) -> dict:
+        if self.target_date != _shanghai_today() or not is_trading_day(self.target_date):
+            return {"skipped": True, "skip_reason": "not_current_session"}
+        prior = previous_trading_day(self.target_date)
+        if prior is None:
+            return {"skipped": True, "skip_reason": "missing_calendar"}
+        table = EtfFundFlow
+        missing = select(func.count()).select_from(table).where(
+            table.trade_date == prior, table.shares_outstanding.is_(None)
+        )
+        needed = self.db.scalar(missing)
+        if not needed:
+            return {"skipped": True, "skip_reason": "no_missing_shares"}
+        self._complete_previous_etf()
+        remaining = self.db.scalar(missing)
+        result = {
+            "written": self.dated_inputs.get("fund_share_previous", 0),
+            "per_source": {"fund_share": {
+                "date": prior.isoformat(), "missing_before": needed, "missing_after": remaining,
+            }},
+        }
+        if remaining:
+            result["partial_reason"] = "missing_shares"
+        return result
+
     def _complete_previous_etf(self) -> None:
         """T+1 repair only null fields on existing rows. Never reuse today's price."""
         day = previous_trading_day(self.target_date)

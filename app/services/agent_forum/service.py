@@ -385,6 +385,8 @@ def _turn(key, seq):
             "plan": "GLM free API" if free else "MiniMax Token Plan",
             "blind": len(previous) == 1,
         }
+        if automatic and entries[-1].kind == "resumed" and entries[-2].kind == "rejected":
+            meta["correction"] = entries[-2].data.get("validation")
         try:
             require_owner(db, owner)
             allowed = enabled()

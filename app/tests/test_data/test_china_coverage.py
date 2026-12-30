@@ -340,3 +340,24 @@ def test_zero_amounts_are_not_the_same_as_a_missing_session(db_session):
         record, dict(record, ts_code="600002.SH", buy_sm_amount=1, buy_md_amount=-1)
     ])
     assert [r["ts_code"] for r in flow.individual_session(DAY, pro=pro)] == ["600002.SH"]
+
+
+def test_morning_shares_use_only_existing_rows_and_previous_session(db_session, monkeypatch):
+    job = fund_flow.FundFlowPipeline(db_session, DAY)
+    db_session.add_all([
+        EtfFundFlow(ts_code=CODE, trade_date=FRIDAY, price=2, shares_outstanding=100),
+        EtfFundFlow(ts_code=CODE, trade_date=MONDAY, price=3),
+        EtfFundFlow(ts_code=CODE, trade_date=DAY, price=10),
+    ])
+    db_session.commit()
+    fetch = Mock(return_value=[
+        {"ts_code": CODE, "trade_date": MONDAY, "shares_outstanding": 115},
+        {"ts_code": CODE, "trade_date": DAY, "shares_outstanding": 200},
+    ])
+    monkeypatch.setattr(job, "_dated_shares", fetch)
+    result = job.complete_previous_shares()
+    assert result["written"] == 1
+    assert job.complete_previous_shares()["skipped"]
+    fetch.assert_called_once_with(MONDAY)
+    assert db_session.query(EtfFundFlow).filter_by(trade_date=MONDAY).one().inferred_net_inflow == 45
+    assert db_session.query(EtfFundFlow).filter_by(trade_date=DAY).one().shares_outstanding is None

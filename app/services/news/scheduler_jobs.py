@@ -231,10 +231,16 @@ def _record_etl(
                                 "invalid_response", "fields_missing", "fields_rejected",
                                 "fields_unapplied", "duplicate_keys", "rejected_not_text",
                                 "rejected_no_chinese", "rejected_length", "rejected_script",
-                                "rejected_markup", "rejected_numbers",
+                                "rejected_markup", "rejected_numbers", "protected_fields",
+                                "title_number_errors", "body_number_errors",
                             ):
                                 if type(result.get(field)) is int and result[field] >= 0:
                                     counts[field] = result[field]
+                            for field in ("invalid_response", "fields_rejected", "fields_missing"):
+                                if counts.get(field) and log_row.status != "skipped":
+                                    log_row.status = "partial" if records else "failed"
+                                    log_row.error_msg = field
+                                    break
                         log_row.extra_data = {**log_row.extra_data, **counts}
                         _record_feed_health(log_row, result)
                     db.commit()

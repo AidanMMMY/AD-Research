@@ -76,6 +76,7 @@ def refresh(codes: list[str], *, admit_ads=False, apply=False):
         cache_invalidate_pattern('etf:*:*"min_fund_size":[0-9]*')
         cache_invalidate_pattern('etf:*:*"max_fund_size":[0-9]*')
     print("Committed", outcomes)
+    return outcomes
 
 
 if __name__ == "__main__":

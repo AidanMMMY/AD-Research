@@ -1070,3 +1070,42 @@ def test_second_scheduled_panel_is_independent_of_first_glm_failure(throttled_gl
         forum.command(db, OWNER, first["id"], "resume", first["version"])
     assert exc.value.status_code == 429
     assert not forum.scheduled_dual(2)
+
+
+@pytest.mark.parametrize("reason", ["json", "number", "source", "body", "duplicate_key"])
+def test_scheduled_format_repair_is_bounded(setup_forum, monkeypatch, reason):
+    db, calls = setup_forum
+    when = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
+    automation.configure(db, OWNER, True)
+    original = protocol.MiniMaxProvider.complete
+    systems = []
+
+    def answer(self, prompt, **kw):
+        raw = original(self, prompt, **kw)
+        self.forum_usage["finish"] = "stop"
+        systems.append(kw["system"])
+        if len(calls) != 3:
+            return json.dumps({**json.loads(raw), "body": WORDS[len(calls) - 1 - int(len(calls) > 3)]})
+        return {
+            "json": "incomplete",
+            "number": json.dumps(dict(json.loads(raw), body="多了789人")),
+            "source": json.dumps(dict(json.loads(raw), source=42)),
+            "body": json.dumps(dict(json.loads(raw), body="建议买入")),
+            "duplicate_key": '{"pass":true,"pass":false}',
+        }[reason]
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", answer)
+    automation.tick()
+    assert len(calls) == 3 and not view(db, OTHER)["topics"]
+    when += timedelta(minutes=15)
+    automation.tick()
+    assert len(calls) == 3
+    when += timedelta(minutes=15)
+    automation.tick()
+    if reason in {"body", "duplicate_key"}:
+        assert len(calls) == 3 and not view(db, OTHER)["topics"]
+    else:
+        assert len(calls) == 5 and protocol.CORRECTIONS[reason] in systems[3]
+        assert len(view(db, OTHER)["topics"][0]["posts"]) == 4
+        assert view(db)["calls_left"] == forum.MAX_CALLS - 5

@@ -1141,6 +1141,12 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
             yahoo = stats
 
     error = _health_error(last_run.error_msg)
+    if job_id == "news_translate_multilingual_1m":
+        error = {
+            "invalid_response": "翻译结果格式无效",
+            "fields_rejected": "译文字段未通过校验",
+            "fields_missing": "翻译结果缺少字段",
+        }.get(last_run.error_msg, error)
     if job_id == "news_summarize_10m":
         error = {
             "processing_error": "摘要处理异常",

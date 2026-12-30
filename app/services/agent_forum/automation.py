@@ -100,6 +100,25 @@ def eligible(db, user):
         yield topic, service.posts(items)
 
 
+def _correctable(entries, turn):
+    """Known completed response only. Never resume moderation or transport failures here."""
+    if len(entries) < 2 or not 2 <= turn <= len(discussion.ROLES):
+        return False
+    attempt, last = entries[-2:]
+    data = last.data
+    return (
+        last.kind == "rejected"
+        and attempt.kind == "attempt"
+        and data.get("attempt") == attempt.seq
+        and data.get("turn") == turn == attempt.data.get("turn")
+        and data.get("protocol") == discussion.VERSION
+        and data.get("http") == 200
+        and data.get("result") == "ok"
+        and data.get("finish") == "stop"
+        and data.get("validation") in discussion.CORRECTIONS
+    )
+
+
 def _deferred_round(db, rows, calls):
     """Use one later reply slot for a known deferral, never replay an uncertain call."""
     for topic, opening in rows:
@@ -112,7 +131,8 @@ def _deferred_round(db, rows, calls):
         remaining = len(discussion.ROLES) - len(service.posts(entries))
         if not 0 < remaining <= service.MAX_CALLS - calls:
             continue
-        if last.kind not in {"busy", "cooldown"} and not (
+        repair = _correctable(entries, len(discussion.ROLES) - remaining + 1)
+        if not repair and last.kind not in {"busy", "cooldown"} and not (
             last.kind == "unavailable"
             and last.data.get("plan") == "GLM free API"
             and last.data.get("http") == 429
@@ -121,7 +141,7 @@ def _deferred_round(db, rows, calls):
             continue
         if last.data.get("plan") == "GLM free API" and not discussion.public_tools.glm_enabled():
             continue
-        delay = last.data.get("cooldown") or 0
+        delay = max(last.data.get("cooldown") or 0, 1800 if repair else 0)
         if service.now() < datetime.fromisoformat(service.iso(last.at)) + timedelta(seconds=delay):
             continue
         if (

@@ -29,11 +29,15 @@ def enabled():
     return os.getenv("REPORT_DUAL_REVIEW") == "1"
 
 
+class DuplicateReviewKey(ValueError):
+    pass
+
+
 def _unique_object(pairs):
     # json.loads normally lets the last verdict silently override an earlier one.
     values = dict(pairs)
     if len(values) != len(pairs):
-        raise ValueError("duplicate key in review response")
+        raise DuplicateReviewKey("duplicate key in review response")
     return values
 
 
@@ -58,13 +62,17 @@ def _call(kind, system, data, models):
             temperature=0.1,
         )
         models[kind] = provider.returned_model
-        raw = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", result, flags=re.I)
+        raw = result.strip()
+        fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.I | re.S)
+        if fenced:
+            raw = fenced[1]
         return json.loads(raw, object_pairs_hook=_unique_object)
 
 
 def _batch_call(kind, instruction, data, models, shared_news):
     keys = json.dumps(list(data), ensure_ascii=False)
     instruction += (
+        "用单行 JSON。解释中的引语用中文引号，原文中的英文双引号须按 JSON 转义。每个键只出现一次。"
         f"本批只输出 {len(data)} 项，对象的键必须恰为 {keys}。"
         "每项只给一组结果，不要对材料中的每条新闻逐条输出。"
     )
@@ -184,7 +192,13 @@ def verify(rows, *, specialist=False, shared_news=None):
             reason = "output_truncated"
         elif isinstance(exc, trial.TrialPaused):
             reason = "deferred"
+        diagnostic = {}
+        if isinstance(exc, DuplicateReviewKey):
+            diagnostic = {"response_issue": "duplicate_key"}
+        elif isinstance(exc, json.JSONDecodeError):
+            diagnostic = {"response_issue": "invalid_json"}
         return {
+            **diagnostic,
             "status": "pending",
             "models": list(models.values()),
             "checks": checks,

@@ -128,6 +128,19 @@ def plan_common(db: Session, now: datetime) -> dict:
     }
 
 
+CORE = ("AAPL.US", "MSFT.US", "NVDA.US", "TSLA.US")
+
+
+def rotating_batch(plan, day):
+    """Rotate a bounded sample even if an upstream identity remains mismatched."""
+    eligible_codes = (set(plan["missing"]) | set(plan["quote_times"])) - set(CORE)
+    codes = sorted(code for code in eligible_codes if INSTRUMENTS.get(code, {}).get("kind") == "COMMON")
+    if not codes:
+        return []
+    offset = (day.toordinal() * 4) % len(codes)
+    return (codes[offset:] + codes[:offset])[:4]
+
+
 def apply_batch(
     db: Session,
     quotes: dict[str, dict],

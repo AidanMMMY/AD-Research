@@ -83,6 +83,36 @@ def _numbers(text):
     )
 
 
+# Keep the value visible to the translator. A changed or missing number
+# never gets "fixed" by positional substitution after reordering.
+_LITERAL = re.compile(r"[+−-]?[$€£¥]?[0-9]+(?:[.,:/-][0-9]+)*(?: ?[%‰])?")
+_FROZEN = re.compile(r"⟦(" + _LITERAL.pattern + r")⟧")
+
+
+def _protect(material):
+    protected = {}
+    # Stay inside the original request size allowance, even for dense tables.
+    remaining = max(5800, max(map(len, material.values()))) - sum(map(len, material.values()))
+    for key, text in material.items():
+        quoted = _LITERAL.sub(r"⟦\g<0>⟧", text)
+        overhead = len(quoted) - len(text)
+        if 0 < overhead <= min(remaining, 96) and "⟦" not in text and "⟧" not in text:
+            protected[key] = quoted
+            remaining -= overhead
+    return protected
+
+
+def _unprotect(marked, value):
+    if not isinstance(value, str):
+        return value
+    if "⟦" not in value and "⟧" not in value:
+        return value  # ordinary full numeric validation still follows
+    if not marked or Counter(_FROZEN.findall(marked)) != Counter(_FROZEN.findall(value)):
+        return None
+    clean = _FROZEN.sub(r"\1", value)
+    return None if "⟦" in clean or "⟧" in clean else clean
+
+
 def source(row):
     return (translation_source(row, allow_summary=True) or "").strip()
 
@@ -272,12 +302,16 @@ def run_batch():
         provider = MiniMaxProvider(translation_language="ko" if lane else "und")
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
+        protected = _protect(material)
+        instruction = SYSTEM
+        if protected:
+            instruction += "原文中⟦⟧框内是受保护的数字。请在对应位置逐个原样保留整个框和内容，勿舍入、转写或合并。"
         invalid_response = duplicate_keys = 0
         try:
             with desk.working("translating", targets):
                 answer = provider.complete(
-                    json.dumps(material, ensure_ascii=False),
-                    system=SYSTEM,
+                    json.dumps({**material, **protected}, ensure_ascii=False),
+                    system=instruction,
                     max_tokens=min(4096, 1600 + size),
                     temperature=0.1,
                 )
@@ -315,8 +349,10 @@ def run_batch():
                 field = key[0] + str(row.id)
                 if field not in decoded:
                     continue
-                text = decoded[field]
+                text = _unprotect(protected.get(field), decoded[field])
                 reason = _rejection(material[field], text)
+                if text is None and isinstance(decoded[field], str):
+                    reason = "numbers"
                 if reason:
                     rejections[reason] += 1
                     if reason == "numbers":
@@ -359,6 +395,7 @@ def run_batch():
             "titles": titles,
             "bodies": bodies,
             "titles_requested": requested,
+            "protected_fields": len(protected),
             "bodies_requested": len(material) - requested,
             "body_first": int(next(iter(material)).startswith("b")),
             "title_number_errors": number_errors["title"],

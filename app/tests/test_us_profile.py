@@ -179,3 +179,16 @@ def test_plan_excludes_ads_unmanaged_and_existing_profiles(db_session, stock):
     assert stock.code in plan_common(db_session, NOW)["blocked"]
     with pytest.raises(ValueError, match="unverified_prior_profile"):
         apply_batch(db_session, {stock.code: quote()}, NOW)
+
+
+def test_rotation_bounds_and_exclusions():
+    from app.services.us_profile import CORE, INSTRUMENTS, rotating_batch
+
+    plan = {"missing": list(INSTRUMENTS), "quote_times": {}}
+    visited = set()
+    for i in range(28):
+        batch = rotating_batch(plan, NOW.date() + timedelta(days=i))
+        assert len(set(batch)) == len(batch) <= 4
+        visited.update(batch)
+    assert visited == set(INSTRUMENTS) - set(CORE) - ADS
+    assert rotating_batch({"missing": [], "quote_times": {}}, NOW.date()) == []

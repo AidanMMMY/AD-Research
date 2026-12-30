@@ -885,3 +885,50 @@ def test_paper_lease_loss_stops_before_next_account(gate_db, monkeypatch):
     with pytest.raises(sched.PaperLeaseLost):
         sched.run_paper_trade_auto()
     assert seen == [1]
+
+
+def test_paper_schedule_requires_completed_session_and_claims_once(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+
+    from app.services.paper_trading_service import PaperTradingService
+
+    stamp = datetime(2026, 12, 30, 9, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+    close = date(2026, 12, 29)
+    day = stamp.date()
+    client = MagicMock()
+    values = {}
+
+    def set_value(key, value, ex, nx=False):
+        if nx and key in values:
+            return False
+        values[key] = value
+        return True
+
+    client.set.side_effect = set_value
+    client.exists.side_effect = values.__contains__
+    client.get.side_effect = values.get
+    monkeypatch.setattr(sched, "_paper_window", lambda: stamp)
+    monkeypatch.setattr(sched, "_latest_a_share_close", lambda: close)
+    monkeypatch.setattr(sched, "get_redis_client", lambda: client)
+    monkeypatch.setattr(sched, "redis_lock", lambda *a, **k: nullcontext(True))
+    monkeypatch.setattr(sched, "paper_trade_lease", lambda: nullcontext(None))
+    monkeypatch.setattr(sched, "SessionLocal", MagicMock())
+    accounts = MagicMock(return_value=[])
+    monkeypatch.setattr(PaperTradingService, "scheduled_accounts", accounts)
+    for result in ({"written": 0}, {"written": 1, "failed": ["x"]}, {"error": "partial"}):
+        sched._publish_signal_completion(day, close, result)
+    sched._publish_signal_completion(close, close, {"written": 1})
+    sched._publish_signal_completion(day, close - timedelta(days=1), {"written": 1})
+    assert not values
+    sched.run_paper_trade_auto(require_signals=True)
+    sched._publish_signal_completion(day, close, {"written": 1})
+    sched.run_paper_trade_auto(require_signals=True)
+    assert len(values) == 1 and not accounts.called
+    monkeypatch.setattr(sched, "paper_trade_lease", lambda: nullcontext(MagicMock()))
+    stamp += timedelta(hours=1)
+    sched.run_paper_trade_auto(require_signals=True)
+    stamp += timedelta(hours=1)
+    sched.run_paper_trade_auto(require_signals=True)
+    accounts.assert_called_once()
+    assert values[sched._paper_key(day) + ":claimed"] == "1"

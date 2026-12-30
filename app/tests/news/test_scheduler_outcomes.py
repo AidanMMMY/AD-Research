@@ -223,3 +223,15 @@ def test_summary_empty_and_partial_outputs_are_visible(
     assert "untrusted" not in row.extra_data
     status = news._worker_status_row(db_session, "news_summarize_10m", "")
     assert status["last_error"] == label
+
+
+@pytest.mark.parametrize("writes,expected", [(0, "failed"), (1, "partial")])
+def test_rejected_translations_are_not_recorded_as_success(db_session, writes, expected):
+    @jobs._record_etl("news_translate_multilingual_1m")
+    def translate():
+        return {"written": writes, "fields_rejected": 1, "body_number_errors": 1}
+
+    translate()
+    row = db_session.query(ETLLog).one()
+    assert row.status == expected and row.error_msg == "fields_rejected"
+    assert row.extra_data["body_number_errors"] == 1
