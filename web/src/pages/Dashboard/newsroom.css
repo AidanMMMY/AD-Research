@@ -18,7 +18,7 @@
 #recent-news-work ol {
   list-style: none;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   scroll-padding: 3px;
   overflow-anchor: none;
   display: grid;
@@ -26,7 +26,32 @@
   gap: 0 clamp(20px, 2.2vw, 44px);
   max-height: 108px;
   margin: 0;
-  padding: 0;
+  padding: 0 6px 0 0;
+}
+
+/* Preserve the native control in forced colors. Reserve the same gutter on expansion. */
+@media (forced-colors: none) {
+  #recent-news-work ol {
+    --wire-thumb: color-mix(in srgb, var(--text-secondary) 42%, transparent);
+
+    scrollbar-width: thin;
+    scrollbar-color: var(--wire-thumb) transparent;
+  }
+  #recent-news-work ol:is(:hover, :focus-within) {
+    --wire-thumb: color-mix(in srgb, var(--text-secondary) 66%, transparent);
+  }
+  @supports selector(::-webkit-scrollbar) {
+    /* Non-auto standard properties take precedence over the pseudo-elements in Chromium. */
+    #recent-news-work ol { scrollbar-width: auto; scrollbar-color: auto; }
+    #recent-news-work ol::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+    #recent-news-work ol::-webkit-scrollbar-track,
+    #recent-news-work ol::-webkit-scrollbar-corner { background: transparent; }
+    #recent-news-work ol::-webkit-scrollbar-thumb {
+      background-color: var(--wire-thumb);
+      border-radius: 6px;
+    }
+    #recent-news-work ol::-webkit-scrollbar-thumb:hover { background-color: var(--text-secondary); }
+  }
 }
 #recent-news-work ol[data-expanded=true] { max-height: min(50svh, 430px); }
 .press-entry {
