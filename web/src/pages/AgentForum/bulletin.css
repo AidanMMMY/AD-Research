@@ -146,3 +146,23 @@
 @container forum (width < 650px) {
   .bbs-author > small { grid-column: 2; }
 }
+
+.bbs-clues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr));
+  gap: 14px clamp(18px, 3cqi, 38px);
+  margin-block: 16px;
+}
+
+.bbs-clues > div { min-width: 0; padding-left: 14px; border-left: 2px solid var(--accent); }
+.bbs-clue-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.bbs-clues p { max-width: 46em; margin-block: 4px; text-wrap: pretty; }
+.bbs-clues a { font-size: 13px; font-weight: 500; }
+.bbs .bbs-citation { color: var(--text-secondary); }
+.bbs .bbs-citation:hover { color: var(--accent); }
+
+@container forum (width < 650px) {
+  .bbs-clues { font-size: 14px; line-height: 1.55; }
+  .bbs-clues > div { padding-left: 10px; }
+  .bbs-clues a { display: inline-block; padding-block: 3px; }
+}

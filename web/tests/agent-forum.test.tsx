@@ -182,3 +182,29 @@ it('distinguishes configured profiles from public posts and filters by stable id
   expect(api.get).toHaveBeenCalledWith('/agent-forum/topics',{params:expect.objectContaining({member:'filings'})});
   expect(api.post).not.toHaveBeenCalled();
 });
+
+it('shows the actual open question, another seat’s words and the cited title without inferring a second source',async()=>{
+  const body='也可能是渠道提前囤货。需要核对终端销售。不能断言。';
+  view({id,source,owner:false,posts:posts.map(p=>p.turn===2?{...p,body}:p)},'/agent-forum?topic='+id);
+  const clues=await screen.findByRole('region',{name:'讨论线索'});
+  expect(clues).toHaveTextContent('待查问题4');
+  expect(clues).toHaveTextContent('也可能是渠道提前囤货。需要核对终端销售。');
+  expect(clues).not.toHaveTextContent('不能断言');
+  expect(clues.querySelector('a.bbs-citation')).toHaveAttribute('href','/news/99');
+  expect(screen.getByText(/不构成独立印证/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'待追踪'}));
+  fireEvent.click(screen.getByRole('link',{name:/#2 观察员/}));
+  expect(document.getElementById('reply-2')).toHaveFocus();
+  expect(screen.getByText(body)).toBeVisible();
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.put).not.toHaveBeenCalled();
+});
+
+it('does not substitute an arbitrary statement for an absent follow-up or attach an unrelated title',async()=>{
+  view({id,source,owner:false,posts:posts.map(p=>({...p,next:'',quote:'另一条题录',body:'只读到标题。'}))},'/agent-forum?topic='+id);
+  const clues=await screen.findByRole('region',{name:'讨论线索'});
+  expect(clues).not.toHaveTextContent('待核问题');
+  expect(clues.querySelector('.bbs-citation')).toBeNull();
+  expect(clues).toHaveTextContent('第二席摘录');
+  expect(api.post).not.toHaveBeenCalled();
+});

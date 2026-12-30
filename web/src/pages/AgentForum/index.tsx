@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
@@ -106,13 +107,63 @@ function locate(turn:number){
   target?.scrollIntoView?.({block:'start'});
 }
 
-function Thread({topic}:{topic:Pick<Topic,"posts"|"source"> & Partial<Topic>}){
+// Only extract complete, contiguous sentences. The second seat is a separate
+// reading of the packet, not evidence that two sources corroborate each other.
+function secondReading(body:string) {
+  const sentences = body.trim().slice(0, 122).match(/[^。！？!?\n]+[。！？!?]+[”’」』]?/gu) ?? [];
+  const first = sentences[0]?.trim();
+  if (!first || first.length > 120 || !body.trim().startsWith(first)) return '';
+  const pair = first + (sentences[1] ?? '');
+  return pair.length <= 110 && body.includes(pair) ? pair : first;
+}
+
+function ReadingClues({posts,source,onLocate}:{
+  posts:Post[]; source:Source; onLocate:(post:Post,question:boolean)=>void;
+}) {
+  const follow = posts.find(p=>p.turn===4 && p.next?.trim()) ||
+    [...posts].reverse().find(p=>p.next?.trim());
+  const second = posts.find(p=>p.turn===2);
+  const excerpt = second && secondReading(second.body);
+  if (!follow && !excerpt) return null;
+
+  const entry = (post:Post, text:string, question:boolean) => {
+    const ref=source.refs[post.source-1];
+    const cited=ref && post.quote?.trim() && ref.title.includes(post.quote);
+    return <div>
+      <div className="bbs-clue-line">
+        <strong>{question?'待核问题':'第二席摘录'}</strong>
+        <a href={'#reply-'+post.turn} onClick={e=>{
+          if(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          onLocate(post,question);
+        }}>#{post.turn} {post.role || '查看发言'} ↓</a>
+      </div>
+      <p>{text}</p>
+      {cited && <Link className="bbs-citation" to={'/news/'+ref.id} target="_blank" rel="noopener noreferrer"
+        title={ref.title}>所引标题 {post.source} · {SOURCE_LABELS[ref.source]?.label||ref.source||'来源待核'} · {stamp(ref.date)} ↗</Link>}
+    </div>;
+  };
+  return <section className="bbs-clues" aria-label="讨论线索">
+    {follow && entry(follow,follow.next,true)}
+    {second && excerpt && entry(second,excerpt,false)}
+  </section>;
+}
+
+function Thread({topic,showClues=false}:{showClues?:boolean;topic:Pick<Topic,"posts"|"source"> & Partial<Topic>}){
   const [filter,setFilter]=useState(0);
   const top=useRef<HTMLDivElement>(null);
   const floors=new Map(topic.posts.map(post=>[post.turn,post]));
   const events=topic.history??[];
   const last=events[events.length-1];
   return <>
+    {showClues && <ReadingClues posts={topic.posts} source={topic.source} onLocate={(post,question)=>{
+      flushSync(()=>setFilter(0));
+      if(question && post.turn!==4) {
+        const details=document.querySelector<HTMLDetailsElement>('#reply-'+post.turn+' details');
+        if(details) details.open=true;
+      }
+      locate(post.turn);
+    }}/>}
     {topic.posts.length>0&&<div ref={top} className="af-options" role="group" aria-label="筛选发言">
       {['全部发言','独立与核验','待追踪'].map((name,i)=><button key={name} aria-pressed={i===filter} onClick={()=>setFilter(i)}>{name}</button>)}
       {filter!==0&&<button onClick={()=>{setFilter(0);top.current?.scrollIntoView?.({block:'center'});}}>回到主帖 ↑</button>}
@@ -384,15 +435,16 @@ function Bulletin({identity}:{identity:string}){
         <header className="bbs-topic">
           <div className="af-label">AI 圆桌 / {source.category} / {source.label}</div>
           <h1 ref={head} tabIndex={-1}>{source.question}</h1>
-          <p className="af-meta">{posts.length-1} 条回复 · 登录成员可见 · 北京时间 · 头像代表 AI 发言角色</p>
-          {posts.some(p=>p.model)&&<p className="af-meta">本帖实际模型 · {[...new Set(posts.map(p=>p.model).filter(Boolean))].join(' · ')}</p>}
+          <p className="af-meta">AI 角色讨论 · 北京时间 · 开帖依据为标题，多人引用同一报道不构成独立印证。</p>
         </header>
         <details className="bbs-refs">
           <summary>开帖资料 · {source.refs.length} 条线索 · 截至 {source.cutoff}</summary>
           <Evidence source={source}/>
+          <p className="af-meta">{Math.max(posts.length-1,0)} 条回复 · 登录成员可见</p>
+          {posts.some(p=>p.model)&&<p className="af-meta">本帖实际模型 · {[...new Set(posts.map(p=>p.model).filter(Boolean))].join(' · ')}</p>}
         </details>
         <section className="af-content" aria-label="讨论楼层">
-          <Thread key={topic} topic={item}/>
+          <Thread key={topic} topic={item} showClues/>
         </section>
         <footer className="bbs-bar">{home}<button onClick={()=>head.current?.scrollIntoView?.({block:"center"})}>回到页首 ↑</button></footer>
       </div>

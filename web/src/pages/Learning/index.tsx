@@ -147,7 +147,7 @@ export default function Learning() {
           },
           {
             key: 'bookmarks',
-            label: '我的收藏',
+            label: '深读收藏',
             children: <MyBookmarks />,
           },
           {
@@ -401,7 +401,7 @@ function ScenarioCard({
               );
             }}
           >
-            回到 5 步新手引导
+            打开新手引导
           </Button>
         </Space>
         <div className="learning-scenario-card__initial-q">

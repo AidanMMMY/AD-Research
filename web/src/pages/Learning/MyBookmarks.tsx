@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
 import { Button, Spin } from 'antd';
 import { learningApi, type LearningArticle } from '@/api/learning';
@@ -21,6 +21,10 @@ const PAGE_SIZE = 20;
  */
 export default function MyBookmarks() {
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const feed = new URLSearchParams(search);
+  if (pathname === '/intelligence') feed.set('view', 'deep');
+  else feed.delete('tab');
   const { toggleBookmark, markRead } = useArticleStateActions();
 
   const {
@@ -29,7 +33,7 @@ export default function MyBookmarks() {
     hasNextPage,
     isFetchingNextPage,
     isLoading,
-    isError,
+    isError, refetch,
   } = useInfiniteQuery({
     queryKey: ['learning-bookmarks'],
     initialPageParam: 1,
@@ -55,7 +59,8 @@ export default function MyBookmarks() {
 
   const reader = useInlineNews('bookmarks', articles.length > 0);
 
-  const handlePickSymbol = (sym: string) => {
+  const handlePickSymbol = (id: number, sym: string) => {
+    reader.remember(id);
     navigate(`/news?symbol=${encodeURIComponent(sym)}`);
   };
 
@@ -64,7 +69,8 @@ export default function MyBookmarks() {
       {isError ? (
         <EmptyState
           title="收藏列表加载失败"
-          description="稍后重试，或先回到知识库继续阅读。"
+          description="暂时无法读取已收藏的文章。"
+          action={<Button onClick={()=>void refetch()}>重试</Button>}
         />
       ) : isLoading ? (
         <div className="ad-p-5">
@@ -73,7 +79,8 @@ export default function MyBookmarks() {
       ) : articles.length === 0 ? (
         <EmptyState
           title="还没有收藏"
-          description="在知识库的文章卡片上点书签图标，把想稍后细读的文章收进来。"
+          description="在知识文章上点书签，稍后就能在这里继续读。"
+          action={<Link to={{pathname,search:feed.toString()}}>{pathname === '/intelligence' ? '浏览深度阅读' : '浏览知识库'} →</Link>}
         />
       ) : (
         <>
@@ -90,13 +97,13 @@ export default function MyBookmarks() {
                     if (reader.selected !== item.id) markRead(item);
                     reader.toggle(item.id);
                   }}
-                  onPickSymbol={handlePickSymbol}
+                  onPickSymbol={sym => handlePickSymbol(a.id, sym)}
                   showBookmark
                   onToggleBookmark={toggleBookmark}
                   showDifficulty
                 />
                 {reader.selected === a.id &&
-                  <NewsPreview article={a} {...reader.panel(a.id)} onPickSymbol={handlePickSymbol} />}
+                  <NewsPreview article={a} {...reader.panel(a.id)} onPickSymbol={sym => handlePickSymbol(a.id, sym)} />}
               </div>
             ))}
           </div>

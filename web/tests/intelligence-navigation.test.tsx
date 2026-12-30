@@ -64,3 +64,12 @@ it('does not present unrelated stories as evidence when entering via the home sl
   expect(client.get).toHaveBeenCalledTimes(1);
   expect(client.post).not.toHaveBeenCalled();
 });
+
+it('does not fall back to all topics when a saved reading filter leaves the window',async()=>{
+  start('/intelligence?event=expired');
+  expect(await screen.findByText(/原主题在本期没有摘要/)).toBeVisible();
+  expect(screen.queryByRole('article')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'全部'}));
+  expect(screen.getAllByRole('article')).toHaveLength(3);
+  expect(client.post).not.toHaveBeenCalled();
+});

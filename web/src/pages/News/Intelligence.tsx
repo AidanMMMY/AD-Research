@@ -21,7 +21,7 @@ const when = (s:string) => formatDateTime(s, 'MM-DD HH:mm', '时间待核');
 const byline = (a:Item) => (SOURCE_LABELS[a.source]?.label || a.source)+' · '+when(a.published_at);
 
 // Keep the last reading position in this tab only. Shared links carry no scroll state.
-let visit: {key:string; session:number; id:string; offset:number} | undefined;
+let visit: {key:string; session:number; id:string; offset:number; panelTop?:number; pageTop:number; windowTop:number} | undefined;
 function Reading() {
   const {key}=useLocation();
   const session=useAuthStore(s=>s.session);
@@ -35,7 +35,8 @@ function Reading() {
   const comparing = params.get('view') === 'compare';
   const requested = new Set(params.getAll('read').filter(id => /^[1-9]\d*$/.test(id)));
   const topics = [...new Set(items.map(a=>a.event_category).filter((v):v is string=>!!v))];
-  const topic = topics.find(t=>t===params.get('event')) || '';
+  const topic = params.get('event') || '';
+  const missingTopic=!!topic&&!topics.includes(topic);
   const manual = requested.size>0 || params.get('manual')==='1';
   const lookup = comparing && !manual;
   const query=params.get('q') ?? '';
@@ -43,7 +44,10 @@ function Reading() {
   const shown = items.filter(a=>(!topic || topic===a.event_category) &&
     (!term ? !lookup : [a.title,a.title_zh,a.summary_zh].some(t=>t?.toLowerCase().includes(term))));
   const remember = (id:string,link:HTMLElement) => {
-    visit={key,session,id,offset:link.getBoundingClientRect().top};
+    visit={key,session,id,offset:link.getBoundingClientRect().top,
+      panelTop:link.closest('aside')?.scrollTop,
+      pageTop:document.querySelector('.app-layout__content')?.scrollTop??0,
+      windowTop:window.scrollY};
   };
   useLayoutEffect(()=>{
     if(!data || visit?.key!==key || visit.session!==session) return;
@@ -52,11 +56,20 @@ function Reading() {
       const link=document.getElementById(saved.id);
       if(link) {
         link.focus({preventScroll:true});
-        link.scrollIntoView?.({block:'center'});
-        const delta=link.getBoundingClientRect().top-saved.offset;
         const content=document.querySelector('.app-layout__content');
-        if(content && content.scrollHeight>content.clientHeight && /auto|scroll/.test(getComputedStyle(content).overflowY)) content.scrollTop+=delta;
-        else window.scrollBy(0,delta);
+        const panel=link.closest('aside');
+        if(panel && saved.panelTop!==undefined) {
+          if(content) content.scrollTop=saved.pageTop;
+          if(window.scrollY!==saved.windowTop) window.scrollTo(0,saved.windowTop);
+          panel.scrollTop=saved.panelTop;
+          const bounds=link.getBoundingClientRect();
+          if(bounds.top<0 || bounds.bottom>window.innerHeight) link.scrollIntoView?.({block:'center'});
+        } else {
+          link.scrollIntoView?.({block:'center'});
+          const delta=link.getBoundingClientRect().top-saved.offset;
+          if(content && content.scrollHeight>content.clientHeight && /auto|scroll/.test(getComputedStyle(content).overflowY)) content.scrollTop+=delta;
+          else if(delta) window.scrollBy(0,delta);
+        }
       }
       visit=undefined;
     });
@@ -105,7 +118,8 @@ function Reading() {
           picked[0].source===picked[1].source ? '两篇来自同一来源。' : '不同来源也可能引用同一份材料。'}</p>
         <div className="wire-reading-pair">{picked.map(a=><section key={a.id}>
           <small>{byline(a)}</small><strong>{a.title_zh || a.title}</strong><p>{a.summary_zh}</p>
-          <Link to={'/news/'+a.id} state={{fromList:'/intelligence'}}>查看报道</Link>{' '}
+          <Link id={'pair-'+a.id} onClick={e=>remember('pair-'+a.id,e.currentTarget)}
+            to={'/news/'+a.id} state={{fromList:'/intelligence'}}>查看报道</Link>{' '}
           <button type="button" onClick={()=>toggle(a)}>移除</button>
         </section>)}</div>
         {picked.length===2 && <ReviewDraft label="找出分歧" question="先判断两篇是否讨论同一件事。只比较摘要中可见的陈述，区分时间差、不同口径、实质冲突与共同遗漏。列出需查原文的疑点。"
@@ -120,7 +134,8 @@ function Reading() {
               setParams(next,{replace:true});
             }}>{t?<EventCategoryTag value={t}/>:'全部'}</button>)}
         </div>}
-        {lookup && !term ? <p>也可从<Link to="/news">最新资讯</Link>打开任一篇文章，直接核查原文。或<Link to="/intelligence">浏览全部摘要 →</Link></p> :
+        {missingTopic ? <p role="status">原主题在本期没有摘要。切回「全部」可浏览其他主题。</p> :
+          lookup && !term ? <p>也可从<Link to="/news">最新资讯</Link>打开任一篇文章，直接核查原文。或<Link to="/intelligence">浏览全部摘要 →</Link></p> :
           !shown.length && <p>当前范围没有匹配的摘要。{topic && '可切回全部主题，或'}<Link to={'/news?q='+encodeURIComponent(query.trim())}>查资讯库 →</Link></p>}
         {shown.map(a=><article key={a.id}>
           {picked.length === 2 && picked.includes(a) &&
@@ -161,8 +176,9 @@ export default function Intelligence() {
     </nav>
     <h1>{comparing?(params.has('read') || params.get('manual')==='1'?'手动对读':'想核实哪条消息？'):bookmarks?'深读收藏':deep?'从一个主题读下去':'过去一天，哪些事值得细读？'}</h1>
     <p>{comparing?'在最近 24 小时的摘要里查找报道，逐句回到同篇原文。关键词匹配不能证明消息属实。':
-      bookmarks?'这里与教程中心共用深度阅读收藏。':deep?'近 90 天 · 按来源归类的研究与方法文章，与教程中心共用已读和收藏。':
-      '仅收录已有中文摘要的报道，按发布时间倒序。点标题读报道，核查时可逐句回看原文。'}</p>
+      bookmarks?'这里保存你在深度阅读或教程中心手动收藏的文章。阅读速读摘要不会自动收藏。':
+      deep?'近 90 天的知识库文章，主题与难度按来源划分。点书签存入「深读收藏」，与教程中心共用。':
+      '按报道发布时间倒序，只列已有中文摘要的资讯。点标题看报道，想收藏知识文章请切到「深度阅读」。'}</p>
     {deep?<KnowledgeFeed/>:bookmarks?<MyBookmarks/>:<Reading/>}
   </PageShell>;
 }

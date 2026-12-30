@@ -44,7 +44,7 @@ import axeCore, { type Result as AxeResult } from 'axe-core';
  * actual component is harmless in jsdom once ``utils/webVitals`` is
  * stubbed. */
 vi.mock('@/components/OnboardingTour', () => ({
-  default: () => null,
+  FirstVisitHint: () => null, default: () => null,
 }));
 vi.mock('@/components/CommandPalette', () => ({
   default: () => null,

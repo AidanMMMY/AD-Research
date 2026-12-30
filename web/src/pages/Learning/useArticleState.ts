@@ -83,7 +83,11 @@ export function useArticleStateActions() {
           })
       );
 
-      learningApi.toggleBookmark(article.id).catch(rollback);
+      learningApi.toggleBookmark(article.id).then(({data}) => {
+        if (data.bookmarked !== nextBookmarked) return rollback();
+        // A previously opened bookmarks tab may still have a fresh empty cache.
+        void queryClient.invalidateQueries({ queryKey: ['learning-bookmarks'] });
+      }).catch(rollback);
     },
     [queryClient, rollback]
   );

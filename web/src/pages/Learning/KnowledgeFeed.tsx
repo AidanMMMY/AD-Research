@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useQuery, keepPreviousData } from '@tanstack/react-query';
-import { Button, Spin, Tag } from 'antd';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Button, Spin } from 'antd';
 import {
   learningApi,
   LEARNING_TOPIC_LABELS,
@@ -100,9 +100,7 @@ export default function KnowledgeFeed() {
       const loaded = allPages.reduce((acc, p) => acc + (p?.items?.length ?? 0), 0);
       return loaded < (last?.total ?? 0) ? allPages.length + 1 : undefined;
     },
-    // Keep the previous topic's list on screen while the next one
-    // loads — no flash-of-empty on chip switch.
-    placeholderData: keepPreviousData,
+    // Never leave the previous topic actionable under a new filter.
     retry: 1,
   });
 
@@ -118,7 +116,8 @@ export default function KnowledgeFeed() {
   // symbol (the knowledge feed has no per-symbol filter of its own).
   const reader = useInlineNews('learning:' + topic + ':' + difficulty, articles.length > 0);
 
-  const handlePickSymbol = (sym: string) => {
+  const handlePickSymbol = (id: number, sym: string) => {
+    reader.remember(id);
     navigate(`/news?symbol=${encodeURIComponent(sym)}`);
   };
 
@@ -130,31 +129,31 @@ export default function KnowledgeFeed() {
       {/* Topic chip strip — same visual language as the /news filter
           chips (global ``ad-status-chip`` styles).
           L1（2026-08-03）：行首加「主题：」前缀，与下方「难度：」对齐。 */}
-      <div className="learning-topic-chips ad-flex ad-flex-wrap ad-gap-2 ad-mb-4">
+      <div role="group" aria-label="知识文章主题" className="learning-topic-chips ad-flex ad-flex-wrap ad-gap-2 ad-mb-4">
         <span className="ad-text-small ad-text-tertiary ad-self-center ad-mr-1">
           主题：
         </span>
-        <Tag.CheckableTag
-          checked={topic === ''}
-          onChange={() => filter('topic', '')}
+        <button type="button"
+          aria-pressed={topic === ''}
+          onClick={() => filter('topic', '')}
           className={`ad-status-chip ${topic === '' ? 'ad-status-chip--active' : ''}`}
         >
           全部
-        </Tag.CheckableTag>
+        </button>
         {topicChips.map((t) => {
           const checked = topic === t.key;
           return (
-            <Tag.CheckableTag
+            <button type="button"
               key={t.key}
-              checked={checked}
-              onChange={() => filter('topic', checked ? '' : t.key)}
+              aria-pressed={checked}
+              onClick={() => filter('topic', checked ? '' : t.key)}
               className={`ad-status-chip ${checked ? 'ad-status-chip--active' : ''}`}
             >
               {t.label}
-              {t.count != null && (
+              {!difficulty && t.count != null && (
                 <span className="learning-topic-chips__count"> {t.count}</span>
               )}
-            </Tag.CheckableTag>
+            </button>
           );
         })}
       </div>
@@ -162,21 +161,21 @@ export default function KnowledgeFeed() {
       {/* 难度筛选（P2）——后端按 news_source_meta.difficulty_default
           过滤，与主题筛选叠加生效。
           L1（2026-08-03）：行首加「难度：」前缀标签。 */}
-      <div className="learning-topic-chips ad-flex ad-flex-wrap ad-gap-2 ad-mb-4">
+      <div role="group" aria-label="文章来源难度" className="learning-topic-chips ad-flex ad-flex-wrap ad-gap-2 ad-mb-4">
         <span className="ad-text-small ad-text-tertiary ad-self-center ad-mr-1">
           难度：
         </span>
         {DIFFICULTY_OPTIONS.map((d) => {
           const checked = difficulty === d.key;
           return (
-            <Tag.CheckableTag
+            <button type="button"
               key={d.key || 'all'}
-              checked={checked}
-              onChange={() => filter('difficulty', d.key)}
+              aria-pressed={checked}
+              onClick={() => filter('difficulty', d.key)}
               className={`ad-status-chip ${checked ? 'ad-status-chip--active' : ''}`}
             >
               {d.label}
-            </Tag.CheckableTag>
+            </button>
           );
         })}
       </div>
@@ -190,8 +189,14 @@ export default function KnowledgeFeed() {
         </div>
       ) : articles.length === 0 ? (
         <EmptyState
-          title="该主题暂无文章"
-          description="换个主题看看，或稍后再来——知识库按近 90 天文章滚动更新。"
+          title="近 90 天没有匹配的文章"
+          description={topic || difficulty ? '可清除主题和难度限制，查看全部知识文章。' : '知识库按发布时间滚动更新。'}
+          action={(topic || difficulty) && <Button onClick={() => {
+            const next = new URLSearchParams(params);
+            next.delete('topic');
+            next.delete('difficulty');
+            setParams(next, {replace:true});
+          }}>清除筛选</Button>}
         />
       ) : (
         <>
@@ -208,13 +213,13 @@ export default function KnowledgeFeed() {
                     if (reader.selected !== item.id) markRead(item);
                     reader.toggle(item.id);
                   }}
-                  onPickSymbol={handlePickSymbol}
+                  onPickSymbol={sym => handlePickSymbol(a.id, sym)}
                   showBookmark
                   onToggleBookmark={toggleBookmark}
                   showDifficulty
                 />
                 {reader.selected === a.id &&
-                  <NewsPreview article={a} {...reader.panel(a.id)} onPickSymbol={handlePickSymbol} />}
+                  <NewsPreview article={a} {...reader.panel(a.id)} onPickSymbol={sym => handlePickSymbol(a.id, sym)} />}
               </div>
             ))}
           </div>

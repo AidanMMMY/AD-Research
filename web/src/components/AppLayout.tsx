@@ -1,7 +1,7 @@
 import ReleaseUpdates from './ReleaseUpdates';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { useNavigate, useLocation, Link, Outlet } from 'react-router-dom';
-import { Dropdown, Drawer, Segmented, Switch, Tooltip, message } from 'antd';
+import { Dropdown, Drawer, Segmented, Switch, Tooltip } from 'antd';
 import {
   LogoutOutlined,
   DashboardOutlined,
@@ -65,7 +65,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useTheme, type Theme } from '@/hooks/useTheme';
 import { useWorkspaceActivity } from '@/hooks/useWorkspaceActivity';
 import { useFocusRestore } from '@/hooks/useFocusRestore';
-import OnboardingTour from '@/components/OnboardingTour';
+import OnboardingTour, { FirstVisitHint } from '@/components/OnboardingTour';
 import PerformanceIndicator from '@/components/PerformanceIndicator';
 import CommandPalette from '@/components/CommandPalette';
 import AIChatSheet from '@/pages/AIChat/AIChatSheet';
@@ -515,24 +515,6 @@ export default function AppLayout() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // First-login auto-trigger: pop the onboarding tour once per user, and
-  // only on the home page — on any other page it would cover the content
-  // the user actually came for. Users can still reopen it manually from
-  // the avatar menu ("重新触发新手引导") on any page.
-  useEffect(() => {
-    const userId = user?.id;
-    if (!userId) return;
-    if (location.pathname !== '/' && location.pathname !== '/dashboard') return;
-    try {
-      const key = `ad:onboarding:${userId}:shown`;
-      if (localStorage.getItem(key) === '1') return;
-      localStorage.setItem(key, '1');
-      window.dispatchEvent(new CustomEvent('ad-research:reopen-onboarding'));
-    } catch {
-      /* localStorage may be unavailable */
-    }
-  }, [user?.id, location.pathname]);
-
   // Phase 1: 同步 colorConvention 到 <html data-color-convention>
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -554,22 +536,6 @@ export default function AppLayout() {
     document.documentElement.setAttribute('data-crt', crtEffect ? 'on' : 'off');
     dispatchThemeChange();
   }, [crtEffect]);
-
-  // One-shot "已开启学习模式" hint so users notice the new default without
-  // having to dig into the avatar menu.
-  useEffect(() => {
-    const userId = user?.id;
-    if (!userId) return;
-    if (!learningMode) return;
-    try {
-      const key = `ad:learning-mode:intro-shown:${userId}`;
-      if (localStorage.getItem(key) === '1') return;
-      localStorage.setItem(key, '1');
-      message.info('已开启学习模式 — 关键术语旁会显示解释', 4);
-    } catch {
-      /* localStorage may be unavailable */
-    }
-  }, [user?.id, learningMode]);
 
   // Use the same owner as the sidebar and section strip, including on deep links.
   const breadcrumb = useMemo(() => {
@@ -882,7 +848,7 @@ export default function AppLayout() {
                   {
                     key: 'reopen-onboarding',
                     icon: <BookOutlined />,
-                    label: '重新触发新手引导',
+                    label: '新手引导',
                     onClick: () => {
                       window.dispatchEvent(
                         new CustomEvent('ad-research:reopen-onboarding')
@@ -924,6 +890,7 @@ export default function AppLayout() {
               {breadcrumb.slice(0,-1).map(item => item.label).join(' / ')}
             </div>}
             <SectionLinks admin={user?.role === 'admin'} />
+            {user && location.pathname === '/dashboard' && <FirstVisitHint key={user.id} accountId={user.id} />}
             <Outlet />
             {!hideFooter && (
               <div className="app-layout__end">
@@ -937,7 +904,6 @@ export default function AppLayout() {
       </main>
       {isMobile && !hideFooter && <MobileDock onOpen={() => setDrawerOpen(true)} />}
 
-      {/* K14: global onboarding tour, mounts only when not completed. */}
       {profileOpen && <AccountProfile onClose={() => setProfileOpen(false)} />}
       <OnboardingTour />
 
