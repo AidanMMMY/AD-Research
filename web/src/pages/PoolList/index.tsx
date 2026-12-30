@@ -161,7 +161,7 @@ export default function PoolList() {
       <PageHeader
         eyebrow="组合"
         title="标的池管理"
-        description="按研究主题分组。进入池内选择成员做横向对比，或准备组合报告。池成员不代表持仓。"
+        description="按主题保存一组候选，进池选成员做横向对比或准备组合报告。池成员不代表持仓。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
             新建池

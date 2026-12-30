@@ -232,6 +232,13 @@ export default function BacktestList() {
         <span>当前策略 · {strategyIdParam ? strategyNameById.get(strategyIdParam) || '#'+strategyIdParam : invalidId ? '无效配置编号' : strategyTypeParam}</span>
         <Button size="small" onClick={()=>{setBtPage(1);setSearchParams({});}}>查看全部回测</Button>
       </div>}
+      {strategyIdParam && canCreate && choices.length === 1 && <details className="config-summary">
+        <summary>核对当前参数与历史样本</summary>
+        <p>{Object.entries(choices[0].params ?? {}).map(([k,v]) => k+' '+String(v ?? '未设')).join(' · ') || '未记录独立参数'}</p>
+        <p>{isLoading ? '正在读取历史记录…' : '已加载 '+displayedBacktests.length+' 条记录，涉及 '+
+          new Set(displayedBacktests.map(row => row.etf_code).filter(Boolean)).size+' 个已标识标的。'}
+          每次运行的区间见下表，历史参数以当次记录为准。</p>
+      </details>}
       {strategiesError && <QueryFailure subject="策略配置" retry={reloadStrategies} />}
       {missing && (
         <EmptyState className="empty-state--in-card"

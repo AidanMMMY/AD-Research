@@ -60,3 +60,21 @@ it.each([true,false])('uses the newly saved ID only after confirmation, from bac
   expect(client.post).toHaveBeenCalledTimes(1);
   expect(client.post).toHaveBeenCalledWith('/strategies',expect.objectContaining({strategy_type:'momentum'}));
 });
+
+it('previews the template and links only to matching saved histories without running', async () => {
+  const template = {strategy_type:'momentum',name:'动量基线',description:'测试',
+    param_specs:{days:{label:'窗口',default:10}},family:'momentum',min_bars:10};
+  vi.mocked(client.get).mockImplementation(async path => ({
+    data:path === '/strategies/catalog' ? [template] : path === '/strategies' ? {items:[
+      {strategy_type:'momentum',id:52,name:'个人动量',params:{days:15}},
+      {strategy_type:'other',id:53,name:'其他配置',params:{}},
+    ]} : [],
+  }));
+  show('/strategy-library');
+  fireEvent.click(await screen.findByText('预览参数与已有配置'));
+  expect(await screen.findByText('窗口 15')).toBeVisible();
+  expect(screen.queryByText(/其他配置/)).toBeNull();
+  fireEvent.click(screen.getByRole('link',{name:/个人动量/}));
+  expect(screen.getByTestId('route').textContent).toBe('/backtests?strategy_id=52');
+  expect(client.post).not.toHaveBeenCalled();
+});

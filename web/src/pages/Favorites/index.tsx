@@ -329,7 +329,7 @@ export default function Favorites() {
         <PageHeader
           eyebrow="研究工具"
           title="我的自选"
-          description="管理你关注的标的，用于快速跟踪行情、收益和相关新闻。"
+          description="跟踪关注标的的行情、收益和新闻。要记录判断与反例，请用「研究跟踪」。"
         />
         <Panel variant="default" padding="lg">
           <LoadingBlock size="lg" label="正在加载自选股…" />
@@ -347,7 +347,7 @@ export default function Favorites() {
         <PageHeader
           eyebrow="研究工具"
           title="我的自选"
-          description="管理你关注的标的，用于快速跟踪行情、收益和相关新闻。"
+          description="跟踪关注标的的行情、收益和新闻。要记录判断与反例，请用「研究跟踪」。"
         />
         <Panel variant="default" padding="lg">
           <EmptyState

@@ -207,7 +207,7 @@ export default function StrategyList() {
       <PageHeader
         eyebrow="策略与回测"
         title="我的策略"
-        description="保存模板参数，用不同的策略配置比较历史表现。"
+        description="每份配置保存一组参数。点「回测记录」核对这组配置跑过哪些标的和时间段。"
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
             新建策略

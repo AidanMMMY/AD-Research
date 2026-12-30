@@ -148,7 +148,7 @@ export default function StrategyLibrary() {
       <PageHeader
         eyebrow="策略与回测"
         title="策略库"
-        description="想看历史表现，点「回测」选择标的和日期。只想看当前信号，点「试算信号」。"
+        description="展开模板查看参数和已有回测。要验证新样本，点「回测」设置标的与日期，再确认运行。"
       />
       <StrategyGuide topic="library" />
       <Modal open={!!saved} title="配置已保存" okText="用这份配置回测" cancelText="留在策略库"
@@ -176,6 +176,8 @@ export default function StrategyLibrary() {
               <StrategyCard
                 key={strategy.strategy_type}
                 strategy={strategy}
+                configs={configs.filter(c => c.strategy_type === strategy.strategy_type)}
+                configState={loadingConfigs ? 'loading' : configsFailed ? 'failed' : 'ready'}
                 onCreateConfig={handleCreateConfig}
                 onRunStrategy={handleRunStrategy}
                 onBacktest={handleBacktest}

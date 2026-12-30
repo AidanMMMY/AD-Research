@@ -1315,3 +1315,28 @@
     padding-left: 0;
   }
 }
+
+.strategy-card__info { flex: 1 1 240px; min-width: 0; }
+.strategy-preview, .config-summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.strategy-preview summary, .config-summary summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  padding-block: 5px;
+}
+.strategy-preview div { border-top: 1px solid var(--hairline); padding-block-start: 6px; }
+.strategy-preview p, .config-summary p { margin: 0 0 6px; }
+@media (max-width: 767px) {
+  .strategy-card__info { flex: none; }
+}
+
+.strategy-card__body:has(.strategy-preview[open]) .strategy-card__params { display: none; }
+.strategy-card__body:has(.strategy-preview[open]) .strategy-card__description { display: block; }
+.strategy-card:has(.strategy-preview[open]) { align-items: flex-start; }
+@media (max-width: 767px) {
+  .strategy-card:has(.strategy-preview[open]) { align-items: stretch; }
+}

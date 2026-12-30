@@ -2,7 +2,8 @@ import { Button } from 'antd';
 import { ExperimentOutlined, PlayCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import ThemeTag from '@/components/ThemeTag';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import type { StrategyCatalogItem } from '@/types/strategy';
+import { Link } from 'react-router-dom';
+import type { Strategy, StrategyCatalogItem } from '@/types/strategy';
 
 const FAMILY_LABELS: Record<string, string> = {
   trend_following: '趋势跟踪',
@@ -23,6 +24,8 @@ const MAX_VISIBLE_PARAMS_MOBILE = 2;
 
 interface StrategyCardProps {
   strategy: StrategyCatalogItem;
+  configs?: Strategy[];
+  configState?: 'loading' | 'failed' | 'ready';
   onCreateConfig: (strategy: StrategyCatalogItem) => void;
   onRunStrategy: (strategy: StrategyCatalogItem) => void;
   onBacktest: (strategy: StrategyCatalogItem) => void;
@@ -33,6 +36,8 @@ export default function StrategyCard({
   onCreateConfig,
   onRunStrategy,
   onBacktest,
+  configs = [],
+  configState,
 }: StrategyCardProps) {
   const isMobile = useIsMobile();
   const paramEntries = Object.entries(strategy.param_specs);
@@ -53,7 +58,21 @@ export default function StrategyCard({
             {FAMILY_LABELS[strategy.family] || strategy.family}
           </ThemeTag>
         </div>
-        <p className="strategy-card__description">{strategy.description}</p>
+        <div className="strategy-card__info">
+          <p className="strategy-card__description">{strategy.description}</p>
+          {configState && <details className="strategy-preview">
+            <summary>预览参数与已有配置</summary>
+            <p>模板基准 · {strategy.min_bars > 0 ? '至少 '+strategy.min_bars+' 根 K 线，实际需求随参数变化。' : '样本要求未标明。'}</p>
+            <p>{paramEntries.map(([key,v]) => (v.label || key)+' '+String(v.default ?? '未设')).join(' · ') || '无可调参数'}</p>
+            {configState !== 'ready' ? <p>{configState === 'loading' ? '读取已有配置…' : '配置未加载，请到我的策略重试。'}</p> :
+              configs.length === 0 ? <p>暂无已加载的同类配置。先创建配置，再选标的与回测区间。</p> :
+              configs.map(c => <div key={c.id}>
+                <Link to={'/backtests?strategy_id='+c.id}>{c.name} · 查看已有回测 →</Link>
+                <p>{Object.entries(c.params ?? {}).map(([key,v]) =>
+                  (strategy.param_specs[key]?.label || key)+' '+String(v ?? '未设')).join(' · ') || '未记录独立参数'}</p>
+              </div>)}
+          </details>}
+        </div>
         {paramEntries.length > 0 && (
           <dl className="strategy-card__params">
             {visibleParams.map(([key, spec]) => (
