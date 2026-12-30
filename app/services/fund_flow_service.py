@@ -10,14 +10,29 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import (
+    Date,
+    Row,
+    and_,
+    case,
+    column,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    tuple_,
+    values,
+)
 from sqlalchemy.orm import Session
 
+from app.core.calendar import CalendarCoverageError, is_trading_day, previous_trading_day
 from app.data.lhb import compare_daily, disclosure_window
 from app.data.pipelines.fund_flow import FundFlowPipeline, _shanghai_today
-from app.models.etf import ETFInfo
+from app.models.etf import ETFCorporateAction, ETFInfo
 from app.models.fund_flow import (
     EtfFundFlow,
     FlowSignal,
@@ -271,6 +286,82 @@ def list_market(
 # ---------------------------------------------------------------------------
 
 
+def _etf_prior(day: date) -> date | None:
+    try:
+        return previous_trading_day(day) if is_trading_day(day) else None
+    except CalendarCoverageError:
+        # Preserve the original observations while withholding unverifiable changes.
+        return None
+
+
+def _etf_observations(db: Session, trade_date: date | None, ts_code: str | None):
+    """Project only supported changes before coverage, ranking and pagination.
+
+    Historical estimates may span multiple sessions. Never substitute an older
+    non-null observation, recalculate missing fields, or mutate a mapped row.
+    """
+    table = EtfFundFlow.__table__
+    current = table.c
+    prior = table.alias("prior_etf")
+    source = table
+    if trade_date:
+        previous = literal(_etf_prior(trade_date), type_=Date)
+    elif ts_code:
+        # A single indexed projection for one instrument's history. A lag on
+        # available rows could jump across a missing trading day.
+        days = db.scalars(select(current.trade_date).where(current.ts_code == ts_code))
+        pairs = [(day, base) for day in days if (base := _etf_prior(day))]
+        if pairs:
+            calendar = values(column("day", Date), column("base", Date)).data(pairs).cte("sessions")
+            source = table.outerjoin(calendar, calendar.c.day == current.trade_date)
+            previous = calendar.c.base
+        else:
+            previous = literal(None, type_=Date)
+    else:
+        return None
+
+    source = source.outerjoin(
+        prior, and_(prior.c.ts_code == current.ts_code, prior.c.trade_date == previous)
+    )
+    action = ETFCorporateAction
+    unit_change = (
+        select(action.id)
+        .where(
+            action.etf_code == current.ts_code,
+            action.action_date > previous,
+            action.action_date <= current.trade_date,
+            action.action_type.in_(("split", "reverse_split")),
+        )
+        .correlate_except(action)
+        .exists()
+    )
+    delta = current.shares_outstanding - prior.c.shares_outstanding
+    tolerance = Decimal("0.01")
+    valid_change = and_(
+        current.shares_outstanding > 0,
+        prior.c.shares_outstanding > 0,
+        func.abs(current.shares_change - delta) <= tolerance,
+        ~unit_change,
+    )
+    valid_estimate = and_(
+        valid_change,
+        current.price > 0,
+        func.abs(current.inferred_net_inflow - delta * current.price) <= tolerance,
+    )
+    stmt = select(
+        current.id, current.ts_code, current.trade_date, current.price, current.net_value,
+        current.premium_rate, current.shares_outstanding, current.turnover,
+        case((valid_change, current.shares_change)).label("shares_change"),
+        case((valid_estimate, current.inferred_net_inflow)).label("inferred_net_inflow"),
+        current.inferred_net_inflow.is_not(None).label("stored_estimate"),
+    ).select_from(source)
+    if ts_code:
+        stmt = stmt.where(current.ts_code == ts_code)
+    if trade_date:
+        stmt = stmt.where(current.trade_date == trade_date)
+    return stmt.cte("verified_etf")
+
+
 def list_etf(
     db: Session,
     *,
@@ -288,36 +379,44 @@ def list_etf(
     if not trade_date and not ts_code:
         trade_date = _latest_trade_date(db, EtfFundFlow)
 
-    stmt = select(EtfFundFlow)
-    count_stmt = select(
-        func.count(EtfFundFlow.id),
-        func.count(EtfFundFlow.shares_outstanding).filter(EtfFundFlow.shares_outstanding > 0),
-        func.count(EtfFundFlow.inferred_net_inflow),
-        func.count(EtfFundFlow.premium_rate),
-    )
+    checked = _etf_observations(db, trade_date, ts_code)
+    if checked is None:
+        return {
+            "items": [], "coverage": {"shares": 0, "estimates": 0, "premiums": 0},
+            "total": 0, "page": page, "page_size": page_size,
+        }
 
-    if ts_code:
-        stmt = stmt.where(EtfFundFlow.ts_code == ts_code)
-        count_stmt = count_stmt.where(EtfFundFlow.ts_code == ts_code)
-    if trade_date:
-        stmt = stmt.where(EtfFundFlow.trade_date == trade_date)
-        count_stmt = count_stmt.where(EtfFundFlow.trade_date == trade_date)
+    def ordering(fields):
+        key = fields[sort_col.key]
+        return (
+            (key.desc() if sort_dir == "desc" else key.asc()).nulls_last(),
+            fields.ts_code,
+            fields.trade_date.desc(),
+        )
 
-    stmt = stmt.order_by(
-        (sort_col.desc() if sort_dir == "desc" else sort_col.asc()).nulls_last(),
-        EtfFundFlow.ts_code,
-        EtfFundFlow.trade_date.desc(),
-    )
-
-    total, shares, estimates, premiums = db.execute(count_stmt).one()
+    # Both projections read the same restricted CTE. Keep counts on an empty page.
+    c = checked.c
+    summary = select(
+        func.count(c.id).label("total"),
+        func.count(c.shares_outstanding).filter(c.shares_outstanding > 0).label("shares"),
+        func.count(c.inferred_net_inflow).label("estimates"),
+        func.count(c.premium_rate).label("premiums"),
+        func.count(c.id).filter(c.stored_estimate, c.inferred_net_inflow.is_(None)).label("held"),
+    ).subquery()
+    part = (
+        select(checked).order_by(*ordering(c)).offset((page - 1) * page_size).limit(page_size)
+    ).subquery()
     rows = db.execute(
-        stmt.offset((page - 1) * page_size).limit(page_size)
-    ).scalars().all()
-
+        select(part, summary).select_from(summary.outerjoin(part, true())).order_by(*ordering(part.c))
+    ).all()
+    stats = rows[0]
+    coverage = {"shares": stats.shares, "estimates": stats.estimates, "premiums": stats.premiums}
+    if stats.held:
+        coverage["withheld_estimates"] = stats.held
     return {
-        "items": _named_rows(db, rows, _etf_to_dict),
-        "coverage": {"shares": shares, "estimates": estimates, "premiums": premiums},
-        "total": int(total),
+        "items": _named_rows(db, [r for r in rows if r.id is not None], _etf_to_dict),
+        "coverage": coverage,
+        "total": stats.total,
         "page": page,
         "page_size": page_size,
     }
@@ -591,7 +690,7 @@ def _sector_to_dict(r: SectorFundFlow) -> dict[str, Any]:
     }
 
 
-def _etf_to_dict(r: EtfFundFlow) -> dict[str, Any]:
+def _etf_to_dict(r: Row) -> dict[str, Any]:
     return {
         "id": r.id,
         "ts_code": r.ts_code,

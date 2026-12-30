@@ -137,7 +137,7 @@ export interface SignalListParams {
 }
 
 /** Backend list endpoints wrap rows in an envelope `{items, total, ...}`. */
-export type EtfCoverage = { shares: number; estimates: number; premiums: number };
+export type EtfCoverage = { shares: number; estimates: number; premiums: number; withheld_estimates?: number };
 export type ListEnvelope<T> = T[] | {
   items: T[];
   total?: number;
