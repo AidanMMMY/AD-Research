@@ -19,8 +19,12 @@ This 10-minute job drains whatever the inline pass could not finish
 """
 
 import logging
+import os
 import time
+from collections import Counter
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
@@ -47,27 +51,54 @@ _ZERO_STATS = {
     "ai_cleaned": 0,
     "ai_skipped": 0,
     "ai_failed": 0,
+    "origin_network": 0,
+    "origin_denied": 0,
+    "origin_limited": 0,
+    "origin_http_error": 0,
+    "origin_empty": 0,
+    "origin_html": 0,
+    "origin_html_unstored": 0,
+    "deferred_host": 0,
 }
 
 
-def _fetch_batch(db, articles, *, deadline=None) -> dict[str, int]:
+def _host(url):
+    try:
+        return (urlsplit(url or "").hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def _fetch_batch(db, articles, *, deadline=None, pace=False) -> dict[str, int]:
     """Fetch full content for ``articles``; return per-run stats."""
     from app.services.news.content_fetcher import ContentFetcher
     from app.services.news.newsroom import desk
 
     fetcher = ContentFetcher(db)
     stats = dict(_ZERO_STATS)
+    halted = set()
     for article in articles:
         if deadline is not None and time.monotonic() >= deadline:
             break
+        host = _host(article.url) if pace else ""
+        if host in halted:
+            stats["deferred_host"] += 1
+            continue
         stats["processed"] += 1
         try:
             key = article.id
             with desk.working("fetching", [key]):
                 result = fetcher.fetch(key, force=True)
+            outcome = fetcher.origin_outcome
+            if isinstance(outcome, str) and outcome.startswith("origin_") and outcome in stats:
+                stats[outcome] += 1
+                if host and outcome in ("origin_limited", "origin_denied"):
+                    halted.add(host)
             if result.success and getattr(result, "persisted", False) is True:
                 stats["stored"] += 1
                 desk.committed("stored", [key])
+            elif outcome == "origin_html":
+                stats["origin_html_unstored"] += 1
             if result.success:
                 stats["success"] += 1
                 logger.info(
@@ -166,6 +197,29 @@ def run_scheduled_fetch():
     return result
 
 
+def _paced_ids(rows, now):
+    """Prefer untried URLs. Space failures even after the daily counter reset."""
+    fresh, retries = [], []
+    for key, url, attempts, last in rows:
+        if last is not None:
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            delay = (30, 60, 120, 240)[min(3, max(0, attempts - 1))]
+            if last + timedelta(minutes=delay) > now:
+                continue
+        (retries if attempts or last else fresh).append((key, _host(url)))
+    selected = []
+    counts = Counter()
+    for key, host in fresh + retries:
+        if not host or counts[host] >= 4:
+            continue
+        selected.append(key)
+        counts[host] += 1
+        if len(selected) >= BATCH_SIZE:
+            break
+    return selected
+
+
 def run_fetch_full_content():
     """Fetch full content for articles that don't have it yet."""
     from app.services.news.content_fetcher import _MAX_FULLTEXT_ATTEMPTS
@@ -188,13 +242,30 @@ def run_fetch_full_content():
             .order_by(NewsArticle.published_at.desc())
             .limit(BATCH_SIZE)
         )
-        articles = db.execute(stmt).scalars().all()
+        paced = os.getenv("NEWS_PACED_FULLTEXT", "1") == "1"
+        if paced:
+            now = datetime.now(UTC)
+            n = NewsArticle
+            # Bound both the publication window and the number of rows examined.
+            # Do not load hundreds of bodies or drain the historical backlog.
+            candidates = stmt.with_only_columns(
+                n.id, n.url, n.fulltext_attempts, n.ai_cleaned_at
+            ).where(n.published_at.between(
+                (now - timedelta(days=1)).replace(tzinfo=None), now.replace(tzinfo=None)
+            )).limit(BATCH_SIZE * 10)
+            ids = _paced_ids(db.execute(candidates), now)
+            if not ids:
+                return dict(_ZERO_STATS)
+            by_id = {row.id: row for row in db.scalars(stmt.where(n.id.in_(ids)))}
+            articles = [by_id[key] for key in ids if key in by_id]
+        else:
+            articles = db.execute(stmt).scalars().all()
 
         if not articles:
             logger.info("No articles need full content fetch")
             return dict(_ZERO_STATS)
 
-        return _fetch_batch(db, list(articles))
+        return _fetch_batch(db, list(articles), pace=paced)
 
     finally:
         db.close()

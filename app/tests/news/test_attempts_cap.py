@@ -334,3 +334,67 @@ class TestDailyAttemptsReset:
             run_news_attempts_reset_job()
 
         assert article.id in _pending_summary_ids(db_session, 10)
+
+
+@pytest.mark.parametrize("code", [401, 402, 403, 429, 451])
+def test_origin_denial_stops_batch_for_host(db_session, code):
+    from app.services.news import scheduler_fetch_full_content as drain
+
+    first = _make_article(db_session, source_id="one")
+    second = _make_article(db_session, source_id="two")
+    other = _make_article(db_session, source_id="three")
+    other.url = "https://other.example.org/story"
+    db_session.commit()
+    with (
+        patch("app.services.news.content_fetcher.httpx.get",
+              return_value=SimpleNamespace(status_code=code)) as get,
+        patch.object(ContentFetcher, "_call_jina") as reader,
+        patch.object(ContentFetcher, "_extract_with_llm_tier") as model,
+    ):
+        stats = drain._fetch_batch(db_session, [first, second, other], pace=True)
+    assert stats["processed"] == stats["failed"] == get.call_count == 2
+    assert stats["origin_limited" if code == 429 else "origin_denied"] == 2
+    assert stats["deferred_host"] == 1 and stats["stored"] == 0
+    assert second.fulltext_attempts == 0
+    assert first.fulltext_attempts == other.fulltext_attempts == 1
+    reader.assert_not_called()
+    model.assert_not_called()
+
+
+def test_drain_cooldown_fresh_first_and_host_budget():
+    from datetime import timedelta
+
+    from app.services.news.scheduler_fetch_full_content import _paced_ids
+
+    now = datetime.now(UTC)
+    rows = [
+        (1, "https://one.example/a", 1, now - timedelta(minutes=30)),
+        (2, "https://two.example/b", 2, now - timedelta(minutes=59)),
+        (3, "https://two.example/c", 4, now - timedelta(hours=3)),
+        (4, "https://reset.example/", 0, now.replace(tzinfo=None)),
+        (5, "https://[", 0, None),
+        (6, "https://two.example/d", 0, None),
+        *((i, f"https://www.one.example/{i}", 0, None) for i in range(7, 13)),
+        (13, "https://two.example/e", 3, now - timedelta(hours=2)),
+    ]
+    assert _paced_ids(rows, now) == [6, 7, 8, 9, 10, 13]
+
+
+def test_pacing_leaves_old_and_cooling_rows_untouched(db_session, monkeypatch):
+    from datetime import timedelta
+
+    from app.services.news import scheduler_fetch_full_content as drain
+
+    old = _make_article(db_session, source_id="old")
+    old.published_at = datetime.now(UTC) - timedelta(days=3)
+    cooling = _make_article(db_session, source_id="cooling")
+    cooling.ai_cleaned_at = datetime.now(UTC)
+    cooling.fulltext_attempts = 2
+    db_session.commit()
+    monkeypatch.setattr(drain, "SessionLocal", lambda: _close_proof(db_session))
+    monkeypatch.setenv("NEWS_PACED_FULLTEXT", "1")
+    with patch.object(ContentFetcher, "fetch") as fetch:
+        assert drain.run_fetch_full_content()["processed"] == 0
+        fetch.assert_not_called()
+        monkeypatch.setenv("NEWS_PACED_FULLTEXT", "0")
+        assert drain.run_fetch_full_content()["processed"] == 2

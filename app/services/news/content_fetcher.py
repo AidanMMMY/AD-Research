@@ -924,6 +924,7 @@ class ContentFetcher:
 
     def __init__(self, db: Session) -> None:
         self.db = db
+        self.origin_outcome: str | None = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -944,6 +945,7 @@ class ContentFetcher:
         :class:`FetchResult` — ``success=False`` means the upstream
         call failed and the caller should fall back to ``article.body``.
         """
+        self.origin_outcome = None
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return FetchResult(success=False, content=None, cached=False,
@@ -983,6 +985,9 @@ class ContentFetcher:
         last_error = "all extraction tiers failed"
 
         html = self._fetch_html(article.url)
+        denied = self.origin_outcome in {"origin_denied", "origin_limited"}
+        if denied:
+            last_error = self.origin_outcome
         tier1_md: str | None = None
         if html:
             tier1_md = _extract_with_trafilatura(html, article.url)
@@ -1007,7 +1012,7 @@ class ContentFetcher:
                         article_id,
                     )
 
-        if not md:
+        if not md and not denied:
             try:
                 md = self._call_jina(article.url)
                 if md:
@@ -1025,7 +1030,7 @@ class ContentFetcher:
         # 不可用（断路器开 / 调用失败 / 402 余额耗尽）时，对直连拿到的
         # 真页面做 LLM 正文提取。反爬拦截壳在真页面门内被拦掉，不烧
         # token。
-        if not md:
+        if not md and not denied:
             llm_md = self._extract_with_llm_tier(article, html)
             if llm_md:
                 md = llm_md
@@ -1292,14 +1297,22 @@ class ContentFetcher:
                 follow_redirects=True,
             )
         except httpx.HTTPError as exc:
+            self.origin_outcome = "origin_network"
             logger.debug("ContentFetcher: html download failed for %s: %s", url, exc)
             return None
         if response.status_code >= 400:
+            if response.status_code == 429:
+                self.origin_outcome = "origin_limited"
+            elif response.status_code in (401, 402, 403, 451):
+                self.origin_outcome = "origin_denied"
+            else:
+                self.origin_outcome = "origin_http_error"
             logger.debug(
                 "ContentFetcher: html download http %s for %s",
                 response.status_code, url,
             )
             return None
+        self.origin_outcome = "origin_html" if response.text else "origin_empty"
         return response.text or None
 
     def _call_jina(self, url: str) -> str:
