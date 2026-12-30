@@ -25,6 +25,7 @@
 }
 
 @container desk (width >= 940px) {
+  .forum-pulse li strong { -webkit-line-clamp: 2; }
   .forum-pulse li:last-child { padding-bottom: 0; }
   .forum-pulse li span { -webkit-line-clamp: 3; }
   .forum-pulse li:not(:first-child) span { -webkit-line-clamp: 2; }

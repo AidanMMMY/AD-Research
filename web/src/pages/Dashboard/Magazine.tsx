@@ -64,7 +64,7 @@ function ReadingPicks(){
     {picks.length?picks.map((row,i)=><Link className="mag-story" key={row.id} state={{fromList:'/dashboard'}} to={'/news/'+row.id}>
       <small>{SOURCE_LABELS[row.source]?.label||row.source} · {formatDateTime(row.published_at,'MM-DD HH:mm')}
         {row.importance!=null&&' · 重要度 '+row.importance}</small>
-      <strong>{row.title_zh||row.title}</strong>
+      <strong title={row.title_zh||row.title}>{row.title_zh||row.title}</strong>
       {i===0&&row.summary_zh&&<p>AI 摘要 · {row.summary_zh}</p>}
     </Link>):<p role="status">{isPending?'正在读取报道…':isError?'报道暂时无法读取':'近一天暂无可用摘要'}</p>}
   </section>;

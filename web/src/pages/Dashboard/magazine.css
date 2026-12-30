@@ -2,7 +2,7 @@
 .desk-magazine {
   --journal-serif: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
   --journal-space: clamp(18px, 2.1cqi, 36px);
-  --journal-heading: clamp(19px, 1.42cqi, 26px);
+  --journal-heading: clamp(16px, 1.08cqi, 19px);
   overflow-wrap: anywhere;
 }
 
@@ -115,8 +115,10 @@
 .mag-notes a:focus-visible { outline-color: var(--alloy-lime); }
 .mag-wire .mag-story { display: block; padding-block: 16px; }
 .mag-story + .mag-story { border-top: 1px solid var(--desk-line); }
-.mag-story strong { display: block; margin-top: 6px; font-size: var(--journal-heading); line-height: 1.45; }
-.mag-kicker + .mag-story strong { font-size: clamp(21px, 1.68cqi, 30px); }
+.mag-story strong { display: block; margin-top: 6px; font-size: var(--journal-heading); line-height: 1.5; }
+.mag-kicker + .mag-story strong { font-size: clamp(17px, 1.18cqi, 21px); }
+.mag-layout :is(.mag-wire, .forum-pulse) .mag-kicker span { flex-shrink: 0; }
+.mag-layout :is(.mag-story, .forum-pulse li) strong { text-wrap: balance; }
 .mag-story p { margin-top: 9px; }
 .mag-mast a:hover, .mag-layout a:hover :is(strong, span), .mag-layout :is(h3, .mag-related) a:hover, .mag-evidence:hover { color: var(--desk-ink); }
 
@@ -141,6 +143,7 @@
 
 /* A missing notebook should not leave a tall column opposite a stack of headlines. */
 @container desk (width >= 940px) {
+  .mag-story strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .mag-layout:has(.mag-notes > [role="status"]) .mag-wire:has(.mag-story:nth-of-type(4)) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -150,5 +153,5 @@
 
   .mag-wire :is(.mag-kicker, .mag-kicker + .mag-story) { grid-column: 1 / -1; }
   .mag-layout:has(.mag-notes > [role="status"]) .mag-story { padding-block: 10px; }
-  .mag-layout:has(.mag-notes > [role="status"]) .mag-story + .mag-story strong { font-size: clamp(15px, 1.15cqi, 20px); }
+  .mag-layout:has(.mag-notes > [role="status"]) .mag-story + .mag-story strong { font-size: clamp(15px, 1cqi, 18px); }
 }
