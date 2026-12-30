@@ -128,6 +128,7 @@ def pending(db, now):
         N.published_at.between(now - timedelta(days=1), now),
         func.lower(func.coalesce(N.language, "und")).notin_(_CHINESE_LANGUAGE_CODES),
         N.translation_attempts < 5,
+        N.duplicate_of.is_(None),
         or_(N.title_zh.is_(None), body_missing),
     )
     # Bound the candidate pool to 280, including a moving hour in the middle.
@@ -176,6 +177,25 @@ def _defer_rejected(state, targets, signature=None):
         pipe.execute()
 
 
+def _source_tier(row):
+    # Field provenance only. Neither a long excerpt nor a populated field
+    # establishes that the publisher supplied an entire article.
+    if row.ai_cleanup_status != "failed" and (row.full_content or "").strip():
+        return "full_field"
+    return "source_body" if (row.body or "").strip() else "excerpt"
+
+
+def _priority_order(ids, rows):
+    # One reserved slot in mixed batches. Keep rotation inside each tier.
+    def rank(i):
+        row = rows[i]
+        if translation_is_stale(row):
+            return 0
+        return {"full_field": 1, "source_body": 2, "excerpt": 3}[_source_tier(row)]
+
+    return sorted((i for i in ids if i in rows), key=rank)
+
+
 def _body_order(ids, rows, used, *, priority_taken=False):
     # Give the rotating queue's first eligible story the same place as before.
     # Only fill the remaining space shortest-first. No additional provider calls.
@@ -220,7 +240,7 @@ def run_batch():
             r.id: r
             for r in db.scalars(
                 select(N)
-                .where(N.id.in_(ids))
+                .where(N.id.in_(ids), N.duplicate_of.is_(None))
                 .options(
                     load_only(
                         N.id,
@@ -257,6 +277,8 @@ def run_batch():
                 if key == "title"
                 else _body_order(ids, rows, size, priority_taken=priority_taken)
             )
+            if phase == "priority":
+                candidates = _priority_order(ids, rows)
             added = 0
             for i in candidates:
                 row = rows.get(i)
@@ -335,12 +357,13 @@ def run_batch():
             invalid_response = 1
             decoded = {}
         saved = titles = bodies = 0
+        origins = Counter()
         title_ids, body_ids = [], []
         rejections = Counter()
         number_errors = Counter()
         for row in db.scalars(
             select(N)
-            .where(N.id.in_(targets))
+            .where(N.id.in_(targets), N.duplicate_of.is_(None))
             .with_for_update()
             .execution_options(populate_existing=True)
         ):
@@ -367,6 +390,8 @@ def run_batch():
                     and raw == source(row)
                     and (not row.translated_zh or translation_is_stale(row))
                 ):
+                    origins[_source_tier(row)] += 1
+                    origins["stale"] += int(translation_is_stale(row))
                     row.translated_zh = text.strip()
                     row.translation_generated_at = datetime.now(UTC).replace(tzinfo=None)
                     bodies += 1
@@ -394,6 +419,10 @@ def run_batch():
             "written": saved,
             "titles": titles,
             "bodies": bodies,
+            "full_field_written": origins["full_field"],
+            "source_body_written": origins["source_body"],
+            "excerpt_written": origins["excerpt"],
+            "stale_refreshed": origins["stale"],
             "titles_requested": requested,
             "protected_fields": len(protected),
             "bodies_requested": len(material) - requested,

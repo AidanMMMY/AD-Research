@@ -213,3 +213,50 @@ def test_failed_numbers_are_deferred_even_when_title_succeeds(
     assert result["titles"] == result["body_number_errors"] == 1 and result["bodies"] == 0
     assert bt.run_batch()["written"] == 0 and provider.complete.call_count == 1
     assert db_session.get(bt.N, 1).translated_zh is None
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_reserve_tracks_source_and_skips_duplicates(
+    db_session, monkeypatch, _isolated_test_redis, stale
+):
+    now = datetime(2026, 12, 29, 1, 3)
+    provider = _queue(db_session, monkeypatch, _isolated_test_redis, now)
+    db_session.add_all(
+        [
+            _story(1, now, title_zh="标题", full_content="Full body"),
+            _story(2, now, title_zh="标题", body="Short"),
+            _story(
+                3,
+                now,
+                title_zh="标题",
+                summary="Teaser",
+                ai_cleanup_status="failed",
+                full_content="Ineligible",
+            ),
+            _story(4, now),
+            _story(5, now, duplicate_of=1, full_content="Repeated"),
+            _story(
+                6,
+                now - timedelta(hours=2),
+                title_zh="标题",
+                full_content="New body",
+                full_content_fetched_at=now,
+                translated_zh="旧文",
+                translation_generated_at=now - timedelta(minutes=2) if stale else now,
+            ),
+        ]
+    )
+    db_session.commit()
+    provider.complete.side_effect = lambda raw, **_: json.dumps(
+        dict.fromkeys(json.loads(raw), "新闻内容")
+    )
+    result = bt.run_batch()
+    sent = json.loads(provider.complete.call_args.args[0])
+    assert provider.complete.call_count == 1
+    assert list(sent)[0] == ("b6" if stale else "b1")
+    assert "b5" not in sent and "t5" not in sent
+    assert sent["b3"] == "Teaser"
+    assert result["stale_refreshed"] == int(stale)
+    assert result["full_field_written"] == 1 + int(stale)
+    assert result["source_body_written"] == result["excerpt_written"] == 1
+    assert result["bodies"] == 3 + int(stale)
