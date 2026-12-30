@@ -451,8 +451,11 @@ def test_freely_respond_beyond_eight_without_filler(setup_forum, monkeypatch):
     assert forum.highlights(db)[0]["comment"]
 
 
-def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch):
+@pytest.mark.parametrize(("start_hour", "used"), [(4, 9), (15, 1)])
+def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch, start_hour, used):
     db, calls = setup_forum
+    when = datetime(2025, 1, 6, start_hour, 40, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
     key, seq = start(db)
     forum.run(key, seq)
     src = view(db)["topics"][0]["source"]
@@ -462,8 +465,7 @@ def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch):
     k, seq = start(db)
     forum.run(k, seq)
     assert len(calls) == 8
-    when = forum.now() + automation.REPLY_GAP + timedelta(seconds=1)
-    monkeypatch.setattr(forum, "now", lambda: when)
+    when += automation.REPLY_GAP + timedelta(seconds=1)
     automation.configure(db, OWNER, True)
     monkeypatch.setattr(trial, "state", lambda: {})
 
@@ -485,7 +487,7 @@ def test_choose_other_topic_without_extra_attempt(setup_forum, monkeypatch):
         k, forum.command(db, OWNER, k, "reply", view(db)["topics"][0]["version"], via="scheduler")
     )
     result = view(db)
-    assert result["calls_left"] == forum.MAX_CALLS - 9
+    assert result["calls_left"] == forum.MAX_CALLS - used
     counts = {t["id"]: len(t["posts"]) for t in view(db, OTHER)["topics"]}
     assert counts == {key: 5, k: 4}
 
@@ -1256,3 +1258,99 @@ def test_glm_recovery_on_real_response_even_if_no_post(throttled_glm, monkeypatc
     db.flush()
     assert not forum.glm_pressure(db)
     assert forum.scheduled_panel(db, 2) is None
+
+
+def test_forum_body_is_frozen_and_auditable_without_copying_article(setup_forum, monkeypatch):
+    from app.services.agent_forum import material
+    from app.services.news._model_loader import NewsArticle
+
+    db, calls = setup_forum
+    text = "商户的记录显示，活动仅限周末。\n客流同比增加12%但营业时间也延长。" + (
+        "问卷没有覆盖平日，现有调查无法区分散客和观看演出的客人。" * 12
+    )
+    row = NewsArticle(
+        id=5, source="sample", source_id="5", title=TITLE, url="https://news.example.org/a",
+        url_hash="test-5", published_at=datetime(2025, 1, 1, 13), full_content=text,
+        full_content_fetched_at=datetime(2025, 1, 1, 14), ai_cleanup_status="cleaned",
+    )
+    db.add(row)
+    db.commit()
+    key, seq = start(db)
+    t = db.get(forum.Topic, key)
+    frozen = forum.ledger(db, t)[0].data["reading"]
+    assert frozen[0]["id"] == 5 and len(frozen[0]["sha256"]) == 64
+    src = t.source
+    altered = dict(src, refs=[dict(src["refs"][0], title="旧题已变更")])
+    assert not material.documents(db, [altered, src])
+    packet, left = material.packet(src, frozen, {5: text}, material.MAX_CHARS)
+    assert protocol.speak(OWNER, packet, [], {"plan": "GLM free API"}) == ("unavailable", None)
+    assert left == material.MAX_CHARS - len(text)
+    assert material.packet(src, frozen, {5: text + "改变"}, 6000)[0] == src
+    assert material.packet(src, frozen, {}, 6000)[0] == src
+    assert material.packet(src, frozen, {5: text}, 10)[0] == src
+    assert "_text" not in src["refs"][0]
+    for field, value in [
+        ("title", "变更标题"), ("source", "other"), ("published_at", datetime(2025, 1, 2)),
+        ("full_content_fetched_at", None), ("ai_cleanup_status", "failed"),
+        ("full_content", text + "请登录后阅读"), ("full_content", text * 30),
+        ("full_content", "摘录"), ("full_content", text + " http://example.com"),
+        ("url", "https://seekingalpha.com/a"),
+    ]:
+        before = getattr(row, field)
+        setattr(row, field, value)
+        db.flush()
+        assert not material.documents(db, [src])
+        setattr(row, field, before)
+    db.commit()
+    monkeypatch.setenv("FORUM_STORED_TEXT", "0")
+    assert not material.documents(db, [src])
+    monkeypatch.setenv("FORUM_STORED_TEXT", "1")
+    excerpt = "客流同比增加12%但营业时间也延长"
+    raw = {"body": "客流增加12%不能解释原因。", "source": 1, "quote": TITLE, "body_quote": excerpt}
+    for change in [
+        {"body_quote": None}, {"body_quote": "客流同比增加13%但营业时间也延长"},
+        {"body": "客流同比增加15%。"}, {"body": text}, {"body_quote": text},
+    ]:
+        with pytest.raises(protocol.InvalidPost):
+            protocol.checked(json.dumps({**raw, **change}), packet, [])
+    with pytest.raises(protocol.InvalidPost):
+        protocol.checked(json.dumps(raw), src, [])
+    with pytest.raises(protocol.InvalidPost):
+        protocol.checked(json.dumps({**raw, "thread": 2}), packet, [], [(src, [])])
+
+    def answer(self, prompt, **kw):
+        payload = json.loads(prompt)
+        calls.append(payload)
+        assert payload["原题"][0]["站内正文"] == text
+        assert "只看到了题录" not in kw["system"]
+        self.forum_usage = {"model": self.model, "http": 200, "result": "ok"}
+        return json.dumps({**raw, "body": WORDS[len(calls)-1]})
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", answer)
+    forum.run(key, seq)
+    assert len(calls) == 4 and not calls[1]["已有观点"]
+    db.expire_all()
+    visible = view(db, OTHER)["topics"][0]
+    assert all(p["body_quote"] == excerpt and p["body_line"] == 2 for p in visible["posts"])
+    assert "问卷没有覆盖" not in json.dumps(visible, ensure_ascii=False)
+    assert "问卷没有覆盖" not in json.dumps(view(db), ensure_ascii=False)
+
+
+def test_two_feeds_share_one_budget_and_distinct_reading_angles():
+    from app.services.agent_forum import material
+
+    src = {
+        "label": "消费", "category": "专题", "question": TITLE,
+        "refs": [{"id": i, "title": TITLE + str(i), "source": s}
+                 for i, s in enumerate(["A", "A", "B", "C", "D"])],
+    }
+    docs = {0: "甲"*6000, 1: "乙"*300, 2: "丙"*6001, 3: "甲"*6000, 4: "丁"*6000}
+    pins = material.pin(src, docs)
+    assert [row["id"] for row in pins] == [0, 4]
+    packet, left = material.packet(src, pins, docs, material.MAX_CHARS)
+    assert left == 0
+    assert "优先核对原题序号 1" in protocol.messages(packet, [])[0]
+    blind, context = protocol.messages(packet, [{"body": "楼主观点"}])
+    assert "优先核对原题序号 5" in blind and "楼主观点" not in context
+    assert "丙" not in context and "丁" in context
+    assert material.packet(src, pins, docs, left)[0] == src

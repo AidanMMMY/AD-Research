@@ -16,7 +16,7 @@ type Source = { label:string; category:string; question:string; cutoff:string; r
 type Choice = Source & {id:string};
 type Post = { agent_id?:string; focus?:string; executor?:string; role:string; body:string; next:string; turn:number; at:string; model:string;
   web?:{url:string; title:string; date:string; publisher:string; accessed:string; quote:string};
-  quote:string; source:number; reply_to:number|null; revises:number|null; protocol:string; seq:number };
+  body_quote?:string; body_line?:number; quote:string; source:number; reply_to:number|null; revises:number|null; protocol:string; seq:number };
 type RecordItem = { kind:string; seq:number; at:string; protocol?:string; release?:string;
   role?:string; turn?:number; input?:number; output?:number; cached_input?:number;
   reasoning_output?:number; model?:string; requested?:string; http?:number; source_hash?:string;
@@ -62,8 +62,10 @@ function outcome(events:RecordItem[]){
   const receipt=last.http?'HTTP '+last.http+(last.provider_code?' / '+last.provider_code:'')+' · ':'';
   const prefix=seat+(last.requested?last.requested+' · ':'')+receipt;
   if(last.kind==='rejected' && last.validation==='number'){
-    return prefix+'发言中的数字无法从所引标题核对，未发表。';
+    return prefix+'发言中的数字无法从引文核对，未发表。';
   }
+  if(last.kind==='rejected' && last.validation==='body_quote')return prefix+'正文引文未能定位，未发表。';
+  if(last.kind==='rejected' && last.validation==='copy')return prefix+'复述原文过长，未发表。';
   if(last.http===429)return prefix+'上次请求受到限制，未发表。';
   if(last.deferred||last.kind==='busy')return seat+(reasons[last.kind]||'暂缓')+'，未发出模型请求。';
   if(last.kind==='unavailable'&&!last.http){
@@ -140,7 +142,7 @@ function ReadingClues({posts,source,onLocate}:{
       </div>
       <p>{text}</p>
       {cited && <Link className="bbs-citation" to={'/news/'+ref.id} target="_blank" rel="noopener noreferrer"
-        title={ref.title}>所引标题 {post.source} · {SOURCE_LABELS[ref.source]?.label||ref.source||'来源待核'} · {stamp(ref.date)} ↗</Link>}
+        title={ref.title}>{post.body_quote?'引用正文':'所引标题'} {post.source} · {SOURCE_LABELS[ref.source]?.label||ref.source||'来源待核'} · {stamp(ref.date)} ↗</Link>}
     </div>;
   };
   return <section className="bbs-clues" aria-label="讨论线索">
@@ -195,11 +197,15 @@ function Thread({topic,showClues=false}:{showClues?:boolean;topic:Pick<Topic,"po
             <a href={p.web.url} target="_blank" rel="noopener noreferrer">{p.web.title} ↗</a>
           </div>}
           {p.next&&(filter===2||p.turn===4)&&<p className="af-next"><b>待追踪</b> · {p.next}</p>}
-          <details><summary>核对引文 · 线索 {p.source}</summary>
+          <details><summary>核对引文 · {p.body_quote?'站内正文':'仅标题'} · 线索 {p.source}</summary>
+            {p.body_quote && <>
+              <blockquote>{p.body_quote}</blockquote>
+              <small>开帖时收录的正文{p.body_line?` · 第 ${p.body_line} 行`:''}，原站可能另有更新。</small>
+            </>}
             <blockquote>{p.quote}</blockquote>
             {ref&&<Link to={'/news/'+ref.id} target="_blank" rel="noopener noreferrer">查看站内资料 ↗</Link>}
             {p.next&&filter!==2&&p.turn!==4&&<p>待查问题 · {p.next}</p>}
-            {p.turn===2&&<p>仅收到标题与选题，未读取首帖。</p>}
+            {p.turn===2&&<p>第二席独立阅读，未读取首帖。</p>}
             <small>{p.protocol}</small>
           </details>
           </div>
@@ -435,7 +441,7 @@ function Bulletin({identity}:{identity:string}){
         <header className="bbs-topic">
           <div className="af-label">AI 圆桌 / {source.category} / {source.label}</div>
           <h1 ref={head} tabIndex={-1}>{source.question}</h1>
-          <p className="af-meta">AI 角色讨论 · 北京时间 · 开帖依据为标题，多人引用同一报道不构成独立印证。</p>
+          <p className="af-meta">AI 角色讨论 · 北京时间 · 展开各楼引文可核对依据。多人引用同一报道不构成独立印证。</p>
         </header>
         <details className="bbs-refs">
           <summary>开帖资料 · {source.refs.length} 条线索 · 截至 {source.cutoff}</summary>

@@ -35,6 +35,7 @@ def audit(db, day):
             Entry.data["model"].as_string(),
             Entry.data["source"].as_integer(),
             Entry.data["quote"].as_string(),
+            Entry.data["body_quote"].as_string().is_not(None),
             Topic.source,
         )
         .join(Topic, Topic.id == Entry.topic)
@@ -47,7 +48,8 @@ def audit(db, day):
     pairs = defaultdict(list)
     cited, citing = set(), set()
     separate_models = separate_titles = separate_feeds = single = grounded = 0
-    for key, at, speaker, model, index, quote, source in rows:
+    article_quotes = 0
+    for key, at, speaker, model, index, quote, has_body, source in rows:
         floors[key] += 1
         title = feed = None
         refs = source.get("refs") or []
@@ -61,6 +63,7 @@ def audit(db, day):
         if (at if at.tzinfo else at.replace(tzinfo=UTC)) < start:
             continue
         visible += 1
+        article_quotes += bool(title and has_body)
         completed += floors[key] == len(discussion.ROLES)
         if floors[key] == len(discussion.ROLES):
             first, second = pairs[key]
@@ -88,6 +91,7 @@ def audit(db, day):
         "resumed": counts["resumed"],
         "completed_currently_visible": completed,
         "visible_floors_written": visible,
+        "visible_with_stored_text_quote": article_quotes,
         "followups_after_panel": replies,
         "distinct_visible_agent_ids": len(speakers),
         "distinct_visible_models": len(models),

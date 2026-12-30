@@ -217,9 +217,13 @@ def choose(db, user, when, calls, started, launch=False):
             )
         ]
         if choices:
+            from app.services.agent_forum import material
+
+            docs = material.documents(db, [src for _, src in choices])
             covered = {members.lead(t.source) for t, _ in rows}
             choices.sort(
                 key=lambda item: (
+                    -len(material.pin(item[1], docs)),
                     item[1]["category"] != preferred,
                     members.lead(item[1]) in covered,
                     -len(item[1]["refs"]),

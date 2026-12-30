@@ -15,6 +15,7 @@ from app.models.agent_forum import ForumEntry as Entry
 from app.models.agent_forum import ForumTopic as Topic
 from app.models.user import User
 from app.services.agent_forum import discussion as protocol
+from app.services.agent_forum import material
 from app.services.agent_forum.members import assign
 from app.services.digest.radar import SHANGHAI
 from app.services.llm import trial
@@ -339,6 +340,7 @@ def command(db, user, key, action, version, via="web"):
         reason = scheduled_panel(db, started) if via == "scheduler" else None
         dual = reason is not None
         check_gate(0, key, 1, dual=dual)
+        reading = material.pin(source, material.documents(db, [source]))
         t = Topic(id=key, source=source, owner=user.id, version=0, shared=False)
         db.add(t)
         append(
@@ -348,6 +350,7 @@ def command(db, user, key, action, version, via="web"):
             {
                 "via": via,
                 "source_hash": protocol.fingerprint(source),
+                "reading": reading,
                 "protocol": protocol.VERSION,
                 "panel": "dual" if dual else "standard",
                 "panel_reason": reason or "standard",
@@ -455,6 +458,27 @@ def _turn(key, seq):
             )
             commit(db)
             return None
+        if not free:
+            pin = next((e.data.get("reading") for e in entries if e.kind == "opened"), None)
+            other_pins = {}
+            if snapshots:
+                other_pins = {
+                    topic: data.get("reading")
+                    for topic, data in db.execute(
+                        select(Entry.topic, Entry.data).where(
+                            Entry.topic.in_([k for k, _ in snapshots]), Entry.kind == "opened"
+                        )
+                    )
+                }
+            if pin or any(other_pins.values()):
+                docs = material.documents(db, [source, *(s for s, _ in choices)])
+                source, remaining = material.packet(source, pin, docs, material.MAX_CHARS)
+                for i, (other, history) in enumerate(choices):
+                    other, remaining = material.packet(
+                        other, other_pins.get(snapshots[i][0]), docs, remaining
+                    )
+                    choices[i] = (other, history)
+                meta["article_chars"] = material.MAX_CHARS - remaining
         append(db, t, "attempt", dict(meta), day, count + 1)
         attempt = t.version
         commit(db)

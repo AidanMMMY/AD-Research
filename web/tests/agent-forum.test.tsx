@@ -123,7 +123,7 @@ it('blocks an opener that needs the second blind GLM seat while leaving reading 
 it('keeps unrelated replies available and explains a numeric rejection despite HTTP 200',async()=>{
   const rejected={kind:'rejected',turn:5,validation:'number',seq:19,http:200,at:'2026-12-29T00:43:00Z'};
   view({...board,...gap,topics:[{...topic,next_needs_glm:false,history:[{kind:'reply',seq:18},rejected]}]});
-  expect(await screen.findByText(/HTTP 200 · 发言中的数字无法从所引标题核对/)).toBeVisible();
+  expect(await screen.findByText(/HTTP 200 · 发言中的数字无法从引文核对/)).toBeVisible();
   expect(screen.getByText(/追加一轮回应/)).toBeEnabled();
   expect(api.post).not.toHaveBeenCalled();
 });
@@ -206,5 +206,17 @@ it('does not substitute an arbitrary statement for an absent follow-up or attach
   expect(clues).not.toHaveTextContent('待核问题');
   expect(clues.querySelector('.bbs-citation')).toBeNull();
   expect(clues).toHaveTextContent('第二席摘录');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('distinguishes stored text from headline-only seats and keeps the article link',async()=>{
+  const excerpt='演出结束后仍有观众留在现场';
+  view({id,source,owner:false,posts:posts.map(p=>p.turn===2?{...p,body_quote:excerpt,body_line:3}:p)},'/agent-forum?topic='+id);
+  fireEvent.click(await screen.findByText('核对引文 · 站内正文 · 线索 1'));
+  expect(screen.getByText(excerpt)).toBeVisible();
+  expect(screen.getByText(/第 3 行/)).toBeVisible();
+  expect(screen.getByText(/第二席独立阅读/)).toBeVisible();
+  expect(screen.getAllByText(/核对引文 · 仅标题/)).toHaveLength(3);
+  expect(screen.getByText(excerpt).closest('details')?.querySelector('a')).toHaveAttribute('href','/news/99');
   expect(api.post).not.toHaveBeenCalled();
 });
