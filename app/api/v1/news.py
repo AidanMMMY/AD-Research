@@ -1099,6 +1099,11 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
     meta = _WORKER_META.get(
         job_id, {"label": job_name or job_id, "schedule": "unknown"}
     )
+    if job_id == "news_summarize_10m":
+        from app.services.llm import trial
+
+        if trial.spaced_news():
+            meta = {**meta, "schedule": "每 3 分钟"}
     last_run = (
         db.query(ETLLog)
         .filter(ETLLog.job_name == job_id)

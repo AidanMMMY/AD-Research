@@ -267,8 +267,22 @@ def _process_claims(limit: int, sources: list[str] | None) -> tuple[int, str]:
             return ok, "written" if ok else "unwritten"
 
 
-def run_news_article_categorization(limit: int = 60) -> int:
-    return _rate_pending(limit)
+def run_news_article_categorization(limit: int = 60, *, scheduled=False) -> int:
+    # One optional sequential claim only after a successful write. Re-enter
+    # all priority, lock, cooling and freshness checks; never replay a failure.
+    start = datetime.now(UTC)
+    saved = _rate_pending(limit)
+    if not (scheduled and saved == 1 and limit >= 2 and trial.spaced_news()):
+        return saved
+    end = datetime.now(UTC)
+    if (
+        start.minute % 3 != 0
+        and 10 <= start.second <= 13
+        and end.replace(second=0, microsecond=0) == start.replace(second=0, microsecond=0)
+        and end.second <= 17
+    ):
+        saved += _rate_pending(1)
+    return saved
 
 
 def run_source_sentiment_backfill(sources: list[str], limit: int = 500) -> int:
@@ -410,7 +424,7 @@ def init_sentiment_jobs(scheduler: BackgroundScheduler) -> None:
     )
     scheduler.add_job(
         run_news_article_categorization,
-        kwargs={"limit": 10},
+        kwargs={"limit": 10, "scheduled": True},
         trigger=_rating_trigger(scheduler),
         id="news_article_categorization_1m",
         name="新闻事件分类-1分钟",

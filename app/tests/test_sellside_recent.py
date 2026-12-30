@@ -73,6 +73,9 @@ def test_exclusion_and_incomplete_page(universe):
     out = recent.store(universe, {"hits": 10, "data": rows}, DAY)
     assert out["written"] == 0 and out["partial_reason"]
     assert out["per_source"]["eastmoney"]["partial_page"]
+    assert out["per_source"]["eastmoney"]["exclusion_counts"] == {
+        "invalid_record": 6, "name_mismatch": 1, "inactive_or_missing": 2,
+    }
     rows = [ROW, dict(ROW, orgSName="乙机构")]
     assert recent.store(universe, {"hits": 2, "data": rows}, DAY)["written"] == 0
     assert recent.store(universe, {"hits": 0, "data": []}, DAY)["written"] == 0

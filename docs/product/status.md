@@ -131,3 +131,5 @@
 **12 月 30 日首批**　[券商时效与旧模型迁移](../dev-notes/20261230-production-recovery.md)记录样本、验证标准与回退。正式发布及后续自然结果另记。
 
 **12 月 30 日 13:08**　[45cf4daa 首批正式验收和第二批治理](../dev-notes/20261230-production-recovery.md)。目录 26 条、评级与资讯摘要实际写入已验。其余按自然执行和正式版本分别核验。
+
+**12 月 30 日 13:18**　[fcd394a9 已上线](https://github.com/AidanMMMY/AD-Research/actions/runs/52684430546)。前一交易日 ETF 份额 1,736/1,736，资金推算 1,735 行。[第三批](../dev-notes/20261230-production-recovery.md)纳入资讯错峰、正文实存计数和公开论坛复核。

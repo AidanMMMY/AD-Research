@@ -25,6 +25,7 @@ from collections.abc import Iterable
 from sqlalchemy import select
 
 from app.core.database import SessionLocal
+from app.core.etl_log_helper import record_etl
 from app.services.news._model_loader import NewsArticle
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
@@ -40,6 +41,7 @@ MAX_CONTENT_CHARS = 10000
 
 _ZERO_STATS = {
     "processed": 0,
+    "stored": 0,
     "success": 0,
     "failed": 0,
     "ai_cleaned": 0,
@@ -48,21 +50,23 @@ _ZERO_STATS = {
 }
 
 
-def _fetch_batch(db, articles) -> dict[str, int]:
+def _fetch_batch(db, articles, *, deadline=None) -> dict[str, int]:
     """Fetch full content for ``articles``; return per-run stats."""
     from app.services.news.content_fetcher import ContentFetcher
     from app.services.news.newsroom import desk
 
     fetcher = ContentFetcher(db)
     stats = dict(_ZERO_STATS)
-    stats["processed"] = len(articles)
-
     for article in articles:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        stats["processed"] += 1
         try:
             key = article.id
             with desk.working("fetching", [key]):
                 result = fetcher.fetch(key, force=True)
             if result.success and getattr(result, "persisted", False) is True:
+                stats["stored"] += 1
                 desk.committed("stored", [key])
             if result.success:
                 stats["success"] += 1
@@ -137,23 +141,29 @@ def fetch_full_content_for_ids(
         if not articles:
             return dict(_ZERO_STATS)
 
-        deadline = time.monotonic() + time_budget_sec
-        batch = []
-        for article in articles:
-            if batch and time.monotonic() >= deadline:
-                logger.info(
-                    "ingest-time content fetch: time budget exhausted, "
-                    "%d article(s) left for the scheduler drain",
-                    len(articles) - len(batch),
-                )
-                break
-            batch.append(article)
-        return _fetch_batch(db, batch)
+        # Check elapsed time between real downloads, not while building a list.
+        return _fetch_batch(db, articles, deadline=time.monotonic() + time_budget_sec)
     except Exception as exc:  # noqa: BLE001 - never break the crawl tick
         logger.warning("ingest-time content fetch failed: %s", exc)
         return dict(_ZERO_STATS)
     finally:
         db.close()
+
+
+@record_etl("news_full_content_10m")
+def run_scheduled_fetch():
+    stats = run_fetch_full_content()
+    result = {
+        "written": stats["stored"],
+        "per_source": {"scheduled": {k: stats[k] for k in _ZERO_STATS}},
+    }
+    if not stats["processed"]:
+        result.update(skipped=True, skip_reason="empty_queue")
+    elif not stats["stored"]:
+        result["error"] = "no_content_persisted"
+    elif stats["stored"] < stats["processed"]:
+        result["partial_reason"] = "incomplete_content"
+    return result
 
 
 def run_fetch_full_content():

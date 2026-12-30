@@ -3023,10 +3023,10 @@ def init_scheduler():
 
     # News full content fetcher (runs after xueqiu crawler, every 10 minutes)
     try:
-        from app.services.news.scheduler_fetch_full_content import run_fetch_full_content
+        from app.services.news.scheduler_fetch_full_content import run_scheduled_fetch
 
         scheduler.add_job(
-            run_fetch_full_content,
+            run_scheduled_fetch,
             trigger=IntervalTrigger(minutes=10),
             id="news_full_content_10m",
             name="资讯全文抓取",
@@ -3321,11 +3321,18 @@ def init_scheduler():
     # importance / newest first. Jittered so it does not fire in
     # lockstep with ``news_translate_10m``.
     try:
+        from app.services.llm import trial as news_plan
         from app.services.news.scheduler_jobs import run_summarize_pending_job
 
+        # Preserve the historical job ID and a single owner across releases.
+        summary_trigger = (
+            CronTrigger(minute="*/3", second=23, timezone="Asia/Shanghai",
+                        start_date=datetime.now(UTC) + timedelta(minutes=1))
+            if news_plan.spaced_news() else IntervalTrigger(minutes=10, jitter=60)
+        )
         scheduler.add_job(
             run_summarize_pending_job,
-            trigger=IntervalTrigger(minutes=10, jitter=60),
+            trigger=summary_trigger,
             id="news_summarize_10m",
             name="资讯AI摘要",
             replace_existing=True,

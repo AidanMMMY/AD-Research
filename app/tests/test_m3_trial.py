@@ -693,9 +693,16 @@ def test_live_rating_phase_survives_startup_stagger(subscription, monkeypatch, r
     monkeypatch.setattr(core.activity, "attach", lambda *a: None)
     monkeypatch.setattr(clock, "start", lambda: None)
     monkeypatch.setenv("NEWS_MULTILINGUAL_TRANSLATION", "1" if registered else "0")
+    monkeypatch.setenv("NEWS_SPACED_DRAINS", "1")
     now = datetime.now(UTC)
     core.init_scheduler()
     assert not clock.running
+    summary = clock.get_job("news_summarize_10m")
+    if registered:
+        due = summary.trigger.get_next_fire_time(None, now)
+        assert due.second == 23 and due.minute % 3 == 0 and summary.max_instances == 1
+    else:
+        assert isinstance(summary.trigger, IntervalTrigger)
     rating = clock.get_job("news_article_categorization_1m")
     assert rating.max_instances == 1 and rating.coalesce
     assert isinstance(clock.get_job("news_sentiment_backfill_6h").trigger, IntervalTrigger)
@@ -781,3 +788,27 @@ def test_translation_payload_cooldown_does_not_block_digest(subscription):
         assert not trial.preflight_blocked()
         with trial.reservation() as event:
             assert event["kind"] == "digest"
+
+
+@pytest.mark.parametrize(
+    ("minute", "end", "saved", "scheduled", "expect"),
+    [(1, 13, 1, True, 2), (1, 20, 1, True, 1), (0, 12, 1, True, 1),
+     (2, 13, 0, True, 0), (2, 15, 1, False, 1), (2, 75, 1, True, 1)],
+)
+def test_spare_rating_requires_success_and_free_phase(
+    monkeypatch, minute, end, saved, scheduled, expect
+):
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import Mock
+
+    from app.services.news.sentiment import scheduler_sentiment as jobs
+
+    base = datetime(2026, 12, 30, 3, minute, tzinfo=UTC)
+    clock = Mock()
+    clock.now.side_effect = [base + timedelta(seconds=n) for n in (10, end)]
+    monkeypatch.setattr(jobs, "datetime", clock)
+    monkeypatch.setattr(trial, "spaced_news", lambda: True)
+    process = Mock(return_value=saved)
+    monkeypatch.setattr(jobs, "_rate_pending", process)
+    assert jobs.run_news_article_categorization(10, scheduled=scheduled) == expect
+    assert process.call_count == max(expect, 1)

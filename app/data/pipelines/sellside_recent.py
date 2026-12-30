@@ -113,13 +113,14 @@ def store(db, body, day):
         "rejected": 0,
         "conflicts": 0,
     }
+    exclusions = Counter()
     documents = {}
     conflicts = set()
     for raw in rows:
         try:
             item = parse(raw, day)
         except (KeyError, ValueError, TypeError, AttributeError):
-            stats["rejected"] += 1
+            exclusions["invalid_record"] += 1
             continue
         key = item["ts_code"], item["title"], item["publish_date"]
         if key in documents and documents[key] != item:
@@ -150,13 +151,15 @@ def store(db, body, day):
         if key in conflicts:
             continue
         if item["name"] != valid.get(key[0]):
-            stats["rejected"] += 1
+            exclusions["name_mismatch" if key[0] in valid else "inactive_or_missing"] += 1
             continue
         if key in existing:
             if existing[key] != (item["org_name"], item["pdf_url"], item["rating"]):
                 conflicts.add(key)
             continue
         payload.append(item)
+    stats["rejected"] = sum(exclusions.values())
+    stats["exclusion_counts"] = dict(exclusions)
     stats["conflicts"] = len(conflicts)
     stats["existing"] = len(existing)
     dates = Counter()

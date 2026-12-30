@@ -92,6 +92,15 @@ def workflow(kind):
         _IN_DIGEST.reset(parent)
 
 
+def spaced_news():
+    """Opt in only on the existing subscription and multilingual scheduler."""
+    return (
+        workflows()
+        and os.getenv("NEWS_MULTILINGUAL_TRANSLATION") == "1"
+        and os.getenv("NEWS_SPACED_DRAINS") == "1"
+    )
+
+
 def deferral_reason():
     if not workflows():
         return "personal_trial"  # Existing ETL reason, kept for historical dashboards.

@@ -156,3 +156,30 @@ def test_write_to_db_triggers_ingest_fetch(db_session) -> None:
     ids = hook.call_args.args[0]
     assert len(ids) == 1
     assert isinstance(ids[0], int)
+
+
+def test_budget_checked_between_real_downloads(monkeypatch, db_session, seeded_article):
+
+    now = [1]
+    monkeypatch.setattr(sffc, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def fetch(*args, **kwargs):
+        now[0] += 5
+        return FetchResult(success=True, content="text", cached=False, persisted=True)
+
+    with patch("app.services.news.content_fetcher.ContentFetcher.fetch", fetch):
+        stats = sffc._fetch_batch(db_session, [seeded_article] * 3, deadline=5)
+    assert stats["processed"] == stats["stored"] == 1
+
+
+def test_drain_counts_only_confirmed_persistence(monkeypatch):
+    stats = dict(sffc._ZERO_STATS)
+    monkeypatch.setattr(sffc, "run_fetch_full_content", lambda: stats)
+    run = sffc.run_scheduled_fetch.__wrapped__
+    assert run()["skipped"]
+    stats.update(processed=2, success=2)
+    assert run()["error"] and run()["written"] == 0
+    stats.update(stored=1)
+    assert run()["partial_reason"] and run()["written"] == 1
+    stats.update(stored=2)
+    assert run()["written"] == 2 and "partial_reason" not in run()

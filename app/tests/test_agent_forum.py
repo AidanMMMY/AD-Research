@@ -1109,3 +1109,27 @@ def test_scheduled_format_repair_is_bounded(setup_forum, monkeypatch, reason):
         assert len(calls) == 5 and protocol.CORRECTIONS[reason] in systems[3]
         assert len(view(db, OTHER)["topics"][0]["posts"]) == 4
         assert view(db)["calls_left"] == forum.MAX_CALLS - 5
+
+
+def test_forum_audit_distinguishes_publication_from_opening(setup_forum, monkeypatch):
+    from scripts.audit_forum_delivery import audit
+
+    db, _ = setup_forum
+    when = datetime(2025, 1, 6, 15, 59, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: when)
+    key, seq = start(db)
+    when += timedelta(minutes=1)
+    forum.run(key, seq)
+    db.expire_all()
+    prior = audit(db, date(2025, 1, 6))
+    today = audit(db, date(2025, 1, 7))
+    assert prior["opened"] == 1 and prior["completed_currently_visible"] == 0
+    assert today["opened"] == 0 and today["completed_currently_visible"] == 1
+    assert today["visible_floors_written"] == 4 and today["followups_after_panel"] == 0
+    assert key not in json.dumps(today)
+    topic = db.get(forum.Topic, key)
+    topic.shared = False
+    db.commit()
+    hidden = audit(db, date(2025, 1, 7))
+    assert hidden["visible_floors_written"] == 0
+    assert hidden["accepted_including_drafts"] == 4
