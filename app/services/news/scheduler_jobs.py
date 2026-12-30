@@ -238,6 +238,8 @@ def _record_etl(
                                 "rejected_no_chinese", "rejected_length", "rejected_script",
                                 "rejected_markup", "rejected_numbers", "protected_fields",
                                 "title_number_errors", "body_number_errors",
+                                "wrapper_number_errors", "token_number_errors",
+                                "padded_number_writes",
                                 "full_field_written", "source_body_written",
                                 "excerpt_written", "stale_refreshed",
                             ):

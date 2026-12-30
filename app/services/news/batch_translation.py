@@ -86,7 +86,12 @@ def _numbers(text):
 # Keep the value visible to the translator. A changed or missing number
 # never gets "fixed" by positional substitution after reordering.
 _LITERAL = re.compile(r"[+−-]?[$€£¥]?[0-9]+(?:[.,:/-][0-9]+)*(?: ?[%‰])?")
-_FROZEN = re.compile(r"⟦(" + _LITERAL.pattern + r")⟧")
+# Ignore only bounded horizontal padding inside a wrapper. The submitted
+# literals, including sign, currency, separators and multiplicity, still
+# have to match exactly. The unwrapped sentence must pass _rejection too.
+_PAD = r"[ \u00a0\u3000]"
+_FROZEN = re.compile(r"⟦" + _PAD + "{0,2}(" + _LITERAL.pattern + ")" + _PAD + "{0,2}⟧")
+_PADDED = re.compile("⟦" + _PAD + "|" + _PAD + "⟧")
 
 
 def _protect(material):
@@ -356,7 +361,7 @@ def run_batch():
         except (ValueError, TypeError):
             invalid_response = 1
             decoded = {}
-        saved = titles = bodies = 0
+        saved = titles = bodies = padded_writes = 0
         origins = Counter()
         title_ids, body_ids = [], []
         rejections = Counter()
@@ -380,6 +385,7 @@ def run_batch():
                     rejections[reason] += 1
                     if reason == "numbers":
                         number_errors[key] += 1
+                        number_errors["wrapper" if text is None else "tokens"] += 1
                     continue
                 if key == "title" and raw == row.title and not row.title_zh and len(text) <= 1000:
                     row.title_zh = text.strip()
@@ -398,6 +404,8 @@ def run_batch():
                     body_ids.append(row.id)
                 else:
                     continue
+                if _PADDED.search(decoded[field]):
+                    padded_writes += 1
                 changed = True
             saved += int(changed)
             if not changed:
@@ -429,6 +437,9 @@ def run_batch():
             "body_first": int(next(iter(material)).startswith("b")),
             "title_number_errors": number_errors["title"],
             "body_number_errors": number_errors["body"],
+            "wrapper_number_errors": number_errors["wrapper"],
+            "token_number_errors": number_errors["tokens"],
+            "padded_number_writes": padded_writes,
             "invalid_response": invalid_response,
             "fields_missing": len(material) - len(decoded),
             "fields_rejected": rejections.total(),

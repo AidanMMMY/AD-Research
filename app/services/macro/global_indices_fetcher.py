@@ -187,6 +187,55 @@ def fetch_all_global_indices() -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
+def _cn_input_coverage(started, cards, bars, counts):
+    """Measure the two normalized inputs, never infer freshness from upsert totals."""
+    import math
+    from datetime import date
+    from zoneinfo import ZoneInfo
+
+    from app.core.calendar import CalendarCoverageError, last_n_trading_days
+    from app.services.backtest_market import completed_through
+
+    local = started.astimezone(ZoneInfo("Asia/Shanghai"))
+    through = completed_through("cn_a", local.date(), started)
+    try:
+        sessions = last_n_trading_days(1, through)
+    except CalendarCoverageError:
+        sessions = []
+    if not sessions:
+        return {"reason": "calendar_unavailable"}
+
+    expected = sessions[0]
+    check = {"expected": expected.isoformat()}
+    for key, rows, stamp, field in (
+        ("akshare", cards, "period", "value"),
+        ("akshare_ohlcv", bars, "trade_date", "close"),
+    ):
+        days = {item["code"]: set() for item in A_SHARE_INDEX_REGISTRY}
+        for row in rows:
+            code = row.get("code")
+            if code not in days:
+                continue
+            try:
+                day = date.fromisoformat(str(row.get(stamp)))
+                price = float(row.get(field))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(price) and price > 0:
+                days[code].add(day)
+        missing = sorted(code for code, values in days.items() if expected not in values)
+        check[key] = {
+            "latest": {
+                code: max(values).isoformat() if values else None for code, values in days.items()
+            },
+            "missing": missing,
+            "write_count_matches": counts.get(key, {}).get("written") == len(rows),
+        }
+        if missing or not check[key]["write_count_matches"]:
+            check["reason"] = "cn_index_coverage_incomplete"
+    return check
+
+
 @record_etl("global_indices_daily", source="yfinance+akshare")
 def run_global_indices_refresh() -> dict[str, Any]:
     """Fetch + upsert global indices into ``macro_indicator``.
@@ -211,7 +260,7 @@ def run_global_indices_refresh() -> dict[str, Any]:
     db = SessionLocal()
     try:
         service = MacroDataService(db)
-        per_source: dict[str, dict[str, int]] = {}
+        per_source: dict[str, dict[str, Any]] = {}
         failed: list[str] = []
 
         # ── akshare / A-share ──
@@ -289,6 +338,7 @@ def run_global_indices_refresh() -> dict[str, Any]:
         # 独立的旁路写入 global_index_daily_bar，与上面的
         # macro_indicator 三段 upsert 完全隔离：整段 try/except，
         # 任何失败只记日志/摘要，绝不影响主流程返回值结构。
+        ak_bars = []
         try:
             from app.data.providers.yfinance_indices_provider import (
                 fetch_yfinance_ohlcv_bars,
@@ -323,6 +373,8 @@ def run_global_indices_refresh() -> dict[str, Any]:
         macro_fetched = sum(len(v) for v in macro_by_region.values())
         total_fetched = len(a_share) + len(international) + macro_fetched
         total_written = sum(s.get("written", 0) for s in per_source.values())
+        coverage = _cn_input_coverage(started, a_share, ak_bars, per_source)
+        per_source["akshare"]["cn_input_coverage"] = coverage
 
         logger.info(
             "[global_indices] refresh done: fetched=%d written=%d failed=%d elapsed=%.1fs",
@@ -332,6 +384,7 @@ def run_global_indices_refresh() -> dict[str, Any]:
 
         return {
             "fetched": total_fetched,
+            "partial_reason": coverage.get("reason"),
             "written": total_written,
             "per_source": per_source,
             "failed": failed,
