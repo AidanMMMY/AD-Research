@@ -80,3 +80,25 @@ export function questionSource(symbol:string) {
   const pages = [...new Set(flow.pages)].join('、');
   return profile.name+' 2025 年报，披露于 '+profile.date+'，巨潮公告 '+profile.announcement+'，合并现金流量表第 '+pages+' 页（人民币元）。';
 }
+
+// Restore only the fixed, explicitly retained citation, never a symbol-only match.
+export function cashReference(symbol: string, thesis: string) {
+  const citation = questionSource(symbol);
+  if (!citation || !thesis.split('\n').some(line => line.trim() === citation)) return;
+  const {name, date, announcement, sha256} = profiles[symbol];
+  const pages = [...new Set(flows[announcement].pages)];
+  return {
+    name, date, announcement, sha256, pages,
+    pdf: 'https://static.cninfo.com.cn/finalpage/' + date + '/' + announcement + '.PDF',
+    peer: cashQuestionPath(symbol),
+  };
+}
+
+export function cashQuestionPath(symbol?: string) {
+  const query = new URLSearchParams({peers:'liquor-2025'});
+  if (symbol && questionSource(symbol)) {
+    query.set('issuer', symbol);
+    query.set('metric', 'operating');
+  }
+  return '/cninfo-reports?' + query + '#cash-question';
+}

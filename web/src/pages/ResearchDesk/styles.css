@@ -147,3 +147,9 @@
   .rd-page .page-header .rd-actions { gap: 6px; }
   .rd-page .page-header .ant-btn { padding-inline: 8px; min-height: 36px; }
 }
+.rd-card .rd-last { margin: 0 0 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border-default); }
+.rd-card .rd-last p { margin-top: 6px; color: var(--text-primary); font-size: 15px; }
+.rd-record-links { display: grid; gap: 5px; margin-top: 12px; font-size: 14px; }
+.rd-record-links a { padding-block: 3px; }
+.rd-form .rd-quote { margin: 0; font-size: 13px; }
+.rd-attached { display: block; margin-top: 8px; white-space: pre-wrap; }

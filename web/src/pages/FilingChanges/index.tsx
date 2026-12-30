@@ -8,9 +8,9 @@ import LoadingBlock from '@/components/LoadingBlock';
 import PageHeader from '@/components/PageHeader';
 import PageShell from '@/components/PageShell';
 import Panel from '@/components/Panel';
+import { draftExcerpt, periods } from './draft';
 import './styles.css';
 
-const periods = { annual: '年报', semi: '半年报', q1: '一季报', q3: '三季报' };
 const topics = { all: '全部', numbers: '数字变化', risk: '风险', operations: '经营', finance: '财务', before: '仅基期', after: '仅本期' };
 const kinds = { numbers: '数字变化', before: '仅见于基期', after: '仅见于本期' };
 interface Version {
@@ -102,7 +102,11 @@ export default function FilingChanges() {
     staleTime: 60_000,
     retry: false,
   });
+  const origin = search.get('from_case');
+  const caseId = origin && /^[1-9]\d*$/.test(origin) && Number.isSafeInteger(+origin) ? origin : null;
   const base = { symbol, type: period, topic, ...(keyword ? { keyword } : {}) };
+  const pair = { ...base, ...(caseId && {from_case:caseId}) };
+  const returnPath = caseId ? '/research-desk?' + new URLSearchParams({case:caseId, case_code:symbol}) : null;
   const latest = data?.versions.map(v => v.published).sort().pop();
   const years = new Set(data?.versions.map(v => v.fiscal_year));
   return (
@@ -110,6 +114,7 @@ export default function FilingChanges() {
       <PageHeader eyebrow="公司披露" title="报告变化对比"
         description="核对同一家公司两份同类报告中的数字与措辞。默认选择最近两个有记录财年的最新版本。"
         extra={<Space wrap>
+          {returnPath && <Link to={returnPath}>返回原判断</Link>}
           <Link to={valid ? '/cninfo-reports?' + new URLSearchParams({symbol,type:period}) : '/cninfo-reports'}>报告库</Link>
 
         </Space>} />
@@ -122,7 +127,7 @@ export default function FilingChanges() {
         }}>
           <Input key={symbol} aria-label="证券代码" name="symbol" defaultValue={symbol}
             placeholder="600519.SH" maxLength={12} required />
-          <select aria-label="报告类型" value={period} onChange={e => setSearch({ ...base, type: e.target.value })}>
+          <select aria-label="报告类型" value={period} onChange={e => setSearch({ ...pair, type: e.target.value })}>
             {Object.entries(periods).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select>
           <Button htmlType="submit" type="primary">对比报告</Button>
@@ -143,10 +148,17 @@ export default function FilingChanges() {
         <div className="filing-pair">
           <FilingSource symbol={symbol} label="基期" source={data.previous}
             versions={data.versions.filter(v => v.fiscal_year < (data.current?.fiscal_year ?? 0))}
-            select={previous => setSearch({ ...base, current: String(data.current?.id), previous })} />
+            select={previous => setSearch({ ...pair, current: String(data.current?.id), previous })} />
           <FilingSource symbol={symbol} label="本期" source={data.current} versions={data.versions}
-            select={current => setSearch({ ...base, current })} />
+            select={current => setSearch({ ...pair, current })} />
         </div>
+        {data.current && data.previous && <p className="filing-note">
+          同一公司跨期披露，独立印证和修订关系未知。
+          {[data.previous,data.current].map(v=>{
+            const count = data.versions.filter(other=>other.fiscal_year===v.fiscal_year).length;
+            return count > 1 && <span key={v.id}>{v.fiscal_year} 财年有 {count} 条目录记录，先核对所选公告的适用版本。</span>;
+          })}
+        </p>}
         {data.status === 'insufficient' && <Alert type="info"
           message="同类报告不足两期，请更换本期版本、报告类型或证券。" />}
         {data.status === 'missing_text' && <Alert type="warning"
@@ -178,18 +190,24 @@ export default function FilingChanges() {
           <p className="filing-note" role="status">{data.total
             ? '匹配 ' + data.total + ' 项差异，展示 ' + data.changes.length + ' 项'
             : '在本次提取和筛选范围内未匹配到差异'}</p>
-          {data.changes.map((change, i) =>
-            <article className="filing-change" key={i}>
+          {data.changes.map((change, i) => {
+            const text = draftExcerpt(symbol, period, data.previous, data.current, change);
+            return <article className="filing-change" key={i}>
               <Tag>{kinds[change.kind]}</Tag>
               <div className="filing-pair">
                 <Evidence year={data.previous?.fiscal_year} text={change.before} />
                 <Evidence year={data.current?.fiscal_year} text={change.after} />
               </div>
+              {text && <Link className="filing-draft" to={returnPath || '/research-desk?symbol='+symbol}
+                state={{filing:{caseId,text}}}>
+                {returnPath ? '带回原判断核对' : '用这处差异起草私人判断'} →
+              </Link>}
               <ReviewDraft label="质疑这处变化" question="这处差异能支持什么判断？先核对两期的时间、单位、口径与修订，再列替代解释及需要回查的证据。单侧未匹配不能认定新增或取消。"
                 evidence={([['基期', data.previous, change.before], ['本期', data.current, change.after]] as const)
                   .map(([periodLabel, source, quote]) => [periodLabel, symbol, source?.title, source?.published,
                     source?.announcement_id, source?.limited ? '可能截断' : '仅摘录', quote || '未匹配'].join(' · '))} />
-            </article>)}
+            </article>;
+          })}
         </Panel>}
       </>}
     </PageShell>

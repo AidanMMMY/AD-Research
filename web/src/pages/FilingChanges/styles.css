@@ -14,3 +14,4 @@
 }
 .filing-needle { display: flex; flex-wrap: wrap; max-width: 680px; gap: 8px; margin-bottom: 12px; }
 .filing-needle input { flex: 1 1 210px; }
+.filing-draft { display: inline-block; padding-block: 8px; color: var(--accent); }

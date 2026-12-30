@@ -4,13 +4,16 @@ import { Alert, Button, Checkbox, Input, Modal, Segmented, Tag, message } from '
 import { PlusOutlined, CalendarOutlined, LockOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { deskSelection, relatedPath } from '@/navigation';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { deskKey, fetchDesk, saveDesk, type Invitation, type Selection, type ResearchCase, type Verdict } from '@/api/researchDesk';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
 import LoadingBlock from '@/components/LoadingBlock';
 import QueryFailure from '@/components/QueryFailure';
-import { questionSource } from '../CninfoReports/liquorEvidence';
+import { useAuthStore } from '@/stores/auth';
+import { AttachedExcerpt, RecordLinks, RecordText } from './RecordLinks';
+import { readExcerpt } from '../FilingChanges/draft';
+import { cashReference, cashQuestionPath, questionSource } from '../CninfoReports/liquorEvidence';
 import Targets, { Excerpt, outcomes } from './Targets';
 import './styles.css';
 
@@ -25,7 +28,7 @@ const liquorQuestion = {
   thesis: '白酒三家 · 截至 2026-12-26 的 2025 合并年报对照。待验证假设：该公司销售收现下降可能与回款放慢有关。下一份可比报告若营收稳定、销售收现同比下降且应收增加，将支持这一解释。',
   contrary: '若同口径销售收现恢复、应收未增，而经营付现增加，优先核查采购和税费。核对合同负债和季节性，记录披露日与页码。仅有媒体转述则证据不足。',
 };
-type Dialog = { kind: 'new'; starter?: typeof cashFlowQuestion } | { kind: 'mail' | 'bind' | 'unbind' } | { kind: 'verify'; address: string } | { kind: 'review' | 'invite'; item: ResearchCase }
+type Dialog = { kind: 'new'; starter?: typeof cashFlowQuestion; excerpt?: string } | { kind: 'mail' | 'bind' | 'unbind' } | { kind: 'verify'; address: string } | { kind: 'review' | 'invite'; item: ResearchCase; excerpt?:string }
   | { kind: 'reply'; invite: Invitation } | { kind: 'revoke'; id: number };
 const title = { bind:'验证提醒邮箱', verify:'输入邮件验证码', unbind:'移除提醒邮箱？', new: '记录一条判断', review: '核对证据', invite: '请好友独立判断',
   reply: '写下你的独立判断', revoke: '结束这次讨论？', mail: '邮件提醒' };
@@ -40,6 +43,7 @@ function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (
   const report = item.filing;
   const symbol = encodeURIComponent(item.symbol);
   const latest = item.reviews[0];
+  const follow = !item.target && !item.archived;
   const context = deskSelection(item.id, item.symbol, view);
   return <article className="rd-card">
     <header>
@@ -48,26 +52,33 @@ function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (
       {item.due && <Tag color="gold">到期核对</Tag>}
       <span><CalendarOutlined /> {item.archived ? '已归档' : item.due_on + ' 核对'}</span>
     </header>
-    <div className="rd-body" data-archived={item.archived}>
+    <div className="rd-body" data-archived={item.archived && !latest}>
       <div>
         <small>原始判断 · {item.created_on}</small>
-        <h2>{item.thesis}</h2>
+        <RecordText heading symbol={item.symbol} text={item.thesis} />
         {item.target && <Excerpt source={item.target} label="经营目标" />}
         <div className="rd-contrary"><small>什么会改变我的判断</small><p>{item.contrary}</p></div>
-        {latest && <div className="rd-last"><small>{latest.day} · {verdicts[latest.verdict]}</small>{' '}
-          {latest.outcome && <Tag color="blue">目标进展 · {outcomes[latest.outcome]}</Tag>}
-          <p>{latest.evidence}</p>{latest.report_title && <small>依据 · {latest.report_title}</small>}</div>}
+        <RecordLinks symbol={item.symbol} text={item.thesis} />
       </div>
-      {!item.archived && <aside>
-        <small>{item.target ? '目标披露后的最新报告' : '库内最新定期报告'}</small>
-        {report ? <>
-          <strong>{report.title}</strong><small>{report.date} 披露</small>
-          <Link to={'/filing-changes?symbol=' + symbol + '&type=' + report.kind + '&current=' + report.id}>
-            核对两期原文 <ArrowRightOutlined />
-          </Link>
-        </> : <p>暂无匹配的定期报告，可按自定日期核对。</p>}
-        <Link to={relatedPath('/research', '/research-desk', context)}>查研究笔记 <ArrowRightOutlined /></Link>
-        <Link to={relatedPath('/scenarios', '/research-desk', context)}>推算隐含预期 <ArrowRightOutlined /></Link>
+      {(!item.archived || latest) && <aside>
+        {latest ? <div className="rd-last">
+          <small>最近核对 · {latest.day} · {verdicts[latest.verdict]}</small>
+          {latest.outcome && <Tag color="blue">目标进展 · {outcomes[latest.outcome]}</Tag>}
+          <RecordText symbol={item.symbol} text={latest.evidence} />
+          {latest.report_title && <small>所引报告 · {latest.report_title}</small>}
+          <RecordLinks symbol={item.symbol} text={latest.evidence} />
+        </div> : <p>还没有追加核对记录。可记下支持或反驳原判断的证据，资料不足时保留未知。</p>}
+        {!item.archived && <>
+          <small>{item.target ? '目标披露后的最新报告' : '库内最新定期报告'} · {item.changed ? '待查' : '仅供查阅'}</small>
+          {report ? <>
+            <strong>{report.title}</strong><small>{report.date} 披露 · {report.date <= item.created_on ?
+              '未晚于判断记录日，不能当作事后验证' : '晚于判断记录日，是否可比待核实'}</small>
+            <Link to={'/filing-changes?symbol=' + symbol + '&type=' + report.kind + '&current=' + report.id +
+              (follow ? '&from_case='+item.id : '')}>核对两期原文 <ArrowRightOutlined /></Link>
+          </> : <p>暂无匹配的定期报告，可按自定日期核对。</p>}
+          <Link to={relatedPath('/research', '/research-desk', context)}>查研究笔记 <ArrowRightOutlined /></Link>
+          <Link to={relatedPath('/scenarios', '/research-desk', context)}>推算隐含预期 <ArrowRightOutlined /></Link>
+        </>}
       </aside>}
     </div>
     {item.reviews.length > 0 && <details>
@@ -75,7 +86,7 @@ function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (
       {item.reviews.map((r,i) => <section key={i}>
         <small>{r.day} · {verdicts[r.verdict]} · 原计划 {r.original_due}</small>
         {r.outcome && <Tag>目标进展 · {outcomes[r.outcome]}</Tag>}
-        <p>{r.evidence}</p>{r.citation ? <Excerpt source={r.citation} label="核对原文" /> : r.report_title && <small>依据 · {r.report_title}</small>}
+        <p>{r.evidence}</p>{i > 0 && <RecordLinks symbol={item.symbol} text={r.evidence} />}{r.citation ? <Excerpt source={r.citation} label="核对原文" /> : r.report_title && <small>依据 · {r.report_title}</small>}
       </section>)}
     </details>}
     {item.shared.map(x => <section key={x.id} className="rd-response">
@@ -105,10 +116,11 @@ function DuePicker({today, review = false}: {today: string; review?: boolean}) {
 
 export default function ResearchDesk() {
   const [params] = useSearchParams();
-  return <DeskWorkspace key={[params.get('symbol'), params.get('report'), params.get('track'), params.get('question')].join(':')} />;
+  const owner = useAuthStore(s => [s.user?.id,s.session].join('/'));
+  return <DeskWorkspace owner={owner} key={[owner,params.get('symbol'), params.get('report'), params.get('track'), params.get('question')].join(':')} />;
 }
 
-function DeskWorkspace() {
+function DeskWorkspace({owner}:{owner:string}) {
   const [params, setParams] = useSearchParams();
   const focused = params.get('case');
   const symbol = focused ? '' : params.get('symbol')?.trim().toUpperCase() ?? '';
@@ -122,20 +134,29 @@ function DeskWorkspace() {
   };
   const fromLiquor = params.get('question') === 'liquor-2025' && params.get('track') !== '1'
     ? questionSource(symbol) : undefined;
-  const [dialog, setDialog] = useState<Dialog | null>(() => symbol
-    ? {kind:'new', starter:fromLiquor
-      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : undefined} : null);
+  const {state} = useLocation();
+  const [excerpt] = useState(()=>fromLiquor || params.get('track') === '1' ? undefined :
+    readExcerpt(focused ? params.get('case_code') || '' : symbol, focused, state));
+  const [dialog, setDialog] = useState<Dialog | null | undefined>(() => symbol
+    ? {kind:'new', excerpt, starter:fromLiquor
+      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : undefined} : (focused && excerpt ? undefined : null));
   const [ticker, setTicker] = useState(symbol);
   const [tracking, setTracking] = useState(params.get('track') === '1');
   const [selection, select] = useState<Selection | null>(null);
   const [initialReport, setInitialReport] = useState(Number(params.get('report')) || undefined);
-  const [verdict, setVerdict] = useState<Verdict>('keep');
+  const [verdict, setVerdict] = useState<Verdict>('uncertain');
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey:[...deskKey,'all'], queryFn:fetchDesk, staleTime:0, gcTime:0,
+  const query = useQuery({ queryKey:[...deskKey,'all',owner], queryFn:fetchDesk, staleTime:0, gcTime:0,
     retry:false, refetchInterval: dialog ? false : 45_000, refetchOnWindowFocus:'always' });
   // Resolve legacy case-only links from this account's own results. A case
   // can leave the pending view or be archived while the user is away.
   const target = query.data?.cases.find(c => String(c.id) === focused);
+  // Pin the reviewed case and its version once. A later poll must not silently
+  // rebase the user's pending review on a different revision or a matching ticker.
+  if (dialog === undefined && query.data) {
+    setDialog(target && !target.archived && !target.target && target.symbol === params.get('case_code')
+      ? {kind:'review', item:target, excerpt} : null);
+  }
   const view = params.get('view');
   const tab = target?.archived ? 'archived'
     : target ? view === 'pending' && (target.changed || target.due) ? 'pending' : 'active'
@@ -185,7 +206,7 @@ function DeskWorkspace() {
     setTracking(withTarget);
     select(null);
     mutation.reset();
-    setVerdict('keep');
+    setVerdict(next.kind === 'review' && cashReference(next.item.symbol, next.item.thesis) ? 'uncertain' : 'keep');
     setDialog(next);
   };
   if (query.isError) return <PageShell className="rf-work"><QueryFailure subject="研究跟踪" retry={query.refetch} /></PageShell>;
@@ -218,6 +239,16 @@ function DeskWorkspace() {
   const submit = (form: HTMLFormElement) => {
     if (mutation.isPending || !dialog) return;
     const values = Object.fromEntries(new FormData(form));
+    if ((dialog.kind === 'new' || dialog.kind === 'review') && dialog.excerpt) {
+      const key = dialog.kind === 'new' ? 'thesis' : 'evidence';
+      const writing = String(values[key] ?? '').trim();
+      if (!writing) {
+        message.warning('请先写下自己的判断，再附上摘录。');
+        form.querySelector<HTMLTextAreaElement>('[name=' + key + ']')?.focus();
+        return;
+      }
+      values[key] = writing + '\n\n' + dialog.excerpt;
+    }
     switch(dialog.kind) {
       case 'new':
         if (tracking && !selection) return;
@@ -309,13 +340,15 @@ function DeskWorkspace() {
       <form key={dialog.kind} className="rd-form" onSubmit={e => {e.preventDefault();submit(e.currentTarget);}}>
         {dialog.kind === 'new' && <>
           {dialog.starter && <small>以下是可编辑的假设。请核对标的和日期，确认后才会保存。</small>}
-          {fromLiquor && <Link to="/cninfo-reports?peers=liquor-2025">回看三家年报证据 →</Link>}
-          <label htmlFor="rd-symbol">标的代码<Input readOnly={!!fromLiquor} value={ticker} onChange={e => {
+          {fromLiquor && <small>保留判断末行的出处，保存后可回查原页。{' '}
+            <Link to={cashQuestionPath(symbol)} target="_blank" rel="noreferrer">另开三家年报证据 ↗</Link></small>}
+          {dialog.excerpt && <AttachedExcerpt text={dialog.excerpt}/>}
+          <label htmlFor="rd-symbol">标的代码<Input readOnly={!!fromLiquor || !!dialog.excerpt} value={ticker} onChange={e => {
             setTicker(e.target.value.toUpperCase().trim()); setInitialReport(undefined); select(null);
           }} required maxLength={20} id="rd-symbol" name="symbol" placeholder="例如 000333.SZ、AAPL.US" /></label>
-          {!fromLiquor && <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>}
+          {!fromLiquor && !dialog.excerpt && <Checkbox checked={tracking} onChange={e => {setTracking(e.target.checked);select(null);}}>从定期报告选择经营目标</Checkbox>}
           {tracking && <Targets key={ticker} symbol={ticker} initialReport={initialReport} selection={selection} onSelect={select} />}
-          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={fromLiquor ? 6 : 3} maxLength={1200} placeholder="我预期什么变化？为什么？" /></label>
+          <label htmlFor="rd-thesis">我的判断<Input.TextArea required id="rd-thesis" defaultValue={dialog.starter?.thesis} name="thesis" rows={fromLiquor ? 6 : 3} maxLength={dialog.excerpt ? 1198-dialog.excerpt.length : 1200} placeholder="我预期什么变化？为什么？" /></label>
           <label htmlFor="rd-contrary">什么会改变我的判断<Input.TextArea required id="rd-contrary" defaultValue={dialog.starter?.contrary} name="contrary" rows={fromLiquor ? 3 : 2} maxLength={600} placeholder="例如连续两期经营现金流下降" /></label>
           <DuePicker today={data.today} />
           <small>仅自己可见。原始记录保留，后续可以追加修正或结束跟踪。</small>
@@ -323,6 +356,7 @@ function DeskWorkspace() {
         {dialog.kind === 'review' && current && <>
           <p>{current.symbol} · {current.thesis}</p>
           <small>反证条件 · {current.contrary}</small>
+          {dialog.excerpt && <AttachedExcerpt text={dialog.excerpt}/>}
           {current.target && <>
             <Excerpt source={current.target} label="经营目标" />
             <Targets symbol={current.symbol} caseId={current.id} selection={selection} onSelect={select} />
@@ -339,7 +373,7 @@ function DeskWorkspace() {
           </>}
           <Segmented value={verdict} onChange={v => setVerdict(v as Verdict)}
             options={Object.entries(verdicts).map(([value,label]) => ({value,label}))} />
-          <label htmlFor="rd-evidence">依据与新判断<Input.TextArea required id="rd-evidence" name="evidence" rows={4} maxLength={1500} placeholder="原文、数字、来源和你的结论" /></label>
+          <label htmlFor="rd-evidence">依据与新判断<Input.TextArea required id="rd-evidence" name="evidence" rows={4} maxLength={dialog.excerpt ? 1498-dialog.excerpt.length : 1500} placeholder="披露日期、原页、期间与口径，支持或反驳的依据及仍未知之处" /></label>
           {!current.target && current.filing && <Checkbox name="checked">已核对并引用 {current.filing.title}（{current.filing.date}）</Checkbox>}
           {verdict === 'close' ? <Alert type="warning" message="归档后保留个人记录，删除这条判断的所有好友讨论。" /> :
             <DuePicker today={data.today} review />}
