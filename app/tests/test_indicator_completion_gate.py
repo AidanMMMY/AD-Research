@@ -853,7 +853,19 @@ def test_signal_rechecks_close_after_waiting(gate_db, monkeypatch, change):
     checks = iter([True, change != "coverage"])
     monkeypatch.setattr(sched, "_latest_a_share_close", lambda: next(dates))
     monkeypatch.setattr(sched, "_close_scores_ready", lambda d: next(checks))
-    monkeypatch.setattr(sched, "_run_signal_generation_locked", lambda *args: "ran")
+    clock = datetime(2026, 10, 26, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
+    monkeypatch.setattr(sched, "_paper_window", lambda: clock)
+
+    def run_locked(strategies, instruments, day, *, close_evidence=None):
+        if change == "explicit":
+            assert day == TARGET and len(instruments) == 10 and close_evidence is None
+        else:
+            assert day == clock.date() and [row.code for row in instruments] == ["500000.SH"]
+            assert close_evidence["required"]["cn_a"] == TARGET.isoformat()
+            assert close_evidence["excluded"] == {"cn_a": 9}
+        return "ran"
+
+    monkeypatch.setattr(sched, "_run_signal_generation_locked", run_locked)
     explicit = TARGET if change == "explicit" else None
     result = sched.run_signal_generation(target_date=explicit, require_close=True)
     if change in ("coverage", "close"):

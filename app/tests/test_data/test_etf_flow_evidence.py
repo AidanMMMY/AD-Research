@@ -65,3 +65,30 @@ def test_adjacent_sessions_sparse_rerun_and_scope(db_session, monkeypatch):
     other = list_etf(db_session, ts_code="159915.SZ", trade_date=MON)
     assert other["coverage"]["estimates"] == 0
     assert other["items"][0]["shares_change"] is None
+
+
+@pytest.mark.parametrize("kind,expected", [("split", None), ("reverse_split", None), ("dividend", 200)])
+def test_t1_retains_units_but_does_not_price_split_as_subscriptions(db_session, monkeypatch, kind, expected):
+    from app.models.etf import ETFCorporateAction, ETFInfo
+
+    tue = date(2026, 12, 29)
+    monkeypatch.setattr(fund_flow, "_shanghai_today", lambda: tue)
+    job = fund_flow.FundFlowPipeline(db_session, tue)
+    db_session.add(ETFInfo(code=CODE, name="Example", market="A股", exchange="SSE"))
+    db_session.flush()
+    db_session.add_all([
+        EtfFundFlow(ts_code=CODE, trade_date=FRI, shares_outstanding=100),
+        EtfFundFlow(ts_code=CODE, trade_date=MON, price=2),
+        ETFCorporateAction(etf_code=CODE, action_date=MON, action_type=kind, ratio=2),
+    ])
+    db_session.commit()
+    monkeypatch.setattr(job, "_dated_shares", lambda day: [
+        {"ts_code": CODE, "trade_date": day, "shares_outstanding": 200},
+    ])
+    assert job.complete_previous_shares()["written"] == 1
+    row = db_session.query(EtfFundFlow).filter_by(trade_date=MON).one()
+    assert row.shares_outstanding == 200
+    assert row.inferred_net_inflow == expected
+    assert (row.shares_change is None) == (expected is None)
+    assert job._fetch_prev_shares_map(tue)[CODE] == 200
+    assert job.complete_previous_shares()["skipped"]

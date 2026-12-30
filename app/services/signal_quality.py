@@ -2,14 +2,61 @@
 
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.etf import ETFInfo, InstrumentDailyBar
 from app.models.etl import Signal
-from app.services.backtest_market import instrument_profile
+from app.services.backtest_market import completed_through, instrument_profile
+
+
+def scheduled_closes(day: date, when: datetime) -> dict[str, date]:
+    """Decision-time sessions for the two scheduled equity universes."""
+    from app.core.calendar import last_n_trading_days
+    from app.core.us_calendar import is_closed
+
+    us = completed_through("us", day, when)
+    while is_closed(us):
+        us -= timedelta(days=1)
+    cn = last_n_trading_days(1, completed_through("cn_a", day, when))[0]
+    return {"cn_a": cn, "us": us}
+
+
+def scheduled_universe(db, instruments, closes):
+    """Exclude missing final bars before both ranking and single-name signals."""
+    bar = InstrumentDailyBar
+    present = set(
+        db.execute(
+            select(bar.etf_code, bar.trade_date).where(
+                bar.trade_date.in_(set(closes.values())),
+                bar.is_synthetic.is_(False),
+                bar.close > 0,
+            )
+        ).all()
+    )
+    eligible = []
+    excluded = defaultdict(int)
+    for info in instruments:
+        market = instrument_profile(info.code, info)[0]
+        if market in closes and (info.code, closes[market]) not in present:
+            excluded[market] += 1
+        else:
+            eligible.append(info)
+    return eligible, dict(excluded)
+
+
+def mismatched_signal_ids(rows, closes):
+    """Preserve legacy signals without a dated anchor; never trust a mismatched one."""
+    invalid = set()
+    for sig, info in rows:
+        market = instrument_profile(sig.etf_code, info)[0]
+        meta = sig.extra_data
+        if market in closes and isinstance(meta, dict) and "as_of_date" in meta:
+            if meta["as_of_date"] != closes[market].isoformat():
+                invalid.add(sig.id)
+    return invalid
 
 
 def visible_signal_scope(user_id: int | None):

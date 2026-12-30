@@ -922,6 +922,14 @@ class PaperTradingService:
         orders: list[PaperTradeOrder] = []
 
         invalid = invalid_crypto_signal_ids(self.db, signals)
+        if scheduler_lease is not None and signals:
+            from app.services.signal_quality import mismatched_signal_ids, scheduled_closes
+
+            closes = scheduled_closes(trade_date, datetime.now(UTC))
+            mismatches = mismatched_signal_ids(signals, closes)
+            invalid.update(mismatches)
+            if self.progress:
+                self.progress.counts["mismatched_close"] += len(mismatches)
         owner_id = account.user_id
         # Do not dereference expired ORM instances on each iteration after
         # a rollback or a successful fill commits the previous transaction.

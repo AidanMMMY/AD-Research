@@ -2055,9 +2055,28 @@ def run_signal_generation(
 
         scheduled = require_close and target_date is None
         if scheduled:
-            day = _paper_window().date()
+            from app.services.signal_quality import scheduled_closes, scheduled_universe
+
+            stamp = _paper_window()
+            day = stamp.date()
             get_redis_client().delete(_paper_key(day))
-        result = _run_signal_generation_locked(active_strategies, etfs, target_date)
+            closes = scheduled_closes(day, stamp)
+            if closes["cn_a"] != gated_date:
+                return
+            with SessionLocal() as db:
+                etfs, excluded = scheduled_universe(db, etfs, closes)
+            result = _run_signal_generation_locked(
+                active_strategies,
+                etfs,
+                day,
+                close_evidence={
+                    "required": {k: v.isoformat() for k, v in closes.items()},
+                    "excluded": excluded,
+                    "admitted": len(etfs),
+                },
+            )
+        else:
+            result = _run_signal_generation_locked(active_strategies, etfs, target_date)
         if scheduled:
             _publish_signal_completion(day, gated_date, result)
         return result
@@ -2068,6 +2087,8 @@ def _run_signal_generation_locked(
     active_strategies: list[dict[str, Any]],
     etfs: list[ETFInfo],
     target_date: date | None = None,
+    *,
+    close_evidence: dict | None = None,
 ) -> dict[str, Any]:
     """在 ``daily_pipeline`` 锁内生成信号，并落一行 ETLLog。
 
@@ -2136,6 +2157,8 @@ def _run_signal_generation_locked(
             f"[Scheduler] Signal generation (target={target_date}): {total_signals} signals generated"
         )
         result: dict[str, Any] = {"written": total_signals}
+        if close_evidence is not None:
+            result["per_source"] = {"close_evidence": close_evidence}
         if failed_items:
             result["failed"] = failed_items
         return result

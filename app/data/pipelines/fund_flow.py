@@ -34,6 +34,7 @@ from app.data.providers.eastmoney_fund_flow_provider import (
 from app.data.providers.etf_flow_provider import EtfFlowProvider
 from app.data.providers.flow_signals_provider import FlowSignalsProvider
 from app.data.providers.fund_flow_provider import FundFlowProvider, _coerce_date
+from app.models.etf import ETFCorporateAction
 from app.models.fund_flow import (
     EtfFundFlow,
     FlowSignal,
@@ -689,10 +690,20 @@ class FundFlowPipeline(ETLPipeline):
         previous = previous_trading_day(target_date)
         if previous is None:
             return {}
+        # The unit changes at the effective date. Keep reported shares, but
+        # never infer subscriptions from incompatible pre/post-split units.
+        action = ETFCorporateAction
+        changed_units = select(action.id).where(
+            action.etf_code == EtfFundFlow.ts_code,
+            action.action_date > previous,
+            action.action_date <= target_date,
+            action.action_type.in_(("split", "reverse_split")),
+        ).exists()
         rows = self.db.execute(
             select(EtfFundFlow.ts_code, EtfFundFlow.shares_outstanding).where(
                 EtfFundFlow.trade_date == previous,
                 EtfFundFlow.shares_outstanding > 0,
+                ~changed_units,
             )
         )
         return {code: float(shares) for code, shares in rows}

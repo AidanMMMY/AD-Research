@@ -515,3 +515,13 @@ def test_cross_market_fill_denied_before_quotes(replay):
     with pytest.raises(PaperTradingError, match="跨币种"):
         svc.place_order(account.id, CODE, "BUY", Decimal(1))
     provider.fetch_realtime_quotes.assert_not_called()
+
+
+@pytest.mark.parametrize("anchor", ["2026-10-05", "2026-12-25", "bad", None])
+def test_scheduled_signal_rejects_wrong_or_malformed_declared_anchor(replay, anchor):
+    svc, sid, provider = replay
+    svc.db.get(Signal, sid).extra_data = {"as_of_date": anchor, "stale": False}
+    svc.db.commit()
+    assert not svc.auto_trade_from_signals(1, DAY, scheduler_lease=Mock())
+    provider.fetch_realtime_quotes.assert_not_called()
+    assert svc.db.query(PaperTradeOrder).count() == 0
