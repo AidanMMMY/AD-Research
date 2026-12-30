@@ -45,3 +45,25 @@ it('distinguishes no activity from a failed read',async()=>{
   await client.refetchQueries();
   expect(await screen.findByText('动态暂不可用')).toBeVisible();
 });
+
+it('exposes the feed immediately and only animates new events, keeping a keyboard reader in place',async()=>{
+  const items=Array.from({length:9},(_,id)=>({...item,id:id+1,title:'报道 '+id,kind:'received'}));
+  const feed={observed_at:'2026-12-29T00:00:01Z',items};
+  get.mockResolvedValueOnce({data:feed}).mockResolvedValue({data:{...feed,items:[{...item,id:20},...items]}});
+  const client=mount();
+  const link=(await screen.findByText('报道 4')).closest('a')!;
+  expect(screen.getAllByRole('listitem')).toHaveLength(9);
+  expect(screen.getByText(/北京时间 08:00:01/)).toBeVisible();
+  expect(link).toHaveAttribute('data-new','false');
+  link.focus();
+  await act(async()=>{await client.refetchQueries();});
+  expect((await screen.findByText('获取正文中')).closest('a')).toHaveAttribute('data-new','true');
+  expect(link).toHaveFocus();
+  expect(link).toHaveAttribute('data-new','false');
+  get.mockRejectedValueOnce(new Error('offline'));
+  await act(async()=>{await client.refetchQueries();});
+  expect(await screen.findByText('动态暂不可用')).toBeVisible();
+  expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+  await act(async()=>{await client.refetchQueries();});
+  expect(await screen.findByText('报道 4')).toBeVisible();
+});
