@@ -73,7 +73,7 @@
 .press-entry {
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: 58px 5.3em minmax(0, 1fr) minmax(48px, 18%);
+  grid-template-columns: 58px 6.35em minmax(0, 1fr) minmax(48px, 18%);
   gap: 9px;
   align-items: center;
   min-height: 36px;
@@ -82,18 +82,49 @@
   color: var(--text-primary);
 }
 .press-entry time { grid-area: 1/1; font-family: var(--font-mono); }
-.press-entry b { font-weight: 550; font-size: 12px; color: var(--text-secondary); }
+.press-entry b {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  white-space: nowrap;
+  font-weight: 550;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.press-mark { width: 14px; height: 14px; flex: none; }
 .press-entry b[data-busy=true] { color: var(--desk-ink); }
 .press-entry span, .press-entry small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .press-entry small { text-align: end; }
 .press-line button:hover, .press-entry:hover span, #recent-news-work a:not(.press-entry) { color: var(--desk-ink); }
 .press-entry:focus-visible { outline: 2px solid var(--desk-ink); outline-offset: -2px; }
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .press-entry[data-new=true] { animation: press-appear 1.6s ease-out; }
-  .press-entry b[data-busy=true] {
+  .press-entry b[data-stage="translating"] {
     background: linear-gradient(currentcolor, currentcolor) left bottom / 40% 1px no-repeat;
     animation: press-scan 1.35s ease-in-out infinite alternate;
   }
+  .press-beam { animation: press-read 1.55s ease-in-out infinite alternate; }
+  .press-entry[data-new=true] .press-drop { animation: press-land 650ms ease-out both; }
+  .press-entry[data-new=true] .press-ink {
+    stroke-dasharray: 1;
+    animation: press-write 650ms ease-out both;
+  }
+  .press-entry[data-new=true] [data-stage="body"] .press-ink:nth-child(2) { animation-delay: 140ms; }
+  .press-entry[data-new=true] [data-stage="body"] .press-ink:nth-child(3) { animation-delay: 280ms; }
+}
+@keyframes press-read {
+  from { transform: translateY(-3px); }
+  to { transform: translateY(3px); }
+}
+@keyframes press-land {
+  from { transform: translateY(-3px); opacity: 0.25; }
+  70% { transform: translateY(1px); }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes press-write {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
 }
 @keyframes press-scan { to { background-position-x: 100%; } }
 @keyframes press-appear { from { background-color: var(--accent-soft); } }

@@ -17,9 +17,39 @@ type Feed = {observed_at:string; items:Observation[]};
 const running = (item:Observation) => item.kind==='fetching'||item.kind==='translating';
 const stamp = (item:Observation) => [item.kind,item.id,item.at].join('-');
 
+// Text remains the status. Only the two live stages have repeating motion.
+function StageMark({kind}:{kind:Observation['kind']}) {
+  return <svg className="press-mark" aria-hidden="true" focusable="false"
+    viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+    strokeLinecap="round" strokeLinejoin="round">
+    {kind==='received' && <>
+      <path d="M2 10v3h12v-3"/>
+      <path className="press-drop" d="M8 2v8M5 7l3 3 3-3"/>
+    </>}
+    {kind==='fetching' && <>
+      <path d="M5 2H3v12h2m6 0h2V2h-2" opacity=".65"/>
+      <path className="press-beam" d="M5.5 8h5"/>
+    </>}
+    {kind==='stored' && <>
+      <path d="M12 8.5V14H2V3h7" opacity=".7"/>
+      <path className="press-ink" pathLength="1" d="m5 7 2.5 2.5L14 3"/>
+    </>}
+    {kind==='translating' && <path d="M2 5h11l-3-3M14 11H3l3 3"/>}
+    {kind==='title' && <>
+      <path d="M3 5V3h10v2M8 3v7"/>
+      <path className="press-ink" pathLength="1" d="M3 13h10"/>
+    </>}
+    {kind==='body' && <>
+      <path className="press-ink" pathLength="1" d="M2 4h12"/>
+      <path className="press-ink" pathLength="1" d="M2 8h12"/>
+      <path className="press-ink" pathLength="1" d="M2 12h7"/>
+    </>}
+  </svg>;
+}
+
 function Entry({item,fresh}:{item:Observation;fresh:boolean}) {
   return <Link state={{fromList:'/dashboard'}} to={'/news/'+item.id} className="press-entry" data-new={fresh} title={item.title}>
-    <b data-busy={running(item)}>{stages[item.kind]}</b>
+    <b data-busy={running(item)} data-stage={item.kind}><StageMark kind={item.kind}/>{stages[item.kind]}</b>
     <span dir="auto">{item.title}</span>
     <small>{SOURCE_LABELS[item.source]?.label||item.source||'来源未标注'}</small>
     <time dateTime={item.at}>{formatDateTime(item.at,'HH:mm:ss')}</time>
@@ -46,7 +76,12 @@ export default function Newsroom(){
   const items=!stale&&data ? data.items : [];
   const track=useRef<HTMLOListElement>(null);
   const header=useRef<HTMLButtonElement>(null);
-  const previous=useRef<Set<string>>();
+  // Compare committed feed snapshots, never mark the first view or reconnection as new.
+  const feed=stale?undefined:data;
+  const [batch,setBatch]=useState<{feed?:Feed;previous?:Set<string>}>({feed});
+  if (batch.feed!==feed) {
+    setBatch({feed,previous:batch.feed && new Set(batch.feed.items.map(stamp))});
+  }
   const anchor=useRef<{key:string;offset:number}>();
   const current=useRef<string>();
   // Keep the reader's place as the server prepends or retires events.
@@ -76,7 +111,6 @@ export default function Newsroom(){
       }
     }
     remember();
-    previous.current=data&&!stale?new Set(data.items.map(stamp)):undefined;
   },[data,stale,expanded]);
   return <section className="press-wire" aria-label="编辑部动态">
     <div className="press-line">
@@ -96,7 +130,7 @@ export default function Newsroom(){
         {items.map(item=>{
           const key=stamp(item);
           return <li key={key} id={'event-'+key} onFocus={e=>{current.current=e.currentTarget.id;}}>
-            <Entry item={item} fresh={!!previous.current&&!previous.current.has(key)}/>
+            <Entry item={item} fresh={!!batch.previous&&!batch.previous.has(key)}/>
           </li>;
         })}
       </ol>:<p role="status">{isPending?'正在读取处理记录…':stale?'动态暂不可用':'近 15 分钟暂无处理记录'}</p>}

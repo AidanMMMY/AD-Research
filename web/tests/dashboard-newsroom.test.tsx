@@ -85,3 +85,28 @@ it('keeps the collapsed viewport through empty, live and unavailable responses',
   fireEvent.click(toggle);
   expect(viewport).toHaveAttribute('data-expanded', 'true');
 });
+
+it('distinguishes six real stages without replaying completed events on a refresh',async()=>{
+  const kinds=['received','fetching','stored','translating','title','body'];
+  const items=kinds.map((kind,id)=>({...item,id:id+1,kind}));
+  get.mockResolvedValueOnce({data:{items:[]}})
+    .mockResolvedValueOnce({data:{items,observed_at:'2026-12-29T00:00:01Z'}})
+    .mockResolvedValue({data:{items,observed_at:'2026-12-29T00:00:11Z'}});
+  const client=mount();
+  await screen.findByText('近 15 分钟暂无处理记录');
+  await act(async()=>{await client.refetchQueries();});
+  const links=await screen.findAllByRole('link');
+  expect(links).toHaveLength(6);
+  links.forEach((link,index)=>{
+    const mark=link.querySelector('[data-stage]');
+    expect(mark).toHaveAttribute('data-stage',kinds[index]);
+    expect(mark).toHaveAttribute('data-busy',String([1,3].includes(index)));
+    expect(mark?.querySelector('svg')).toHaveAttribute('aria-hidden','true');
+    expect(link).toHaveAttribute('data-new','true');
+  });
+  links[2].focus();
+  await act(async()=>{await client.refetchQueries();});
+  await screen.findByText(/北京时间 08:00:11/);
+  expect(links[2]).toHaveFocus();
+  links.forEach(link=>expect(link).toHaveAttribute('data-new','false'));
+});
