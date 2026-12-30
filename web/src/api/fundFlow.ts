@@ -58,13 +58,13 @@ export interface EtfFundFlow {
   ts_code: string;
   name?: string | null;
   trade_date: string;
-  price: number;
-  net_value: number;
-  premium_rate: number;
-  shares_outstanding: number;
-  shares_change: number;
-  turnover: number;
-  inferred_net_inflow: number;
+  price: number | null;
+  net_value: number | null;
+  premium_rate: number | null;
+  shares_outstanding: number | null;
+  shares_change: number | null;
+  turnover: number | null;
+  inferred_net_inflow: number | null;
 }
 
 export interface FlowSignal {

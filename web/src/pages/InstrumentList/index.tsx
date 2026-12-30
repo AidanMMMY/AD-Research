@@ -1,3 +1,4 @@
+import MarketCapNote from './MarketCapNote';
 import './styles.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -308,6 +309,7 @@ export default function InstrumentList() {
       {items.length ? '更新失败，保留上次结果' : '未能载入标的库，请检查连接或稍后再试'}
       <Button type="link" onClick={() => list.refetch()}>重新加载</Button>
     </div>}
+    {list.isSuccess && <MarketCapNote items={items} params={params}/>}
     <div className="lib-meta">
       <span aria-live="polite">{busy ? '查询中…' : items.length ? '第 ' + range + ' 条' : '—'}
         {filtered && !active.length && <button type="button" onClick={clear}>重置</button>}

@@ -1,0 +1,26 @@
+.data-scope-note {
+  --scope-ink: var(--text-primary);
+
+  margin-block: 8px;
+  padding-inline: 12px;
+  border-inline-start: 2px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.data-scope-note[data-caution="true"] {
+  --scope-ink: var(--color-warning);
+
+  border-color: var(--scope-ink);
+  background: var(--color-warning-dim);
+}
+.data-scope-note summary { cursor: pointer; padding-block: 8px; color: var(--text-primary); }
+.data-scope-note summary::marker { color: var(--scope-ink); }
+.data-scope-note summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.data-scope-note strong { margin-inline-end: 6px; color: var(--scope-ink); font-weight: 600; }
+.data-scope-note summary span { margin-inline-start: 8px; white-space: nowrap; color: var(--text-secondary); }
+.data-scope-note[open] summary span { display: none; }
+.data-scope-note > div { padding-bottom: 10px; max-width: 72em; }

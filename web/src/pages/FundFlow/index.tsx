@@ -1,3 +1,5 @@
+import { etfUnits } from './etfNumbers';
+import EtfFlowNote from './EtfFlowNote';
 import { useQuery } from '@tanstack/react-query';
 import { useMarketQuery } from '@/hooks/useMarketQuery';
 import ErrorState from '@/components/ErrorState';
@@ -626,14 +628,14 @@ export default function FundFlowPage() {
       key: 'shares_change',
       width: 140,
       sorter: true, sortOrder: showSort(etfOrder, 'shares_change'),
-      render: (v: number) => formatNumber((v ?? 0) / 10000, 0),
+      render: (v: number | null) => etfUnits(v, 'shares_change'),
     },
     {
       title: '成交额（元）',
       dataIndex: 'turnover',
       key: 'turnover',
       width: 140,
-      render: (v: number) => formatNumber(v ?? 0, 0),
+      render: (v: number | null) => etfUnits(v, 'turnover'),
     },
     {
       title: '估算净流入',
@@ -1077,18 +1079,10 @@ export default function FundFlowPage() {
             ? ` · 有份额 ${coverage.shares} · 可估净流入 ${coverage.estimates} · 有折溢价 ${coverage.premiums}`
             : ' · 按份额变化估算净流入')}
         </div>
-        {tab === 'etf' && !!coverage?.withheld_estimates && (
-          <p className="market-note" role="status">
-            {coverage.withheld_estimates} 条历史估算未通过相邻交易日份额、价格或份额单位核验，已从净流入展示和排名中排除。原始观测保留。
-            {coverage.premiums > 0 && '可查看折溢价，价格偏离不能说明申赎方向。'}
-          </p>
-        )}
-        {etfMissing && !coverage?.withheld_estimates && <p className="market-note" role="status">
-          {coverage?.estimates === 0
-            ? (coverage.shares === 0 ? '当日未取得份额，无法推算净流入。' : '缺少连续两个交易日的份额或当日价格，无法推算净流入。')
-            : '本页缺少净流入估算。'}
-          {coverage?.premiums !== 0 && '可按折溢价查看价格偏离，折溢价不代表申赎方向。'}
-        </p>}
+        {tab === 'etf' && etfQuery.isSuccess &&
+          <EtfFlowNote key={detailDate || dateParam} coverage={coverage}
+            total={etfQuery.data.total} pageMissing={etfMissing}
+            missingTurnover={etfRows.filter(row => row.turnover == null).length}/>}
         <div className="market-tools">
           <Segmented value={tab === 'etf' ? etfOrder : fundsOrder}
             options={tab === 'etf' ? [{label:'净流入',value:'-inferred_net_inflow'},{label:'溢价优先',value:'-premium_rate'},{label:'折价优先',value:'premium_rate'}]
