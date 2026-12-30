@@ -239,6 +239,23 @@ def messages(source, posts, seat=None, options=(), news=()):
     context = topic_context(source, posts)
     if not posts:
         task += OPENING_GUIDE
+    if len(posts) < 2:
+        # Preassign reading angles from the frozen packet only. Never use
+        # the opener's choice, output or lookup to steer the blind critic.
+        refs = source["refs"]
+        first = refs[0].get("source")
+        alternate = next(
+            (i for i, ref in enumerate(refs, 1) if first and ref.get("source") not in (None, "", first)),
+            None,
+        )
+        if len(refs) == 1:
+            task += "本帖仅有一条原题。独立判断也不能算第二条证据，说明最值得核实的缺口。"
+        else:
+            preferred = (alternate or 2) if posts else 1
+            task += (
+                f"优先核对原题序号 {preferred}，不切题可另选。"
+                "不要把不同题录或同一消息的转载当作独立证实。"
+            )
     if len(posts) >= len(ROLES):
         task += "选择你有兴趣的帖子和一层发言回应，JSON 必须加 reply_to（整数楼号）。没兴趣请跳过。"
         if options:

@@ -237,8 +237,41 @@ def commit(db):
 
 
 def scheduled_dual(started):
-    """Alternate panels by opening ordinal, never by provider outcome."""
+    """Normal rotation when the free endpoint is healthy."""
     return started % 2 == 1
+
+
+def glm_pressure(db):
+    """Only real, consecutive forum responses affect future scheduled admissions."""
+    if not protocol.public_tools.glm_enabled():
+        return False
+    stamp = now()
+    rows = db.execute(
+        select(Entry.kind, Entry.data)
+        .where(
+            Entry.at.between(stamp - timedelta(hours=4), stamp),
+            Entry.kind.in_(("accepted", "rejected", "unavailable", "abstained")),
+            Entry.data["plan"].as_string() == "GLM free API",
+            Entry.data["http"].as_string().is_not(None),
+        )
+        .order_by(Entry.at.desc(), Entry.seq.desc())
+        .limit(2)
+    ).all()
+    return len(rows) == 2 and all(
+        kind == "unavailable"
+        and data.get("http") == 429
+        and data.get("provider_code") == "1305"
+        and data.get("requested") == protocol.public_tools.MODEL
+        for kind, data in rows
+    )
+
+
+def scheduled_panel(db, started):
+    if scheduled_dual(started):
+        return "rotation"
+    if glm_pressure(db) and protocol.public_tools.glm_gate().get("state") in (None, "cooldown"):
+        return "glm_429_1305"
+    return None
 
 
 def dual_panel(entries):
@@ -303,7 +336,8 @@ def command(db, user, key, action, version, via="web"):
         source = candidates_for(user, db).get(key)
         if not source:
             raise HTTPException(409, "选题已更新，请重新选择")
-        dual = via == "scheduler" and scheduled_dual(started)
+        reason = scheduled_panel(db, started) if via == "scheduler" else None
+        dual = reason is not None
         check_gate(0, key, 1, dual=dual)
         t = Topic(id=key, source=source, owner=user.id, version=0, shared=False)
         db.add(t)
@@ -316,6 +350,7 @@ def command(db, user, key, action, version, via="web"):
                 "source_hash": protocol.fingerprint(source),
                 "protocol": protocol.VERSION,
                 "panel": "dual" if dual else "standard",
+                "panel_reason": reason or "standard",
             },
             day,
         )

@@ -1086,7 +1086,9 @@ def test_scheduled_format_repair_is_bounded(setup_forum, monkeypatch, reason):
         self.forum_usage["finish"] = "stop"
         systems.append(kw["system"])
         if len(calls) != 3:
-            return json.dumps({**json.loads(raw), "body": WORDS[len(calls) - 1 - int(len(calls) > 3)]})
+            return json.dumps(
+                {**json.loads(raw), "body": WORDS[len(calls) - 1 - int(len(calls) > 3)]}
+            )
         return {
             "json": "incomplete",
             "number": json.dumps(dict(json.loads(raw), body="多了789人")),
@@ -1125,6 +1127,9 @@ def test_forum_audit_distinguishes_publication_from_opening(setup_forum, monkeyp
     today = audit(db, date(2025, 1, 7))
     assert prior["opened"] == 1 and prior["completed_currently_visible"] == 0
     assert today["opened"] == 0 and today["completed_currently_visible"] == 1
+    assert today["completed_different_opening_models"] == 1
+    assert today["completed_different_opening_headlines"] == 0
+    assert today["visible_floors_with_traceable_quote"] == 4
     assert today["visible_floors_written"] == 4 and today["followups_after_panel"] == 0
     assert key not in json.dumps(today)
     topic = db.get(forum.Topic, key)
@@ -1170,3 +1175,84 @@ def test_long_opening_survives_followup_and_other_topic_context(count):
     assert context["其他帖子"][0]["已有观点"][0]["发言"] == other[0]["body"]
     assert [post["楼"] for post in floors] == [1, *range(max(2, count - 4), count + 1)]
     assert all(len(post["发言"]) == 460 for post in floors[1:])
+
+
+def test_sustained_glm_pressure_only_replans_new_openings(throttled_glm, monkeypatch):
+    db, calls, sent = throttled_glm
+    clock = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: clock)
+    automation.configure(db, OWNER, True)
+    automation.tick()
+    assert not forum.glm_pressure(db)
+    clock += timedelta(minutes=30)
+    automation.get_redis_client().pttl = lambda _: -2
+    automation.tick()
+    assert len(sent) == 2 and forum.glm_pressure(db)
+    first = view(db)["topics"][0]
+    assert first["next_needs_glm"] and len(first["posts"]) == 1
+    assert forum.scheduled_panel(db, 2) == "glm_429_1305"
+    assert forum.scheduled_panel(db, 1) == "rotation"
+    key = "f" * 32
+    source = first["source"]
+    other = dict(source, refs=[dict(source["refs"][0], id=501, title=TITLE + "新进展")])
+    monkeypatch.setattr(forum, "candidates_for", lambda *_: {key: other})
+    monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {"state": "unknown"})
+    assert forum.scheduled_panel(db, 2) is None
+    monkeypatch.setattr(
+        protocol.public_tools, "glm_gate", lambda: {"state": "cooldown", "retry_after": 800}
+    )
+    clock += timedelta(hours=2)
+    assert automation.choose(db, OWNER, clock.astimezone(automation.SHANGHAI), 3, 2) == (
+        key,
+        "open",
+        0,
+    )
+    with pytest.raises(HTTPException) as exc:
+        forum.command(db, OWNER, key, "open", 0)
+    assert exc.value.status_code == 429
+    original = forum.totals
+    monkeypatch.setattr(forum, "totals", lambda db: (*original(db)[:2], 2))
+    seq = forum.command(db, OWNER, key, "open", 0, via="scheduler")
+    forum.run(key, seq)
+    new = next(t for t in view(db)["topics"] if t["id"] == key)
+    assert new["history"][0]["panel_reason"] == "glm_429_1305"
+    assert [p["model"] for p in new["posts"][:2]] == ["MiniMax-M3.1-Flash", "DeepSeek-Flash"]
+    assert new["shared"] and len(calls) == 5 and len(sent) == 2
+    assert len(view(db, OTHER)["topics"]) == 1
+    clock += timedelta(hours=4)
+    assert not forum.glm_pressure(db)
+
+
+def test_blind_reader_uses_packet_only_and_prefers_another_feed():
+    src = {
+        "label": "漫游",
+        "category": "自由分享",
+        "question": TITLE,
+        "refs": [{"title": TITLE, "source": feed} for feed in ("a", "a", "b")],
+    }
+    prompt, _ = protocol.messages(src, [])
+    assert "优先核对原题序号 1" in prompt
+    blind = protocol.messages(src, [{"body": "主帖私有思路", "source": 3}])
+    assert blind == protocol.messages(src, [{"body": "另一种观点", "source": 1}])
+    assert "优先核对原题序号 3" in blind[0]
+    assert not json.loads(blind[1])["已有观点"]
+    single, _ = protocol.messages(dict(src, refs=src["refs"][:1]), [])
+    assert "仅有一条原题" in single
+
+
+def test_glm_recovery_on_real_response_even_if_no_post(throttled_glm, monkeypatch):
+    db, _, _ = throttled_glm
+    clock = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: clock)
+    automation.configure(db, OWNER, True)
+    automation.tick()
+    automation.get_redis_client().pttl = lambda _: -2
+    clock += timedelta(minutes=30)
+    automation.tick()
+    assert forum.glm_pressure(db)
+    clock += timedelta(minutes=1)
+    t = db.get(forum.Topic, view(db)["topics"][0]["id"])
+    forum.append(db, t, "abstained", {"plan": "GLM free API", "http": 200})
+    db.flush()
+    assert not forum.glm_pressure(db)
+    assert forum.scheduled_panel(db, 2) is None

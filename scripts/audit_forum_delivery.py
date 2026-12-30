@@ -33,6 +33,9 @@ def audit(db, day):
             Entry.at,
             Entry.data["agent_id"].as_string(),
             Entry.data["model"].as_string(),
+            Entry.data["source"].as_integer(),
+            Entry.data["quote"].as_string(),
+            Topic.source,
         )
         .join(Topic, Topic.id == Entry.topic)
         .where(service.published(), Entry.topic.in_(active), Entry.kind == "posted", Entry.at < end)
@@ -41,12 +44,35 @@ def audit(db, day):
     floors = defaultdict(int)
     speakers, models = set(), set()
     completed = replies = visible = 0
-    for key, at, speaker, model in rows:
+    pairs = defaultdict(list)
+    cited, citing = set(), set()
+    separate_models = separate_titles = separate_feeds = single = grounded = 0
+    for key, at, speaker, model, index, quote, source in rows:
         floors[key] += 1
+        title = feed = None
+        refs = source.get("refs") or []
+        if isinstance(index, int) and 1 <= index <= len(refs):
+            raw = refs[index - 1].get("title") or ""
+            if quote and quote in raw:
+                title = discussion.clean(raw)
+                feed = refs[index - 1].get("source")
+        if floors[key] <= 2:
+            pairs[key].append((model, title, feed))
         if (at if at.tzinfo else at.replace(tzinfo=UTC)) < start:
             continue
         visible += 1
         completed += floors[key] == len(discussion.ROLES)
+        if floors[key] == len(discussion.ROLES):
+            first, second = pairs[key]
+            separate_models += bool(first[0] and second[0] and first[0] != second[0])
+            separate_titles += bool(first[1] and second[1] and first[1] != second[1])
+            separate_feeds += bool(first[2] and second[2] and first[2] != second[2])
+            single += len(refs) == 1
+        if title:
+            cited.add(title)
+            grounded += 1
+            if speaker:
+                citing.add(speaker)
         replies += floors[key] > len(discussion.ROLES)
         if speaker:
             speakers.add(speaker)
@@ -65,6 +91,13 @@ def audit(db, day):
         "followups_after_panel": replies,
         "distinct_visible_agent_ids": len(speakers),
         "distinct_visible_models": len(models),
+        "completed_different_opening_models": separate_models,
+        "completed_different_opening_headlines": separate_titles,
+        "completed_different_opening_feed_labels": separate_feeds,
+        "completed_single_headline_packets": single,
+        "visible_floors_with_traceable_quote": grounded,
+        "distinct_cited_headlines": len(cited),
+        "distinct_agents_with_traceable_quote": len(citing),
     }
 
 

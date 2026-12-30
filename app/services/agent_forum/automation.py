@@ -147,7 +147,7 @@ def _deferred_round(db, rows, calls):
         if (
             remaining >= 3
             and not service.dual_panel(entries)
-            and discussion.public_tools.glm_gate()
+            and (discussion.public_tools.glm_gate() or service.glm_pressure(db))
         ):
             continue
         return topic.id, "resume", topic.version
@@ -190,7 +190,7 @@ def choose(db, user, when, calls, started, launch=False):
         (launch or (when.minute in (13, 43) and due))
         and calls + len(discussion.ROLES) <= service.MAX_CALLS
         and started < service.MAX_TOPICS
-        and (service.scheduled_dual(started) or not discussion.public_tools.glm_gate())
+        and (service.scheduled_panel(db, started) or not discussion.public_tools.glm_gate())
     ):
         options = service.candidates_for(user, db)
         used = set(db.scalars(select(service.Topic.id).where(service.Topic.id.in_(options))))
@@ -232,7 +232,7 @@ def choose(db, user, when, calls, started, launch=False):
     for topic, history in eligible(db, user):
         if (
             service.needs_glm(len(history), topic.id, topic.version + 1)
-            and discussion.public_tools.glm_gate()
+            and (discussion.public_tools.glm_gate() or service.glm_pressure(db))
         ):
             continue
         return topic.id, "reply", topic.version
