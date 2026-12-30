@@ -20,6 +20,8 @@ WINDOWS = (1, 6, 24)
 FIELDS = (
     "articles", "titles_cached", "index_only", "text_available", "text_cached",
     "text_older_than_full", "without_text", "attempts_exhausted",
+    "usable_full_field", "body_only", "summary_only", "full_with_current_cache",
+    "full_cache_time_unknown", "failed_full_field",
 )
 
 
@@ -56,15 +58,20 @@ def audit(session, now: datetime) -> dict:
             flags.append("index_only")
         elif full or r.has_body or r.has_summary:
             flags.append("text_available")
+            flags.append("usable_full_field" if full else "body_only" if r.has_body else "summary_only")
             if r.cached:
                 flags.append("text_cached")
-                if (
-                    full and r.full_content_fetched_at and r.translation_generated_at
-                    and r.full_content_fetched_at > r.translation_generated_at
-                ):
-                    flags.append("text_older_than_full")
+                if full:
+                    if not r.full_content_fetched_at or not r.translation_generated_at:
+                        flags.append("full_cache_time_unknown")
+                    elif r.full_content_fetched_at > r.translation_generated_at:
+                        flags.append("text_older_than_full")
+                    else:
+                        flags.append("full_with_current_cache")
         else:
             flags.append("without_text")
+        if r.has_full and r.ai_cleanup_status == "failed" and not r.index_only:
+            flags.append("failed_full_field")
         by_language[bucket].update(flags)
         for hours in WINDOWS:
             if r.published_at >= now - timedelta(hours=hours):

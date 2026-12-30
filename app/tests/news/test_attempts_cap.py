@@ -398,3 +398,91 @@ def test_pacing_leaves_old_and_cooling_rows_untouched(db_session, monkeypatch):
         fetch.assert_not_called()
         monkeypatch.setenv("NEWS_PACED_FULLTEXT", "0")
         assert drain.run_fetch_full_content()["processed"] == 2
+
+
+def test_origin_pause_shared_between_ingest_scheduler_and_reader(db_session, monkeypatch):
+    from app.services.news import origin_pause, scheduler_fetch_full_content as drain
+
+    monkeypatch.setenv("NEWS_ORIGIN_PAUSE", "1")
+    values = {}
+
+    class State:
+        def mget(self, names):
+            return [values.get(k) for k in names]
+
+        def eval(self, script, count, key, seconds):
+            values[key] = seconds
+
+    monkeypatch.setattr(origin_pause, "get_redis_client", State)
+    first = _make_article(db_session, source_id="one")
+    second = _make_article(db_session, source_id="two")
+    second.url = "https://www.example.com/other?private=true"
+    db_session.commit()
+    response = SimpleNamespace(status_code=429, headers={"Retry-After": "7400"})
+    with (
+        patch("app.services.news.content_fetcher.httpx.get", return_value=response) as get,
+        patch.object(ContentFetcher, "_call_jina") as reader,
+        patch.object(ContentFetcher, "_extract_with_llm_tier") as model,
+    ):
+        assert drain._fetch_batch(db_session, [first])["origin_limited"] == 1
+        assert values == {"news:origin:pause:example.com": 7400}
+        assert not ContentFetcher(db_session).fetch(second.id, force=True).success
+        stats = drain._fetch_batch(db_session, [second], pace=True)
+        assert stats["deferred_pause"] == 1 and stats["processed"] == stats["failed"] == 0
+        rows = [(2, second.url, 0, None), (3, "https://unrelated.example.net/", 0, None)]
+        assert drain._paced_ids(rows, datetime.now(UTC)) == [3]
+        assert second.fulltext_attempts == 0 and get.call_count == 1
+        values.clear()
+        assert drain._paced_ids(rows, datetime.now(UTC)) == [2, 3]
+        reader.assert_not_called()
+        model.assert_not_called()
+
+
+def test_origin_pause_retry_after_and_state_outage(monkeypatch):
+    from redis.exceptions import RedisError
+
+    from app.services.news import origin_pause as pause
+
+    monkeypatch.setenv("NEWS_ORIGIN_PAUSE", "1")
+    monkeypatch.setattr(pause.time, "time", lambda: 0)
+    assert pause.delay(429, "Thu, 01 Jan 1970 02:00:00 GMT") == 7200
+    assert pause.delay(403, "NaN") == pause.delay(403, "broken") == 3600
+    assert pause.delay(429, "5") == 1800
+    assert pause.delay(503, "120.5") == 121
+    assert pause.delay(503, None) == 0
+    with patch.object(pause, "get_redis_client", side_effect=RedisError):
+        assert pause.paused(["one", "two"]) == {"one", "two"}
+
+
+@pytest.mark.parametrize("body", [None, "too short", "An original paragraph. " * 10])
+def test_separate_local_html_from_storage(db_session, body):
+    from app.services.news import scheduler_fetch_full_content as drain
+
+    item = _make_article(db_session)
+    with (
+        patch("app.services.news.content_fetcher.httpx.get",
+              return_value=SimpleNamespace(status_code=200, text="<html>body</html>")),
+        patch("app.services.news.content_fetcher._extract_with_trafilatura", return_value=body),
+        patch.object(ContentFetcher, "_call_jina", return_value=None),
+        patch.object(ContentFetcher, "_extract_with_llm_tier", return_value=None),
+    ):
+        stats = drain._fetch_batch(db_session, [item], pace=True)
+    assert stats["origin_html"] == 1
+    assert stats["local_empty"] == int(body is None)
+    assert stats["local_short_or_junk"] == int(body == "too short")
+    assert stats["local_candidate"] == stats["local_stored"] == int(bool(body and len(body) > 80))
+    assert stats["local_stored"] + stats["origin_html_unstored"] == 1
+
+
+def test_network_failure_never_redownloads_for_llm(db_session):
+    import httpx
+
+    article = _make_article(db_session)
+    with (
+        patch("app.services.news.content_fetcher.httpx.get", side_effect=httpx.ConnectTimeout("timeout")) as get,
+        patch.object(ContentFetcher, "_call_jina", return_value=None),
+        patch("app.services.news.content_fetcher._llm_extract_enabled", return_value=True),
+    ):
+        result = ContentFetcher(db_session).fetch(article.id, force=True)
+    assert get.call_count == 1 and not result.success
+    assert article.fulltext_attempts == 1

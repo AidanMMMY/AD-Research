@@ -24,12 +24,12 @@ import time
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
 from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
+from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
@@ -58,15 +58,16 @@ _ZERO_STATS = {
     "origin_empty": 0,
     "origin_html": 0,
     "origin_html_unstored": 0,
+    "local_empty": 0,
+    "local_short_or_junk": 0,
+    "local_candidate": 0,
+    "local_stored": 0,
     "deferred_host": 0,
+    "deferred_pause": 0,
 }
 
 
-def _host(url):
-    try:
-        return (urlsplit(url or "").hostname or "").removeprefix("www.")
-    except ValueError:
-        return ""
+_host = origin_pause.host
 
 
 def _fetch_batch(db, articles, *, deadline=None, pace=False) -> dict[str, int]:
@@ -80,7 +81,7 @@ def _fetch_batch(db, articles, *, deadline=None, pace=False) -> dict[str, int]:
     for article in articles:
         if deadline is not None and time.monotonic() >= deadline:
             break
-        host = _host(article.url) if pace else ""
+        host = _host(article.url) if pace or origin_pause.enabled() else ""
         if host in halted:
             stats["deferred_host"] += 1
             continue
@@ -90,11 +91,22 @@ def _fetch_batch(db, articles, *, deadline=None, pace=False) -> dict[str, int]:
             with desk.working("fetching", [key]):
                 result = fetcher.fetch(key, force=True)
             outcome = fetcher.origin_outcome
+            if outcome == "origin_paused":
+                stats["processed"] -= 1
+                stats["deferred_pause"] += 1
+                if host:
+                    halted.add(host)
+                continue
             if isinstance(outcome, str) and outcome.startswith("origin_") and outcome in stats:
                 stats[outcome] += 1
                 if host and outcome in ("origin_limited", "origin_denied"):
                     halted.add(host)
+            local = getattr(fetcher, "local_result", None)
+            if local in ("local_empty", "local_short_or_junk", "local_candidate"):
+                stats[local] += 1
             if result.success and getattr(result, "persisted", False) is True:
+                if local == "local_candidate":
+                    stats["local_stored"] += 1
                 stats["stored"] += 1
                 desk.committed("stored", [key])
             elif outcome == "origin_html":
@@ -189,7 +201,7 @@ def run_scheduled_fetch():
         "per_source": {"scheduled": {k: stats[k] for k in _ZERO_STATS}},
     }
     if not stats["processed"]:
-        result.update(skipped=True, skip_reason="empty_queue")
+        result.update(skipped=True, skip_reason="origin_pause" if stats["deferred_pause"] else "empty_queue")
     elif not stats["stored"]:
         result["error"] = "no_content_persisted"
     elif stats["stored"] < stats["processed"]:
@@ -197,7 +209,7 @@ def run_scheduled_fetch():
     return result
 
 
-def _paced_ids(rows, now):
+def _paced_ids(rows, now, stats=None):
     """Prefer untried URLs. Space failures even after the daily counter reset."""
     fresh, retries = [], []
     for key, url, attempts, last in rows:
@@ -210,7 +222,12 @@ def _paced_ids(rows, now):
         (retries if attempts or last else fresh).append((key, _host(url)))
     selected = []
     counts = Counter()
+    paused = origin_pause.paused(host for _, host in fresh + retries)
     for key, host in fresh + retries:
+        if host in paused:
+            if stats is not None:
+                stats["deferred_pause"] += 1
+            continue
         if not host or counts[host] >= 4:
             continue
         selected.append(key)
@@ -253,9 +270,10 @@ def run_fetch_full_content():
             ).where(n.published_at.between(
                 (now - timedelta(days=1)).replace(tzinfo=None), now.replace(tzinfo=None)
             )).limit(BATCH_SIZE * 10)
-            ids = _paced_ids(db.execute(candidates), now)
+            skipped = dict(_ZERO_STATS)
+            ids = _paced_ids(db.execute(candidates), now, skipped)
             if not ids:
-                return dict(_ZERO_STATS)
+                return skipped
             by_id = {row.id: row for row in db.scalars(stmt.where(n.id.in_(ids)))}
             articles = [by_id[key] for key in ids if key in by_id]
         else:
@@ -265,7 +283,10 @@ def run_fetch_full_content():
             logger.info("No articles need full content fetch")
             return dict(_ZERO_STATS)
 
-        return _fetch_batch(db, list(articles), pace=paced)
+        stats = _fetch_batch(db, list(articles), pace=paced)
+        if paced:
+            stats["deferred_pause"] += skipped["deferred_pause"]
+        return stats
 
     finally:
         db.close()

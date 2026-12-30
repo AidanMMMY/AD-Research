@@ -195,3 +195,24 @@ def test_protected_translation_preserves_numbers_without_repairing_bad_output():
         assert bt._unprotect(marked, bad) is None
     assert not bt.valid(source, bt._unprotect(marked, text + "新增10人"))
     assert bt._protect({"b2": "1" * 5800}) == {}
+
+
+def test_translation_evidence_keeps_excerpts_and_unknown_times_separate(db_session):
+    from scripts.audit_translation_coverage import audit
+
+    now = datetime(2026, 12, 30, 9)
+    for i, kwargs in enumerate((
+        dict(full_content="full", full_content_fetched_at=now, translation_generated_at=now),
+        dict(full_content="full"),
+        dict(full_content="junk", ai_cleanup_status="failed", body="excerpt"),
+        dict(summary="short"),
+    )):
+        db_session.add(bt.N(title="test", url="https://example.org", source="wire", language="de", source_id=str(i),
+                            url_hash=str(i), translated_zh="译文", published_at=now, fetched_at=now,
+                            **kwargs))
+    db_session.flush()
+    counts = audit(db_session, now)["language_24h"]["de"]
+    assert counts["usable_full_field"] == 2
+    assert counts["full_with_current_cache"] == counts["full_cache_time_unknown"] == 1
+    assert counts["failed_full_field"] == counts["body_only"] == counts["summary_only"] == 1
+    assert counts["text_cached"] == 4

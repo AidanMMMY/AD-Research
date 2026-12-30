@@ -279,19 +279,19 @@ def test_end_to_end_success_when_jina_breaker_open(db_session) -> None:
     assert article.ai_cleanup_status == "cleaned"
 
 
-def test_end_to_end_llm_tier_fetches_html_itself(db_session) -> None:
-    """tier-1 没拿到 HTML 时，LLM 层自己补发一次直连请求。"""
+def test_end_to_end_missing_html_defers_to_next_scheduled_attempt(db_session) -> None:
+    """原站没有 HTML 且 Jina 冷却时，本轮不重复下载、不调用模型。"""
     article = _seed_article(db_session)
     provider = _FakeProvider(_LLM_BODY)
     real_html = _real_article_html(article.title)
-    # 第一次（tier-1）失败，第二次（LLM 层）拿到真页面。
+    # 下一次合规访问可以恢复。第二份响应不得在本次 fetch 内使用。
     fetch_mock = patch.object(
         ContentFetcher, "_fetch_html", side_effect=[None, real_html]
     )
     _trip_jina_breaker(402, "")
 
     with (
-        fetch_mock,
+        fetch_mock as origin,
         patch(
             "app.services.news.content_fetcher._extract_with_trafilatura",
             return_value=None,
@@ -300,8 +300,10 @@ def test_end_to_end_llm_tier_fetches_html_itself(db_session) -> None:
     ):
         result = ContentFetcher(db_session).fetch(article.id, force=True)
 
-    assert result.success is True
-    assert provider.calls == 1
+    assert not result.success and not result.persisted
+    assert origin.call_count == 1 and provider.calls == 0
+    assert article.fulltext_attempts == 1
+    assert article.full_content is None
 
 
 @pytest.mark.parametrize(

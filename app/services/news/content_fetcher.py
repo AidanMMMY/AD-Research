@@ -48,6 +48,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
@@ -946,6 +947,7 @@ class ContentFetcher:
         call failed and the caller should fall back to ``article.body``.
         """
         self.origin_outcome = None
+        self.local_result = None
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return FetchResult(success=False, content=None, cached=False,
@@ -979,6 +981,10 @@ class ContentFetcher:
                 article_id,
             )
 
+        if origin_pause.paused([origin_pause.host(article.url)]):
+            self.origin_outcome = "origin_paused"
+            return FetchResult(False, None, False, error="来源暂缓访问，请稍后再试")
+
         # 2) Tiered extraction: local trafilatura → Jina Reader → LLM.
         md: str | None = None
         method: str | None = None
@@ -991,6 +997,7 @@ class ContentFetcher:
         tier1_md: str | None = None
         if html:
             tier1_md = _extract_with_trafilatura(html, article.url)
+            self.local_result = "local_empty"
             if tier1_md:
                 # 2026-07-29: validate the local extraction before
                 # accepting it. Trafilatura sometimes returns the
@@ -1005,7 +1012,9 @@ class ContentFetcher:
                 if not _extraction_is_junk(_clean_jina_body(tier1_md, article.title)):
                     md = tier1_md
                     method = "trafilatura"
+                    self.local_result = "local_candidate"
                 else:
+                    self.local_result = "local_short_or_junk"
                     logger.info(
                         "ContentFetcher: tier-1 extraction for article %s "
                         "looks like boilerplate, falling through to Jina",
@@ -1146,7 +1155,7 @@ class ContentFetcher:
                 content=article.summary or article.body,
                 cached=False,
                 error=(
-                    "Jina returned a near-empty body (likely missing the main "
+                    f"{'Jina' if method == 'jina' else 'Extraction'} returned a near-empty body (likely missing the main "
                     "article text); kept the summary as fallback"
                 ),
                 ai_cleanup_status="failed",
@@ -1243,13 +1252,10 @@ class ContentFetcher:
     ) -> str | None:
         """Tier 3 — LLM 提取冗余层（2026-08-01）。
 
-        触发时机：tier-1 失败且 Jina 不可用。Jina 余额耗尽期间这是唯一
-        的全文来源，但 LLM 救不了反爬拦截壳（marketwatch 等 captcha
-        页），因此只对"直连拿到真页面"生效；tier-1 未拿到 HTML
-        （``html is None``，比如某些源直连被跳过 / 直连失败）时由本层
-        自己补发一次直连请求（复用同一 headers/超时配置）。
+        只复用本次已取得的原站 HTML。拉取失败留给下一次合规调度，
+        避免在同一次失败中立即重试或绕过跨批冷却。
         """
-        if not _llm_extract_enabled():
+        if not html or not _llm_extract_enabled():
             return None
         # 重要性门（2026-10-12 token 治理）：LLM 兜底单篇可达 ~8k tok，
         # 只对分类管线判定为重要的文章开火；NULL（未落章）不烧，等
@@ -1263,8 +1269,6 @@ class ContentFetcher:
                 min_importance,
             )
             return None
-        if html is None:
-            html = self._fetch_html(article.url)
         if not _looks_like_real_page(html):
             logger.info(
                 "ContentFetcher: llm_extract skip article=%s — 直连页面非真页面"
@@ -1301,7 +1305,8 @@ class ContentFetcher:
             logger.debug("ContentFetcher: html download failed for %s: %s", url, exc)
             return None
         if response.status_code >= 400:
-            if response.status_code == 429:
+            paused = origin_pause.record(url, response)
+            if response.status_code == 429 or (response.status_code == 503 and paused):
                 self.origin_outcome = "origin_limited"
             elif response.status_code in (401, 402, 403, 451):
                 self.origin_outcome = "origin_denied"
