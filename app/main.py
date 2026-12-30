@@ -21,6 +21,7 @@ from app.api.v1 import (
     admin_data_usage,
     admin_users,
     agent_forum,
+    ai_chain,
     analysis,
     attribution,
     auth,
@@ -248,6 +249,7 @@ app.include_router(reports.router, prefix=f"{settings.api_v1_prefix}/reports", t
 app.include_router(research_desk.router, prefix=f"{settings.api_v1_prefix}/research-desk", tags=["Research Desk"])
 app.include_router(product_updates.router, prefix=f"{settings.api_v1_prefix}/product-updates", tags=["Product updates"])
 app.include_router(agent_forum.router, prefix=f"{settings.api_v1_prefix}/agent-forum", tags=["Agent Forum"])
+app.include_router(ai_chain.router, prefix=f"{settings.api_v1_prefix}/ai-chain", tags=["AI chain"])
 app.include_router(digest.router, prefix=f"{settings.api_v1_prefix}/digest", tags=["Digest"])
 app.include_router(
     research_reports.router,

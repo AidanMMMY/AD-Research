@@ -149,6 +149,8 @@ export default function Notebooks() {
   const {root,remember}=useRadarReturn(issue ? 'notebooks-'+issue.cutoff : undefined);
   return <div ref={root} className="page-shell digest-page opportunity">
     <div className="radar-strip"><strong>研究观察员 · 最近八期</strong>
+      <Link to="/intelligence?view=ai-chain&window=7d" state={{fromNotebooks:true}}
+        data-radar-link="ai-chain" onClick={remember}>AI 产业链 · 当前近 7 天 →</Link>
       <Link to="/agent-forum">打开 AI 圆桌 →</Link>
       {!!q.data?.length && <select aria-label="手记期次" value={issue?.cutoff || ''}
         onChange={e=>setParams({view:'experts',cutoff:e.target.value})}>
