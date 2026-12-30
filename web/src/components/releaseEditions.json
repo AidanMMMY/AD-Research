@@ -1,5 +1,53 @@
 [
   {
+    "id": "2026-12-30.2",
+    "date": "2026-12-30",
+    "items": [
+      {
+        "title": "AI 的热闹，传到了哪一环？",
+        "description": "从芯片、光通信到供电，按七个环节翻看一天或一周的报道，旁边可核对 A 股板块资金样本。",
+        "action": "看 AI 产业链",
+        "to": "/intelligence?view=ai-chain"
+      },
+      {
+        "title": "订单来了，还是收入确认了？",
+        "description": "切换两次披露，分清测试设备收入、输电许可和实际并网。把还缺的证据写进自己的研究跟踪。",
+        "action": "回看两期披露",
+        "to": "/intelligence?view=ai-chain&aiAsOf=2026-12-05#ai-transmission"
+      },
+      {
+        "title": "三家都盈利，现金去了哪儿？",
+        "description": "对照水井坊、口子窖和今世缘的年报，逐项看收现与付现。点开原表，再决定要跟踪哪个疑问。",
+        "action": "翻到现金流原表",
+        "to": "/cninfo-reports?peers=liquor-2025#cash-question"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-30.1",
+    "date": "2026-12-30",
+    "items": [
+      {
+        "title": "一个「拟」字，差了多远？",
+        "description": "读到收购消息，直接在这篇报道里查「拟以」和「不纳入」，看看原文给交易加了哪些条件。",
+        "action": "试一次单篇核查",
+        "to": "/news/9668126?check=1"
+      },
+      {
+        "title": "两条涨幅，算的是同几天吗？",
+        "description": "从选股专题勾选两只标的进入收益对比。起点不同时，可按共同报价区间重算，原曲线仍保留。",
+        "action": "从专题选两只",
+        "to": "/discovery-editions"
+      },
+      {
+        "title": "谁写的研报，在哪儿找到的？",
+        "description": "券商研报把发布机构和获取来源分开列了。目录来自哪里、有没有原件，可以分别核对。",
+        "action": "查研报来源",
+        "to": "/research-reports"
+      }
+    ]
+  },
+  {
     "id": "2026-12-29.3",
     "date": "2026-12-29",
     "items": [

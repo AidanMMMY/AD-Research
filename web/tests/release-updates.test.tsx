@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import ReleaseUpdates from '@/components/ReleaseUpdates';
+import {releaseHistory, releaseNotes} from '@/components/releaseNotes';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
@@ -38,9 +39,9 @@ it('supports closing, keyboard focus return and the published links even with bl
   view();
   const trigger = screen.getByRole('button', {name:/更新摘要/});
   fireEvent.click(trigger);
-  expect(screen.getAllByRole('link').map(a=>a.getAttribute('href'))).toEqual([
-    '/agent-forum', '/dashboard', '/digest',
-  ]);
+  expect(screen.getAllByRole('link').map(a=>a.getAttribute('href'))).toEqual(
+    releaseNotes.items.map(item => item.to)
+  );
   screen.getAllByRole('link')[0].focus();
   fireEvent.keyDown(document,{key:'Escape'});
   expect(trigger).toHaveFocus();
@@ -57,24 +58,21 @@ it('expands past editions in order without duplicating the roll-forward cards or
   view();
   const trigger = screen.getByRole('button', { name: /更新摘要/ });
   fireEvent.click(trigger);
-  const more = screen.getByRole('button', { name: /查看历史更新.*9 期/ });
+  const more = screen.getByRole('button', { name: new RegExp('查看历史更新.*'+releaseHistory.length+' 期') });
   expect(more).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('选一段指数走势细看')).toBeNull();
   fireEvent.click(more);
   expect(more).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getAllByRole('listitem').map(item => item.querySelector('span')?.textContent))
-    .toEqual(['第 2 版', '第 1 版', '第 3 版', '第 2 版', '第 1 版', '第 4 版', '第 3 版', '第 2 版', '第 1 版']);
-  expect(screen.getAllByRole('link').slice(3).map(a => a.getAttribute('href'))).toEqual([
-    '/intelligence', '/discovery-editions', '/agent-forum',
-    '/favorites', '/paper-trading', '/screen', '/research-reports',
-    '/agent-forum', '/research-reports', '/agent-forum', '/digest?view=radar', '/research-reports', '/paper-trading',
-    '/fund-flow?tab=sector', '/digest?view=experts', '/news?market=opinion',
-    '/cninfo-reports?peers=auto-2025', '/digest?view=radar', '/news?language=en',
-    '/news?market=world', '/cninfo-reports?peers=liquor-2025', '/global/global_nasdaq?range=ALL',
-  ]);
+  const history = screen.getAllByRole('listitem');
+  expect(history.map(item=>item.querySelector('time')?.getAttribute('datetime')))
+    .toEqual(releaseHistory.map(edition=>edition.date));
+  expect(history.map(item=>item.querySelector('span')?.textContent))
+    .toEqual(releaseHistory.map(edition=>'第 '+edition.id.split('.')[1]+' 版'));
+  expect(screen.getAllByRole('link').slice(releaseNotes.items.length).map(a => a.getAttribute('href')))
+    .toEqual(releaseHistory.flatMap(edition => edition.items.map(item => item.to)));
   expect(localStorage.length).toBe(1);
   fireEvent.click(more);
-  expect(screen.getAllByRole('link')).toHaveLength(3);
+  expect(screen.getAllByRole('link')).toHaveLength(releaseNotes.items.length);
   fireEvent.click(more);
   fireEvent.click(screen.getByText('选一段指数走势细看'));
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -93,4 +91,39 @@ it('keeps a pressed history link mounted across WebKit focus changes', () => {
   fireEvent.pointerUp(link);
   fireEvent.focusIn(screen.getByText('其他工具'));
   expect(screen.queryByRole('region')).toBeNull();
+});
+
+it('keeps the six December 30 journeys with their evidence anchors and prior issues',()=>{
+  const all = [releaseNotes,...releaseHistory];
+  const ids = all.map(e=>e.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toEqual([...ids].sort((a,b)=>b.localeCompare(a,'en',{numeric:true})));
+  for (const edition of all) {
+    expect(edition.id.split('.')[0]).toBe(edition.date);
+    expect(new Set(edition.items.map(row=>row.to)).size).toBe(edition.items.length);
+    for(const row of edition.items) {
+      expect(row.to).toMatch(/^\/(?![\/\\])\S+$/);
+      expect(row.title.trim() && row.description.trim() && row.action.trim()).toBeTruthy();
+    }
+  }
+  const dec30=all.filter(e=>e.date==='2026-12-30').flatMap(e=>e.items.map(row=>row.to));
+  expect(dec30).toEqual(expect.arrayContaining([
+    '/intelligence?view=ai-chain', '/intelligence?view=ai-chain&aiAsOf=2026-12-05#ai-transmission',
+    '/cninfo-reports?peers=liquor-2025#cash-question', '/news/9668126?check=1',
+    '/discovery-editions', '/research-reports',
+  ]));
+  expect(ids).toEqual(expect.arrayContaining(['2026-12-29.3','2026-12-27.1']));
+});
+
+it('an older edition being read does not hide the new dot, including the weekly history link',()=>{
+  localStorage.setItem('alloy:updates:7:2026-12-29.3','1');
+  view().unmount();
+  expect(localStorage.length).toBe(1);
+  view();
+  fireEvent.click(screen.getByRole('button',{name:/更新摘要，有未读/}));
+  expect(localStorage.getItem('alloy:updates:7:'+releaseNotes.id)).toBe('1');
+  cleanup();
+  render(<MemoryRouter initialEntries={['/learning?updates=all']}><ReleaseUpdates accountId={7}/></MemoryRouter>);
+  expect(screen.getByRole('button',{name:/收起历史更新/})).toHaveAttribute('aria-expanded','true');
+  expect(screen.getAllByRole('link')).toHaveLength([releaseNotes,...releaseHistory].flatMap(e=>e.items).length);
 });
