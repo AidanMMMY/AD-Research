@@ -30,8 +30,9 @@
 }
 #recent-news-work ol[data-expanded=true] { max-height: min(50svh, 430px); }
 .press-entry {
+  box-sizing: border-box;
   display: grid;
-  grid-template-columns: 54px 5.3em minmax(0, 1fr) minmax(48px, 18%);
+  grid-template-columns: 58px 5.3em minmax(0, 1fr) minmax(48px, 18%);
   gap: 9px;
   align-items: center;
   min-height: 36px;
