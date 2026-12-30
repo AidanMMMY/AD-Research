@@ -1,3 +1,4 @@
+import { noteFailure, noteSource } from '@/utils/researchNote';
 import { easternTime, profileEvidence } from '../InstrumentList/usProfile';
 import { consecutiveUtcDays } from '@/utils/cryptoQuote';
 import { ChartWindow, type Dates } from '@/components/ChartWindow';
@@ -252,19 +253,10 @@ export default function InstrumentDetail() {
     mutationFn: () => researchApi.generateNote(code || ''),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['research-notes', code] });
-      // I2（2026-08-03）：生成是异步任务——15s / 30s 各轮询一次
-      // invalidate，研报就绪后自动刷新，不再让用户手动刷新页面。
-      message.success('研报生成中，完成后将自动展示（通常 1 分钟内）');
-      window.setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ['research-notes', code] });
-      }, 15_000);
-      window.setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ['research-notes', code] });
-      }, 30_000);
+      queryClient.invalidateQueries({ queryKey: ['research-notes', 'history'] });
+      message.success('已保存到研究笔记');
     },
-    onError: (err: any) => {
-      message.error(err?.response?.data?.detail || '生成失败');
-    },
+    onError: (err: unknown) => { message.error(noteFailure(err)); },
   });
 
   /* NOTE: hooks below must run on every render, including the loading /
@@ -683,6 +675,11 @@ export default function InstrumentDetail() {
                         {formatDateTime(latestNote.generated_at ?? latestNote.created_at, 'YYYY-MM-DD HH:mm', '')}
                       </span>
                     </div>
+                    {(latestNote.quote_date || latestNote.generation_model) && (
+                      <div className="ai-note-time">
+                        {noteSource(latestNote)}
+                      </div>
+                    )}
                     <p className="ai-note-summary">{latestNote.summary}</p>
                     <Button
                       type="link"

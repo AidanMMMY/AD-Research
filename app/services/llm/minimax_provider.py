@@ -56,6 +56,7 @@ _FLAGSHIP = "MiniMax-M4"
 _ADAPTIVE = {_FLASH, _FLAGSHIP}
 _SUBSCRIPTION_ROUTES = {
     "report_evidence": ("REPORT_EVIDENCE", {_RATING_MODEL}),
+    "report_edit": ("REPORT_EDIT", {_FLASH, _FLAGSHIP}),
     "report_review": ("REPORT_REVIEW", {_FLASH}),
     "digest": ("DIGEST", {_DEFAULT_MODEL, _FLASH}),
     "rating": ("RATING", {_DEFAULT_MODEL, _RATING_MODEL}),
@@ -83,7 +84,9 @@ def subscription_model(translation_language: str | None = None) -> str:
     if (kind in ("news_translate","translate") and translation_language
             and translation_language.lower().split("-")[0]=="ko" and trial.workflows()):
         role="NEWS_TRANSLATE_KO"
-    selected = os.getenv(f"MINIMAX_SUBSCRIPTION_{role}_MODEL") or _DEFAULT_MODEL
+    # Existing installations without an editor setting keep the previous editor.
+    default = _FLASH if kind == "report_edit" else _DEFAULT_MODEL
+    selected = os.getenv(f"MINIMAX_SUBSCRIPTION_{role}_MODEL") or default
     if selected not in allowed:
         raise trial.TrialPaused("Unknown subscription model for workflow")
     return selected

@@ -30,6 +30,8 @@ export interface ResearchNote {
   summary?: string;
   sentiment?: string;
   confidence?: number;
+  quote_date?: string | null;
+  generation_model?: string | null;
   generated_at?: string;
   created_at?: string;
 }
@@ -52,7 +54,7 @@ export const researchApi = {
     client.get<AIStatus>('/research/ai/status'),
 
   generateNote: (instrument_code: string) =>
-    client.post<ResearchNote>('/research/notes/generate', { instrument_code }),
+    client.post<ResearchNote>('/research/notes/generate', { instrument_code }, { timeout: 60000 }),
 
   getMyNotes: (note_type?: string, limit = 50, symbol?: string, offset = 0) =>
     client.get<ResearchNote[]>('/research/notes', {

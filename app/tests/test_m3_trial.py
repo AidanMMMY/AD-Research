@@ -827,3 +827,69 @@ def test_transient_daily_gateway_obeys_global_pause(subscription, gate, status, 
     if eligible:
         assert caught.value.seconds == 90
     assert "private" not in str(caught.value)
+
+
+def test_m4_editor_requires_digest_and_cannot_replace_review(subscription, monkeypatch):
+    from app.services.digest import review
+    from app.services.llm.minimax_provider import subscription_model
+
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_EDIT_MODEL", "MiniMax-M4")
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_REVIEW_MODEL", "MiniMax-M3.1-Flash")
+    with trial.scope(OWNER, "report_edit"):
+        assert not trial.permitted()
+    with pytest.raises(trial.TrialPaused), trial.workflow("report_edit"):
+        pytest.fail("editor allowed outside digest")
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        return SimpleNamespace(
+            model="MiniMax-M4",
+            usage=SimpleNamespace(prompt_tokens=45, completion_tokens=33),
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"ok":1}'))],
+        )
+
+    endpoint = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr("app.services.llm.minimax_provider.OpenAI", lambda **_: endpoint)
+    models = {}
+    with trial.workflow("digest"):
+        assert review._call("report_edit", "edit", {}, models) == {"ok": 1}
+        assert trial.request_kind() == "digest"
+        with trial.workflow("report_review"):
+            assert subscription_model() == "MiniMax-M3.1-Flash"
+            monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_REVIEW_MODEL", "MiniMax-M4")
+            with pytest.raises(trial.TrialPaused):
+                subscription_model()
+        with trial.workflow("report_edit"):
+            monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_EDIT_MODEL", "MiniMax-M3.1-Flash")
+            assert subscription_model() == "MiniMax-M3.1-Flash"
+    assert models == {"report_edit": "MiniMax-M4"}
+    assert len(calls) == 1 and calls[0]["model"] == "MiniMax-M4"
+    assert calls[0]["extra_body"] == {"reasoning_effort": "medium"}
+    assert calls[0]["max_tokens"] == 4248
+
+
+def test_m4_note_cache_isolated_from_flash_and_other_users(subscription, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.core.exceptions import DataProviderError
+    from app.services.llm import llm_service
+
+    provider = Mock()
+    provider.complete.side_effect = ["flash note", "m4 note"]
+    cache = {}
+    monkeypatch.setattr(llm_service, "cache_get", cache.get)
+    monkeypatch.setattr(llm_service, "cache_set", lambda k, v, ttl: cache.update({k: v}))
+    service = llm_service.LLMService(provider)
+    with trial.scope(OWNER, "research"):
+        for model, answer in [
+            ("MiniMax-M3.1-Flash", "flash note"),
+            ("MiniMax-M4", "m4 note"),
+            ("MiniMax-M4", "m4 note"),
+            ("MiniMax-M3.1-Flash", "flash note"),
+        ]:
+            monkeypatch.setenv("MINIMAX_SUBSCRIPTION_RESEARCH_MODEL", model)
+            assert service.complete_with_cache("same input") == answer
+    with trial.scope(OTHER, "research"), pytest.raises(DataProviderError):
+        service.complete_with_cache("same input")
+    assert provider.complete.call_count == 2

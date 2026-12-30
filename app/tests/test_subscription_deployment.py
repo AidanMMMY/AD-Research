@@ -24,6 +24,7 @@ def test_subscription_routes_during_rollout(service, monkeypatch):
         "summary",
         "report_summary",
         "research",
+        "report_edit",
         "article",
         "chat",
         "digest",
@@ -31,7 +32,8 @@ def test_subscription_routes_during_rollout(service, monkeypatch):
     ):
         monkeypatch.setattr(trial, "request_kind", lambda role=kind: role)
         assert subscription_model() == (
-            "DeepSeek-Flash" if kind == "rating" else "MiniMax-M3.1-Flash"
+            "DeepSeek-Flash" if kind == "rating" else
+            "MiniMax-M4" if kind in {"research", "report_edit"} else "MiniMax-M3.1-Flash"
         )
     assert subscription_model("ko") == "DeepSeek-Flash"
     if service == "rollout":

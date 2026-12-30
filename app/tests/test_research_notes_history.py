@@ -122,3 +122,17 @@ def test_transient_cooldown_does_not_stick():
         assert not research._ai_is_available()
         provider.is_available = True
         assert research._ai_is_available()
+
+
+def test_note_public_metadata_uses_saved_scope_not_current_model(history):
+    db, client = history
+    note = _note("AAPL.US", "new", kind="daily_summary")
+    note.source_data = {"model": "MiniMax-M4", "latest_date": "2026-12-29", "private": "hidden"}
+    db.add_all([note, _note("AAPL.US", "old")])
+    db.commit()
+    result = client.get("/api/v1/research/notes")
+    assert result.status_code == 200 and "hidden" not in result.text
+    rows = {row["content"]: row for row in result.json()}
+    assert rows["old"]["generation_model"] is None and rows["old"]["quote_date"] is None
+    assert rows["new"]["generation_model"] == "MiniMax-M4"
+    assert rows["new"]["quote_date"] == "2026-12-29"

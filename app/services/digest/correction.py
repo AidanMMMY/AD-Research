@@ -140,8 +140,8 @@ def propose(result, verdict, record):
     if hints:
         record["suggestions"] = hints
     models = {}
-    changes = review._call("report_review", _EDITOR, {"项目": tasks, "编辑建议": hints}, models)
-    record["editor"] = models["report_review"]
+    changes = review._call("report_edit", _EDITOR, {"项目": tasks, "编辑建议": hints}, models)
+    record["editor"] = models["report_edit"]
     try:
         return _edit(result, bodies, tasks, changes)
     except PatchError as exc:

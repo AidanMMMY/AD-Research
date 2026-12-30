@@ -89,6 +89,8 @@ class NoteResponse(BaseModel):
     summary: str | None = None
     sentiment: str | None = None
     confidence: int | None = None
+    quote_date: str | None = None
+    generation_model: str | None = None
     generated_at: str | None = None
     created_at: str | None = None
 
@@ -713,7 +715,12 @@ async def stream_chat_message(
 # ------------------------------------------------------------------
 
 def _note_to_response(note, name: str | None = None, name_zh: str | None = None) -> NoteResponse:
+    source = note.source_data if isinstance(getattr(note, "source_data", None), dict) else {}
+    quote_date = source.get("latest_date")
+    model = source.get("model")
     return NoteResponse(
+        quote_date=quote_date if isinstance(quote_date, str) else None,
+        generation_model=model if model in ("MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3") else None,
         id=note.id,
         instrument_code=note.instrument_code,
         name=name,

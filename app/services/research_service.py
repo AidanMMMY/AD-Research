@@ -207,7 +207,7 @@ class ResearchService:
         if trial.enabled():
             prompt += (
                 "只返回一个 JSON 对象。摘要不超过 35 字，正文 180 至 280 字，"
-                "注明最近交易日与收盘价。仅引用输入数值，未提供的指标不推算。"
+                "注明最近交易日（YYYY-MM-DD）与收盘价。仅引用输入数值，未提供的指标不推算。"
                 "不使用代码围栏，不输出分析过程。"
             )
         try:
@@ -244,6 +244,12 @@ class ResearchService:
                 error_message="研究笔记未完整生成，未保存。请稍后重试。",
             )
 
+        # The subscription validates returned IDs and scopes the cache to this model.
+        provenance = {}
+        if trial.enabled() and not trial.uses_ark() and trial.request_kind() == "research":
+            from app.services.llm.minimax_provider import subscription_model
+
+            provenance["model"] = subscription_model()
         # 8. Store in DB
         note = ResearchNote(
             user_id=user_id,
@@ -254,6 +260,7 @@ class ResearchService:
             sentiment=parsed.get("sentiment", "neutral"),
             confidence=parsed.get("confidence", 5),
             source_data={
+                **provenance,
                 "latest_close": float(bars[-1].close) if bars[-1].close else 0,
                 "latest_date": bars[-1].trade_date.isoformat() if bars[-1].trade_date else "",
                 "num_bars": len(bars),

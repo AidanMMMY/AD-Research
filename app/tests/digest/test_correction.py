@@ -53,8 +53,8 @@ def daily(monkeypatch):
     )
 
     def rewrite(kind, system, data, models):
-        assert kind == "report_review" and list(data["项目"]) == ["summary"]
-        models[kind] = "MiniMax-M3.1-Flash"
+        assert kind == "report_edit" and list(data["项目"]) == ["summary"]
+        models[kind] = "MiniMax-M4"
         return {"summary": {"1": "若未来收益率继续上行，需观察估值可能面临的压力。"}}
 
     monkeypatch.setattr(edit.review, "_call", rewrite)
@@ -73,6 +73,7 @@ def test_only_approved_revision_adopted_once(daily):
     ctx, original, meta = daily
     revised = edit.revise_daily(*daily)
     assert revised.content_md == original.content_md and revised.summary_md.startswith("若")
+    assert meta["correction"]["editor"] == "MiniMax-M4"
     assert meta["correction"]["original_summary"] == original.summary_md
     assert meta["correction"]["glm"]["used"] and meta["correction"]["status"] == "adopted"
     assert edit.kimi_review.approved(meta["review"])
@@ -119,7 +120,7 @@ def test_bad_number_records_only_validated_coordinates(daily, monkeypatch):
     ctx, original, meta = daily
 
     def added_number(kind, system, data, models):
-        models[kind] = "MiniMax-M3.1-Flash"
+        models[kind] = "MiniMax-M4"
         return {"summary": {"1": "不可信的新增预测：收益率将达到79%，但现有材料无法证实。"}}
 
     monkeypatch.setattr(edit.review, "_call", added_number)

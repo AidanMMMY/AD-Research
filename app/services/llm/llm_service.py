@@ -52,6 +52,10 @@ class LLMService:
                 raise DataProviderError("AI generation unavailable")
 
             namespace = "complete:ark:" + MODEL
+        elif trial.enabled() and trial.request_kind() == "research":
+            from app.services.llm.minimax_provider import subscription_model
+
+            namespace = "complete:research:" + subscription_model()
         key = self._cache_key(namespace, prompt, system or "", str(max_tokens))
         cached = cache_get(key)
         if cached is not None:

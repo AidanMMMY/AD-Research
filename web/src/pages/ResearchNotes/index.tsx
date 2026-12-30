@@ -1,3 +1,4 @@
+import { noteFailure, noteSource } from '@/utils/researchNote';
 import { ResearchLinks, safeSymbol, LocalFilter } from '@/components/workflow/ResearchTools';
 import QueryFailure from '@/components/QueryFailure';
 import { useEffect, useMemo, useState } from 'react';
@@ -158,13 +159,12 @@ function Notebook() {
     mutationFn: (code: string) => researchApi.generateNote(code),
     onSuccess: (_result,generatedCode) => {
       queryClient.invalidateQueries({ queryKey: ['research-notes', 'history'] });
+      queryClient.invalidateQueries({ queryKey: ['research-notes', generatedCode] });
       setNoteQuery('');
       setNoteType(undefined);
       setSearchParams({symbol:generatedCode},{replace:true});
     },
-    onError: (err: any) => {
-      message.error(err?.response?.data?.detail || '生成研报失败');
-    },
+    onError: (err: unknown) => { message.error(noteFailure(err)); },
   });
 
   const deleteMutation = useMutation({
@@ -411,6 +411,11 @@ function Notebook() {
         {modalNote && (
           /* P4 内容轨：prose-reading 承载 editorial 阅读尺度（theme.css）。 */
           <div className="markdown-body ad-markdown-body prose-reading ad-research-note-modal__reading">
+            {(modalNote.quote_date || modalNote.generation_model) && (
+              <p className="ad-detail-line">
+                {noteSource(modalNote)}
+              </p>
+            )}
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
               {modalNote.content}
             </ReactMarkdown>

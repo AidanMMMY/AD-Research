@@ -24,7 +24,7 @@ PREFIX = "llm:m3:trial:"
 WEEK = 7 * 86400
 WINDOW = 5 * 3600
 _IN_DIGEST = ContextVar("digest_owner", default=False)
-REVIEWS = {"report_evidence", "report_review"}
+REVIEWS = {"report_evidence", "report_review", "report_edit"}
 WORKFLOWS = {*REVIEWS, "digest", "rating", "news_summary", "news_translate", "report_summary"}
 FORUM = {"forum_author", "forum_critic"}
 OPTIONAL = {"translate", "summary", "article"} | FORUM
@@ -80,6 +80,8 @@ def workflows():
 @contextlib.contextmanager
 def workflow(kind):
     """Trusted scheduler paths only. The owner is checked at each job start."""
+    if kind == "report_edit" and not (_IN_DIGEST.get() and request_kind() == "digest"):
+        raise TrialPaused("Editing requires an active digest workflow")
     if not workflows() or kind not in WORKFLOWS:
         raise TrialPaused("Scheduled subscription unavailable")
     from app.core.database import SessionLocal
