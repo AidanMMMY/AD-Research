@@ -24,7 +24,7 @@ export default function AuthPageChrome({
         <div className="login-brand-panel">
           <div className="login-brand-logo"><AlloyMark />AlloyResearch</div>
           <div className="login-cover">
-            <AlloyOrbit />
+            <AlloyOrbit entrance={animated ? 'auth' : undefined} />
             <p>{BRAND_SLOGAN[0]}<span>{BRAND_SLOGAN[1]}</span></p>
           </div>
           {marketClocks ?? <span>多市场行情 · 策略回测 · AI 研报</span>}

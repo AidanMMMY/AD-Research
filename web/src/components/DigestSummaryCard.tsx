@@ -42,7 +42,7 @@ export default function DigestSummaryCard() {
 
   return (
     <section className="desk-panel digest-summary-card" aria-label="每日研报">
-      <AlloyOrbit />
+      <AlloyOrbit entrance="cover" />
       <div className="desk-head">
         <h2>每日研报</h2>
         {data && <time dateTime={data.report_date}>{data.report_date}</time>}

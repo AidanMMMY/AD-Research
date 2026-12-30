@@ -1,0 +1,38 @@
+@media (prefers-reduced-motion: no-preference) {
+  .alloy-orbit[data-entrance] {
+    --orbit-play: paused;
+    --orbit-turn: 5deg;
+    --orbit-duration: 3.8s;
+
+    transform-origin: 50% 50%;
+    animation: orbit-settle var(--orbit-duration) ease-in-out;
+    animation-play-state: var(--orbit-play);
+  }
+  .alloy-orbit[data-entrance="auth"] {
+    --orbit-duration: 4.6s;
+    --orbit-turn: -6deg;
+
+    pointer-events: none;
+  }
+  .alloy-orbit[data-entrance][data-in-view] { --orbit-play: running; }
+  .login-page:focus-within .alloy-orbit[data-entrance] { --orbit-play: paused; }
+  .alloy-orbit[data-entrance] > g > g {
+    animation: orbit-light 1.9s ease-in-out;
+    animation-play-state: var(--orbit-play);
+  }
+  .alloy-orbit[data-entrance] > g > g:nth-child(2) { animation-delay: 350ms; }
+  .alloy-orbit[data-entrance] > g > g:nth-child(3) { animation-delay: 700ms; }
+  .alloy-orbit[data-entrance] > g > g:nth-child(4) { animation-delay: 1050ms; }
+  .alloy-orbit[data-entrance] > g > g:nth-child(5) { animation-delay: 1400ms; }
+  .alloy-orbit[data-entrance] > g > g:nth-child(6) { animation-delay: 1750ms; }
+}
+
+@keyframes orbit-settle {
+  0%, 100% { transform: none; }
+  43% { transform: rotate(var(--orbit-turn)) scale(1.027); }
+}
+
+@keyframes orbit-light {
+  0%, 100% { opacity: 1; }
+  45% { opacity: .66; }
+}

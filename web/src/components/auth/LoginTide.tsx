@@ -12,8 +12,6 @@ export default function LoginTide() {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const spread = canvas.parentElement?.querySelector('.login-spread');
     if (!spread) return;
-    const sections = Array.from(spread.querySelectorAll('.alloy-orbit ellipse'),
-      el => ({el, original:el.getAttribute('transform')!}));
     let width = 0, height = 0, frame = 0, last = 0;
     let left = 0, right = 0, top = 0, bottom = 0;
     function render(t:number) {
@@ -40,10 +38,6 @@ export default function LoginTide() {
         }
         ctx.fill();
       }
-      sections.forEach(({el,original}, i) => {
-        const angle = 14*Math.sin(t*.52 - i*Math.PI/27) + 6*Math.sin(t*.29);
-        el.setAttribute('transform', motion.matches ? original : original + ' rotate(' + angle + ')');
-      });
     }
     function tick(now:number) {
       if (now - last >= 1000/24) {
@@ -51,7 +45,7 @@ export default function LoginTide() {
         render(elapsed.current);
         last = now;
       }
-      frame = requestAnimationFrame(tick);
+      if (elapsed.current < 4.6) frame = requestAnimationFrame(tick);
     }
     function sync() {
       if (!canvas || !ctx || !spread) return;
@@ -71,20 +65,23 @@ export default function LoginTide() {
       ctx.setTransform(dpr,0,0,dpr,0,0);
       render(motion.matches ? 0 : elapsed.current);
       last = performance.now();
-      if (!motion.matches) frame = requestAnimationFrame(tick);
+      if (!motion.matches && elapsed.current < 4.6 && !spread.matches(':focus-within')) frame = requestAnimationFrame(tick);
     }
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(canvas);
     observer.observe(spread);
+    spread.addEventListener('focusin', sync);
+    spread.addEventListener('focusout', sync);
     motion.addEventListener('change', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {
       observer.disconnect();
+      spread.removeEventListener('focusin', sync);
+      spread.removeEventListener('focusout', sync);
       motion.removeEventListener('change', sync);
       document.removeEventListener('visibilitychange', sync);
       cancelAnimationFrame(frame);
-      sections.forEach(({el,original}) => el.setAttribute('transform',original));
     };
   }, []);
   return <canvas className="login-tide" ref={surface} aria-hidden="true" />;
