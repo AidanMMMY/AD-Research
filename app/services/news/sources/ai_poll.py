@@ -3,10 +3,12 @@
 import asyncio
 import logging
 from collections import Counter
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import httpx
 
+from app.services.news.normalizer import _FUTURE_TOLERANCE
 from app.services.news.rss_backoff import defer
 from app.services.news.sources.rss_common import parse_rss_items
 
@@ -36,8 +38,16 @@ async def poll_feeds(crawler, client, decode):
                 language=feed.language,
                 default_author=feed.display_name,
                 max_items=crawler._max_items,
+                require_publication_time=True,
                 diagnostics=counts,
             )
+            # Preserve the publisher clock. An undated item must never look new
+            # on every poll. A scheduled post can be reconsidered when due.
+            limit = datetime.now(UTC) + _FUTURE_TOLERANCE
+            dated = [row for row in rows if row.published_at <= limit]
+            if len(dated) != len(rows):
+                counts["future"] += len(rows) - len(dated)
+            rows = dated
             if rows:
                 result.update(status="candidates", candidates=len(rows))
                 articles.extend(rows)
@@ -45,6 +55,8 @@ async def poll_feeds(crawler, client, decode):
                 result["status"] = "invalid_xml"
             elif counts["unsupported_feed"]:
                 result["status"] = "unsupported_feed"
+            elif counts["undated"] or counts["future"]:
+                result["status"] = "unverified_time"
             elif counts["sampled"]:
                 result["status"] = "no_match"
         except httpx.HTTPStatusError as exc:

@@ -3,13 +3,13 @@ import { TransmissionPanel } from '@/components/AITransmission';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchAIChain, type ChainSegment, type ChainStory } from '@/api/aiChain';
-import { originalUrl } from '@/components/ArticleReading';
+import { mediaNote, originalUrl } from '@/components/ArticleReading';
 import { SOURCE_LABELS } from '@/components/NewsCard';
 import { formatDateTime } from '@/utils/datetime';
 import { useRadarReturn } from '../Digest/useRadarReturn';
 import './ai-chain.css';
 
-const states = {full:'库内有正文', excerpt:'仅摘录', title:'仅标题'};
+const states = {full:'有来源文本', excerpt:'仅摘录', title:'仅标题'};
 const when = (value: string) => formatDateTime(value, 'YYYY-MM-DD HH:mm', '时间待核');
 
 // Keep the notebook as the previous history entry when crossing the two columns on mobile.
@@ -65,7 +65,7 @@ function Story({item, labels, remember}: StoryProps) {
     <div className="chain-meta">
       <span>{source}</span>
       <time dateTime={item.published_at}>{formatDateTime(item.published_at,'MM-DD HH:mm','时间待核')}</time>
-      <span>{states[item.text_state]}</span>
+      <span>{item.text_state === 'title' ? states.title : mediaNote(item.source) ?? states[item.text_state]}</span>
       {item.merged_count > 0 && <span>另折叠 {item.merged_count} 条</span>}
     </div>
     <h3><Link to={'/news/'+item.id} dir="auto" state={{fromList:'/intelligence'}}
@@ -137,7 +137,7 @@ export default function AIChain() {
       <details className="chain-method">
         <summary>按原标题筛选，环节可重叠，事件均待核实</summary>
         <p>按发布时间取截止前已收录的报道。每个环节选录至多 12 条，优先展示有具体事件与 AI 相关词的线索。全部环节合并选录，按发布时间倒序排列。</p>
-        <p>同标题或同链接折叠了 {data.merged_count} 条。近似转载仍可能重复，来源数按渠道统计，不能当作独立核证。库内有正文也不保证原文完整。</p>
+        <p>同标题或同链接折叠了 {data.merged_count} 条。近似转载仍可能重复，来源数按渠道统计，不能当作独立核证。来源文本可能只含节目说明或部分原文。</p>
       </details>
     </>}
     <TransmissionPanel filtersReady={!isLoading}/>

@@ -141,3 +141,16 @@ it('opens the dated research question in place and keeps the selected segment on
   expect(client.get).toHaveBeenCalledTimes(1);
   expect(client.post).not.toHaveBeenCalled();
 });
+
+it('labels a long podcast description as notes without upgrading title-only feeds',async()=>{
+  open('/intelligence?view=ai-chain',window=>{
+    const edition=sample(window);
+    for (const segment of edition.segments) {
+      segment.items=segment.items.map(item=>({...item,source:'pod_example'}));
+    }
+    return edition;
+  });
+  expect(await screen.findByText('播客说明')).toBeVisible();
+  expect(screen.getByText('仅标题')).toBeVisible();
+  expect(screen.queryByText('有来源文本')).toBeNull();
+});

@@ -155,7 +155,7 @@ def test_real_batch_entrypoint_reports_sources_and_backoff(region, monkeypatch, 
         if region == "cn"
         else (ai_us_batch.AI_US_BATCHES, ai_us_batch.AiUsBatchCrawler)
     )
-    keys = ["alpha", "beta", "refused", "rate", "next", "malformed", "quiet"]
+    keys = ["alpha", "beta", "refused", "rate", "next", "malformed", "quiet", "no-date", "future"]
     monkeypatch.setitem(
         batch,
         "a",
@@ -173,11 +173,19 @@ def test_real_batch_entrypoint_reports_sources_and_backoff(region, monkeypatch, 
             return httpx.Response(429, headers={"retry-after": "8300"})
         if host == "malformed":
             return httpx.Response(200, text="<bad")
-        item = (
-            ""
-            if host == "quiet"
-            else "<item><title>A</title><link>https://example.org/shared</link></item>"
-        )
+        def entry(day, slug):
+            stamp = f"<pubDate>{day}</pubDate>" if day else ""
+            return f"<item><title>A</title><link>https://example.org/{slug}</link>{stamp}</item>"
+
+        item = entry("2021-11-08T10:30:00+08:00", "shared")
+        if host == "quiet":
+            item = ""
+        elif host == "no-date":
+            item = entry(None, "missing") + entry("bad-date", "invalid")
+        elif host == "future":
+            item = entry("2099-01-01T01:00:00Z", "scheduled")
+        elif host == "alpha":
+            item += entry(None, "missing") + entry("2099-01-01T01:00:00Z", "later")
         return httpx.Response(200, text="<rss><channel>" + item + "</channel></rss>")
 
     original = cls.__init__
@@ -205,7 +213,16 @@ def test_real_batch_entrypoint_reports_sources_and_backoff(region, monkeypatch, 
         "cooldown",
         "invalid_xml",
         "empty",
+        "unverified_time",
+        "unverified_time",
     ]
+    assert outcomes["no-date"]["diagnostics"]["undated"] == 2
+    assert outcomes["future"]["diagnostics"]["future"] == 1
+    assert outcomes["alpha"]["diagnostics"]["future"] == 1
+    assert outcomes["alpha"]["diagnostics"]["undated"] == 1
+    assert outcomes["alpha"]["candidates"] == 1
+    saved = db_session.scalars(select(NewsArticle)).one()
+    assert saved.published_at.replace(tzinfo=UTC) == datetime(2021, 11, 8, 2, 30, tzinfo=UTC)
     assert cache["news:discovery:v1:host:rate.example.org"] == 8300
     repeat = run()
     assert repeat["written"] == 0

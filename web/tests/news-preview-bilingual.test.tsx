@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import React from 'react';
 import { cleanup, render, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { ArticleReading, articleText } from '@/components/ArticleReading';
 import NewsPreview from '@/components/NewsPreview';
 import type { NewsArticle } from '@/types/news';
 
@@ -168,4 +169,14 @@ it('已展开的旧译文遇到新正文时切回原文，新译文到达后可�
   refresh({ ...revised, translated_zh: '完整新报道', translation_generated_at: '2026-08-03T01:02:00Z' });
   expect(view.getByText('完整新报道')).toBeTruthy();
   expect(view.queryByText(/可能只覆盖摘录/)).toBeNull();
+});
+
+it('preserves audio and video source boundaries for notes and cached translations', () => {
+  const item = makeArticle({ source: 'pod_example' });
+  const view = render(<ArticleReading item={item}/>);
+  expect(view.getByText(/播客说明译文/)).toBeVisible();
+  expect(view.getByText(/未核验音视频逐字稿/)).toBeVisible();
+  expect(articleText({...item, source: 'yt_example'}).label).toBe('视频说明');
+  expect(articleText({...item, full_content:null}).label).toBe('暂无可读原文');
+  expect(articleText({...item, source:'article',full_content_fetched_at:null}).label).toBe('来源文本');
 });

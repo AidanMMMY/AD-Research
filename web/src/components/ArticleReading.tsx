@@ -13,6 +13,12 @@ export function originalUrl(url: string) {
   return /^https?:\/\//i.test(url) ? url : undefined;
 }
 
+// Feed descriptions are not verified audio/video transcripts.
+export function mediaNote(source: string) {
+  if (source?.startsWith('pod_')) return '播客说明';
+  if (source?.startsWith('yt_')) return '视频说明';
+}
+
 export function articleText(item: NewsArticle) {
   const clean = (value?: string | null) => prepareNewsBody(value || '', item.title).trim();
   const stored = item.ai_cleanup_status === 'failed' ? '' : clean(item.full_content);
@@ -21,7 +27,8 @@ export function articleText(item: NewsArticle) {
   const original = stored || excerpt;
   const stale = !!(translation && stored && item.full_content_fetched_at && item.translation_generated_at &&
     Date.parse(item.full_content_fetched_at) > Date.parse(item.translation_generated_at));
-  const label = stored
+  const note = mediaNote(item.source);
+  const label = original && note ? note : stored
     ? item.full_content_fetched_at ? '已收录正文' : '来源文本'
     : excerpt ? '来源摘录' : '暂无可读原文';
   return { original, stored, label, translation, stale };
@@ -53,6 +60,7 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
   const language = (item.language || '').toLowerCase();
   const foreign = !!language && !/^(zh|cn)(-|$)/.test(language);
   const translated = !!translation && (!original || !preferOriginal);
+  const note = mediaNote(item.source);
   const summary = item.summary_zh?.trim();
   const text = translated ? translation : original;
   const plain = preview ? text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -66,9 +74,10 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
       {translation && original && <Segmented
         value={translated ? 'zh' : 'original'} onChange={v => setChoice({revision, original: v === 'original'})}
         options={[{value:'zh', label:'中文译文'}, {value:'original', label: language.toUpperCase() + ' 原文'}]} />}
-      <span>{translated ? (stale ? '较早译文' : label==='来源摘录'?'摘录译文':label==='已收录正文'?'正文译文':'来源文本译文') + (item.translation_generated_at ? ' · ' + formatDateTime(item.translation_generated_at, 'MM-DD HH:mm', '') : '') : label}</span>
+      <span>{translated ? (stale ? '较早译文' : note ? note + '译文' : label==='来源摘录'?'摘录译文':label==='已收录正文'?'正文译文':'来源文本译文') + (item.translation_generated_at ? ' · ' + formatDateTime(item.translation_generated_at, 'MM-DD HH:mm', '') : '') : label}</span>
       {actions}
     </div>
+    {note && text && <small>仅据节目页面文字阅读，未核验音视频逐字稿。</small>}
     {stale && <small>译文早于最近一次正文更新，可能只覆盖摘录。</small>}
     {foreign && !translation && !pending && original && <small>暂无中文译文，当前显示原文</small>}
     {!translated && item.ai_cleanup_status === 'failed' && <small>未能提取正文{originalUrl(item.url) ? '，可到来源网站查看。' : '。'}</small>}
