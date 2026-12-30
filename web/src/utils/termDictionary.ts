@@ -1162,9 +1162,9 @@ const entries: TermEntry[] = [
   {
     key: 'daily_return',
     title: '日收益率',
-    shortDesc: '每个交易日相对于前一日的涨跌百分比。',
-    fullDesc: '日收益率 = (当日收盘价 - 前一日收盘价) / 前一日收盘价 × 100%。',
-    interpretation: '日收益率模式更适合观察波动特征和相关性，而不是累计走势。',
+    shortDesc: '每次收盘价相对上一有效报价的变化。缺报价时可能跨越多个交易日。',
+    fullDesc: '涨跌幅 = (本次收盘价 - 上次有效收盘价) / 上次有效收盘价 × 100%。',
+    interpretation: '观察波动时要核对每段的起止日。跨标的比较请选共同区间。',
     relatedPageType: 'instrument_detail',
   },
 

@@ -80,3 +80,48 @@ it('retains successful series after a partial failure and requests calendar boun
   expect((await chart()).series[0].data).toEqual([0, 5]);
   expect(screen.getByText(/BBB.*失败/)).toBeInTheDocument();
 });
+
+it('shows separate starting dates and recomputes only the summary from the last common price', async () => {
+  compare([-1,-1,-1,100,110,-1,-1,121],[-1,-1,-1,100,-1,-1,-1,121]);
+  await chart();
+  fireEvent.click(screen.getByRole('radio', {name:/日收益/}));
+  const option = await chart();
+  expect(screen.getByText(/起点不同/)).toBeVisible();
+  const rows = document.querySelectorAll('.return-intervals tbody tr');
+  expect(rows[0]).toHaveTextContent('2026-12-25 至 2026-12-28');
+  expect(rows[0]).toHaveTextContent('10.00%');
+  expect(rows[1]).toHaveTextContent('2026-12-24 至 2026-12-28');
+  expect(rows[1]).toHaveTextContent('21.00%');
+  fireEvent.click(screen.getByRole('button',{name:'按共同区间比较'}));
+  for (const row of rows) {
+    expect(row).toHaveTextContent('2026-12-24 至 2026-12-28');
+    expect(row).toHaveTextContent('21.00%');
+  }
+  expect((await chart()).series).toEqual(option.series);
+  fireEvent.click(screen.getByRole('button',{name:'恢复各自起点'}));
+  expect(rows[0]).toHaveTextContent('10.00%');
+});
+
+it('does not offer an unnecessary correction for identical start and end dates', async () => {
+  compare([80,90,100],[90,100,110]);
+  await chart();
+  fireEvent.click(screen.getByRole('radio',{name:/日收益/}));
+  expect(screen.queryByText('按共同区间比较')).toBeNull();
+  expect(screen.getAllByText('2026-12-22',{selector:'time'})).toHaveLength(2);
+});
+
+it.each([new Error('503'), []])('labels single surviving history as a preview after %s',async failed=>{
+  compare([100,110],failed);
+  await screen.findByText(/单标的预览/);
+  expect(screen.queryByText(/共同截止/)).toBeNull();
+  expect(screen.queryByText(/按共同区间比较/)).toBeNull();
+});
+
+it('does not offer a shared baseline if the endpoint is the only shared quote',async()=>{
+  compare([100,-1,105],[-1,100,110]);
+  await chart();
+  fireEvent.click(screen.getByRole('radio',{name:/日收益/}));
+  expect(await screen.findByText(/此前没有共同报价日/)).toBeVisible();
+  expect(screen.queryByText('按共同区间比较')).toBeNull();
+  expect(screen.queryByRole('radio',{name:/查看解释/})).toBeNull();
+});

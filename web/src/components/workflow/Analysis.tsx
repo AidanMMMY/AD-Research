@@ -1,3 +1,4 @@
+import { Button } from 'antd';
 import type { CorrelationResult } from '@/api/analysis';
 import { analysisHref } from '@/utils/analysisJourney';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -15,17 +16,49 @@ export function commonEndpoint(dates:string[], series:Series[]) {
 function amount(value:unknown,unit='') {
   return typeof value==='number' && Number.isFinite(value) ? value.toFixed(2)+unit : '—';
 }
-export function ReturnSummary({dates,series,daily}:{dates:string[];series:Series[];daily:boolean}) {
+export function ReturnSummary({dates,series,daily,prices}:{
+  dates:string[];series:Series[];daily:boolean;prices:Map<string,number>[];
+}) {
+  const [align,setAlign] = useState(false);
   const last=commonEndpoint(dates,series);
+  const single = series.length === 1;
   if(last<0) return <p className="rf-note">没有全部入图标的均有收益数据的同一天，无法对齐期末值。</p>;
+  const end = dates[last];
+  // Work from closes, since the first price has no return and is absent from daily chart dates.
+  const previous = (quotes:Map<string,number>, shared=false) => {
+    let latest = '';
+    for (const day of quotes.keys()) {
+      if (day < end && day > latest && (!shared || prices.every(p=>p.has(day)))) latest = day;
+    }
+    return latest;
+  };
+  const starts = prices.map(p=>daily ? previous(p) : dates[0]);
+  const mixed = new Set(starts).size > 1;
+  const common = mixed ? previous(prices[0],true) : '';
+  const aligned = !!common && align;
   return <details open>
-    <summary>共同截止 {dates[last]} · {daily ? '当日涨跌' : '自 '+dates[0]+' 起的累计涨跌'}</summary>
-    <table className="rf-table"><thead><tr><th>标的</th><th>有效点</th><th>涨跌</th></tr></thead>
-      <tbody>{series.map(line=><tr key={line.name}>
-        <td>{line.name}</td><td>{line.values.slice(0,last+1).filter(Number.isFinite).length}</td>
-        <td>{amount(line.values[last],'%')}</td></tr>)}</tbody>
+    <summary>{single ? '单标的预览 · 截至 ' : '共同截止 '}{end} · {daily
+      ? aligned ? '共同区间涨跌' : '较各自上一报价' : '自 '+dates[0]+' 起的累计涨跌'}</summary>
+    {mixed && <div className="rf-strip">
+      <span>{aligned ? '仅摘要按此前最近的共同报价日重算，曲线保留各自报价。'
+        : '起点不同，涨跌幅不可直接排名。'}</span>
+      {common ? <Button size="small" onClick={()=>setAlign(v=>!v)}>
+        {aligned ? '恢复各自起点' : '按共同区间比较'}
+      </Button> : <span>此前没有共同报价日，请扩大时间范围。</span>}
+    </div>}
+    <table className="rf-table return-intervals"><thead><tr><th>标的</th><th>起止报价日</th><th>涨跌</th></tr></thead>
+      <tbody>{series.map((line,i)=>{
+        const start=aligned ? common : starts[i];
+        const base=prices[i].get(start);
+        const close=prices[i].get(end);
+        const value=aligned ? (base && close ? (close-base)/base*100 : null) : line.values[last];
+        return <tr key={line.name}>
+          <td>{line.name}<small>曲线有效点 {line.values.slice(0,last+1).filter(Number.isFinite).length}</small></td>
+          <td><time>{start}</time> 至 <time>{end}</time></td>
+          <td>{amount(value,'%')}</td></tr>;
+      })}</tbody>
     </table>
-    <p className="rf-note">仅含入图标的 · 原币未复权收盘价。分红、拆并股和汇率可能影响解读。图中各自最新报价可晚于共同截止日。</p>
+    <p className="rf-note">仅含入图标的 · 原币未复权收盘价。分红、拆并股和汇率可能影响解读。{!single && '图中各自最新报价可晚于共同截止日。'}</p>
   </details>;
 }
 

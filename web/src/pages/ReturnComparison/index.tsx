@@ -83,7 +83,7 @@ export default function ReturnComparison() {
   const shared = instruments.length ? [...instruments[0].prices.keys()]
     .filter(day => instruments.every(item=>item.prices.has(day))).sort() : [];
   const comparison = compareReturns(instruments, mode);
-  const onlyBase = mode === 'normalized' && comparison &&
+  const onlyBase = instruments.length > 1 && mode === 'normalized' && comparison &&
     commonEndpoint(comparison.dates, comparison.series) === 0;
   const pending = queries.some(q => q.isPending);
 
@@ -123,7 +123,10 @@ export default function ReturnComparison() {
               </Radio.Group>
             </div>
             <div className="return-comparison__config-cell return-comparison__config-cell--display-mode">
-              <div className="ad-filter-label">显示模式</div>
+              <div className="ad-filter-label">显示模式 · {' '}
+                <HelpPopover termKey={mode === 'normalized' ? 'normalized_return' : 'daily_return'}
+                  mode={settingsMode} trigger="click">计算口径</HelpPopover>
+              </div>
               <Radio.Group
                 aria-label="显示模式"
                 value={mode}
@@ -132,17 +135,17 @@ export default function ReturnComparison() {
                 buttonStyle="solid"
               >
                 <Radio.Button value="normalized">
-                  <HelpPopover termKey="normalized_return" mode={settingsMode}>归一化</HelpPopover>
+                  归一化
                 </Radio.Button>
                 <Radio.Button value="percentage">
-                  <HelpPopover termKey="daily_return" mode={settingsMode}>日收益</HelpPopover>
+                  日收益
                 </Radio.Button>
               </Radio.Group>
             </div>
           </div>
       </Panel>
 
-      <Panel title={mode === 'normalized' ? '归一化收益曲线' : '日收益率'} variant="default">
+      <Panel title={mode === 'normalized' ? '归一化收益曲线' : '相邻报价涨跌'} variant="default">
         <Space wrap size="middle">
           {queries.map((query, i) => {
             const count = query.data?.size ?? 0;
@@ -166,7 +169,7 @@ export default function ReturnComparison() {
           入图候选 {instruments.length}/{selectedCodes.length} 只 ·
           {instruments.length < 2 ? '有效标的不足两只，无法横向比较' :
             <>共同报价 {shared.length} 日{shared.length > 0 && '（'+shared[0]+' 至 '+shared[shared.length-1]+'）'}
-              {mode === 'percentage' && ' · 同日涨跌可能跨不同起始日，严格配对请看相关性'}</>}
+              {mode === 'percentage' && ' · 各标的起点可能不同，请核对下表日期'}</>}
         </p>}
         {!selectedCodes.length ? (
           <EmptyState title="请选择标的" description="请至少选择 1 只标的" />
@@ -181,9 +184,12 @@ export default function ReturnComparison() {
               {mode === 'normalized' ? '以已加载标的首个共同报价日为起点' : '与各自上一有效报价日比较'}
               {pending && '（加载中，比较区间可能变化）'}
             </p>
-            {!pending && (onlyBase
+            {!pending && (instruments.length === 1 && instruments[0].prices.size < 2
+              ? <p className="rf-note">单标的预览 · 仅一个报价，无法计算区间涨跌。</p>
+              : onlyBase
               ? <p className="rf-note" role="status">仅起点有共同报价，缺少可比期末。起点归零不代表区间涨跌为零，请扩大时间范围或调整标的。</p>
-              : <ReturnSummary {...comparison} daily={mode==='percentage'} />)}
+              : <ReturnSummary key={mode + ':' + timeRange + ':' + instruments.map(item=>item.name).join(',')}
+                  prices={instruments.map(item=>item.prices)} {...comparison} daily={mode==='percentage'} />)}
             <div className="return-comparison__chart" data-reduced-motion={reducedMotion ? 'true' : undefined}>
               <ReturnCurve {...comparison} reducedMotion={reducedMotion} />
             </div>
