@@ -2180,9 +2180,14 @@ def _rss_last_starts(job_ids: set[str], now: datetime) -> dict[str, datetime]:
     """Keep the hourly polling interval across restarts, including quiet/error polls."""
     from sqlalchemy import func, select
 
-    from app.services.news.scheduler_jobs import GLOBAL_RSS_BATCH_JOBS
+    from app.services.news.scheduler_jobs import (
+        AI_CN_BATCH_JOBS,
+        AI_US_BATCH_JOBS,
+        GLOBAL_RSS_BATCH_JOBS,
+    )
 
-    names = job_ids.intersection(job_id for job_id, _, _ in GLOBAL_RSS_BATCH_JOBS)
+    groups = GLOBAL_RSS_BATCH_JOBS + AI_CN_BATCH_JOBS + AI_US_BATCH_JOBS
+    names = job_ids.intersection(job_id for job_id, _, _ in groups)
     if not names:
         return {}
     with SessionLocal() as db:

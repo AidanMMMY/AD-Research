@@ -178,7 +178,7 @@ fi
 
 log_step "3/4 替换后端和任务进程"
 bash "$SCRIPT_DIR/wait-for-dispatch.sh"
-bash "$SCRIPT_DIR/wait-for-tasks.sh" 30
+bash "$SCRIPT_DIR/wait-for-tasks.sh" 120 handoff
 docker compose stop -t 60 "${stop[@]}"
 if ! bash "$SCRIPT_DIR/preserve-reports.sh"; then
     log_error "报告归档失败，恢复原容器"

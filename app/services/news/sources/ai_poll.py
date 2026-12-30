@@ -1,0 +1,69 @@
+"""Safe, bounded poll diagnostics shared by the 14 AI source groups."""
+
+import asyncio
+import logging
+from collections import Counter
+from urllib.parse import urlsplit
+
+import httpx
+
+from app.services.news.rss_backoff import defer
+from app.services.news.sources.rss_common import parse_rss_items
+
+logger = logging.getLogger(__name__)
+
+
+async def poll_feeds(crawler, client, decode):
+    articles = []
+    state = crawler.state
+    crawler.outcomes = {}
+    for feed in crawler.feeds:
+        source = feed.slug
+        result = crawler.outcomes[source] = {"status": "empty", "candidates": 0}
+        host_key = "news:discovery:v1:host:" + urlsplit(feed.url).hostname
+        feed_key = "news:rss:defer:" + source
+        counts = Counter()
+        try:
+            if state is not None and state.exists(host_key, feed_key):
+                result["status"] = "cooldown"
+                continue
+            response = await client.get(feed.url)
+            response.raise_for_status()
+            rows = parse_rss_items(
+                decode(response),
+                source=source,
+                market=feed.market,
+                language=feed.language,
+                default_author=feed.display_name,
+                max_items=crawler._max_items,
+                diagnostics=counts,
+            )
+            if rows:
+                result.update(status="candidates", candidates=len(rows))
+                articles.extend(rows)
+            elif counts["invalid_xml"]:
+                result["status"] = "invalid_xml"
+            elif counts["unsupported_feed"]:
+                result["status"] = "unsupported_feed"
+            elif counts["sampled"]:
+                result["status"] = "no_match"
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            result["status"] = f"http_{code}"
+            if state is not None and (
+                code in (401, 403, 404, 410, 429, 451, 503) or "retry-after" in exc.response.headers
+            ):
+                try:
+                    defer(state, feed_key if code in (404, 410) else host_key, exc.response)
+                except Exception:
+                    result["cooldown_error"] = True
+        except (TimeoutError, httpx.TimeoutException):
+            result["status"] = "timeout"
+        except Exception as exc:
+            result["status"] = "error"
+            logger.warning("AI feed %s failed (%s)", source, type(exc).__name__)
+        if counts:
+            result["diagnostics"] = dict(counts)
+        if crawler._delay > 0:
+            await asyncio.sleep(crawler._delay)
+    return articles

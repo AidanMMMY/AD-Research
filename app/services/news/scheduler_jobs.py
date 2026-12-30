@@ -105,7 +105,8 @@ def _record_feed_health(row: ETLLog, result: dict) -> None:
             row.error_msg = f"HTTP {poll['http_status']}"
         row.extra_data = {**row.extra_data, "yahoo": poll}
         return
-    if not (row.job_name.startswith("news_global_rss_") or row.job_name == "news_discovery_10m"):
+    if not (row.job_name.startswith(("news_global_rss_", "news_aicn_", "news_aius_"))
+            or row.job_name == "news_discovery_10m"):
         return
     if "attempted" not in result:
         return
@@ -123,6 +124,10 @@ def _record_feed_health(row: ETLLog, result: dict) -> None:
         counts["reason"] = "feed_errors" if counts["errors"] else "feed_cooldown"
     elif not result.get("fetched"):
         counts["reason"] = "no_articles"
+    if result.get("write_error"):
+        row.status = "partial" if result.get("written") else "failed"
+        counts["reason"] = result["write_error"]
+        row.error_msg = counts["reason"]
     if "feed_outcomes" in result:
         counts["feed_outcomes"] = result["feed_outcomes"]
     row.extra_data = {**row.extra_data, **counts}
@@ -291,37 +296,27 @@ def _crawl_and_store(coro: Any) -> dict[str, int]:
     return {"fetched": len(articles), "written": _write_to_db(articles)}
 
 
-def _write_to_db(articles: list, *, by_source: dict[str, int] | None = None) -> int:
-    """Persist RawArticles into NewsArticle via the normalizer."""
+def _write_to_db(
+    articles: list, *, by_source: dict[str, int] | None = None, outcomes: dict | None = None
+) -> int:
+    """Confirm the batch before publishing any IDs, counts or enrichment work."""
     if not articles:
         return 0
     from app.core.database import SessionLocal
-    from app.services.news.normalizer import NewsNormalizer
+    from app.services.news.ingest_batch import persist_batch
 
     db = SessionLocal()
     try:
-        normalizer = NewsNormalizer(db)
-        written = 0
-        arrived = []
-        new_ids: list[int] = []
-        for raw in articles:
-            try:
-                article = normalizer.normalize(raw)
-                if article is not None:
-                    written += 1
-                    arrived.append(article.id)
-                    if by_source is not None:
-                        by_source[raw.source] = by_source.get(raw.source, 0) + 1
-                    if raw.source not in LINK_ONLY_SOURCES:
-                        new_ids.append(article.id)
-            except Exception as exc:  # pragma: no cover
-                logger.warning("normalizer failed for %s (%s)", raw.source, type(exc).__name__)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+        saved = persist_batch(db, articles, outcomes)
     finally:
         db.close()
+
+    arrived = list(saved)
+    written = len(arrived)
+    new_ids = [key for key, source in saved.items() if source not in LINK_ONLY_SOURCES]
+    if by_source is not None:
+        for source in saved.values():
+            by_source[source] = by_source.get(source, 0) + 1
 
     from app.services.news.newsroom import desk
 
@@ -336,7 +331,10 @@ def _write_to_db(articles: list, *, by_source: dict[str, int] | None = None) -> 
             fetch_full_content_for_ids,
         )
 
-        fetch_full_content_for_ids(new_ids)
+        try:
+            fetch_full_content_for_ids(new_ids)
+        except Exception as exc:
+            logger.warning("Post-commit content hook failed (%s)", type(exc).__name__)
 
         # Ingest-time auto translation (2026-07-26): translate title +
         # body of non-Chinese articles to Chinese right after the body
@@ -347,7 +345,10 @@ def _write_to_db(articles: list, *, by_source: dict[str, int] | None = None) -> 
             auto_translate_for_ids,
         )
 
-        auto_translate_for_ids(new_ids)
+        try:
+            auto_translate_for_ids(new_ids)
+        except Exception as exc:
+            logger.warning("Post-commit translation hook failed (%s)", type(exc).__name__)
     return written
 
 
@@ -1782,26 +1783,50 @@ from app.services.news.sources.ai_us_batch import (  # noqa: E402
 )
 
 
+def _run_ai_batch(crawler_type, batch_key: str) -> dict[str, Any]:
+    from app.core.redis_client import get_redis_client
+
+    crawler = crawler_type(batch_key, state=get_redis_client())
+    articles = _run_async(crawler.fetch_recent())
+    observed = crawler.outcomes
+    written = 0
+    error = None
+    try:
+        written = _write_to_db(articles, outcomes=observed)
+    except Exception as exc:
+        logger.warning("AI batch persistence failed (%s)", type(exc).__name__)
+        error = "batch_failed"
+    errors = deferred = 0
+    for result in observed.values():
+        result.setdefault("written", 0)
+        result["dedup"] = sum(result.get(k, 0) for k in ("same_id", "same_url", "cross_source_url"))
+        if result["status"] == "cooldown":
+            deferred += 1
+        elif result["status"] not in ("candidates", "no_match", "empty"):
+            errors += 1
+        if result.get("unverified"):
+            error = "readback_unverified"
+        if result.get("failed") or result.get("invalid"):
+            error = error or "row_failed"
+    return {
+        "fetched": len(articles),
+        "written": written,
+        "feed_outcomes": observed,
+        "attempted": len(observed) - deferred,
+        "errors": errors,
+        "deferred": deferred,
+        "write_error": error,
+    }
+
+
 def _aicn_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one AI-chain CN batch."""
 
     @_record_etl(job_id, fail_soft=True)
-    def _run() -> dict[str, int]:
-        from app.services.news.sources.ai_cn_batch import (
-            AiCnBatchCrawler,
-        )
+    def _run() -> dict[str, Any]:
+        from app.services.news.sources.ai_cn_batch import AiCnBatchCrawler
 
-        async def _go():
-            crawler = AiCnBatchCrawler(batch_key)
-            return await crawler.fetch_recent()
-
-        articles = _run_async(_go())
-
-        if not articles:
-            return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
-
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
+        return _run_ai_batch(AiCnBatchCrawler, batch_key)
 
     _run.__name__ = f"run_ai_cn_{batch_key}_crawl"
     return _run
@@ -1815,22 +1840,10 @@ def _aius_batch_job(job_id: str, batch_key: str):
     """Build a ``run_*`` function crawling one AI-chain US batch."""
 
     @_record_etl(job_id, fail_soft=True)
-    def _run() -> dict[str, int]:
-        from app.services.news.sources.ai_us_batch import (
-            AiUsBatchCrawler,
-        )
+    def _run() -> dict[str, Any]:
+        from app.services.news.sources.ai_us_batch import AiUsBatchCrawler
 
-        async def _go():
-            crawler = AiUsBatchCrawler(batch_key)
-            return await crawler.fetch_recent()
-
-        articles = _run_async(_go())
-
-        if not articles:
-            return {"fetched": 0, "written": 0, "skipped": True, "skip_reason": "no_articles"}
-
-        written = _write_to_db(articles)
-        return {"fetched": len(articles), "written": written}
+        return _run_ai_batch(AiUsBatchCrawler, batch_key)
 
     _run.__name__ = f"run_ai_us_{batch_key}_crawl"
     return _run

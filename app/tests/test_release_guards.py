@@ -254,3 +254,41 @@ def test_scheduler_handoff_window(clock, delay):
     assert script.index("wait-for-dispatch.sh") < script.rindex("wait-for-tasks.sh") < script.index(
         "docker compose stop -t"
     )
+
+
+@pytest.mark.parametrize(("locks", "exit_code"), [(1, 75), (0, 0)])
+def test_last_probe_waits_for_scheduler_lease(tmp_path, locks, exit_code):
+    import sys
+
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/bash
+if [ "$1" = ps ]; then echo alloyresearch-celery-worker-indicator; exit; fi
+shift 5
+exec "$PYTHON" -B "${@:2}"
+""")
+    docker.chmod(0o700)
+    core = tmp_path / "app/core"
+    llm = tmp_path / "app/services/llm"
+    core.mkdir(parents=True)
+    llm.mkdir(parents=True)
+    (tmp_path / "app/__init__.py").touch()
+    (core / "celery_app.py").write_text(
+        "from unittest.mock import Mock\ncelery_app = Mock()\n"
+        "celery_app.control.inspect.return_value.active.return_value={'a': []}\n"
+    )
+    (llm / "trial.py").write_text("PREFIX = 'test:'\n")
+    (core / "redis_client.py").write_text(
+        "class Client:\n"
+        "    def exists(self, *keys):\n"
+        "        assert keys == ('lock:m3_scheduled_news','lock:daily_digest','test:inflight')\n"
+        f"        return {locks}\n"
+        "def get_redis_client(): return Client()\n"
+    )
+    result = subprocess.run(
+        ["bash", str(DEPLOY / "wait-for-tasks.sh"), "0", "handoff"],
+        env={**os.environ, "PYTHON": sys.executable, "PATH": f"{tmp_path}:{os.getenv('PATH')}"},
+        cwd=tmp_path,
+        capture_output=True,
+    )
+    assert result.returncode == exit_code, result.stderr
+    assert 'wait-for-tasks.sh" 120 handoff' in (DEPLOY / "update.sh").read_text()

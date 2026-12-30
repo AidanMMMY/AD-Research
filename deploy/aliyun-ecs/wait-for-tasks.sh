@@ -6,20 +6,31 @@ workers=$(docker ps --format '{{.Names}}' | awk '/^alloyresearch-celery-worker-(
 if [[ -z "$workers" ]]; then exit 0; fi
 probe=$(head -n 1 <<< "$workers")
 count=$(wc -l <<< "$workers")
-docker exec -i --user app "$probe" python - "$count" "${1:-0}" <<'PY'
+docker exec -i --user app "$probe" python - "$count" "${1:-0}" "${2:-workers}" <<'PY'
 import sys, time
 from app.core.celery_app import celery_app
 
-expected, wait_seconds = map(int, sys.argv[1:])
+expected, wait_seconds = map(int, sys.argv[1:3])
+handoff = sys.argv[3] == "handoff"
+if handoff:
+    from app.core.redis_client import get_redis_client
+    from app.services.llm.trial import PREFIX
+    redis = get_redis_client()
+
 deadline = time.monotonic() + wait_seconds
 while True:
     replies = celery_app.control.inspect(timeout=3).active() or {}
     active = sum(len(tasks) for tasks in replies.values())
     print(f"[INFO] Celery responses={len(replies)}/{expected} active={active}", flush=True)
-    if len(replies) >= expected and active == 0:
+    # Celery cannot see scheduler-owned translations or digest leases.
+    # Only observe. Never unlock, cancel or replay the old invocation.
+    busy = handoff and redis.exists("lock:m3_scheduled_news", "lock:daily_digest", PREFIX + "inflight")
+    if busy:
+        print("[INFO] Waiting for active generation leases", flush=True)
+    if len(replies) >= expected and active == 0 and not busy:
         break
     if time.monotonic() >= deadline:
         print("[WARN] Workers busy or unavailable, leaving containers in place", flush=True)
         sys.exit(75)
-    time.sleep(12)
+    time.sleep(2 if busy else 12)
 PY

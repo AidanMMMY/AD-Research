@@ -93,7 +93,6 @@ Design notes
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -101,7 +100,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.services.news.crawler.types import RawArticle
-from app.services.news.sources.rss_common import parse_rss_items
+from app.services.news.sources.ai_poll import poll_feeds
 
 logger = logging.getLogger(__name__)
 
@@ -225,12 +224,15 @@ class AiCnBatchCrawler:
         timeout_seconds: float = 20.0,
         max_items_per_feed: int = 10,
         client: httpx.AsyncClient | None = None,
+        state=None,
     ) -> None:
         self._batch_key = batch_key
         self._delay = float(delay_seconds)
         self._timeout = float(timeout_seconds)
         self._max_items = int(max_items_per_feed)
         self._client = client
+        self.state = state
+        self.outcomes: dict[str, dict] = {}
 
     @property
     def feeds(self) -> list[_Feed]:
@@ -254,31 +256,7 @@ class AiCnBatchCrawler:
             },
         )
         try:
-            out: list[RawArticle] = []
-            for feed in self.feeds:
-                try:
-                    resp = await client.get(feed.url)
-                    resp.raise_for_status()
-                    out.extend(
-                        parse_rss_items(
-                            _decode_feed_body(resp),
-                            source=feed.slug,  # source = slug 原样（显式裁决）
-                            market=feed.market,
-                            language=feed.language,
-                            default_author=feed.display_name,
-                            max_items=self._max_items,
-                        )
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "ai cn batch %s: feed %s failed: %s",
-                        self._batch_key,
-                        feed.slug,
-                        exc,
-                    )
-                if self._delay > 0:
-                    await asyncio.sleep(self._delay)
-            return out
+            return await poll_feeds(self, client, _decode_feed_body)
         finally:
             if owns:
                 await client.aclose()

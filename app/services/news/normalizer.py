@@ -17,7 +17,6 @@ crawler's ``run`` method) keeps going.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import logging
@@ -27,7 +26,7 @@ from typing import Any
 
 from simhash import Simhash
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.etf import ETFInfo
@@ -147,47 +146,56 @@ class NewsNormalizer:
 
         Caller is responsible for ``db.commit()``.
         """
-        if (raw.source or "").startswith("global_"):
-            # A collision across feeds must not undo earlier rows in this batch.
-            try:
-                with self.db.begin_nested():
-                    return self._normalize(raw)
-            except Exception as exc:
-                logger.warning("global feed row skipped: %s %s", raw.source, type(exc).__name__)
-                return None
-        try:
-            return self._normalize(raw)
-        except SQLAlchemyError as exc:
-            logger.warning("normalize: SQL error for url=%s: %s", raw.url, exc)
-            self.db.rollback()
-            return None
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("normalize: unexpected error for url=%s: %s", raw.url, exc)
-            with contextlib.suppress(Exception):
-                self.db.rollback()
-            return None
+        article, _ = self.normalize_with_reason(raw)
+        return article
 
-    def _normalize(self, raw: RawArticle) -> NewsArticle | None:
-        if not raw.title or not raw.url:
-            logger.debug("normalize: skip empty raw url=%s", raw.url)
-            return None
-
-        # 1) Dedup on (source, source_id).
-        source_id = raw.source_id or raw.url
-        existing = self.db.execute(
+    def _duplicate(self, raw: RawArticle) -> str | None:
+        # Match the two independent unique constraints. Never rewrite the
+        # publisher of an existing article to the source of a syndicated copy.
+        if self.db.scalar(
             select(NewsArticle.id).where(
                 NewsArticle.source == raw.source,
-                NewsArticle.source_id == source_id,
+                NewsArticle.source_id == (raw.source_id or raw.url),
             )
-        ).first()
-        if existing is not None:
-            return None
-
-        if (raw.source or "").startswith("global_") and self.db.scalar(
-            select(NewsArticle.id).where(NewsArticle.url_hash == _hash_text(raw.url))
         ) is not None:
-            return None
+            return "same_id"
+        owner = self.db.scalar(
+            select(NewsArticle.source).where(NewsArticle.url_hash == _hash_text(raw.url))
+        )
+        if owner is not None:
+            return "same_url" if owner == raw.source else "cross_source_url"
+        return None
 
+    def normalize_with_reason(self, raw: RawArticle) -> tuple[NewsArticle | None, str]:
+        """Stage a row atomically. Only the caller can confirm persistence."""
+        if not raw.title or not raw.url:
+            return None, "invalid"
+        try:
+            if self.db.get_bind().dialect.name == "sqlite":
+                # sqlite3 legacy mode otherwise commits the first RELEASE.
+                conn = self.db.connection()
+                if not conn.connection.driver_connection.in_transaction:
+                    conn.exec_driver_sql("BEGIN")
+            try:
+                with self.db.begin_nested():
+                    duplicate = self._duplicate(raw)
+                    if duplicate:
+                        return None, duplicate
+                    article = self._normalize(raw)
+            except IntegrityError:
+                # Another transaction can win between SELECT and INSERT.
+                # Recheck after rolling back the savepoint, not the batch.
+                duplicate = self._duplicate(raw)
+                if duplicate:
+                    return None, duplicate
+                raise
+            return article, "staged"
+        except Exception as exc:
+            logger.warning("News row failed for %s (%s)", raw.source, type(exc).__name__)
+            return None, "failed"
+
+    def _normalize(self, raw: RawArticle) -> NewsArticle:
+        source_id = raw.source_id or raw.url
         # 2) Build the article row.
         link_only = raw.source in LINK_ONLY_SOURCES
         full_body = None if link_only else raw.body or _strip_html_to_text(raw.body_html)
