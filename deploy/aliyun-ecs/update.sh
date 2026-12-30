@@ -219,6 +219,11 @@ else
     log_info "跳过数据库迁移状态校验"
 fi
 
+# Use the previously serving image, not the push parent. A review reminder
+# must not restart healthy workers or roll back an emergency fix.
+(cd "$PROJECT_ROOT" && python3 "$SCRIPT_DIR/release-notes.py" "$keep_previous" "$GIT_SHA") ||
+    echo "::warning::未能写入更新摘要检查结果，请核对线上版本"
+
 # ── 5. 旧镜像清理（2026-08-06 事故加固）──
 # 每次 push 构建 2.67GB 新镜像，旧 sha tag 从不清理 —— 2026-08-05 一天
 # 6 次部署 = 16GB 镜像 + 49GB build cache 把 /data 顶到 100%，postgres

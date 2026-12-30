@@ -4,8 +4,10 @@ cd "$(dirname "$0")/../.."
 sha=${1:?expected short revision}
 [[ "$sha" == "$(git rev-parse --short HEAD)" ]] || exit 1
 git diff --quiet HEAD -- app alembic alembic.ini scripts web || exit 1
-git ls-files -z -- app alembic alembic.ini scripts |
-    xargs -0 sha256sum |
+{
+    git ls-files -z -- app alembic alembic.ini scripts | xargs -0 sha256sum
+    sha256sum web/src/components/releaseEditions.json | sed 's#web/src/components/releaseEditions.json#web/dist-image/release-editions.json#'
+} |
     docker run --rm -i --pull=never --network none --user app --entrypoint sh "ad-research:$sha" -ec '
         test "$GIT_SHA" = "$1"
         test -s web/dist-image/index.html
