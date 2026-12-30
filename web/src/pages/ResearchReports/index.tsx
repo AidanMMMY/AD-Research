@@ -64,6 +64,7 @@ const RESEARCH_REPORTS_PAGE_STYLE = `
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.report-directory { color: var(--text-secondary); font-size: 13px; word-break: keep-all; }
 .report-preview b { font-weight: 600; color: var(--text-primary); }
 .research-reports-row td, .research-reports-mrow__main { overflow-wrap: anywhere; }
 .research-reports-mrow__side { max-width: 27%; }
@@ -160,6 +161,14 @@ const RESEARCH_REPORTS_PAGE_STYLE = `
 function GuidePreview({report}:{report:ResearchReportOut}) {
   const preview = report.summary?.trim() || report.key_points?.map(point=>point.trim()).filter(Boolean).join(' · ');
   return <div className="report-preview">{preview?<><b>目录导读</b> {preview}</>:'暂无导读'}</div>;
+}
+
+function directorySource(source?:string|null) {
+  switch(source?.trim()) {
+    case 'eastmoney': return '东方财富';
+    case 'tushare_report_rc': return 'Tushare 盈利预测目录';
+    default: return '未知';
+  }
 }
 
 /** 评级 → ThemeTag variant（审计 P1：弃用 antd 预设色 Tag，全部走 token） */
@@ -341,7 +350,6 @@ export default function ResearchReports() {
             <span className="tabular-nums">{record.ts_code}</span>
             <span>{record.name}</span>
             {record.industry && <span>{record.industry}</span>}
-            {record.source === 'tushare_report_rc' && <span>Tushare 盈利预测目录</span>}
           </div>
         </>
       ),
@@ -357,6 +365,11 @@ export default function ResearchReports() {
     {
       title: '内容预览', key: 'guide',
       render: (_:unknown, record:ResearchReportOut) => <GuidePreview report={record}/>,
+    },
+    {
+      title: <span title="研报目录的采集渠道，机构列为发布者。是否有原件请查看详情。">获取来源</span>,
+      dataIndex: 'source', width: 116,
+      render: (source:string) => <span className="report-directory">{directorySource(source)}</span>,
     },
     {
       title: '发布日期',
@@ -582,7 +595,7 @@ export default function ResearchReports() {
                       <span className="tabular-nums">{it.ts_code}</span>
                       <span>{it.name}</span>
                       <span>{it.org_name}</span>
-                      {it.source === 'tushare_report_rc' && <span>Tushare 盈利预测目录</span>}
+                      <span>获取来源 · {directorySource(it.source)}</span>
                       <span className="tabular-nums">{it.publish_date ?? NULL_PLACEHOLDER}</span>
                     </div>
                     <GuidePreview report={it}/>
@@ -609,7 +622,7 @@ export default function ResearchReports() {
             <Table
               dataSource={items}
               sortDirections={["descend","ascend","descend"]}
-              tableLayout="fixed" scroll={{ x: showLegacyPrice ? 1240 : 1020 }}
+              tableLayout="fixed" scroll={{ x: showLegacyPrice ? 1320 : 1140 }}
               columns={columns}
               rowKey="id"
               rowClassName={() => 'research-reports-row'}
@@ -688,8 +701,7 @@ export default function ResearchReports() {
                   打开研报原文 ↗
                 </Button>
               ) : <strong>暂无可用原文链接</strong>}
-              <span>目录来源 · {detail.source === 'eastmoney' ? '东方财富' :
-                detail.source === 'tushare_report_rc' ? 'Tushare 盈利预测' + (detail.pdf_url ? ' · 原文链接来自东方财富' : '') : detail.source}</span>
+              <span>获取来源 · {directorySource(detail.source)}（研报目录）</span>
             </div>
             {/^[0-9]{6}\.(SH|SZ)$/.test(detail.ts_code) && <div className="sellside-actions">
               <Link to={'/cninfo-reports?symbol='+encodeURIComponent(detail.ts_code)}>对照公司披露 →</Link>

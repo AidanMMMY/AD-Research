@@ -16,7 +16,7 @@ afterEach(() => {
   api.post.mockReset();
 });
 
-function show(role: string, summary: string | null) {
+function show(role: string, summary: string | null, source?:string) {
   vi.stubGlobal('matchMedia', (media: string) => ({
     media, matches: false,
     addListener: vi.fn(), removeListener: vi.fn(),
@@ -24,7 +24,7 @@ function show(role: string, summary: string | null) {
   }));
   api.role = role;
   const report = {
-    id: 17, title: '样本公司季报点评', name: '样本', ts_code: '600519.SH',
+    id: 17, source, title: '样本公司季报点评', name: '样本', ts_code: '600519.SH',
     org_name: '样本机构', publish_date: '2026-12-23', summary,
     target_price: 123, pdf_url: 'data:text/plain,unavailable',
   };
@@ -97,3 +97,18 @@ it('opens owner-only pages explicitly, pins the selected version and clears it o
   expect(dialog.queryByText('下载存档 PDF')).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
 });
+
+
+it.each([['eastmoney','东方财富'],['tushare_report_rc','Tushare 盈利预测目录'],['other','未知'],[undefined,'未知']])(
+  'shows the catalog channel for %s independently of the publisher and PDF',async (source,label)=>{
+    show('user',null,source);
+    const title=await screen.findByText('样本公司季报点评');
+    expect(screen.getByRole('columnheader',{name:'获取来源'})).toBeInTheDocument();
+    const row=within(title.closest('tr')!);
+    expect(row.getByText('样本机构')).toBeInTheDocument();
+    expect(row.getAllByText(label!)).toHaveLength(1);
+    fireEvent.click(title);
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('获取来源 · '+label+'（研报目录）')).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
