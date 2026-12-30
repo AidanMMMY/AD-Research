@@ -401,7 +401,8 @@ def test_pacing_leaves_old_and_cooling_rows_untouched(db_session, monkeypatch):
 
 
 def test_origin_pause_shared_between_ingest_scheduler_and_reader(db_session, monkeypatch):
-    from app.services.news import origin_pause, scheduler_fetch_full_content as drain
+    from app.services.news import origin_pause
+    from app.services.news import scheduler_fetch_full_content as drain
 
     monkeypatch.setenv("NEWS_ORIGIN_PAUSE", "1")
     values = {}

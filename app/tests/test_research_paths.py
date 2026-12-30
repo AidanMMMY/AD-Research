@@ -202,10 +202,10 @@ def test_translation_evidence_keeps_excerpts_and_unknown_times_separate(db_sessi
 
     now = datetime(2026, 12, 30, 9)
     for i, kwargs in enumerate((
-        dict(full_content="full", full_content_fetched_at=now, translation_generated_at=now),
-        dict(full_content="full"),
-        dict(full_content="junk", ai_cleanup_status="failed", body="excerpt"),
-        dict(summary="short"),
+        {"full_content": "full", "full_content_fetched_at": now, "translation_generated_at": now},
+        {"full_content": "full"},
+        {"full_content": "junk", "ai_cleanup_status": "failed", "body": "excerpt"},
+        {"summary": "short"},
     )):
         db_session.add(bt.N(title="test", url="https://example.org", source="wire", language="de", source_id=str(i),
                             url_hash=str(i), translated_zh="译文", published_at=now, fetched_at=now,
