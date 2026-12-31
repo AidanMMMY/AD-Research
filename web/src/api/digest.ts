@@ -144,6 +144,7 @@ export interface RadarTopic {
 
 export type Period = 'week'|'month'|'quarter';
 export interface Review {
+  rank_conflicts?: {code: string; stated: number; expected: number}[];
   failed_batch?: number;
   completed?: number;
   response_issue?: 'duplicate_key' | 'invalid_json';

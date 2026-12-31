@@ -88,6 +88,8 @@ def audit(session, day: date) -> dict:
             v["status"] for v in third.get("checks") or []
             if isinstance(v, dict) and label(v.get("status"), "pass unknown conflict")
         )),
+        rank_conflicts=len(verdict.get("rank_conflicts") or []),
+        edit_method=label(correction.get("method"), "sentence_omission"),
         edit_failure=label(correction.get("failure"), "output_length invalid_json paused unavailable"),
         edit_rejection=label(
             (correction.get("rejection") or {}).get("reason"),

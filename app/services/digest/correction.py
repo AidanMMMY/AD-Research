@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from app.core.redis_client import get_redis_client
 from app.services.agent_forum import public_tools
-from app.services.digest import kimi_review, review
+from app.services.digest import kimi_review, omissions, review
 from app.services.digest.generator import MAX_TOTAL_CHARS, MIN_TOTAL_CHARS
 from app.services.digest.prompts import SECTIONS
 from app.services.llm import trial
@@ -51,6 +51,12 @@ def _items(result, verdict):
         notes = [
             {"quote": x["quote"], "reason": x["reason"]} for x in (c, t) if x["status"] != "pass"
         ]
+        if c["key"] == "watchlist_lens":
+            for row in verdict.get("rank_conflicts", []):
+                notes.append({
+                    "quote": f"{row['code']} 本期市场内第 {row['expected']} 名",
+                    "reason": f"{row['code']} 排名第{row['stated']}与冻结榜单不符，删除该项排名。",
+                })
         if notes:
             paragraphs = bodies[c["key"]].split("\n\n")
             tasks[c["key"]] = {
@@ -99,6 +105,10 @@ def _edit(result, bodies, tasks, changes):
         if len(revised) < 20 or (key == "summary" and len(revised) > 200):
             raise PatchError("section_length", key)
         bodies[key] = revised
+    return _assemble(result, bodies)
+
+
+def _assemble(result, bodies):
     content = "\n\n".join(f"## {s.title}\n\n{bodies[s.key]}" for s in SECTIONS)
     if not MIN_TOTAL_CHARS <= len(content) <= MAX_TOTAL_CHARS:
         raise PatchError("length")
@@ -194,7 +204,31 @@ def propose(result, verdict, record, check):
     if hints:
         record["suggestions"] = hints
     check()
-    return _edit_once(result, bodies, tasks, focused, hints, record)
+    try:
+        return _edit_once(result, bodies, tasks, focused, hints, record)
+    except trial.OutputTruncated:
+        usage = record.get("usage") or {}
+        if usage.get("model") != "MiniMax-M4" or usage.get("finish") != "length":
+            raise
+        check()
+        # Never parse a truncated completion or spend a second call on this draft.
+        # Search ALL original paragraphs so an ambiguous match outside the packet
+        # cannot appear unique. Only omit within the previously selected scope.
+        patch = omissions.omit(tasks)
+        if not patch:
+            raise
+        changes, offsets = patch
+        for key, replacements in changes.items():
+            if not replacements.keys() <= focused[key]["原段落"].keys():
+                raise
+            pieces = tasks[key]["原段落"] | replacements
+            text = "\n\n".join(pieces.values())
+            if len(text) < 20 or (key == "summary" and len(text) > 200):
+                raise
+            bodies[key] = text
+        revised = _assemble(result, bodies)
+        record.update(method="sentence_omission", omissions=offsets, failure="output_length")
+        return revised
 
 
 def _guard(ctx, result, verdict):
@@ -241,7 +275,12 @@ def revise_daily(ctx, result, meta):
         record["status"] = "pending"
         updated = review.review_daily(ctx, revised)
         check()
-        if not kimi_review.approved(updated):
+        expected = [s.key for s in SECTIONS] + ["summary"]
+        if (
+            not kimi_review.approved(updated)
+            or [c["key"] for c in updated.get("checks", [])] != expected
+            or [c["key"] for c in (updated.get("third") or {}).get("checks", [])] != expected
+        ):
             record.update(
                 status="held",
                 candidate_review=updated,

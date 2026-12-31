@@ -134,3 +134,11 @@ it('does not mistake an unavailable third review for a rejection of every item',
   expect(screen.getByText(/两轮已通过 · 第三审待核/)).toBeVisible();
   expect(screen.queryByText(/0 \/ 7 项通过/)).toBeNull();
 });
+
+it('keeps an explicit same-market rank mismatch separate from a model pass', () => {
+  render(<ReviewTrail review={{status:'held',total:1,rank_conflicts:[{code:'BRK.B.US',stated:5,expected:2}],
+    checks:[{key:'watchlist_lens',status:'pass',quote:'原证据',reason:'模型通过',finding:'原结论'}]}}/>);
+  expect(screen.getByText(/0 \/ 1 项通过/)).toBeInTheDocument();
+  expect(screen.getByText(/BRK.B.US 稿件第 5 名，本期同市场榜单第 2 名/)).toBeInTheDocument();
+  expect(screen.getByText(/模型通过/)).toBeInTheDocument();
+});

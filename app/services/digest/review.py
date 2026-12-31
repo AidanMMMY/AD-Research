@@ -340,6 +340,29 @@ def daily_inputs(ctx, result):
     return rows, shared
 
 
+def rank_conflicts(ctx, rows):
+    """Only compare an explicit sample rank and a unique code within the same paragraph."""
+    expected = {}
+    for it in (getattr(ctx, "watchlist", None) or {}).get("items", []):
+        code = it["code"]
+        rank = (it.get("score") or {}).get("rank_overall")
+        if type(rank) is int and rank in (1, 2, 3):
+            expected[code] = rank
+    conflicts = []
+    body = next((v for k, _, v in rows if k == "watchlist_lens"), "")
+    for paragraph in body.split("\n\n"):
+        codes = set(re.findall(r"(?<![.\w])([A-Z0-9.]+\.(?:SH|SZ|US))(?![.\w])", paragraph, re.ASCII))
+        if len(codes) != 1:
+            continue
+        code = next(iter(codes))
+        if code not in expected:
+            continue
+        for stated in re.findall(r"(?:榜单排名|评分榜(?:内|排名)?)\s*第?\s*(\d{1,4})(?!\d)", paragraph):
+            if int(stated) != expected[code]:
+                conflicts.append({"code": code, "stated": int(stated), "expected": expected[code]})
+    return conflicts
+
+
 def review_daily(ctx, result):
     if os.getenv("REPORT_DUAL_REVIEW") != "1":
         return {"status": "off"}
@@ -358,4 +381,10 @@ def review_daily(ctx, result):
         dual["input_sha256"] = recovery.digest
         if recovery.receipt:
             dual["recovery"] = recovery.receipt
-    return kimi_review.apply(dual, rows, "day · " + ctx.window_end.isoformat())
+    verdict = kimi_review.apply(dual, rows, "day · " + ctx.window_end.isoformat())
+    # Rule checks do not modify or impersonate the reviewers' decisions.
+    if conflicts := rank_conflicts(ctx, rows):
+        verdict["rank_conflicts"] = conflicts
+        if verdict["status"] == "passed":
+            verdict["status"] = "held"
+    return verdict

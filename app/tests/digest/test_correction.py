@@ -194,3 +194,74 @@ def test_no_replay_on_unusable_m4(daily, monkeypatch, exc, code):
     assert meta["correction"]["failure"] == code
     assert edit.revise_daily(ctx, old, {"review": decision()}) is old
     assert calls == [1] and "no private data" not in str(meta)
+
+
+@pytest.mark.parametrize("outcome", ["pass", "dispute", "incomplete", "missing_third"])
+def test_exhausted_editor_can_only_omit_then_submit_all_seven(daily, monkeypatch, outcome):
+    calls = []
+    ctx, old, meta = daily
+    retained = "可核对的年度原件已给出收入和对应期间，后续回款变化须等下一份同口径的披露。"
+    old.summary_md = retained + "11:26的消息晚于收盘。"
+    meta["review"]["third"]["checks"][-1]["reason"] = "11:26早于当日收盘。"
+
+    def exhausted(kind, system, data, models):
+        calls.append("editor")
+        models.usage.update(model="MiniMax-M4", finish="length", output=4248, reasoning_output=4247)
+        raise edit.trial.OutputTruncated("untrusted")
+
+    def resubmit(context, candidate):
+        calls.append("review")
+        assert context is ctx and candidate.summary_md == retained
+        assert candidate.content_md == old.content_md and len(candidate.sections) == 6
+        verdict = decision(outcome == "dispute")
+        if outcome == "incomplete":
+            verdict["total"] = 6
+            verdict["checks"].pop()
+            verdict["third"]["checks"].pop()
+        elif outcome == "missing_third":
+            del verdict["third"]
+        return verdict
+
+    monkeypatch.setattr(edit.review, "_call", exhausted)
+    monkeypatch.setattr(edit.review, "review_daily", resubmit)
+    result = edit.revise_daily(*daily)
+    assert calls == ["editor", "review"]
+    assert meta["correction"]["method"] == "sentence_omission"
+    assert "11:26" in old.summary_md
+    assert (result is not old) == (outcome == "pass")
+    assert meta["correction"]["status"] == ("adopted" if outcome == "pass" else "held")
+    assert "omissions" not in str(_reader_snapshot(SimpleNamespace(data_snapshot_json=meta)))
+
+
+def test_dispute_deletion_preserves_original_layout_and_unrelated_sentences():
+    lead = "- **该证券收盘信息**  \n  "
+    tail = "该标的当日的收盘值和上日收盘可以单独验证。板块新闻只提供研究线索。"
+    subset = {
+        "ranks": {
+            "异议": [{"reason": "排名11、13不属于前三"}],
+            "原段落": {"1": lead + "评分排名第11。" + tail, "2": lead + "评分排名第13。" + tail},
+        },
+        "macro": {
+            "异议": [{"reason": "104.09未提供环比"}],
+            "原段落": {"3": "指数104.09，环比下降。" + tail},
+        },
+        "summary": {
+            "异议": [{"reason": "缺少CPI和GDP的原文"}],
+            "原段落": {"1": tail + "中国CPI和GDP增长。"},
+        },
+    }
+    changes, _ = edit.omissions.omit(subset)
+    assert changes["ranks"] == {"1": lead + tail, "2": lead + tail}
+    assert changes["macro"] == {"3": tail}
+    assert changes["summary"] == {"1": tail}
+
+
+@pytest.mark.parametrize("fragment", [
+    "11:26消息。" * 2, "没有出现时间。", "仅11:26有消息。", "11:26消息。因此得出结论。",
+    "# 11:26标题。", "**11:26**消息。", "11:26消息。\n", "11:26消息" * 12 + "。",
+])
+def test_extractive_declines_ambiguous_unsafe_or_large_cuts(fragment):
+    tail = "保留的句子与该项争议无关，应当完整保留该句和所有未涉及的段落，不得删改。"
+    assert edit.omissions.omit({"a": {
+        "异议": [{"reason": "消息时间为11:26"}], "原段落": {"1": fragment + tail}
+    }}) is None

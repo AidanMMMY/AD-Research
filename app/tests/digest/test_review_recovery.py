@@ -307,3 +307,23 @@ def test_editor_guard_blocks_drift_or_lease_loss(morning):
     morning.redis.get.return_value = "different"
     with pytest.raises(correction.PatchError, match="lease_or_input_changed"):
         check()
+
+
+def test_rank_guard_distinguishes_model_pass_and_same_market_source(morning, monkeypatch):
+    monkeypatch.setenv("REPORT_KIMI_ENABLED", "0")
+    morning.ctx.watchlist = {"items": [{"code": "BRK.B.US", "score": {"rank_overall": 2}}]}
+    original = SimpleNamespace(
+        content_md="\n\n".join(
+            "## " + s.title + "\n\n" + (
+                "伯克希尔（BRK.B.US）榜单排名第5。" if s.key == "watchlist_lens" else "测试原文"
+            ) for s in SECTIONS
+        ),
+        summary_md="测试摘要",
+    )
+    verdict = review.review_daily(morning.ctx, original)
+    assert verdict["rank_conflicts"] == [{"code": "BRK.B.US", "stated": 5, "expected": 2}]
+    assert all(c["status"] == "pass" for c in verdict["checks"])
+    assert verdict["status"] == "held" and not kimi_review.approved(verdict)
+    for line in ("BRK.B.US 榜单排名第2", "PLTR.US 榜单排名第5", "BRK.B.US 行业排名第5",
+                 "AAPL.US 和 BRK.B.US 榜单排名第5"):
+        assert not review.rank_conflicts(morning.ctx, [("watchlist_lens", "", line)])

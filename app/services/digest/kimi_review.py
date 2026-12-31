@@ -257,7 +257,7 @@ def apply(dual, rows, issue):
 
 
 def approved(review):
-    if review.get("status") != "passed" or review.get("coverage_gap"):
+    if review.get("status") != "passed" or review.get("coverage_gap") or review.get("rank_conflicts"):
         return False
     if not enabled() and "third" not in review:
         return True

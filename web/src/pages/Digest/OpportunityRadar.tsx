@@ -47,7 +47,18 @@ function thirdConclusion(review: Review, key: string) {
   return rows[0];
 }
 
+function rankIssue(review: Review, key: string) {
+  return key === 'watchlist_lens' && !!review.rank_conflicts?.length;
+}
+
+function RankExplanation({review}: {review: Review}) {
+  if (!review.rank_conflicts?.length) return null;
+  return <p>榜单核对发现名次不符。{review.rank_conflicts.map(({code, stated, expected}) =>
+    `${code} 稿件第 ${stated} 名，本期同市场榜单第 ${expected} 名。`).join(' ')}</p>;
+}
+
 function itemSummary(review:Review, item:Check) {
+  if (rankIssue(review, item.key)) return '名次不符';
   if (!review.third || item.status !== 'pass') return checkLabel(item);
   const extra = thirdConclusion(review,item.key);
   if (!extra) return '第三审待核';
@@ -82,10 +93,12 @@ export function RadarVerdict({ review, item, scope, material }: { material?: Mat
   // A model objection is not an editorial correction of the report.
   const unclear = item === 'OVERVIEW' && !scope?.length;
   const extra = thirdConclusion(review, item);
-  const passed = check.status === 'pass' && (!review.third || extra?.status === 'pass');
-  const thirdIssue = check.status === 'pass' && !passed;
-  return <div className="radar-verdict" data-verdict={thirdIssue ? extra?.status ?? 'pending' : check.status}>
-    {!passed && <p><strong>{name} · {itemSummary(review,check)}</strong>{' '}
+  const rankMismatch = rankIssue(review, item);
+  const passed = !rankMismatch && check.status === 'pass' && (!review.third || extra?.status === 'pass');
+  const thirdIssue = !rankMismatch && check.status === 'pass' && !passed;
+  return <div className="radar-verdict" data-verdict={rankMismatch ? 'conflict' : thirdIssue ? extra?.status ?? 'pending' : check.status}>
+    {rankMismatch && <RankExplanation review={review} />}
+    {!passed && !rankMismatch && <p><strong>{name} · {itemSummary(review,check)}</strong>{' '}
       {unclear ? '旧版未单列主线材料，复核意见可能涉及其他主题。' : thirdIssue ? extra?.reason : '模型意见 · ' + check.reason}
     </p>}
     <details>
@@ -111,6 +124,7 @@ function jumpToCheck(key: string) {
 export function LocalReview({review, item}: {review?: Review; item?: string}) {
   if (!review || !item) return null;
   const c = checkedItem(review, item);
+  if (rankIssue(review, item)) return <RankExplanation review={review} />;
   if (!c || (c.status === 'pass' && (!review.third || thirdConclusion(review, item)?.status === 'pass'))) return null;
   return <RadarVerdict review={review} item={item} />;
 }
@@ -118,7 +132,7 @@ export function LocalReview({review, item}: {review?: Review; item?: string}) {
 export function ReviewTrail({review, index, material}:{material?:(key:string)=>Material|undefined; review?:Review; index?:Record<string,string>}) {
   if (!review || review.status === 'off') return null;
   const checks = review.checks || [];
-  const allPassed = (c: Check | undefined) => c?.status === 'pass' && (!review.third || thirdConclusion(review,c.key)?.status === 'pass');
+  const allPassed = (c: Check | undefined) => c?.status === 'pass' && !rankIssue(review, c.key) && (!review.third || thirdConclusion(review,c.key)?.status === 'pass');
   const passed = index
     ? Object.keys(index).filter(key => allPassed(checkedItem(review, key))).length
     : checks.filter(allPassed).length;
@@ -133,6 +147,7 @@ export function ReviewTrail({review, index, material}:{material?:(key:string)=>M
         ? ` · 已核对 ${review.completed} / ${review.total} 项，其中 ${passed} 项通过`
         : review.total ? ' · ' + passed + ' / ' + review.total + ' 项通过' : ''}
     </summary>
+    <RankExplanation review={review} />
     {review.recovery && <p>第 {review.recovery.batch} 批{review.recovery.stage==='review'?'稿件复核':'证据提取'}遇到
       {review.recovery.cause==='gateway'?'上游服务异常':'返回格式异常'}。
       {review.recovery.status==='validated'?'已用同一份材料补核，返回结构校验通过。':
@@ -159,7 +174,7 @@ export function ReviewTrail({review, index, material}:{material?:(key:string)=>M
       })}
     </div>}
     {!index && checks.map(c=><div key={c.key}>
-      <strong>{labels[c.key] || c.key} · {review.third ? itemSummary(review,c) : c.status==='pass'?'通过':c.status==='conflict'?'冲突':'证据不足'}</strong>
+      <strong>{labels[c.key] || c.key} · {review.third || rankIssue(review, c.key) ? itemSummary(review,c) : c.status==='pass'?'通过':c.status==='conflict'?'冲突':'证据不足'}</strong>
       <blockquote>{c.quote}</blockquote><p>初核 · {c.finding}</p><p>复核 · {c.reason}</p>
       <ThirdEvidence review={review} id={c.key}/>
       {material && checkedItem(review, c.key) && (() => {
