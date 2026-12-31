@@ -1,24 +1,42 @@
 """Small, explicit US equity pilot. No remote calls during page reads."""
 
+import json
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.us_calendar import is_closed
-from app.models.etf import ETFInfo
+from app.models.etf import ETFInfo, InstrumentDailyBar
 from app.schemas.etf import USProfile
 from app.services.venues import PILOT, SNAPSHOT, STOCKS, names
 
 NY = ZoneInfo("America/New_York")
 INSTRUMENTS = PILOT["instruments"]
 ADS = {code for code, item in INSTRUMENTS.items() if item["kind"] == "ADS"}
+REVIEW = json.loads(Path(__file__).with_name("us_profile_review.json").read_text())
+REVIEWED_AT = datetime.fromisoformat(REVIEW["reviewed_at"])
+CHECKS = REVIEW["checks"]
+CANDIDATES = REVIEW["candidates"]
 
 
 def eligible(code: str, now: datetime) -> dict:
     candidate = INSTRUMENTS.get(code)
+    if code in CANDIDATES:
+        if (
+            candidate
+            or code not in CHECKS
+            or CHECKS[code].get("hold")
+            or now < REVIEWED_AT
+            or REVIEW["directory"] != PILOT["as_of"]
+            or CANDIDATES[code]["kind"] != "COMMON"
+        ):
+            raise ValueError("candidate_not_cleared")
+        candidate = CANDIDATES[code]
     if not candidate or PILOT["files"] != SNAPSHOT["files"] or PILOT["as_of"] != SNAPSHOT["as_of"]:
         raise ValueError("unreviewed_directory")
     if candidate["kind"] == "COMMON":
@@ -67,6 +85,23 @@ def verify(code: str, q: dict, now: datetime) -> USProfile:
         # A consistency gate only. The stored cap is always the provider's direct value.
         if abs(shares * price / cap - 1) > 0.02:
             raise ValueError("basis_mismatch")
+        if code in CHECKS and now >= REVIEWED_AT:
+            check = CHECKS[code]
+            if (
+                check.get("hold")
+                or not date.fromisoformat(check["as_of"])
+                <= date.fromisoformat(check["filed"])
+                <= at.astimezone(NY).date()
+                or shares != check["shares"]
+            ):
+                raise ValueError("sec_shares_mismatch")
+            split = q.get("lastSplitDate")
+            if split is not None and (
+                type(split) is not int
+                or not 0 < split <= stamp
+                or datetime.fromtimestamp(split, UTC).date() >= date.fromisoformat(check["as_of"])
+            ):
+                raise ValueError("split_needs_review")
     return USProfile(
         source="yfinance",
         kind=row["kind"],
@@ -92,7 +127,7 @@ def _existing(code: str, row: ETFInfo | None) -> USProfile | None:
     old = USProfile.model_validate(row.us_profile) if row.us_profile else None
     if old and (
         old.kind != "COMMON"
-        or old.issuer != INSTRUMENTS[code]["name"]
+        or old.issuer != (INSTRUMENTS.get(code) or CANDIDATES[code])["name"]
         or old.quote_at.tzinfo is None
         or not old.market_cap_usd
     ):
@@ -105,6 +140,14 @@ def _existing(code: str, row: ETFInfo | None) -> USProfile | None:
 def plan_common(db: Session, now: datetime) -> dict:
     """Local evidence only. Exclude ADS and preserve a four-symbol manual batch."""
     codes = sorted(code for code, data in INSTRUMENTS.items() if data["kind"] == "COMMON")
+    held = {}
+    if now >= REVIEWED_AT:
+        for code in sorted(CANDIDATES):
+            check = CHECKS.get(code)
+            if not check or check.get("hold"):
+                held[code] = check["hold"] if check else "missing_evidence"
+            else:
+                codes.append(code)
     rows = {row.code: row for row in db.scalars(select(ETFInfo).where(ETFInfo.code.in_(codes)))}
     pending, blocked, quoted = [], [], {}
     for code in codes:
@@ -122,6 +165,7 @@ def plan_common(db: Session, now: datetime) -> dict:
         "directory_date": PILOT["as_of"],
         "reviewed_common": len(codes),
         "blocked": blocked,
+        "held": held,
         "quote_times": quoted,
         "missing": pending,
         "next_missing_batch": pending[:4],
@@ -131,14 +175,41 @@ def plan_common(db: Session, now: datetime) -> dict:
 CORE = ("AAPL.US", "MSFT.US", "NVDA.US", "TSLA.US")
 
 
-def rotating_batch(plan, day):
-    """Rotate a bounded sample even if an upstream identity remains mismatched."""
-    eligible_codes = (set(plan["missing"]) | set(plan["quote_times"])) - set(CORE)
-    codes = sorted(code for code in eligible_codes if INSTRUMENTS.get(code, {}).get("kind") == "COMMON")
-    if not codes:
+def rotating_batch(plan, day: date):
+    """Prioritize gaps. Allow one new entrant, protect stale incumbents and skip same-day work."""
+    if is_closed(day):
         return []
-    offset = (day.toordinal() * 4) % len(codes)
-    return (codes[offset:] + codes[:offset])[:4]
+    allowed = {code for code, item in INSTRUMENTS.items() if item["kind"] == "COMMON"} - set(CORE)
+    entrants = {code for code in CANDIDATES if code in CHECKS and not CHECKS[code].get("hold")}
+    stamps = plan["quote_times"]
+    missing = set(plan["missing"]) - stamps.keys()
+    start = REVIEWED_AT.astimezone(NY).date()
+    if day < start:
+        entrants.clear()
+    # Use trading sessions, not calendar days: Friday→Monday must not skip three turns.
+    turns = sum(not is_closed(start + timedelta(days=i)) for i in range((day - start).days))
+
+    def rotate(group):
+        codes = sorted(group)
+        offset = turns % len(codes) if codes else 0
+        return codes[offset:] + codes[:offset]
+
+    prior = {
+        c: datetime.fromisoformat(stamp).astimezone(NY)
+        for c, stamp in stamps.items()
+        if c in allowed | entrants
+    }
+    refresh = [c for c in sorted(prior, key=prior.get) if prior[c].date() < day]
+    stale = [c for c in refresh if (day - prior[c].date()).days >= 5]
+    reserve = int(bool(stale))
+    if stale:
+        # A permanently rejected oldest quote must not block every stale peer.
+        protected = stale[turns % len(stale)]
+        refresh.remove(protected)
+        refresh.insert(0, protected)
+    extra = rotate(missing & entrants)[:1]
+    batch = rotate(missing & allowed)[: 4 - reserve - len(extra)] + extra
+    return (batch + refresh)[:4]
 
 
 def apply_batch(
@@ -148,6 +219,7 @@ def apply_batch(
     *,
     admit_ads=False,
     observations: dict[str, datetime] | None = None,
+    rotation_day: date | None = None,
 ) -> dict:
     """Transactional, bounded and safe to repeat. Caller commits after all checks pass."""
     if not 1 <= len(quotes) <= (3 if admit_ads else 4):
@@ -193,10 +265,34 @@ def apply_batch(
             result[code] = "admitted_ads_no_cap"
             continue
         old = _existing(code, row)
-        if old and profile.quote_at <= old.quote_at:
+        snapshot = profile.model_dump(mode="json")
+        checked = code in CHECKS and profile.observed_at >= REVIEWED_AT
+        local_quote = profile.quote_at.astimezone(NY)
+        if rotation_day:
+            if local_quote.date() != rotation_day:
+                raise ValueError("wrong_quote_session")
+            if not time(9, 30) <= local_quote.time() <= time(16, 5):
+                raise ValueError("outside_regular_quote")
+        if old and (
+            profile.quote_at <= old.quote_at
+            or (rotation_day and old.quote_at.astimezone(NY).date() >= rotation_day)
+        ):
             result[code] = "no_newer_quote"
             continue
-        row.us_profile = profile.model_dump(mode="json")
+        if checked:
+            bar = db.get(InstrumentDailyBar, (code, local_quote.date()))
+            if (
+                not bar
+                or bar.is_synthetic
+                or not bar.close
+                or not math.isfinite(bar.close)
+                or bar.close <= 0
+            ):
+                raise ValueError("missing_daily_close")
+            if abs(Decimal(str(bar.close)) - Decimal(str(profile.price_usd))) >= Decimal("0.005"):
+                raise ValueError("close_conflict")
+            snapshot["sec_check"] = CHECKS[code]
+        row.us_profile = snapshot
         row.market_cap = profile.market_cap_usd
-        result[code] = "updated"
+        result[code] = ("refreshed" if old else "created") if rotation_day else "updated"
     return result

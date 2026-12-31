@@ -1761,7 +1761,7 @@ def run_us_profile_pilot():
 
 @record_etl("us_profile_rotation")
 def run_us_profile_rotation():
-    from app.scripts.us_profile import refresh
+    from app.scripts.us_profile import refresh_rotation
     from app.services.us_profile import NY, is_closed, plan_common, rotating_batch
 
     now = datetime.now(UTC)
@@ -1776,8 +1776,7 @@ def run_us_profile_rotation():
         batch = rotating_batch(plan, day)
         if not batch:
             return {"skipped": True, "skip_reason": "no_verified_candidates"}
-        outcomes = refresh(batch, apply=True)
-        return {"written": list(outcomes.values()).count("updated"), "per_source": outcomes}
+        return refresh_rotation(batch, day)
 
 
 def run_discovery_weekly():

@@ -1,0 +1,106 @@
+{
+  "reviewed_at": "2026-12-31T06:31:00Z",
+  "directory": "2026-12-24",
+  "candidates": {
+    "EBAY.US": {
+      "kind": "COMMON",
+      "name": "eBay Inc.",
+      "venue": "NASDAQ",
+      "security": "eBay Inc. - Common Stock"
+    },
+    "KLAC.US": {
+      "kind": "COMMON",
+      "name": "KLA Corporation",
+      "venue": "NASDAQ",
+      "security": "KLA Corporation  - Common Stock"
+    },
+    "ABT.US": {
+      "kind": "COMMON",
+      "name": "Abbott Laboratories",
+      "venue": "NYSE",
+      "security": "Abbott Laboratories Common Stock"
+    },
+    "CVX.US": {
+      "kind": "COMMON",
+      "name": "Chevron Corporation",
+      "venue": "NYSE",
+      "security": "Chevron Corporation Common Stock"
+    }
+  },
+  "checks": {
+    "MU.US": {
+      "cik": "0000723125",
+      "as_of": "2026-12-10",
+      "filed": "2026-12-18",
+      "shares": 1130655076,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/723125/000072312526000044/mu-20261203.htm"
+    },
+    "NFLX.US": {
+      "cik": "0001065280",
+      "as_of": "2026-09-30",
+      "filed": "2026-10-21",
+      "shares": 4106325903,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/1065280/000106528026000291/nflx-20260930.htm"
+    },
+    "PEP.US": {
+      "cik": "0000077476",
+      "as_of": "2026-10-01",
+      "filed": "2026-10-08",
+      "shares": 1362741092,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/77476/000007747626000048/pep-20260905.htm"
+    },
+    "QCOM.US": {
+      "cik": "0000804328",
+      "as_of": "2026-11-02",
+      "filed": "2026-11-04",
+      "shares": 1070000000,
+      "precision": 1000000,
+      "url": "https://www.sec.gov/Archives/edgar/data/804328/000080432826000128/qcom-20260927.htm"
+    },
+    "WMT.US": {
+      "cik": "0000104169",
+      "as_of": "2026-11-25",
+      "filed": "2026-11-30",
+      "shares": 7918469898,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/104169/000010416926000174/wmt-20261031.htm"
+    },
+    "ABT.US": {
+      "cik": "0000001800",
+      "as_of": "2026-09-30",
+      "filed": "2026-11-04",
+      "shares": 1731941601,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/1800/000162828026070154/abt-20260930.htm",
+      "hold": "close_conflict"
+    },
+    "CVX.US": {
+      "cik": "0000093410",
+      "as_of": "2026-09-30",
+      "filed": "2026-11-05",
+      "shares": 1965421686,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/93410/000009341026000200/cvx-20260930.htm",
+      "hold": "shares_conflict"
+    },
+    "EBAY.US": {
+      "cik": "0001065088",
+      "as_of": "2026-10-23",
+      "filed": "2026-10-29",
+      "shares": 439000000,
+      "precision": 1000000,
+      "url": "https://www.sec.gov/Archives/edgar/data/1065088/000106508826000212/ebay-20260930.htm"
+    },
+    "KLAC.US": {
+      "cik": "0000319201",
+      "as_of": "2026-10-26",
+      "filed": "2026-10-29",
+      "shares": 1302962435,
+      "precision": 1,
+      "url": "https://www.sec.gov/Archives/edgar/data/319201/000031920126000034/klac-20260930.htm"
+    }
+  }
+}
