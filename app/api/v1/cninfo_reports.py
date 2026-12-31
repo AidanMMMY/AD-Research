@@ -6,6 +6,7 @@ Authenticated endpoints:
     GET    /cninfo-reports/coverage              — coverage summary
     GET    /cninfo-reports/changes               — compare two fiscal periods
     GET    /cninfo-reports/peers                 — audited annual comparison
+    GET    /cninfo-reports/peers/liquor-updates  — public filing leads for the liquor cohort
     GET    /cninfo-reports/{id}/evidence         — indexed search
     GET    /cninfo-reports/{id}                  — single report + preview
     GET    /cninfo-reports/{id}/download         — admin-only PDF download
@@ -106,6 +107,14 @@ def filing_peers(db: Session = Depends(get_db), cohort: Literal["liquor","auto"]
     from app.services.filing_peers import peer_snapshot
 
     return peer_snapshot(db, cohort)
+
+
+@router.get("/peers/liquor-updates")
+def get_liquor_updates(db: Session = Depends(get_db)):
+    """Refresh public evidence only. No case, user data or private verdicts."""
+    from app.services.liquor_updates import liquor_updates
+
+    return liquor_updates(db)
 
 
 @router.get("/{report_id}", response_model=CninfoReportDetail)

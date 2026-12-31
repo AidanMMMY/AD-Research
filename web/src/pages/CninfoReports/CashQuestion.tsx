@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import LiquorUpdates from './LiquorUpdates';
 import type { Issuer } from './PeerComparison';
 import { evidence, flows, type Pair } from './liquorEvidence';
 
@@ -63,6 +64,7 @@ export default function CashQuestion({companies,asOf}:{companies:Issuer[];asOf:s
         <p>回款放慢 · 未知。下期按同一合并范围同比核对销售收现、营收、应收与合同负债。若收入稳定、收现下降且应收上升，支持这一假设。若收现恢复、应收未增而经营付现增加，优先核查采购与税费节奏。</p>
         <p>在研究跟踪中确认保存后，按披露日追加证据与页码，保留原判断。资料不足时选择「证据不足」。</p>
       </details>
+      <LiquorUpdates/>
     </>}
   </section>;
 }

@@ -1,0 +1,40 @@
+.liquor-updates {
+  min-width: 0;
+  border-block-start: 1px solid var(--border-default);
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  container: liquor / inline-size;
+  font-variant-numeric: tabular-nums;
+}
+
+.liquor-updates button, .liquor-updates summary {
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+}
+
+.liquor-updates button:hover, .liquor-updates summary:hover { text-decoration: underline; }
+.liquor-updates .lq-trigger { display: flex; justify-content: space-between; width: 100%; padding-block: 12px; font-weight: 600; }
+.liquor-updates p { margin: 5px 0 12px; color: var(--text-secondary); font-size: 14px; }
+.liquor-updates small { display: block; color: var(--text-secondary); font-size: 13px; }
+.liquor-updates .lq-status { color: var(--text-primary); display: flex; gap: 4px 16px; flex-wrap: wrap; }
+.lq-grid { display: grid; gap: 8px 24px; }
+.lq-grid > div { min-width: 0; }
+.lq-comparison, .lq-leads > div { border-top: 1px solid var(--border-default); padding-block: 12px; }
+.lq-comparison dl { margin: 8px 0; }
+.lq-comparison dl div { display: flex; justify-content: space-between; gap: 5px; }
+.lq-comparison dd { margin: 0; color: var(--text-primary); }
+.lq-comparison dl div:last-child { font-weight: 620; }
+.lq-comparison details p { margin-block: 8px; }
+.lq-leads a { color: var(--text-primary); }
+.liquor-updates :is(a,button,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@container liquor (width >= 860px) {
+  .lq-grid:has(> div:nth-child(3)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .lq-grid > div:only-child { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; }
+}
