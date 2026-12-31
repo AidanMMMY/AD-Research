@@ -2,14 +2,17 @@
 
 import asyncio
 import logging
+import re
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import httpx
 
 from app.services.news.normalizer import _FUTURE_TOLERANCE
 from app.services.news.rss_backoff import defer
+from app.services.news.source_reading import mark_program_notes
+from app.services.news.sources.edu_batch import _youtube_descriptions_to_summary
 from app.services.news.sources.rss_common import parse_rss_items
 
 logger = logging.getLogger(__name__)
@@ -31,8 +34,14 @@ async def poll_feeds(crawler, client, decode):
                 continue
             response = await client.get(feed.url)
             response.raise_for_status()
+            xml = decode(response)
+            if source.startswith("yt_") and feed.url.startswith("https://www.youtube.com/feeds/"):
+                xml = _youtube_descriptions_to_summary(xml)
             rows = parse_rss_items(
-                decode(response),
+                xml,
+                # Only Yesky has a checked Chinese local clock. An explicit RSS
+                # offset still wins, and an absent date remains inadmissible.
+                default_tz=timezone(timedelta(hours=8)) if source == "cn_yesky_news" else UTC,
                 source=source,
                 market=feed.market,
                 language=feed.language,
@@ -48,6 +57,15 @@ async def poll_feeds(crawler, client, decode):
             if len(dated) != len(rows):
                 counts["future"] += len(rows) - len(dated)
             rows = dated
+            for row in rows:
+                # Keep the source-native ID (including //) for idempotent replay.
+                if source == "cn_yesky_news" and re.fullmatch(
+                    r"//news[.]yesky[.]com/[a-zA-Z0-9_/-]+[.]shtml", row.url
+                ):
+                    row.url = "https:" + row.url
+                    counts["resolved_relative_url"] += 1
+                if mark_program_notes(row):
+                    counts["program_notes" if row.body else "program_link"] += 1
             if rows:
                 result.update(status="candidates", candidates=len(rows))
                 articles.extend(rows)

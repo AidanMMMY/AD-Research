@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
+from app.services.news.source_reading import rejected_page
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
 
@@ -1085,6 +1086,8 @@ class ContentFetcher:
                                error="article not found")
         if article.source in LINK_ONLY_SOURCES:
             return FetchResult(success=False, content=None, cached=False, error="请前往原文阅读")
+        if isinstance(article.engagement, dict) and article.engagement.get("feed_only_reason"):
+            return FetchResult(False, article.body, False, error="仅有来源说明或摘录，请前往原文阅读")
         if not article.url:
             return FetchResult(success=False, content=None, cached=False,
                                error="article has no url")
@@ -1233,6 +1236,18 @@ class ContentFetcher:
         cleaned = convert_article_text_fields(
             {"full_content": cleaned}, language=article.language
         )["full_content"]
+
+        # A template or shorter publisher preview is not a flash. Preserve
+        # any earlier body and do not queue another attempt for this page.
+        if reason := rejected_page(article, cleaned):
+            if not article.full_content and (article.engagement is None or isinstance(article.engagement, dict)):
+                article.engagement = {**(article.engagement or {}), "feed_only_reason": reason}
+                try:
+                    self.db.commit()
+                except Exception:
+                    self.db.rollback()
+                    raise
+            return FetchResult(False, article.body, False, error="保留来源摘录，网页未提供可用正文")
 
         # 4) Validate the cleaned body.
         # 4a) Flash-news confirmation (2026-07-29): 快讯 items are
