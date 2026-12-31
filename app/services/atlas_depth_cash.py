@@ -174,6 +174,16 @@ def cash(pages, year, period):
             raise ValueError("ambiguous_" + field)
         if match.start() < len(first) < match.end():
             raise ValueError("split_row")
+        # The compact representation locates the row, but cannot distinguish
+        # a note number from the first digit of a value. Require two intact
+        # amount tokens on the original page and an unambiguous end of row.
+        page = pages[start + int(match.start() >= len(first))]
+        spaced_label = r"\s*".join(label)
+        columns = re.findall(
+            spaced_label + rf"\s+({_AMOUNT})\s+({_AMOUNT})(?=\s*(?:[一-鿿]|\Z))", page
+        )
+        if columns != [match.groups()]:
+            raise ValueError("cash_columns_" + field)
         cells[field] = list(match.groups())
         offset = match.end()
     cells["end"] = start + 1 + int(offset > len(first))
