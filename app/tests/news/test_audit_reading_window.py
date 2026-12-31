@@ -193,3 +193,40 @@ def test_subsets_ignore_old_missing_and_inconsistent_counters():
         assert data[k]["local_stored_with_dateline"] == 1
         assert data[k]["local_stored_with_dateline_denominator"] == 3
     assert data["retrieval"]["local_stored"] == 7
+
+
+def test_window_counts_skip_legacy_unpaced_unfinished_and_conflicting_runs():
+    current = {
+        "candidates_seen": 1000,
+        "candidates_selected": 50,
+        "selected_beyond_first": 30,
+        "stored_beyond_first": 0,
+        "processed": 35,
+        "stored": 0,
+        "deferred_host": 15,
+    }
+
+    def row(values, when=A):
+        return ("news_full_content_10m", when, {"per_source": {"scheduled": values}})
+
+    receipts = [
+        row({"processed": 50, "stored": 26}),
+        row(dict.fromkeys(current, 0) | {"processed": 20, "stored": 9}),
+        row(current, None),
+        row(current | {"stored_beyond_first": True}),
+        row(current | {"stored": 21}),
+        row(current | {"stored_beyond_first": 2, "stored": 1}),
+        row(current | {"selected_beyond_first": 51}),
+    ]
+    assert "retrieval_windows" not in jobs(receipts, B)
+    receipts.extend([row(current), row(current | {"stored": 10, "stored_beyond_first": 6})])
+    assert jobs(receipts, B)["retrieval_windows"] == {
+        "batches": 2,
+        "scanned": 2000,
+        "selected": 100,
+        "processed": 70,
+        "selected_first": 40,
+        "stored_first": 4,
+        "selected_beyond_first": 60,
+        "stored_beyond_first": 6,
+    }

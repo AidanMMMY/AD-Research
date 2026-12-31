@@ -85,6 +85,14 @@ _RETRIEVAL = (
     "local_stored",
     "local_stored_with_dateline",
     "body_probe_candidate",
+    "body_probe_absent",
+    "body_probe_restricted",
+    "body_probe_skipped",
+    "body_probe_unusable",
+    "body_probe_mismatch",
+    "body_probe_error",
+    "deferred_retry",
+    "deferred_host",
     "deferred_pause",
 )
 
@@ -195,6 +203,25 @@ def _numeric_overlap(batch):
     }
 
 
+def _lookahead(data):
+    """Keep old and unpaced runs out of both sides of the extra-window yield."""
+    keys = ("candidates_seen", "candidates_selected", "selected_beyond_first",
+            "stored_beyond_first", "processed", "stored")
+    values = _counts(data, keys)
+    if len(values) != len(keys):
+        return {}
+    seen, selected, extra, written, processed, stored = (values[k] for k in keys)
+    if not (written <= extra <= selected <= seen and written <= stored <= processed <= selected):
+        return {}
+    if stored - written > selected - extra:
+        return {}
+    return {
+        "batches": 1, "scanned": seen, "selected": selected, "processed": processed,
+        "selected_first": selected - extra, "stored_first": stored - written,
+        "selected_beyond_first": extra, "stored_beyond_first": written,
+    }
+
+
 def jobs(rows, end):
     results = defaultdict(Counter)
     for name, stop, data in rows:
@@ -207,6 +234,9 @@ def jobs(rows, end):
         detail = detail if isinstance(detail, dict) else {}
         if tag == "retrieval":
             selected = _counts(detail.get("scheduled"), _RETRIEVAL)
+            window = _lookahead(detail.get("scheduled"))
+            if window:
+                results["retrieval_windows"].update(window)
             sources = detail.get("article_sources")
             if isinstance(sources, dict):
                 for source, metrics in sources.items():
