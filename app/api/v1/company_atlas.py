@@ -1,6 +1,7 @@
 """Public market evidence inside the existing authenticated instrument workspace."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import text
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.models.etf import ETFInfo
-from app.services.atlas_depth import depth
+from app.services.atlas_evolution import disclosures
 from app.services.atlas_profiles import eligible, profile
 from app.services.atlas_signals import signals
 
@@ -17,7 +18,9 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 @router.get("/{code}")
-def read_atlas(code: str, response: Response, db: Session = Depends(get_db)) -> dict:
+def read_atlas(
+    code: str, response: Response, db: Session = Depends(get_db), timeline_at: date | None = None
+) -> dict:
     response.headers["Cache-Control"] = "private, no-store"
     item = db.get(ETFInfo, code) if len(code) <= 20 else None
     if (
@@ -28,8 +31,28 @@ def read_atlas(code: str, response: Response, db: Session = Depends(get_db)) -> 
     ):
         raise HTTPException(status_code=404, detail="该标的不在公司百科范围内")
     cn = item.market == "A股"
+    now = datetime.now(UTC)
+    local = now.astimezone(ZoneInfo("Asia/Shanghai"))
+    if timeline_at and not date(1990, 1, 1) <= timeline_at <= local.date():
+        raise HTTPException(status_code=422, detail="请选择北京时间今天或更早的日期")
+    cutoff = (
+        min(local, datetime.combine(timeline_at, time.max, local.tzinfo)) if timeline_at else local
+    )
+    filings, timeline = disclosures(db, code, cutoff, historical=timeline_at is not None)
+    if timeline_at:
+        # Never combine current leads, classifications or verified facts with a past view.
+        return {
+            "code": code,
+            "as_of": now,
+            "timeline": timeline,
+            "depth": [],
+            "signals": [],
+            "business": None,
+            "industry": None,
+            "sector": None,
+            "listed": None,
+        }
     business = profile(code, item.name)
-    filings = depth(db, code)
     # An uncommon ticker or a busy symbol must not stall the whole company page.
     leads = []
     state = "ok"
@@ -55,5 +78,6 @@ def read_atlas(code: str, response: Response, db: Session = Depends(get_db)) -> 
         "depth": filings,
         "signals": leads,
         "signals_status": state,
-        "as_of": datetime.now(UTC),
+        "timeline": timeline,
+        "as_of": now,
     }

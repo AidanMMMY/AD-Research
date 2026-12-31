@@ -95,7 +95,7 @@ def _annual_version(row, year: int) -> bool:
     return (
         "英文" not in title
         and bool(re.search("(?<!半)(?:年报|年度报告|年度财务报告)", title))
-        and bool(REVISION.search(title) or re.search("取消|撤销|作废|重述", title))
+        and bool(REVISION.search(title) or re.search("取消|撤销|撤回|作废|重述", title))
         and (str(year) in title or not re.search(r"(?:19|20)[0-9]{2}年", title))
     )
 
@@ -138,7 +138,7 @@ def _reviewed(sample, url):
     }
 
 
-def _catalogue(db: Session, code: str, *, versions: bool):
+def _catalogue(db: Session, code: str, *, versions: bool, cutoff: datetime | None = None):
     stmt = (
         select(
             Report.id,
@@ -148,6 +148,10 @@ def _catalogue(db: Session, code: str, *, versions: bool):
             Report.announcement_id,
             Report.announcement_title,
             Report.announcement_time,
+            Report.created_at,
+            Report.updated_at,
+            Report.extracted_at,
+            Report.extraction_status,
             Report.adjunct_url,
             Report.source,
             Report.is_periodic,
@@ -161,6 +165,8 @@ def _catalogue(db: Session, code: str, *, versions: bool):
         .where(Report.ts_code == code, Report.announcement_time <= datetime.now(_CN))
         .order_by(Report.announcement_time.desc(), Report.id.desc())
     )
+    if cutoff is not None:
+        stmt = stmt.where(Report.announcement_time <= cutoff, Report.created_at <= cutoff)
     if not versions:
         stmt = stmt.where(Report.is_periodic.is_(True)).limit(3)
     else:
@@ -168,9 +174,10 @@ def _catalogue(db: Session, code: str, *, versions: bool):
     return db.execute(stmt).all()
 
 
-def _cn(db: Session, code: str) -> list[dict]:
+def _cn(db: Session, code: str, *, rows=None) -> list[dict]:
     sample = _VERIFIED.get(code) or atlas_depth_cash.EXTRA_ANNUAL.get(code)
-    rows = _catalogue(db, code, versions=bool(sample))
+    if rows is None:
+        rows = _catalogue(db, code, versions=bool(sample))
     original = _original(rows, sample)
     items = []
     if original:

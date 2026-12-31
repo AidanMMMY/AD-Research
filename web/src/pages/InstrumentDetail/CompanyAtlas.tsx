@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useLocation } from 'react-router-dom';
-import { getCompanyAtlas } from '@/api/atlas';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { getCompanyAtlas, type DisclosureTimeline } from '@/api/atlas';
 import { SOURCE_LABELS } from '@/components/NewsCard';
 import QueryFailure from '@/components/QueryFailure';
-import { formatDateTime } from '@/utils/datetime';
+import { formatDateTime, formatDateTimeSeconds } from '@/utils/datetime';
 import { useRadarReturn } from '../Digest/useRadarReturn';
 import './atlas.css';
 
@@ -36,18 +36,100 @@ function BusinessText({ text }: { text: string }) {
   </>;
 }
 
+type Milestone = DisclosureTimeline['events'][number];
+
+function Disclosure({ event }: { event: Milestone }) {
+  const source = /^https:\/\/static\.cninfo\.com\.cn\/finalpage\/\d{4}-\d{2}-\d{2}\/\d+\.pdf(?:#page=\d+)?$/i;
+  const revision = event.edition === 'revision';
+  return <li>
+    <time dateTime={event.published}>{event.published}</time>
+    <div>
+      <strong>{event.period || event.title || '仅存登记时点'}</strong>
+      {revision && <span className="atlas-revision">修订或更正</span>}
+      {event.fact && <p>{event.fact}</p>}
+    </div>
+    <details>
+      <summary>入库 {formatDateTime(event.recorded_at, 'YYYY-MM-DD')}</summary>
+      <div className="atlas-note">
+        {event.title && <span>{event.title}</span>}
+        <span>巨潮公告 {event.announcement}</span>
+        <span>首次入库 {formatDateTimeSeconds(event.recorded_at)}</span>
+        <span>目录最早可查日 {event.available_on}（按披露和入库推算）</span>
+        {event.edition === 'unknown' ? <span>未留存当时版本，无法反查正文。</span> :
+          <span>{event.extracted_at ? '记录提取时间 ' + formatDateTimeSeconds(event.extracted_at) : '提取时间未核实'}</span>}
+      </div>
+    </details>
+    <div className="atlas-docs">
+      {event.pages.map(page => source.test(page.url) &&
+        <a key={page.url} href={page.url} target="_blank" rel="noopener noreferrer">{page.label} ↗</a>)}
+      {!event.pages.length && (event.url && source.test(event.url)
+        ? <a href={event.url} target="_blank" rel="noopener noreferrer"
+            aria-label={`查看巨潮公告 ${event.announcement}`}>查看公告 ↗</a>
+        : <span>版本待核</span>)}
+    </div>
+  </li>;
+}
+
+function Timeline({ data, today, onChange }: {
+  data: DisclosureTimeline; today: string; onChange: (day: string) => void;
+}) {
+  const end = formatDateTime(data.as_of, 'YYYY-MM-DD');
+  const count = data.historical ? data.events.length : 3;
+  return <section className="atlas-timeline" aria-label="公司演变时间线">
+    <header>
+      <h2>公司演变 <span>定期披露 · 试点</span></h2>
+      <form onSubmit={e => {
+        e.preventDefault();
+        onChange(String(new FormData(e.currentTarget).get('day')));
+      }}>
+        <input type="date" name="day" aria-label="时间线回看日期" min="1990-01-01" max={today} defaultValue={end} required />
+        <button type="submit">按日回看</button>
+        {data.historical && <button type="button" onClick={() => onChange('')}>返回当前</button>}
+      </form>
+    </header>
+    {data.historical && <p className="atlas-asof">仅回看截至 {formatDateTimeSeconds(data.as_of)} 的目录。页首行情仍为当前数据。</p>}
+    <p className="atlas-note">巨潮 · {data.start} 至 {end} · 北京时间。按披露日倒序，同日不分先后。展开入库日期核对时间与版本。</p>
+    {data.events.length ? <>
+      <ol>{data.events.slice(0, count).map(event => <Disclosure key={event.announcement} event={event} />)}</ol>
+      {data.events.length > count && <details className="atlas-older">
+        <summary>更早披露 · {data.events.length - count} 份</summary>
+        <ol>{data.events.slice(count).map(event => <Disclosure key={event.announcement} event={event} />)}</ol>
+      </details>}
+    </> : <p className="atlas-note">所选时段内，尚无同时满足已披露和已入库条件的记录。</p>}
+    {data.limited && <p className="atlas-note">目录超出本次核对范围，仅列部分披露。</p>}
+  </section>;
+}
+
 export default function CompanyAtlas({ code }: { code: string }) {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const day = params.get('timeline_at') || '';
+  function changeDay(value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set('timeline_at', value);
+    else next.delete('timeline_at');
+    setParams(next, { replace: true, state, preventScrollReset: true });
+  }
   const query = useQuery({
-    queryKey: ['company-atlas', code],
-    queryFn: ({ signal }) => getCompanyAtlas(code, signal),
+    queryKey: ['company-atlas', code, day],
+    queryFn: ({ signal }) => getCompanyAtlas(code, signal, day),
     staleTime: 60_000,
     retry: false,
   });
   const data = query.data;
   const { root, remember } = useRadarReturn(data ? 'atlas-' + code : undefined);
-  if (query.isError) return <QueryFailure subject="公司百科" retry={query.refetch} />;
+  if (query.isError) return <>
+    <QueryFailure subject={day ? '披露时间线' : '公司百科'} retry={query.refetch} />
+    {day && <button className="atlas-reset" onClick={() => changeDay('')}>返回当前</button>}
+  </>;
   if (!data) return <p role="status">正在读取公司资料与披露…</p>;
+
+  const timeline = data.timeline && <Timeline key={code + day} data={data.timeline}
+    today={formatDateTime(data.as_of, 'YYYY-MM-DD')} onChange={changeDay} />;
+  if (day) return <div className="company-atlas" ref={root}>
+    {timeline || <><p>该标的暂无可回看的披露时间线。</p>
+      <button className="atlas-reset" onClick={() => changeDay('')}>返回当前</button></>}
+  </div>;
 
   const { business, depth, signals } = data;
   const publicLead = business?.label.startsWith('Wikidata');
@@ -62,6 +144,7 @@ export default function CompanyAtlas({ code }: { code: string }) {
       {data.listed && <span>上市日 <b>{data.listed}</b></span>}
       <span>查询时间 <time dateTime={data.as_of}>{formatDateTime(data.as_of)}</time> 北京时间</span>
     </header>
+    {timeline}
     <div className="atlas-columns">
       <div>
         <section className="atlas-business" aria-label={businessHeading}>
