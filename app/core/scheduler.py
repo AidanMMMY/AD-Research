@@ -2633,8 +2633,19 @@ def init_scheduler():
     )
 
     from app.scheduler_jobs.ashare_archive import register as register_ashare_archive
+    from app.scheduler_jobs.metals import run_metal_close
 
     register_ashare_archive(scheduler)
+    scheduler.add_job(
+        run_metal_close,
+        trigger=CronTrigger(day_of_week="mon-fri", hour=17, minute=17, timezone="Asia/Shanghai"),
+        id="shfe_metal_close",
+        name="沪铝沪铜月合约与仓单核对",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=120,
+    )
 
     # ── ETF Holdings Quarterly (Phase 9b) ──
     # Three cron jobs in the seasonal disclosure windows (Q1 / mid-year /

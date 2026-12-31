@@ -8,6 +8,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { ComputeUpdates } from '@/components/AITransmission/Updates';
 import LiquorUpdates from '../CninfoReports/LiquorUpdates';
 import { aiDraft, aiReference, trialPath } from '@/components/AITransmission/evidence';
+import { commodityDraft, commodityReference, original } from '@/components/commodityEvidence';
 import { deskKey, fetchDesk, saveDesk, type Invitation, type Selection, type ResearchCase, type Verdict } from '@/api/researchDesk';
 import PageShell from '@/components/PageShell';
 import PageHeader from '@/components/PageHeader';
@@ -46,6 +47,7 @@ function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (
   const report = item.filing;
   const symbol = encodeURIComponent(item.symbol);
   const latest = item.reviews[0];
+  const metal = commodityReference(item.symbol, item.thesis);
   const follow = !item.target && !item.archived;
   const context = deskSelection(item.id, item.symbol, view);
   return <article className="rd-card">
@@ -58,10 +60,18 @@ function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (
     <div className="rd-body" data-archived={item.archived && !latest}>
       <div>
         <small>原始判断 · {item.created_on}</small>
-        <RecordText heading symbol={item.symbol} text={item.thesis} />
+        <RecordText heading symbol={item.symbol} text={metal ? item.thesis.slice(0, -metal.citation.length).trimEnd() : item.thesis} />
+        {metal && <small>{metal.citation}</small>}
         {item.target && <Excerpt source={item.target} label="经营目标" />}
         <div className="rd-contrary"><small>什么会改变我的判断</small><p>{item.contrary}</p></div>
         <RecordLinks symbol={item.symbol} text={item.thesis} />
+        {metal && <div className="rd-record-links rd-actions">
+          {metal.filings.flatMap(f => f.evidence.map(e =>
+            <a key={f.id + '/' + e.page} href={original(f, e.page)} target="_blank" rel="noreferrer">
+              {f.period} · {e.topic} 第 {e.page} 页 ↗
+            </a>))}
+          <Link to={metal.link}>回看当期商品研究 →</Link>
+        </div>}
       </div>
       {(!item.archived || latest) && <aside>
         {latest ? <div className="rd-last">
@@ -124,7 +134,7 @@ function DuePicker({today, review = false}: {today: string; review?: boolean}) {
 export default function ResearchDesk() {
   const [params] = useSearchParams();
   const owner = useAuthStore(s => [s.user?.id,s.session].join('/'));
-  return <DeskWorkspace owner={owner} key={[owner,params.get('symbol'), params.get('report'), params.get('track'), params.get('question'), params.getAll('aiAsOf')].join(':')} />;
+  return <DeskWorkspace owner={owner} key={[owner,params.get('symbol'), params.get('report'), params.get('track'), params.get('question'), params.getAll('aiAsOf'), params.has('metalAsOf') ? params.toString() : ''].join(':')} />;
 }
 
 function DeskWorkspace({owner}:{owner:string}) {
@@ -144,13 +154,14 @@ function DeskWorkspace({owner}:{owner:string}) {
   const {state} = useLocation();
   const navigate = useNavigate();
   const fromAI = aiDraft(symbol, params);
+  const fromMetal = commodityDraft(symbol, params);
   const aiOrigin = fromAI && trialPath(fromAI.day, state?.aiFrom);
-  const fixedIssuer = !!fromLiquor || !!fromAI;
+  const fixedIssuer = !!fromLiquor || !!fromAI || !!fromMetal;
   const [excerpt] = useState(()=>fixedIssuer || params.get('track') === '1' ? undefined :
     readExcerpt(focused ? params.get('case_code') || '' : symbol, focused, state));
   const [dialog, setDialog] = useState<Dialog | null | undefined>(() => symbol
     ? {kind:'new', excerpt, starter:fromLiquor
-      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : fromAI} : (focused && excerpt ? undefined : null));
+      ? {...liquorQuestion,thesis:liquorQuestion.thesis+'\n'+fromLiquor} : fromAI ?? fromMetal} : (focused && excerpt ? undefined : null));
   const [ticker, setTicker] = useState(symbol);
   const [tracking, setTracking] = useState(params.get('track') === '1');
   const [selection, select] = useState<Selection | null>(null);
@@ -187,8 +198,9 @@ function DeskWorkspace({owner}:{owner:string}) {
   }, [focused, query.data, search]);
   const close = () => {
     setDialog(null);
-    if (aiOrigin && dialog?.kind === 'new') {
-      navigate(aiOrigin, {replace:true});
+    const origin = aiOrigin ?? fromMetal?.link;
+    if (origin && dialog?.kind === 'new') {
+      navigate(origin, {replace:true});
       return;
     }
     if (symbol) setParams({}, {replace:true});
@@ -222,7 +234,8 @@ function DeskWorkspace({owner}:{owner:string}) {
     select(null);
     mutation.reset();
     setVerdict(next.kind === 'review' && (cashReference(next.item.symbol, next.item.thesis) ||
-      aiReference(next.item.symbol, next.item.thesis)) ? 'uncertain' : 'keep');
+      aiReference(next.item.symbol, next.item.thesis) ||
+      commodityReference(next.item.symbol, next.item.thesis)) ? 'uncertain' : 'keep');
     setDialog(next);
   };
   if (query.isError) return <PageShell className="rf-work"><QueryFailure subject="研究跟踪" retry={query.refetch} /></PageShell>;
@@ -360,6 +373,8 @@ function DeskWorkspace({owner}:{owner:string}) {
             <Link to={cashQuestionPath(symbol)} target="_blank" rel="noreferrer">另开三家年报证据 ↗</Link></small>}
           {aiOrigin && <small>保留末行出处可回查当期外部原件。请按披露日期自行追加核对记录。{' '}
             <Link to={aiOrigin} target="_blank" rel="noreferrer">另开产业链证据 ↗</Link></small>}
+          {fromMetal && <small>保留末行出处可回查当期原件。{' '}
+            <Link to={fromMetal.link} target="_blank" rel="noreferrer">另开商品研究 ↗</Link></small>}
           {dialog.excerpt && <AttachedExcerpt text={dialog.excerpt}/>}
           <label htmlFor="rd-symbol">标的代码<Input readOnly={fixedIssuer || !!dialog.excerpt} value={ticker} onChange={e => {
             setTicker(e.target.value.toUpperCase().trim()); setInitialReport(undefined); select(null);

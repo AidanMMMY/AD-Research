@@ -48,6 +48,7 @@ from app.api.v1 import (
     live_trading,
     macro,
     market_data,
+    metal,
     microstructure,
     news,
     notifications,
@@ -372,6 +373,9 @@ app.include_router(
     futures.router,
     prefix=f"{settings.api_v1_prefix}/futures",
     tags=["Futures"],
+)
+app.include_router(
+    metal.router, prefix=f"{settings.api_v1_prefix}/futures", tags=["Futures"]
 )
 app.include_router(
     macro.router,

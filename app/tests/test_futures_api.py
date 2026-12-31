@@ -394,3 +394,108 @@ def test_leaderboard_filters_by_exchange(client, db_session):
     assert body["exchange"] == "SHFE"
     assert len(body["items"]) == 1
     assert body["items"][0]["exchange"] == "SHFE"
+
+
+def test_full_futures_history_and_bounded_cursor(client, db_session):
+    from datetime import timedelta
+
+    start = date(2005, 1, 4)
+    _seed_contract(db_session, "AL0", "AL主力", "SHFE", "金属")
+    # Simulated long series; no assumption that every calendar day traded.
+    db_session.bulk_insert_mappings(
+        FuturesDailyBar,
+        [
+            {
+                "code": "AL0",
+                "trade_date": start + timedelta(days=offset),
+                "source": "akshare",
+                "close": 12345,
+                "open_interest": 1000,
+            }
+            for offset in range(5350)
+        ],
+    )
+    db_session.commit()
+    url = "/api/v1/futures/daily"
+    data = client.get(url, params={"code": "al0", "limit": 10000}).json()
+    assert data["count"] == 5350 and not data["has_more"]
+    assert data["items"][0]["trade_date"] == start.isoformat()
+    assert data["items"][0]["underlying_instrument"] is None
+    assert data["items"][0]["turnover"] is None
+    assert any("双边" in warning for warning in data["warnings"])
+
+    page = client.get(url, params={"code": "AL0", "limit": 2000}).json()
+    assert page["has_more"] and page["items"] == data["items"][-2000:]
+    earlier = client.get(
+        url, params={"code": "AL0", "limit": 10000, "before": page["items"][0]["trade_date"]}
+    ).json()
+    assert earlier["items"] + page["items"] == data["items"]
+    assert client.get(url + "?before=2005-01-01").status_code == 422
+    assert client.get(url + "?limit=10001").status_code == 422
+    assert client.get(url + "?start_date=2006-01-01&end_date=2005-01-01").status_code == 422
+    assert client.get(url + "?code=AL0&end_date=2005-01-03").json()["items"] == []
+
+
+def test_months_and_settlement_do_not_leak_across_roll_or_cursor(client, db_session):
+    _seed_contract(db_session, "AL0", "AL主力", "SHFE", "金属")
+    for day, source in enumerate(["akshare", "akshare:oi:AL2701", "akshare:oi:AL2702"], 28):
+        _seed_bar(db_session, "AL0", date(2026, 12, day))
+        bar = db_session.query(FuturesDailyBar).filter_by(trade_date=date(2026, 12, day)).one()
+        bar.source = source
+        bar.turnover = Decimal("1234.5678") if day != 29 else 0
+    db_session.commit()
+    url = "/api/v1/futures/daily?code=AL0"
+    items = client.get(url).json()["items"]
+    assert [r["rollover"] for r in items] == [None, None, True]
+    assert items[0]["underlying_instrument"] is None
+    assert items[1]["turnover"] is None
+    recent = client.get(url + "&limit=1").json()["items"][0]
+    assert recent == items[-1]
+    assert recent["pre_settle"] is None and recent["settle_change_pct"] is None
+    assert recent["underlying_instrument"] == "AL2702"
+    assert recent["turnover_unit"] == "万元" and recent["turnover"] == "1234.5678"
+    catalog = client.get("/api/v1/futures/contracts?search=沪铝").json()["items"][0]
+    assert catalog["latest_trade_date"] == "2026-12-30"
+    assert catalog["underlying_instrument"] == "AL2702" and catalog["price_unit"] == "元/吨"
+
+
+def test_invalid_mapping_is_quarantined_and_legacy_category_read_only(client, db_session):
+    _seed_contract(db_session, "SC0", "SC主力", "INE", "能源化工")
+    _seed_contract(db_session, "AO0", "AO主力", "SHFE", "其他")
+    _seed_contract(db_session, "X0", "X主力", "SHFE", "其他")
+    db_session.query(FuturesContract).filter_by(code="SC0").one().underlying_instrument = (
+        "SC_TAS2702"
+    )
+    _seed_bar(db_session, "SC0", date(2026, 12, 29))
+    for code in ("AO0", "X0"):
+        _seed_bar(db_session, code, date(2026, 12, 30))
+    db_session.commit()
+    url = "/api/v1/futures"
+    catalog = {r["code"]: r for r in client.get(url + "/contracts").json()["items"]}
+    assert catalog["SC0"]["underlying_instrument"] is None
+    assert "TAS" in catalog["SC0"]["mapping_warning"]
+    assert catalog["SC0"]["latest_trade_date"] == "2026-12-29"
+    assert any("TAS" in w for w in client.get(url + "/daily?code=SC0").json()["warnings"])
+    assert catalog["AO0"]["product"] == "金属"
+    assert client.get(url + "/contracts?product=金属").json()["total"] == 1
+    assert {g["product"] for g in client.get(url + "/dashboard").json()["sections"]} == {
+        "金属",
+        "其他",
+    }
+    assert {r["code"] for r in client.get(url + "/leaderboard").json()["items"]} == {"AO0", "X0"}
+    old = db_session.query(FuturesContract).filter_by(code="SC0").one()
+    assert old.underlying_instrument == "SC_TAS2702"
+    assert db_session.query(FuturesContract).filter_by(code="AO0").one().product == "其他"
+
+
+def test_nonpositive_settlement_is_not_an_actual_crash(db_session):
+    from app.services.futures_service import FuturesService
+
+    bar = FuturesDailyBar(code="AL0", trade_date=date(2005, 1, 4), settle=0,
+                          pre_settle=100, close=110, volume=0)
+    db_session.add(bar)
+    db_session.flush()
+    data = FuturesService(db_session).daily_history("AL0", None, None, 10, None)
+    assert data.items[0].settle is None and data.items[0].settle_change_pct is None
+    assert data.items[0].volume == 0 and bar.settle == 0
+    assert any("非正结算" in warning for warning in data.warnings)

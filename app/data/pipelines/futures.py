@@ -31,7 +31,7 @@ from app.core.cache import cache_invalidate_pattern
 from app.data.pipelines.base import ETLPipeline, ETLResult
 from app.data.providers.base import DataProvider, ETFInfo, MarketHours
 from app.models.futures import FuturesContract
-from app.services.futures_service import FuturesService
+from app.services.futures_service import FuturesService, delivery_month
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,7 @@ _PRODUCT_MAP: dict[tuple[str, str], str] = {
     # ---- 上期所 (SHFE) ----
     ("SHFE", "CU"): "金属",
     ("SHFE", "AL"): "金属",
+    ("SHFE", "AO"): "金属",  # 氧化铝
     ("SHFE", "ZN"): "金属",
     ("SHFE", "PB"): "金属",
     ("SHFE", "NI"): "金属",
@@ -198,12 +199,26 @@ def _symbol_root(symbol: str) -> str:
 
 
 def _coerce_date(value) -> date | None:
-    if value is None:
+    if value is None or pd.isna(value):
         return None
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
     try:
-        return pd.to_datetime(value).date()
+        # get_czce_daily returns int(YYYYMMDD). Pandas defaults to ns since 1970.
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            if not float(value).is_integer():
+                return None
+            if len(str(int(value))) == 13:
+                return (
+                    pd.to_datetime(int(value), unit="ms", utc=True)
+                    .tz_convert("Asia/Shanghai")
+                    .date()
+                )
+            if len(str(int(value))) != 8:
+                return None
+            value = str(int(value))
+        parsed = pd.to_datetime(value)
+        return None if pd.isna(parsed) else parsed.date()
     except Exception:
         return None
 
@@ -321,8 +336,7 @@ def _fetch_one_dce_main(symbol: str) -> pd.DataFrame | None:
     df["exchange"] = "DCE"
     if "date" in df.columns:
         df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.date
-    # ``pre_settle`` is not exposed by futures_main_sina; the daily pipeline
-    # back-fills it from the previous row's settle in extract().
+    # Sina has no same-contract previous settlement for its rolled series.
     if "pre_settle" not in df.columns:
         df["pre_settle"] = pd.NA
     return df
@@ -453,7 +467,7 @@ def _normalise_market_df(exchange: str, df: pd.DataFrame) -> pd.DataFrame:
 
     Also normalises the ``date`` column to a uniform
     ``datetime.date`` type. Each per-exchange endpoint returns dates in a
-    different dtype (``int64`` epoch ms for CZCE, ``object`` of
+    different dtype (``int64`` YYYYMMDD for CZCE, ``object`` of
     ``pd.Timestamp`` / ``datetime`` for SHFE/CFFEX/INE/GFEX, Python
     ``date`` for our DCE fetcher); concatenating them without coercion
     yields a heterogeneous ``object`` column that crashes ``sort_values``
@@ -480,10 +494,9 @@ def _normalise_market_df(exchange: str, df: pd.DataFrame) -> pd.DataFrame:
         )
         return pd.DataFrame()
 
-    # Normalise date to plain datetime.date (object dtype, but every cell
-    # is comparable because all values are date objects).
-    df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.date
-
+    # Parse once per distinct source value, including mixed strings / integer dates.
+    df["date"] = df["date"].map({d: _coerce_date(d) for d in df["date"].dropna().unique()})
+    df = df.dropna(subset=["date"]).copy()
     df["exchange"] = exchange
     return df
 
@@ -492,8 +505,7 @@ def _pick_main_per_day(df: pd.DataFrame) -> pd.DataFrame:
     """Pick the highest-open_interest contract per (date, variety).
 
     Returns a frame with the same per-contract fields but at most one
-    row per (date, variety). Ties (very rare) go to whichever contract
-    appears first in the source.
+    row per (date, variety). Ties are resolved by symbol so source order cannot change the pick.
     """
     if df is None or df.empty:
         return pd.DataFrame()
@@ -507,16 +519,23 @@ def _pick_main_per_day(df: pd.DataFrame) -> pd.DataFrame:
         )
         return pd.DataFrame()
 
-    # Sort so the highest OI per group ends up at the top, then take the
-    # first row per (date, variety). ``dropna`` ensures we never pick a
-    # group whose top row has no OI.
-    work = df.dropna(subset=["open_interest"]).copy()
-    if work.empty:
-        return pd.DataFrame()
-    work = work.sort_values(
-        ["date", "variety", "open_interest"], ascending=[True, True, False]
-    )
-    return work.drop_duplicates(subset=["date", "variety"], keep="first")
+    # SC_TAS and SC are separate products in the upstream frame. Truncating
+    # the former to SC *after* ranking used to overwrite the ordinary month.
+    work = df.dropna(subset=["date", "variety", "symbol"]).copy()
+    work["variety"] = work["variety"].astype(str).str.strip().str.upper()
+    work["symbol"] = work["symbol"].astype(str).str.strip().str.upper()
+    work["open_interest"] = pd.to_numeric(work["open_interest"], errors="coerce")
+    exchange = work.get("exchange", pd.Series("", index=work.index))
+    parts = work["symbol"].str.extract(r"^([A-Z]+)([0-9]{1,2}(?:0[1-9]|1[0-2]))$")
+    ordinary = parts[0].eq(work["variety"]) & (parts[1].str.len().eq(4) | exchange.eq("CZCE"))
+    continuous = exchange.eq("DCE") & work["symbol"].eq(work["variety"] + "0")
+    work = work[(ordinary | continuous) & work["open_interest"].gt(0)].copy()
+    keys = ["date", "variety"]
+    if "exchange" in work:
+        keys.append("exchange")
+    return work.sort_values(
+        [*keys, "open_interest", "symbol"], ascending=[True] * len(keys) + [False, True]
+    ).drop_duplicates(subset=keys, keep="first")
 
 
 # ---------------------------------------------------------------------------
@@ -589,8 +608,7 @@ def _dce_specific_for_root(root: str, today: date | None = None) -> str | None:
     last ``_DCE_SPECIFIC_LIVE_DAYS`` days so an expired/delisted contract
     doesn't accidentally win on stale OI).
 
-    Falls back to the nearest non-expired ``YYMM`` when no live OI data
-    is available. Returns ``None`` only if every probe fails.
+    No valid quotation means no candidate. Do not guess the nearest month.
     """
     today = today or date.today()
     candidates = _dce_specific_candidates(root, today)
@@ -606,32 +624,14 @@ def _dce_specific_for_root(root: str, today: date | None = None) -> str | None:
     live = [
         (sym, d, oi)
         for sym, d, oi in rows
-        if d is not None and d >= cutoff and oi > 0
+        if d is not None and cutoff <= d <= today and oi > 0
     ]
     if live:
-        live.sort(key=lambda r: (-r[2], r[0]))  # highest OI first, then code asc
+        live.sort(key=lambda r: (-r[1].toordinal(), -r[2], r[0]))
         winner = live[0][0]
         logger.info("DCE %s -> %s (OI probe)", root, winner)
         return winner
 
-    # Fallback: nearest non-expired future month.
-    today_yyyymm = today.year * 100 + today.month
-    future_codes: list[str] = []
-    for sym, _, _ in rows:
-        try:
-            yy = int(sym[-4:-2])
-            mm = int(sym[-2:])
-            yyyymm = (2000 + yy if yy < 80 else 1900 + yy) * 100 + mm
-        except ValueError:
-            continue
-        if yyyymm >= today_yyyymm:
-            future_codes.append(sym)
-    if future_codes:
-        fallback = sorted(future_codes)[0]
-        logger.warning(
-            "DCE %s: no live OI; falling back to %s", root, fallback
-        )
-        return fallback
     return None
 
 
@@ -797,9 +797,7 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
             if exchange == "DCE":
                 # DCE only returns continuous codes from this ECS IP; use
                 # the separately-probed specific contract instead.
-                specific = dce_specific.get(symbol_root)
-                if specific:
-                    underlying = specific
+                underlying = dce_specific.get(symbol_root)
             rows.append(
                 {
                     "code": code,
@@ -880,6 +878,8 @@ class FuturesDailyPipeline(ETLPipeline):
                 data["high"].isna()
                 | data["low"].isna()
                 | (data["high"] < data["low"])
+                # CZCE returns blank prices as zero on inactive contracts.
+                | ((data["high"] == 0) & (data["low"] == 0))
             )
             bad_count = int(bad_mask.sum())
             if bad_count:
@@ -913,14 +913,14 @@ class FuturesDailyPipeline(ETLPipeline):
         start_day = end_day - timedelta(days=self.history_days + 7)
         return start_day, end_day
 
-    def _active_main_codes(self) -> set[str]:
-        codes: set[str] = set()
+    def _active_main_codes(self) -> dict[str, str]:
+        codes = {}
         for c in (
             self.db.query(FuturesContract)
             .filter(FuturesContract.is_main == True)  # noqa: E712
             .all()
         ):
-            codes.add(c.code)
+            codes[c.code] = c.exchange
         return codes
 
     def extract(self) -> pd.DataFrame:
@@ -965,7 +965,7 @@ class FuturesDailyPipeline(ETLPipeline):
                 "FuturesDailyPipeline: no active main contracts in DB; run discovery first"
             )
             return pd.DataFrame()
-        picks = picks[picks["__code"].isin(active)]
+        picks = picks[picks["__code"].map(active).eq(picks["exchange"])]
 
         # Normalise column names to match the historical sina-based schema
         # so load() and any downstream code keep working unchanged.
@@ -991,90 +991,29 @@ class FuturesDailyPipeline(ETLPipeline):
             if col in out.columns:
                 out[col] = pd.to_numeric(out[col], errors="coerce").astype("Int64")
 
-        # Keep only the requested history window (strictly > cutoff so that
-        # ``history_days`` days are retained, not ``history_days + 1``).
-        cutoff = end_day - timedelta(days=self.history_days)
-        out = out[out["trade_date"] > cutoff]
+        # Some upstream parsers substitute zero for missing settlement or
+        # turnover. Keep a true zero turnover when the source reports no lots.
+        if "turnover" in out and "volume" in out:
+            out.loc[out["volume"].gt(0) & out["turnover"].eq(0), "turnover"] = None
+        for key in ("pre_settle", "settle"):
+            if key in out:
+                out.loc[out[key].eq(0), key] = None
 
-        # Compute pre_settle = previous row's settle within each contract,
-        # but only when the picked underlying symbol is unchanged from the
-        # previous day. On a main-contract roll the previous row's settle
-        # belongs to the old contract; carrying it over distorts the daily
-        # change (e.g. CFFEX delivery-day rolls), so leave pre_settle empty
-        # and let the front end show "-" instead.
-        # Per-exchange daily data may not arrive strictly sorted, so sort.
+        # Keep the look-behind until comparisons are complete. Never use
+        # unaligned rows from the unsorted frame to fill previous settlement.
         out = out.sort_values(["__code", "trade_date"]).reset_index(drop=True)
-        prev_settle = out.groupby("__code")["settle"].shift(1)
-        prev_symbol = out.groupby("__code")["symbol"].shift(1)
-        same_symbol = out["symbol"].astype(str) == prev_symbol.astype(str)
-        out["pre_settle"] = prev_settle.where(same_symbol)
-
-        # ``pre_settle`` was already supplied by upstream; use it only to
-        # fill gaps where the previous day's settle was missing for the
-        # SAME picked contract. Roll days (symbol changed) stay empty.
-        if "pre_settle" in picks.columns:
-            upstream_pre = pd.to_numeric(
-                picks["pre_settle"], errors="coerce"
-            ).reset_index(drop=True)
-            fill_mask = out["pre_settle"].isna() & same_symbol
-            out["pre_settle"] = out["pre_settle"].where(~fill_mask, upstream_pre)
-
-        # Use "etf_code" as the internal symbol column name so this pipeline
-        # can still share the same light format check as other bar pipelines.
+        same_month = out["symbol"].eq(out.groupby("__code")["symbol"].shift())
+        if "pre_settle" in out:
+            out["pre_settle"] = out["pre_settle"].where(same_month)
+        else:
+            out["pre_settle"] = None
+        # A rolled symbol (Sina DCE) carries no verified same-month previous
+        # settlement. Do not invent one by shifting a continuous series.
+        out.loc[out["symbol"].eq(out["__code"]), "pre_settle"] = None
+        cutoff = end_day - timedelta(days=self.history_days)
+        out = out[(out["trade_date"] > cutoff) & (out["trade_date"] <= end_day)].copy()
         out = out.rename(columns={"__code": "etf_code"})
 
-        # Some exchanges (notably SHFE) return placeholder rows such as
-        # ``<ROOT>_TAS<MMYY>`` alongside the real contract — both map to the
-        # same ``etf_code`` via ``_symbol_root``. The placeholder rows have
-        # zero OI / zero volume / NaN settle, so we drop them by preferring
-        # the highest-open_interest row per ``(etf_code, trade_date)`` and
-        # keeping the row with the most populated price set as tie-breaker.
-        if not out.empty:
-            oi_for_rank = pd.to_numeric(
-                out.get("open_interest"), errors="coerce"
-            ).fillna(0)
-            non_null_prices = (
-                pd.to_numeric(out["close"], errors="coerce").notna().astype(int)
-                + pd.to_numeric(out["settle"], errors="coerce").notna().astype(int)
-            )
-            rank_score = oi_for_rank * 10 + non_null_prices
-            out["__rank"] = rank_score
-            out = (
-                out.sort_values(["etf_code", "trade_date", "__rank"], ascending=[True, True, False])
-                .drop_duplicates(subset=["etf_code", "trade_date"], keep="first")
-                .drop(columns="__rank")
-                .reset_index(drop=True)
-            )
-
-        # Also track the latest underlying instrument per code so we can
-        # update ``futures_contracts.underlying_instrument`` in load().
-        latest_picks = (
-            picks.sort_values(["__code", "date"])
-            .dropna(subset=["date"])
-            .groupby("__code")
-            .tail(1)[["__code", "symbol", "exchange", "variety"]]
-            .rename(columns={"__code": "etf_code", "symbol": "underlying_instrument"})
-        )
-
-        # DCE source only returns the rolled continuous code (e.g. ``M0``),
-        # so the per-day pick's ``symbol`` column is never a specific
-        # contract. Probe for the active main specific contract per DCE
-        # root and substitute it before we write ``underlying_instrument``.
-        if not latest_picks.empty:
-            dce_mask = latest_picks["exchange"].astype(str).str.upper() == "DCE"
-            if dce_mask.any():
-                dce_roots = [
-                    r.strip()
-                    for r in latest_picks.loc[dce_mask, "variety"].unique()
-                ]
-                dce_specific = _dce_specific_lookup(dce_roots)
-                if dce_specific:
-                    latest_picks.loc[dce_mask, "underlying_instrument"] = (
-                        latest_picks.loc[dce_mask, "variety"]
-                        .map(lambda v: dce_specific.get(v.strip(), v.strip()))
-                    )
-
-        self._latest_underlying = latest_picks
         logger.info(
             "FuturesDailyPipeline: extracted %d rows (window=%s..%s, cutoff>%s)",
             len(out),
@@ -1094,6 +1033,15 @@ class FuturesDailyPipeline(ETLPipeline):
 
         records: list[dict] = []
         for _, row in data.iterrows():
+            code = row.get("etf_code")
+            symbol = row.get("symbol")
+            month = delivery_month(code, symbol) if code and pd.notna(symbol) else None
+            if month:
+                source = f"akshare:oi:{month}"
+            elif row.get("exchange") == "DCE" and symbol == code:
+                source = "akshare:sina"
+            else:
+                continue
             rec: dict = {
                 "code": _to_native(row.get("etf_code")),
                 "trade_date": _coerce_date(row.get("trade_date")),
@@ -1107,13 +1055,12 @@ class FuturesDailyPipeline(ETLPipeline):
                 "open_interest": _coerce_int(row.get("open_interest")),
                 "turnover": _coerce_float(row.get("turnover")),
                 "warehouse_receipts": None,
-                "source": "akshare",
+                "source": source,
             }
             rec = {
                 k: v
                 for k, v in rec.items()
-                if v is not None
-                and not (isinstance(v, float) and pd.isna(v))
+                if v is not None and not (isinstance(v, float) and pd.isna(v))
             }
             if not rec.get("code") or not rec.get("trade_date"):
                 continue
@@ -1124,24 +1071,6 @@ class FuturesDailyPipeline(ETLPipeline):
 
         service = FuturesService(self.db)
         written = service.upsert_daily_bars(records)
-
-        # Update ``underlying_instrument`` on each main contract so the
-        # dashboard can surface which specific delivery-month contract is
-        # currently the leader. Latest picks live in ``self._latest_underlying``.
-        try:
-            latest_df = getattr(self, "_latest_underlying", None)
-            if latest_df is not None and not latest_df.empty:
-                for _, r in latest_df.iterrows():
-                    code = _to_native(r.get("etf_code"))
-                    under = _to_native(r.get("underlying_instrument"))
-                    if not code or not under:
-                        continue
-                    self.db.query(FuturesContract).filter(
-                        FuturesContract.code == code
-                    ).update({FuturesContract.underlying_instrument: str(under)})
-                self.db.commit()
-        except Exception:
-            logger.exception("Failed to update underlying_instrument")
 
         # Invalidate downstream caches that depend on bar data
         try:

@@ -1,0 +1,110 @@
+.metal-curve {
+  margin-block: 20px;
+  border-block-start: 1px solid var(--border-default);
+  container-type: inline-size;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 1.65;
+  min-width: 0;
+}
+
+.metal-curve header, .metal-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: baseline;
+  margin-top: 14px;
+}
+
+.metal-curve h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.metal-curve span, .metal-curve small, .metal-curve p, .metal-sources {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.metal-strip, .metal-tables {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 12px 20px;
+  margin-block: 16px;
+}
+
+.metal-strip strong {
+  display: block;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.metal-curve .metal-difference {
+  border-inline-start: 3px solid currentcolor;
+  padding-inline-start: 12px;
+  color: var(--text-primary);
+}
+
+.metal-tables {
+  grid-template-columns: minmax(0,2fr) minmax(300px,1fr);
+}
+
+.metal-window {
+  overflow: auto;
+  scrollbar-width: thin;
+  max-height: 295px;
+  border-block: 1px solid var(--border-default);
+  overscroll-behavior-inline: contain;
+}
+
+.metal-window:only-child {
+  grid-column: 1/-1;
+}
+
+.metal-window table {
+  width: 100%;
+  font-size: 13px;
+  border-spacing: 0;
+  white-space: nowrap;
+}
+
+.metal-window caption {
+  text-align: left;
+  caption-side: top;
+  padding-block: 6px;
+}
+
+.metal-window th, .metal-window td {
+  padding: 6px 9px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.metal-window th:first-child {
+  text-align: left;
+}
+
+.metal-window thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+}
+
+@container (max-width: 880px) {
+  .metal-tables { grid-template-columns: minmax(0,1fr); }
+}
+
+@container (max-width: 580px) {
+  .metal-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .metal-strip div:last-child { grid-column: 1/-1; }
+}
+
+.metal-curve button {
+  background: transparent;
+  color: var(--text-primary);
+  text-decoration: underline;
+  padding: 6px;
+  border: 0;
+  cursor: pointer;
+}

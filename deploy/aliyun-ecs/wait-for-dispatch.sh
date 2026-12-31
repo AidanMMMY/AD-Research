@@ -7,7 +7,7 @@ set -euo pipefail
 dispatch_delay() {
     local weekday=$1 hour=$2 minute=$3 second=$4 slot delta
     local seconds=$((10#$hour * 3600 + 10#$minute * 60 + 10#$second))
-    local slots=(390 420 480 510 540 570 930 960 990 1020 1140)
+    local slots=(390 420 480 510 540 570 930 960 990 1000 1020 1037 1140)
     if ((weekday <= 5)); then slots+=(1200); fi
     for slot in "${slots[@]}"; do
         delta=$((slot * 60 - seconds))

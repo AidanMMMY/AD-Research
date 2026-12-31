@@ -84,7 +84,7 @@ def _finite(value: str) -> float:
     return number
 
 
-def _rows(api: str, response: requests.Response) -> list[dict]:
+def _rows(api: str, response: requests.Response, *, fields_by_api=None, cap=5000) -> list[dict]:
     wait = _retry_after(response.headers.get("Retry-After"))
     if response.status_code != 200:
         raise _failure(api, response.status_code, wait, http=True)
@@ -110,7 +110,7 @@ def _rows(api: str, response: requests.Response) -> list[dict]:
         if section.get("has_more", False) not in (False, 0):
             raise ArchiveSourceError(f"capped:{api}", wait)
     fields, items = data.get("fields"), data.get("items")
-    expected = _FIELDS[api].split(",")
+    expected = (fields_by_api or _FIELDS)[api].split(",")
     if (
         not isinstance(items, list)
         or not isinstance(fields, list)
@@ -119,7 +119,7 @@ def _rows(api: str, response: requests.Response) -> list[dict]:
     ):
         raise invalid
     # One security and at most 4000 calendar days. Reject even a silently full page.
-    if len(items) >= 5000:
+    if len(items) >= cap:
         raise ArchiveSourceError(f"capped:{api}", wait)
     result = []
     for row in items:
@@ -131,7 +131,9 @@ def _rows(api: str, response: requests.Response) -> list[dict]:
     return result
 
 
-def _post(session: requests.Session, api: str, params: dict, token: str) -> list[dict]:
+def _post(
+    session: requests.Session, api: str, params: dict, token: str, *, fields_by_api=None, cap=5000
+) -> list[dict]:
     global _next_request
     with _lock:
         delay = _next_request - time.monotonic()
@@ -140,7 +142,12 @@ def _post(session: requests.Session, api: str, params: dict, token: str) -> list
         try:
             response = session.post(
                 _URL,
-                json={"api_name": api, "params": params, "fields": _FIELDS[api], "token": token},
+                json={
+                    "api_name": api,
+                    "params": params,
+                    "fields": (fields_by_api or _FIELDS)[api],
+                    "token": token,
+                },
                 allow_redirects=False,
                 verify=True,
                 timeout=(5, 30),
@@ -151,7 +158,7 @@ def _post(session: requests.Session, api: str, params: dict, token: str) -> list
             raise ArchiveSourceError(f"transport:{api}", 60) from None
         finally:
             _next_request = time.monotonic() + 2
-        return _rows(api, response)
+        return _rows(api, response, fields_by_api=fields_by_api, cap=cap)
 
 
 def fetch(code: str, start: date, end: date) -> dict[str, list[dict]]:

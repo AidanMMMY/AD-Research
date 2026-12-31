@@ -15,6 +15,8 @@ export interface FuturesContractOut {
   list_date: string | null;
   delist_date: string | null;
   last_seen_at: string | null;
+  latest_trade_date?: string | null;
+  mapping_warning?: string | null;
 }
 
 export interface FuturesContractListResponse {
@@ -53,8 +55,20 @@ export interface FuturesDailyBarOut {
   open_interest: number | null;
   turnover: string | null;
   warehouse_receipts: number | null;
+  source?: string | null;
+  underlying_instrument?: string | null;
+  rollover?: boolean | null;
+  turnover_unit?: string | null;
   settle_change_pct: number | null;
   change_pct: number | null;
+}
+
+export interface FuturesHistory {
+  code: string;
+  count: number;
+  items: FuturesDailyBarOut[];
+  has_more?: boolean;
+  warnings?: string[];
 }
 
 export interface FuturesLeaderboardRow {
@@ -102,6 +116,8 @@ export const futuresApi = {
     const qs = parts.length === 0 ? '' : `?${parts.join('&')}`;
     return client.get<FuturesContractListResponse>(`${BASE}/contracts${qs}`);
   },
+  daily: (code: string, limit: number, signal: AbortSignal, before?: string) =>
+    client.get<FuturesHistory>(BASE + '/daily', { params: { code, limit, before }, signal }),
   dashboard: () => client.get<FuturesDashboardResponse>(`${BASE}/dashboard`),
   leaderboard: (direction: 'gainers' | 'losers', exchange?: string, top = 30) => {
     const parts = [`direction=${direction}`, `top=${top}`];
@@ -141,5 +157,43 @@ export function useFuturesStats() {
       return res.data;
     },
     staleTime: 60_000,
+  });
+}
+
+export function useFuturesContracts() {
+  return useQuery({
+    queryKey: ['futures', 'contracts', 'main'],
+    queryFn: async () => (await futuresApi.contracts({ page_size: 500 })).data,
+    staleTime: 60_000,
+  });
+}
+
+export function useFuturesHistory(code: string, full: boolean) {
+  return useQuery({
+    queryKey: ['futures', 'daily', code, full],
+    enabled: /^[A-Z]{1,6}0$/i.test(code),
+    staleTime: 5 * 60_000,
+    queryFn: async ({ signal }) => {
+      const limit = full ? 10000 : 365;
+      const items: FuturesDailyBarOut[] = [];
+      const warnings = new Set<string>();
+      let hasMore = false;
+      // Pages use an exclusive cursor. Keep the scan bounded even on a broken upstream.
+      for (let page = 0; page < 3; page++) {
+        const before = items[0]?.trade_date;
+        const { data } = await futuresApi.daily(code, limit, signal, before);
+        if (data.code !== code || data.items.some((bar, i) =>
+          bar.code !== code || !/^\d{4}-\d\d-\d\d$/.test(bar.trade_date) ||
+          (i > 0 && bar.trade_date <= data.items[i - 1].trade_date) ||
+          (before && bar.trade_date >= before))) {
+          throw new Error('期货代码或日期顺序异常');
+        }
+        items.unshift(...data.items);
+        data.warnings?.forEach(warning => warnings.add(warning));
+        hasMore = data.has_more ?? data.items.length >= limit;
+        if (!full || !hasMore || !data.items.length) break;
+      }
+      return { items, hasMore, warnings: [...warnings] };
+    },
   });
 }

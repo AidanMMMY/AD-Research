@@ -22,7 +22,9 @@ class FuturesContractOut(BaseModel):
     exchange: str = Field(..., description="Exchange code: SHFE/DCE/CZCE/CFFEX/INE/GFEX")
     exchange_label: str | None = Field(None, description="Chinese exchange name")
     product: str = Field(..., description="Category: 金属/能源化工/农产品/金融期货")
-    underlying_instrument: str | None = Field(None, description="Current leading specific contract code")
+    underlying_instrument: str | None = Field(
+        None, description="Current leading specific contract code"
+    )
     contract_size: Decimal | None = None
     price_unit: str | None = None
     quote_unit: str | None = None
@@ -30,6 +32,8 @@ class FuturesContractOut(BaseModel):
     list_date: date | None = None
     delist_date: date | None = None
     last_seen_at: datetime | None = None
+    latest_trade_date: date | None = None
+    mapping_warning: str | None = None
 
 
 class FuturesContractListResponse(BaseModel):
@@ -62,6 +66,12 @@ class FuturesDailyBarOut(BaseModel):
     open_interest: int | None = None
     turnover: Decimal | None = None
     warehouse_receipts: int | None = None
+    source: str | None = None
+    underlying_instrument: str | None = Field(None, description="Month recorded on this bar only")
+    rollover: bool | None = Field(
+        None, description="Change vs previous recorded month, if both known"
+    )
+    turnover_unit: str | None = None
 
     # Derived: percentage change from pre_settle -> settle
     settle_change_pct: float | None = None
@@ -75,6 +85,8 @@ class FuturesDailyBarListResponse(BaseModel):
     items: list[FuturesDailyBarOut]
     count: int
     code: str | None = None
+    has_more: bool = False
+    warnings: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

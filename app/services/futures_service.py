@@ -7,10 +7,11 @@ on-demand lookups used by the API.
 """
 
 import logging
+import re
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.futures import (
@@ -21,6 +22,7 @@ from app.models.futures import (
 )
 from app.schemas.futures import (
     FuturesContractOut,
+    FuturesDailyBarListResponse,
     FuturesDailyBarOut,
     FuturesDashboardResponse,
     FuturesDashboardSection,
@@ -44,16 +46,104 @@ def _product_label(product: str | None) -> str | None:
     return PRODUCT_LABELS.get(product, product)
 
 
-def _contract_to_out(contract: FuturesContract) -> FuturesContractOut:
+# Exchange quote units only. Contract multipliers and turnover units are separate.
+_QUOTE_UNITS = {
+    **{
+        ("SHFE", f"{root}0"): "元/吨"
+        for root in (
+            "CU",
+            "AL",
+            "AO",
+            "ZN",
+            "PB",
+            "NI",
+            "SN",
+            "RB",
+            "WR",
+            "HC",
+            "SS",
+            "RU",
+            "BU",
+            "FU",
+            "SP",
+        )
+    },
+    ("SHFE", "AU0"): "元/克",
+    ("SHFE", "AG0"): "元/千克",
+    ("INE", "SC0"): "元/桶",
+    ("INE", "EC0"): "指数点",
+    ("INE", "BC0"): "元/吨",
+    ("INE", "LU0"): "元/吨",
+    ("INE", "NR0"): "元/吨",
+    ("GFEX", "LC0"): "元/吨",
+    ("DCE", "I0"): "元/吨",
+    ("DCE", "M0"): "元/吨",
+}
+
+
+_DISPLAY_NAMES = {
+    ("SHFE", "AL0"): "沪铝",
+    ("SHFE", "CU0"): "沪铜",
+    ("SHFE", "AO0"): "氧化铝",
+    ("SHFE", "AU0"): "沪金",
+    ("SHFE", "AG0"): "沪银",
+    ("SHFE", "RB0"): "螺纹钢",
+    ("INE", "SC0"): "原油",
+    ("GFEX", "LC0"): "碳酸锂",
+    ("DCE", "I0"): "铁矿石",
+    ("DCE", "M0"): "豆粕",
+}
+
+
+def _display_name(contract: FuturesContract) -> str:
+    name = _DISPLAY_NAMES.get((contract.exchange, contract.code))
+    if name and contract.name in (contract.code, f"{contract.code[:-1]}主力"):
+        return f"{name}主力"
+    return contract.name
+
+
+def delivery_month(code: str, symbol: str | None) -> str | None:
+    """Exact ordinary contract only. CZCE also uses three-digit month codes."""
+    if not isinstance(symbol, str) or not code.endswith("0"):
+        return None
+    symbol = symbol.strip().upper()
+    match = re.fullmatch(r"([A-Z]+)[0-9]{1,2}(?:0[1-9]|1[0-2])", symbol)
+    return symbol if match and match[1] == code[:-1] else None
+
+
+def _product(contract: FuturesContract) -> str:
+    # Legacy catalogues predate the alumina mapping. Respect exchange identity.
+    if contract.exchange == "SHFE" and contract.code == "AO0":
+        return "金属"
+    return contract.product
+
+
+def _contract_to_out(
+    contract: FuturesContract, latest: FuturesDailyBar | None
+) -> FuturesContractOut:
+    stored = contract.underlying_instrument
+    month = delivery_month(contract.code, stored)
+    warning = None
+    if latest and latest.source and latest.source.startswith("akshare:oi:"):
+        # Latest accepted bar is more precise than an undated directory entry.
+        month = _bar_month(latest)
+    elif contract.exchange == "DCE":
+        # Earlier discovery guessed a nearby month even if all probes failed.
+        month = None
+        warning = "大商所沿用新浪主连，目录候选月未经逐日核实。"
+    elif stored and not month:
+        warning = "目录含 TAS 或非标准合约，已隔离，实际月份待核。"
     return FuturesContractOut(
         code=contract.code,
-        name=contract.name,
+        name=_display_name(contract),
         exchange=contract.exchange,
         exchange_label=_exchange_label(contract.exchange),
-        product=contract.product,
-        underlying_instrument=contract.underlying_instrument,
+        product=_product(contract),
+        underlying_instrument=month,
+        latest_trade_date=latest.trade_date if latest else None,
+        mapping_warning=warning,
         contract_size=contract.contract_size,
-        price_unit=contract.price_unit,
+        price_unit=contract.price_unit or _QUOTE_UNITS.get((contract.exchange, contract.code)),
         quote_unit=contract.quote_unit,
         is_main=bool(contract.is_main),
         list_date=contract.list_date,
@@ -62,39 +152,65 @@ def _contract_to_out(contract: FuturesContract) -> FuturesContractOut:
     )
 
 
-def _bar_to_out(bar: FuturesDailyBar, code: str | None = None, name: str | None = None) -> FuturesDailyBarOut:
-    settle_change: float | None = None
-    if bar.settle is not None and bar.pre_settle not in (None, 0):
-        try:
-            settle_change = (
-                (float(bar.settle) - float(bar.pre_settle)) / float(bar.pre_settle)
-            ) * 100.0
-        except Exception:
-            settle_change = None
+def _bar_month(bar: FuturesDailyBar) -> str | None:
+    if not bar.source or not bar.source.startswith("akshare:oi:"):
+        return None
+    return delivery_month(bar.code, bar.source.removeprefix("akshare:oi:"))
 
-    close_change: float | None = None
-    # ``pre_close`` is not stored separately; for futures the canonical
-    # daily percentage move is settle vs pre-settle. Reuse that value so
-    # the frontend ``change_pct`` field is populated.
-    if settle_change is not None:
-        close_change = settle_change
+
+def _bar_to_out(
+    bar: FuturesDailyBar,
+    name: str | None = None,
+    previous_month: str | None = None,
+    exchange: str | None = None,
+) -> FuturesDailyBarOut:
+    month = _bar_month(bar)
+    rolled = month != previous_month if month and previous_month else None
+    # Explicit Sina continuous bars have no same-month previous settlement.
+    unverified = bar.source == "akshare:sina"
+    pre_settle = None if rolled or unverified else bar.pre_settle
+    settle_change = None
+    # Preserve non-positive legacy observations for audit, not as tradeable quotes.
+    settle = bar.settle if bar.settle and bar.settle > 0 else None
+    if pre_settle is not None and pre_settle <= 0:
+        pre_settle = None
+    if settle is not None and pre_settle is not None:
+        settle_change = float((settle - pre_settle) / pre_settle * 100)
+    # AKShare emits zero for absent turnover on some venues even with trades.
+    turnover = bar.turnover
+    if turnover == 0 and bar.volume and (bar.source or "").startswith("akshare"):
+        turnover = None
 
     return FuturesDailyBarOut(
-        code=code or bar.code,
+        code=bar.code,
+        source=bar.source,
+        underlying_instrument=month,
+        rollover=rolled,
         name=name,
         trade_date=bar.trade_date,
         open=bar.open,
         high=bar.high,
         low=bar.low,
         close=bar.close,
-        settle=bar.settle,
-        pre_settle=bar.pre_settle,
+        settle=settle,
+        pre_settle=pre_settle,
         volume=bar.volume,
         open_interest=bar.open_interest,
-        turnover=bar.turnover,
+        turnover=turnover,
+        # SHFE and INE daily reports quote turnover in ten thousand yuan.
+        # https://www.shfe.com.cn/reports/tradedata/dailyandweeklydata/
+        turnover_unit=(
+            "万元"
+            if (
+                turnover is not None
+                and exchange in {"SHFE", "INE"}
+                and (bar.source == "akshare" or month)
+            )
+            else None
+        ),
         warehouse_receipts=bar.warehouse_receipts,
         settle_change_pct=settle_change,
-        change_pct=close_change,
+        change_pct=None,  # No previous close is stored.
     )
 
 
@@ -108,9 +224,7 @@ class FuturesService:
     # Contracts
     # ------------------------------------------------------------------
 
-    def list_contracts(
-        self, params: FuturesFilterParams
-    ) -> tuple[list[FuturesContractOut], int]:
+    def list_contracts(self, params: FuturesFilterParams) -> tuple[list[FuturesContractOut], int]:
         """Paginated list of futures contracts."""
         stmt = select(FuturesContract)
         count_stmt = select(func.count(FuturesContract.id))
@@ -119,7 +233,11 @@ class FuturesService:
         if params.exchange:
             conditions.append(FuturesContract.exchange == params.exchange.upper())
         if params.product:
-            conditions.append(FuturesContract.product == params.product)
+            effective_product = case(
+                (and_(FuturesContract.code == "AO0", FuturesContract.exchange == "SHFE"), "金属"),
+                else_=FuturesContract.product,
+            )
+            conditions.append(effective_product == params.product)
         if params.is_main is not None:
             conditions.append(FuturesContract.is_main == params.is_main)
         if params.search:
@@ -128,6 +246,11 @@ class FuturesService:
                 or_(
                     FuturesContract.code.ilike(like),
                     FuturesContract.name.ilike(like),
+                    *(
+                        and_(FuturesContract.exchange == exchange, FuturesContract.code == code)
+                        for (exchange, code), name in _DISPLAY_NAMES.items()
+                        if params.search in f"{name}主力"
+                    ),
                 )
             )
 
@@ -144,7 +267,8 @@ class FuturesService:
             .limit(params.page_size)
         )
         rows = self.db.execute(stmt).scalars().all()
-        return [_contract_to_out(r) for r in rows], int(total)
+        latest = self.get_latest_bars_for_codes([r.code for r in rows])
+        return [_contract_to_out(r, latest.get(r.code)) for r in rows], int(total)
 
     def get_contract(self, code: str) -> FuturesContract | None:
         return self.db.query(FuturesContract).filter(FuturesContract.code == code).first()
@@ -170,7 +294,9 @@ class FuturesService:
                     "exchange": r["exchange"],
                     "product": r["product"],
                     "is_main": r.get("is_main", True),
-                    "underlying_instrument": r.get("underlying_instrument"),
+                    "underlying_instrument": delivery_month(
+                        r["code"], r.get("underlying_instrument")
+                    ),
                     "contract_size": r.get("contract_size"),
                     "price_unit": r.get("price_unit"),
                     "quote_unit": r.get("quote_unit"),
@@ -188,17 +314,17 @@ class FuturesService:
             "product": stmt.excluded.product,
             "is_main": stmt.excluded.is_main,
             "underlying_instrument": stmt.excluded.underlying_instrument,
-            "contract_size": stmt.excluded.contract_size,
-            "price_unit": stmt.excluded.price_unit,
-            "quote_unit": stmt.excluded.quote_unit,
-            "list_date": stmt.excluded.list_date,
-            "delist_date": stmt.excluded.delist_date,
+            "contract_size": func.coalesce(
+                stmt.excluded.contract_size, FuturesContract.contract_size
+            ),
+            "price_unit": func.coalesce(stmt.excluded.price_unit, FuturesContract.price_unit),
+            "quote_unit": func.coalesce(stmt.excluded.quote_unit, FuturesContract.quote_unit),
+            "list_date": func.coalesce(stmt.excluded.list_date, FuturesContract.list_date),
+            "delist_date": func.coalesce(stmt.excluded.delist_date, FuturesContract.delist_date),
             "source": stmt.excluded.source,
             "last_seen_at": stmt.excluded.last_seen_at,
         }
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["code"], set_=update_cols
-        )
+        stmt = stmt.on_conflict_do_update(index_elements=["code"], set_=update_cols)
         self.db.execute(stmt)
         self.db.commit()
         return len(cleaned)
@@ -213,6 +339,7 @@ class FuturesService:
         start: date | None = None,
         end: date | None = None,
         limit: int = 365,
+        before: date | None = None,
     ) -> list[FuturesDailyBar]:
         stmt = select(FuturesDailyBar)
         conditions: list[Any] = []
@@ -222,13 +349,58 @@ class FuturesService:
             conditions.append(FuturesDailyBar.trade_date >= start)
         if end:
             conditions.append(FuturesDailyBar.trade_date <= end)
+        if before:
+            conditions.append(FuturesDailyBar.trade_date < before)
         if conditions:
             stmt = stmt.where(and_(*conditions))
-        stmt = (
-            stmt.order_by(desc(FuturesDailyBar.trade_date))
-            .limit(limit)
-        )
+        stmt = stmt.order_by(desc(FuturesDailyBar.trade_date), FuturesDailyBar.code).limit(limit)
         return list(self.db.execute(stmt).scalars().all())
+
+    def daily_history(
+        self,
+        code: str | None,
+        start: date | None,
+        end: date | None,
+        limit: int,
+        before: date | None,
+    ) -> FuturesDailyBarListResponse:
+        # One look-behind row preserves the rollover flag across page boundaries.
+        rows = self.get_daily_bars(code, start, end, limit + 1, before)
+        has_more = len(rows) > limit
+        previous = _bar_month(rows[-1]) if has_more and code else None
+        items = []
+        exchanges = (
+            dict(
+                self.db.execute(
+                    select(FuturesContract.code, FuturesContract.exchange).where(
+                        FuturesContract.code.in_({r.code for r in rows})
+                    )
+                ).all()
+            )
+            if rows
+            else {}
+        )
+        for row in reversed(rows[:limit]):
+            item = _bar_to_out(row, previous_month=previous, exchange=exchanges.get(row.code))
+            items.append(item)
+            if code:
+                previous = item.underlying_instrument
+
+        warnings = []
+        if any(not item.underlying_instrument for item in items):
+            warnings.append("部分交易日未保存实际月合约，无法逐日识别换月。")
+        if exchanges.get(code) == "DCE" and warnings:
+            warnings.append("新浪主连无同月昨结，旧记录的昨结可能来自前一笔主连，换月时不可比。")
+        if code == "SC0" and warnings:
+            warnings.append("原油旧目录曾混入 TAS，缺少月合约的历史记录尚未逐日复核。")
+        nonpositive = sum(r.settle is not None and r.settle <= 0 for r in rows[:limit])
+        if nonpositive:
+            warnings.append(f"本次读取有 {nonpositive} 条非正结算价待核，图表和结算涨跌已排除。")
+        if items and items[0].trade_date < date(2020, 1, 1):
+            warnings.append("2020 年前后部分商品量仓由双边改为单边，源值未统一换算。")
+        return FuturesDailyBarListResponse(
+            code=code, items=items, count=len(items), has_more=has_more, warnings=warnings
+        )
 
     def get_latest_bar(self, code: str) -> FuturesDailyBar | None:
         return (
@@ -238,9 +410,7 @@ class FuturesService:
             .first()
         )
 
-    def get_latest_bars_for_codes(
-        self, codes: list[str]
-    ) -> dict[str, FuturesDailyBar]:
+    def get_latest_bars_for_codes(self, codes: list[str]) -> dict[str, FuturesDailyBar]:
         """Latest bar per code in a single pass.
 
         Returns a dict keyed by code. Codes with no data are omitted.
@@ -266,7 +436,7 @@ class FuturesService:
                 FuturesDailyBar.trade_date == subq.c.max_date,
             ),
         )
-        rows = self.db.execute(stmt).scalars().all()
+        rows = self.db.execute(stmt.execution_options(populate_existing=True)).scalars().all()
         return {row.code: row for row in rows}
 
     def upsert_daily_bars(self, records: list[dict[str, Any]]) -> int:
@@ -310,11 +480,28 @@ class FuturesService:
             "warehouse_receipts": stmt.excluded.warehouse_receipts,
             "source": stmt.excluded.source,
         }
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["code", "trade_date"], set_=update_cols
-        )
-        self.db.execute(stmt)
-        self.db.commit()
+        stmt = stmt.on_conflict_do_update(index_elements=["code", "trade_date"], set_=update_cols)
+        # Keep the directory and accepted bars in a single transaction.
+        # Read the latest persisted leader, not the last candidate in the
+        # incoming batch (possibly a backfill, TAS or a rejected price).
+        codes = sorted({row["code"] for row in cleaned})
+        try:
+            contracts = self.db.scalars(
+                select(FuturesContract)
+                .where(FuturesContract.code.in_(codes))
+                .order_by(FuturesContract.code)
+                .with_for_update()
+            ).all()
+            self.db.execute(stmt)
+            latest = self.get_latest_bars_for_codes(codes)
+            for contract in contracts:
+                bar = latest.get(contract.code)
+                if bar and (month := _bar_month(bar)):
+                    contract.underlying_instrument = month
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         return len(cleaned)
 
     # ------------------------------------------------------------------
@@ -335,7 +522,9 @@ class FuturesService:
         contract_by_code = {c.code: c for c in contracts}
         latest_by_code = self.get_latest_bars_for_codes(codes)
         if not latest_by_code:
-            return FuturesDashboardResponse(sections=[], trade_date=None, total_contracts=len(codes))
+            return FuturesDashboardResponse(
+                sections=[], trade_date=None, total_contracts=len(codes)
+            )
 
         # Determine most-recent trade date across all latest bars
         trade_date = max(b.trade_date for b in latest_by_code.values())
@@ -351,13 +540,17 @@ class FuturesService:
         sections: list[FuturesDashboardSection] = []
         from app.models.futures import PROD_AGRI, PROD_ENERGY, PROD_FINANCIAL, PROD_METAL
 
-        for product_key in [PROD_METAL, PROD_ENERGY, PROD_AGRI, PROD_FINANCIAL]:
+        groups = [PROD_METAL, PROD_ENERGY, PROD_AGRI, PROD_FINANCIAL]
+        groups.extend(sorted({_product(c) for c in contracts}.difference(groups)))
+        for product_key in groups:
             items: list[FuturesDailyBarOut] = []
             for code, bar in today_bars.items():
                 contract = contract_by_code.get(code)
-                if not contract or contract.product != product_key:
+                if not contract or _product(contract) != product_key:
                     continue
-                items.append(_bar_to_out(bar, code=code, name=contract.name))
+                items.append(
+                    _bar_to_out(bar, name=_display_name(contract), exchange=contract.exchange)
+                )
 
             if not items:
                 continue
@@ -369,15 +562,11 @@ class FuturesService:
             )
             best = next(
                 (it for it in ranked if it.settle_change_pct is not None),
-                ranked[0] if ranked else None,
+                None,
             )
             worst = next(
-                (
-                    it
-                    for it in reversed(ranked)
-                    if it.settle_change_pct is not None
-                ),
-                ranked[-1] if ranked else None,
+                (it for it in reversed(ranked) if it.settle_change_pct is not None),
+                None,
             )
             sections.append(
                 FuturesDashboardSection(
@@ -418,30 +607,22 @@ class FuturesService:
         rows: list[FuturesLeaderboardRow] = []
         for code, bar in latest_by_code.items():
             contract = contract_by_code.get(code)
-            if not contract:
+            if not contract or bar.trade_date != trade_date:
                 continue
-            settle_change = None
-            if bar.settle is not None and bar.pre_settle not in (None, 0):
-                try:
-                    settle_change = (
-                        (float(bar.settle) - float(bar.pre_settle))
-                        / float(bar.pre_settle)
-                    ) * 100.0
-                except Exception:
-                    settle_change = None
+            item = _bar_to_out(bar, exchange=contract.exchange)
             rows.append(
                 FuturesLeaderboardRow(
                     code=code,
-                    name=contract.name,
+                    name=_display_name(contract),
                     exchange=contract.exchange,
-                    product=contract.product,
+                    product=_product(contract),
                     close=bar.close,
-                    settle=bar.settle,
-                    pre_settle=bar.pre_settle,
-                    change_pct=settle_change,
+                    settle=item.settle,
+                    pre_settle=item.pre_settle,
+                    change_pct=item.settle_change_pct,
                     volume=bar.volume,
                     open_interest=bar.open_interest,
-                    turnover=bar.turnover,
+                    turnover=item.turnover,
                 )
             )
 

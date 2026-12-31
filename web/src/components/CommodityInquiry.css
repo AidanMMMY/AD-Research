@@ -1,0 +1,48 @@
+.metal-inquiry {
+  container: metal / inline-size;
+  color: var(--text-primary);
+  border-top: 1px solid var(--border-default);
+  margin-block: 20px;
+  padding-top: 18px;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  scroll-margin-top: 84px;
+}
+
+.metal-inquiry header, .metal-inquiry footer, .metal-inquiry [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+}
+
+.metal-inquiry header { justify-content: space-between; font-weight: 600; }
+.metal-inquiry [role="group"] { gap: 4px; }
+.metal-inquiry small, .metal-inquiry button { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+
+.metal-inquiry button {
+  background: transparent;
+  border: 0;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.metal-inquiry a, .metal-inquiry button[aria-pressed="true"] { color: var(--section-ink); }
+.metal-inquiry button[aria-pressed="true"] { box-shadow: inset 0 -2px; }
+.metal-inquiry :is(a, button):hover { text-decoration: underline; }
+.metal-inquiry :is(a, button):focus-visible { outline: 2px solid var(--section-ink); outline-offset: 2px; }
+.metal-inquiry h2 { font-size: clamp(18px, 2cqi, 23px); line-height: 1.45; margin: 10px 0 5px; }
+.metal-inquiry h3 { font-size: 16px; margin: 0; }
+.metal-inquiry h3 small { margin-inline-start: 8px; }
+.metal-inquiry p { margin-block: 6px; max-width: 80em; }
+.metal-evidence { display: grid; gap: 14px 4%; margin: 16px 0; }
+.metal-evidence article { border-top: 1px solid var(--border-default); padding-top: 12px; max-width: 46em; }
+.metal-evidence a { font-size: 13px; white-space: nowrap; }
+.metal-inquiry footer { margin-top: 12px; }
+.metal-inquiry footer a { font-weight: 600; }
+
+@container metal (width >= 720px) {
+  .metal-evidence:has(article + article) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

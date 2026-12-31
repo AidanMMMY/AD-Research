@@ -832,3 +832,130 @@ class TestSchedulerFuturesDaily:
             core_scheduler.run_futures_daily()
         # Pipeline must NOT have been constructed when the lock failed.
         mock_pipe.assert_not_called()
+
+
+@pytest.mark.parametrize("tas_root", ["SC_TAS", "SC"])
+def test_tas_is_rejected_before_discovery_and_daily_selection(db_session, tas_root):
+    regular = {
+        "date": 20261230,
+        "variety": "SC",
+        "symbol": "SC2702",
+        "open": 502,
+        "high": 506,
+        "low": 501,
+        "close": 505,
+        "settle": 503,
+        "pre_settle": 502,
+        "volume": 990,
+        "open_interest": "101",
+    }
+    other = dict(regular, symbol="SC2703", open_interest="99", close=504)
+    tas = dict(regular, variety=tas_root, symbol="SC_TAS2702", open_interest="9900", close=1)
+    assert _pick_main_per_day(_build_market_frame("INE", [tas])).empty
+    data = _build_market_frame("INE", [regular, other, tas])
+    with (
+        _patch_fetch_all_markets({"INE": data}),
+        patch("app.data.pipelines.futures.cache_invalidate_pattern"),
+    ):
+        discovery = FuturesContractDiscoveryPipeline(db_session)
+        rows = discovery.extract()
+        assert rows["underlying_instrument"].tolist() == ["SC2702"]
+        discovery.load(rows)
+        pipeline = FuturesDailyPipeline(db_session, target_date=date(2026, 12, 30))
+        result = pipeline.run()
+        assert result.success and result.records == 1
+        bar = db_session.query(FuturesDailyBar).one()
+        assert bar.source == "akshare:oi:SC2702" and bar.close == 505
+        assert db_session.query(FuturesContract).one().underlying_instrument == "SC2702"
+
+
+def test_czce_integer_dates_window_and_source_alignment(db_session):
+    _seed_main_contract(db_session, code="MA0", exchange="CZCE", product="能源化工")
+    db_session.commit()
+    base = {
+        "date": 20261230,
+        "variety": "MA",
+        "symbol": "MA705",
+        "open": 2065,
+        "high": 2075,
+        "low": 2050,
+        "close": 2070,
+        "settle": 2069,
+        "pre_settle": 2067,
+        "volume": 901,
+        "open_interest": 910,
+    }
+    df = _build_market_frame(
+        "CZCE",
+        [
+            dict(base, date=20261231, pre_settle=2069),
+            base,
+            dict(base, date=20261228, settle=2055),
+            dict(base, date=20260230),
+            dict(base, date=20261229, symbol="MA713"),
+        ],
+    )
+    with (
+        _patch_fetch_all_markets({"CZCE": df}),
+        patch("app.data.pipelines.futures.cache_invalidate_pattern"),
+    ):
+        pipeline = FuturesDailyPipeline(db_session, target_date=date(2026, 12, 30), history_days=1)
+        assert pipeline.run().records == 1
+    bar = db_session.query(FuturesDailyBar).one()
+    assert bar.trade_date == date(2026, 12, 30) and bar.volume == 901
+    assert bar.pre_settle == 2067 and bar.source == "akshare:oi:MA705"
+    assert _classify_product("SHFE", "AO") == "金属"
+
+
+def test_dce_sina_never_attaches_probed_month_or_shifted_settlement(db_session):
+    _seed_main_contract(db_session, code="M0", exchange="DCE", product="农产品")
+    db_session.commit()
+    base = {
+        "date": "20261230",
+        "variety": "M",
+        "symbol": "M0",
+        "open": 3065,
+        "high": 3075,
+        "low": 3050,
+        "close": 3070,
+        "settle": 3069,
+        "volume": 901,
+        "open_interest": 910,
+    }
+    df = _build_market_frame("DCE", [base, dict(base, date="20261229", settle=3015)])
+    with (
+        _patch_fetch_all_markets({"DCE": df}),
+        patch("app.data.pipelines.futures.cache_invalidate_pattern"),
+        patch("app.data.pipelines.futures._dce_specific_lookup") as probe,
+    ):
+        pipeline = FuturesDailyPipeline(db_session, target_date=date(2026, 12, 30))
+        assert pipeline.run().records == 2
+        probe.assert_not_called()
+    assert all(
+        row.pre_settle is None and row.source == "akshare:sina"
+        for row in db_session.query(FuturesDailyBar)
+    )
+
+
+def test_historical_batch_and_failed_commit_cannot_replace_directory_leader(db_session):
+    from app.services.futures_service import FuturesService
+
+    _seed_main_contract(db_session, code="SC0", exchange="INE", product="能源化工")
+    db_session.commit()
+    service = FuturesService(db_session)
+
+    def save(day, month):
+        return service.upsert_daily_bars(
+            [{"code": "SC0", "trade_date": date(2026, 12, day), "source": f"akshare:oi:{month}"}]
+        )
+
+    assert save(29, "SC2703") == 1
+    assert save(28, "SC2702") == 1
+    assert service.get_contract("SC0").underlying_instrument == "SC2703"
+    with (
+        patch.object(db_session, "commit", side_effect=RuntimeError("commit failed")),
+        pytest.raises(RuntimeError, match="commit failed"),
+    ):
+        save(30, "SC2704")
+    assert service.get_contract("SC0").underlying_instrument == "SC2703"
+    assert service.get_latest_bar("SC0").trade_date == date(2026, 12, 29)

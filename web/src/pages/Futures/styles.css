@@ -1,11 +1,159 @@
-.futures-market, .futures-snapshot { font-variant-numeric: tabular-nums; }
+.futures-list, .futures-history {
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
 
-.futures-snapshot > div {
+.futures-open small, .futures-extra a, .futures-history .page-header-breadcrumb a { color: var(--accent); }
+.futures-extra, .futures-daily { margin-top: 28px; }
+
+.futures-extra > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
+  gap: 10px 18px;
+}
+
+.futures-extra small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.futures-extra a:hover, .futures-history a:hover { text-decoration: underline; }
+.futures-list .ant-segmented { overflow-x: auto; }
+.futures-list .ant-segmented-group { width: max-content; }
+.futures-history h2, .futures-extra h2 { margin: 0; font-size: 17px; font-weight: 630; }
+
+.futures-extra p, .futures-history p, .futures-history .page-header-extra,
+.futures-key, .futures-period {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.futures-history .futures-warning { color: var(--color-warning, var(--text-primary)); }
+
+:where(.futures-history) :where(.futures-range, .futures-daily, .futures-readout, .empty-state, [role="alert"]) button, .futures-list p button {
+  color: var(--accent);
+  font: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-height: 32px;
+}
+
+:where(.futures-history) :where(.futures-range, .futures-daily, .futures-readout, .empty-state, [role="alert"]) button:enabled, .futures-list p button { cursor: pointer; }
+:where(.futures-history) :where(.futures-range, .futures-daily, .futures-readout, .empty-state, [role="alert"]) button:disabled { color: var(--text-muted); }
+
+:where(.futures-history) :where(.futures-range, .futures-daily, .futures-readout, .empty-state, [role="alert"]) button:is([aria-pressed="true"], :enabled:hover) {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+:is(.futures-list, .futures-history) :is(a, button, .futures-scroll):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.futures-range, .futures-period, .futures-key, .futures-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.futures-range {
+  border-top: 1px solid var(--border-default);
+  padding-top: 12px;
+  font-size: 13px;
+}
+
+.futures-range [role="group"] { display: flex; flex-wrap: wrap; gap: 2px; }
+.futures-range .chart-window { margin: 0; min-width: 0; }
+.futures-range button { color: var(--text-secondary); font-weight: 550; }
+.futures-range .chart-window button, .futures-step button { border: 1px solid var(--border-default); }
+.futures-period { margin-block: 12px; }
+.futures-period strong, .futures-period h2, .futures-key strong { color: var(--text-primary); }
+
+.futures-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 25cqi, 376px);
+  gap: 22px;
+  align-items: start;
+}
+
+.futures-workspace > * { min-width: 0; }
+.futures-workspace .echarts-for-react { overflow: hidden; }
+.futures-key { justify-content: flex-start; margin-bottom: 10px; }
+.futures-key small { font-size: 12px; }
+
+.futures-key span::before {
+  display: inline-block;
+  content: "";
+  width: 13px;
+  height: 3px;
+  vertical-align: middle;
+  margin-right: 5px;
+  background: var(--accent);
+}
+
+.futures-key span:nth-of-type(2)::before { background: var(--chart-series-3); }
+.futures-key span:nth-of-type(3)::before { background: var(--chart-series-4); }
+
+.futures-readout {
+  scroll-margin-top: 84px;
+  border-inline-start: 1px solid var(--border-default);
+  padding-inline-start: 20px;
+  color: var(--text-primary);
+}
+
+.futures-step { font-size: 13px; gap: 8px; }
+.futures-readout .futures-step { margin-top: 14px; font-size: 16px; }
+.futures-readout dl { margin: 10px 0; font-size: 13px; }
+
+.futures-readout dl > div {
   display: flex;
   justify-content: space-between;
   border-bottom: 1px solid var(--border-default);
+  gap: 10px;
   padding-block: 10px;
 }
 
-.futures-snapshot dt { color: var(--text-secondary); }
-.futures-snapshot dd { margin: 0; font-weight: 600; }
+.futures-readout dt { color: var(--text-secondary); flex-shrink: 0; }
+.futures-readout dd { margin: 0; text-align: right; font-weight: 580; overflow-wrap: anywhere; }
+.futures-readout .return-tag { font-size: 13px; }
+.futures-method { margin-block: 16px; padding-block: 10px; border-block: 1px solid var(--border-default); }
+.futures-method p { margin: 2px 0; }
+
+.futures-scroll {
+  overflow: auto;
+  max-width: 100%;
+  font-size: 13px;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.futures-scroll table { width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap; }
+.futures-scroll :is(th, td) { padding: 8px 12px; text-align: right; border-bottom: 1px solid var(--border-default); }
+.futures-scroll th { color: var(--text-secondary); font-weight: 500; }
+.futures-scroll th:first-child { position: sticky; left: 0; text-align: left; background: var(--bg-base); }
+.futures-scroll tr:is([data-picked="true"], :hover) td { background-color: var(--accent-dim); }
+.futures-scroll tbody th { padding: 4px 0; }
+
+@container (width < 940px) {
+  .futures-workspace { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .futures-readout { border-inline-start: none; padding-inline-start: 0; }
+  .futures-readout dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .futures-readout .futures-step { max-width: 330px; }
+}
+
+@container (width < 620px) {
+  .futures-readout dl { grid-template-columns: minmax(0, 1fr); }
+  .futures-readout dl > div { padding-block: 8px; flex-wrap: wrap; }
+  .futures-range button { padding-inline: 8px; min-height: 36px; }
+  .futures-step button { min-width: 36px; min-height: 36px; }
+  .futures-key { font-size: 12px; column-gap: 10px; }
+  .futures-scroll th:first-child { white-space: normal; min-width: 106px; max-width: 120px; }
+  .futures-scroll th button { white-space: nowrap; }
+}
