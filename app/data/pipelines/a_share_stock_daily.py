@@ -99,7 +99,27 @@ class AStockDailyPipeline(ETLPipeline):
             before, len(df), target_date,
         )
 
-        return df
+        return self._eligible_stock_bars(df)
+
+    def _eligible_stock_bars(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Quarantine suspect pairs before validation so ETL reports partial coverage."""
+        if data.empty:
+            return data
+        if "adj_factor" not in data:
+            raise ValueError("A-share stock bars require a cumulative adj_factor")
+        factors = pd.to_numeric(data["adj_factor"], errors="coerce")
+        valid = factors.between(1e-8, 1e10, inclusive="left")
+        checked = data.loc[valid].copy()
+        checked["adj_factor"] = factors.loc[valid]
+        blocked = self._check_adj_factor_continuity(checked)
+        if blocked:
+            checked = checked.loc[~checked["etf_code"].isin(blocked)].copy()
+        rejected = len(data) - len(checked)
+        if rejected:
+            logger.error("AStockDailyPipeline: withheld %d invalid factor pairs", rejected)
+            checked.attrs["rejected_bars"] = rejected + data.attrs.get("rejected_bars", 0)
+        checked.attrs["stock_factors_checked"] = True
+        return checked
 
     def load(self, data: pd.DataFrame) -> int:
         """Upsert daily bar records into ``instrument_daily_bar``.
@@ -110,6 +130,11 @@ class AStockDailyPipeline(ETLPipeline):
 
         if data.empty:
             return 0
+        # Direct callers of load() do not go through extract()/normalize().
+        if not data.attrs.get("stock_factors_checked"):
+            data = self._eligible_stock_bars(data)
+            if data.empty:
+                return 0
 
         all_cols = [
             "etf_code",
@@ -169,16 +194,14 @@ class AStockDailyPipeline(ETLPipeline):
             set_=set_clause,
         )
 
-        self.db.execute(stmt)
-        self.db.commit()
-
-        # Non-blocking guardrail: flag adj_factor baseline seams (e.g. a
-        # new bar resetting the factor to 1.0 against stored history).
-        self._check_adj_factor_continuity(data)
-
-        # Also persist the target-date adj_factor into the authoritative
-        # AdjFactorHistory table (full history is backfilled weekly).
-        self._load_adj_factor_history(data)
+        # Never expose one committed representation without its matching pair.
+        try:
+            self.db.execute(stmt)
+            self._load_adj_factor_history(data)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
 
         # Invalidate caches that depend on daily bar data
         try:
@@ -190,19 +213,16 @@ class AStockDailyPipeline(ETLPipeline):
 
         return len(records)
 
-    def _check_adj_factor_continuity(self, data: pd.DataFrame) -> None:
+    def _check_adj_factor_continuity(self, data: pd.DataFrame) -> set[str]:
         """ERROR-log adj_factor discontinuities against the previous stored bar.
 
-        Non-blocking guardrail. A new bar whose factor deviates by more than
-        5% from the previous bar's factor is only legitimate when a matching
-        price gap exists — for a genuine corporate action the raw price moves
-        inversely to the factor (``factor_ratio * price_ratio ~= 1``). A
-        factor jump without that gap means a baseline seam (e.g. the factor
-        reset to 1.0 against a stored Tushare cumulative factor like
-        600653.SH = 10055.64), which silently corrupts adjusted returns.
+        Quarantine only large downward resets with unchanged previous close
+        and continuous raw prices. Upward jumps may be recovery from legacy
+        normalization. Other discontinuities remain diagnostic only.
         """
         if data.empty or "adj_factor" not in data.columns:
-            return
+            return set()
+        blocked: set[str] = set()
         try:
             new_bars = [
                 (
@@ -216,7 +236,7 @@ class AStockDailyPipeline(ETLPipeline):
                 if pd.notna(row.get("adj_factor")) and float(row["adj_factor"]) > 0
             ]
             if not new_bars:
-                return
+                return set()
 
             codes = [bar[0] for bar in new_bars]
             cutoff = min(bar[1] for bar in new_bars)
@@ -234,6 +254,7 @@ class AStockDailyPipeline(ETLPipeline):
                 self.db.query(
                     InstrumentDailyBar.etf_code,
                     InstrumentDailyBar.adj_factor,
+                    InstrumentDailyBar.close,
                 )
                 .join(
                     prev_dates,
@@ -242,24 +263,34 @@ class AStockDailyPipeline(ETLPipeline):
                 )
                 .all()
             )
-            prev_factor = {code: float(af) for code, af in prev_rows if af is not None and af > 0}
+            previous = {
+                code: (float(af), float(raw) if raw else None)
+                for code, af, raw in prev_rows if af is not None and af > 0
+            }
 
             for code, trade_date, new_af, close, pre_close in new_bars:
-                prev_af = prev_factor.get(code)
-                if prev_af is None:
+                if code not in previous:
                     continue
+                prev_af, prev_close = previous[code]
                 factor_ratio = new_af / prev_af
                 if abs(factor_ratio - 1.0) <= 0.05:
                     continue
-                price_ratio = close / pre_close if close is not None and pre_close else None
+                price_ratio = close / prev_close if close is not None and prev_close else None
                 # A genuine split/dividend moves the raw price inversely to
                 # the factor, so factor_ratio * price_ratio stays ~1.
                 if price_ratio and abs(factor_ratio * price_ratio - 1.0) <= 0.05:
                     continue
+                if (
+                    factor_ratio <= 0.5
+                    and prev_close == pre_close
+                    and price_ratio is not None
+                    and 0.8 <= price_ratio <= 1.2
+                ):
+                    blocked.add(code)
                 logger.error(
                     "AStockDailyPipeline: adj_factor discontinuity for %s on %s: "
                     "prev=%.6f new=%.6f (ratio %.4f) without a matching price gap "
-                    "(close/pre_close = %s) — possible baseline seam, check the "
+                    "(close/previous raw close = %s) — possible baseline seam, check the "
                     "adj_factor source before trusting adjusted returns",
                     code,
                     trade_date,
@@ -270,6 +301,8 @@ class AStockDailyPipeline(ETLPipeline):
                 )
         except Exception:
             logger.exception("AStockDailyPipeline: adj_factor continuity check failed")
+            raise
+        return blocked
 
     def _load_adj_factor_history(self, data: pd.DataFrame) -> int:
         """Upsert target-date adj_factor rows into ``adj_factor_history``."""
@@ -306,9 +339,8 @@ class AStockDailyPipeline(ETLPipeline):
             )
         )
         self.db.execute(stmt)
-        self.db.commit()
         logger.info(
-            "AStockDailyPipeline: upserted %d rows into adj_factor_history",
+            "AStockDailyPipeline: staged %d rows into adj_factor_history",
             len(records),
         )
         return len(records)

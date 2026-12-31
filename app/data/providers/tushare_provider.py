@@ -533,8 +533,8 @@ class TushareProvider(DataProvider):
         Returns a DataFrame with columns:
           etf_code, trade_date, adj_factor
 
-        The adjustment factor is cumulative front-adjusted:
-          adj_close = close * adj_factor
+        Keep the raw cumulative factor. Forward-adjusted prices use
+        close * adj_factor / latest_adj_factor at the point of consumption.
         """
         params: dict[str, Any] = {}
         if ts_code:
@@ -557,16 +557,50 @@ class TushareProvider(DataProvider):
         if df is None or df.empty:
             return pd.DataFrame(columns=["etf_code", "trade_date", "adj_factor"])
 
-        df = df.rename(columns={"ts_code": "etf_code"})
-        df["etf_code"] = df["etf_code"].apply(_to_internal_code)
-        if "trade_date" in df.columns:
-            df["trade_date"] = pd.to_datetime(
-                df["trade_date"], format="%Y%m%d"
-            ).dt.date
-        if "adj_factor" in df.columns:
-            df["adj_factor"] = pd.to_numeric(df["adj_factor"], errors="coerce")
-
+        # The weekly mirror writes these rows directly, without a join to the
+        # requested universe. Validate the response before either writer sees it.
+        if not {"ts_code", "trade_date", "adj_factor"}.issubset(df):
+            raise DataProviderError("Incomplete Tushare adj_factor schema")
+        df = df[["ts_code", "trade_date", "adj_factor"]].rename(columns={"ts_code": "etf_code"})
+        df["trade_date"] = pd.to_datetime(df["trade_date"], format="%Y%m%d", errors="coerce")
+        df["adj_factor"] = pd.to_numeric(df["adj_factor"], errors="coerce")
+        before = len(df)
+        df = df.drop_duplicates()
+        valid = (
+            df["etf_code"].notna()
+            & df["trade_date"].notna()
+            & df["adj_factor"].between(1e-8, 1e10, inclusive="left")
+            & ~df.duplicated(["etf_code", "trade_date"], keep=False)
+        )
+        if ts_code:
+            valid &= df["etf_code"].isin(params["ts_code"].split(","))
+        if params.get("trade_date"):
+            valid &= df["trade_date"] == pd.Timestamp(params["trade_date"])
+        if params.get("start_date"):
+            valid &= df["trade_date"] >= pd.Timestamp(params["start_date"])
+        if params.get("end_date"):
+            valid &= df["trade_date"] <= pd.Timestamp(params["end_date"])
+        df = df.loc[valid].copy()
+        df["trade_date"] = df["trade_date"].dt.date
+        if len(df) != before:
+            logger.warning("Tushare adj_factor: excluded %d invalid/duplicate rows", before - len(df))
+        if df.empty:
+            raise DataProviderError("Tushare adj_factor contained no valid in-scope records")
         return df
+
+    @staticmethod
+    def _pair_stock_factors(bars: pd.DataFrame, factors: pd.DataFrame) -> pd.DataFrame:
+        """A missing quote-factor pair must never become a synthetic 1.0."""
+        if factors.empty:
+            raise DataProviderError("No Tushare adj_factor for nonempty stock bars")
+        paired = bars.merge(factors, on=["etf_code", "trade_date"], how="inner", validate="m:1")
+        rejected = len(bars) - len(paired)
+        if rejected:
+            logger.warning("Tushare: withheld %d stock bars without matched factors", rejected)
+            paired.attrs["rejected_bars"] = rejected
+        if paired.empty:
+            raise DataProviderError("No matching Tushare adj_factor for nonempty stock bars")
+        return paired
 
     # ------------------------------------------------------------------
     # Daily OHLCV Bars
@@ -662,15 +696,10 @@ class TushareProvider(DataProvider):
                 adj_df = self.fetch_adj_factor(
                     ts_code=code, start_date=start_date, end_date=end_date
                 )
-                if not adj_df.empty:
-                    df_daily = df_daily.merge(
-                        adj_df, on=["etf_code", "trade_date"], how="left"
-                    )
-            except Exception:
-                logger.warning(
-                    "Failed to fetch adj_factor for %s, defaulting to 1.0", code
-                )
-            df_daily["adj_factor"] = df_daily.get("adj_factor", pd.Series()).fillna(1.0)
+                df_daily = self._pair_stock_factors(df_daily, adj_df)
+            except DataProviderError:
+                logger.warning("Tushare: withholding stock bars without factors for %s", code)
+                continue
 
             all_frames.append(df_daily)
 
@@ -769,15 +798,8 @@ class TushareProvider(DataProvider):
             df = df.drop(columns=["turnover_rate_f"])
 
         # Merge adjustment factors for the entire market on this date
-        try:
-            adj_df = self.fetch_adj_factor(trade_date=trade_date)
-            if not adj_df.empty:
-                df = df.merge(adj_df, on=["etf_code", "trade_date"], how="left")
-        except Exception:
-            logger.warning(
-                "Failed to fetch adj_factor for %s, defaulting to 1.0", trade_date
-            )
-        df["adj_factor"] = df.get("adj_factor", pd.Series()).fillna(1.0)
+        adj_df = self.fetch_adj_factor(trade_date=trade_date)
+        df = self._pair_stock_factors(df, adj_df)
 
         logger.info(
             "[TushareProvider] fetch_daily_all_market(%s): %d rows",
