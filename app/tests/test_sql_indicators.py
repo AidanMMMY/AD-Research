@@ -880,3 +880,19 @@ def test_atr_uses_latest_factor_for_all_quotes(parity_db, factor):
     assert all(row["atr14"] is None for row in actual[:13])
     assert [row["atr14"] for row in actual[13:]] == pytest.approx([1.0] * 7)
     assert pandas_atr.iloc[13:].tolist() == pytest.approx([1.0] * 7)
+
+
+@pytestmark_sql
+def test_sql_rejects_only_the_mixed_series_and_allows_recent_window(parity_db):
+    from app.data.indicators.sql_calculator import sql_calculate_full_history, sql_calculate_latest
+
+    db, register = parity_db
+    bad, good = _short_code("basis"), _short_code("steady")
+    for code in (bad, good):
+        register(code)
+        bars = _make_synthetic_bars(n=420, seed=42)
+        if code == bad:
+            bars.loc[bars.index[:50], "adj_factor"] = 8.5
+        _insert_synthetic_bars(db, code, bars)
+    assert {r["etf_code"] for r in sql_calculate_full_history(db, [bad, good])} == {good}
+    assert {r["etf_code"] for r in sql_calculate_latest(db, [bad, good])} == {bad, good}

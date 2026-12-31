@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.us_calendar import valid_bar
+from app.data.adjustment_quality import check_bars
 from app.models.etf import ETFInfo, InstrumentDailyBar
 
 
@@ -48,6 +49,8 @@ def _bars_to_dataframe(
             columns.append("adj_close")
         return pd.DataFrame(columns=columns)
 
+    if adjusted:
+        check_bars(bars)
     records: list[dict[str, Any]] = []
     for bar in bars:
         records.append(

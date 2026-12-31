@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import cache_invalidate_pattern
 from app.core.us_calendar import session_date
+from app.data.adjustment_quality import AdjustmentDiscontinuity, check_bars
 from app.data.crypto_quality import retired, valid_stored_bar
 from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.indicators.market_config import get_market_config, normalise_market
@@ -560,6 +561,17 @@ def _calculate_single_code_pandas(
         if not bars or len(bars) < _MIN_BARS:
             return []
 
+        # A full replay must not write indicators from mixed bases. For a
+        # current-only fallback use the same bounded lookback as the SQL path.
+        try:
+            check_bars(bars)
+        except AdjustmentDiscontinuity:
+            if full_history:
+                raise
+            from app.data.indicators.sql_calculator import _get_max_bars_for_prefix
+
+            bars = bars[-_get_max_bars_for_prefix(etf_code[:1]):]
+            check_bars(bars)
         latest_adj_factor = float(bars[-1].adj_factor or 1.0)
 
         df = pd.DataFrame(

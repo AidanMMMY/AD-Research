@@ -174,6 +174,7 @@ def _bars_source_cte(
                 b.etf_code,
                 b.trade_date,
                 b.close,
+                b.pre_close,
                 b.high,
                 b.low,
                 b.adj_factor,
@@ -185,6 +186,7 @@ def _bars_source_cte(
                     b.etf_code,
                     b.trade_date,
                     b.close,
+                    b.pre_close,
                     b.high,
                     b.low,
                     b.adj_factor,
@@ -205,6 +207,7 @@ def _bars_source_cte(
                 b.etf_code,
                 b.trade_date,
                 b.close,
+                b.pre_close,
                 b.high,
                 b.low,
                 b.adj_factor,
@@ -218,7 +221,33 @@ def _bars_source_cte(
     """
 
 
+# Keep in sync with app.data.adjustment_quality.suspect. Reject an entire
+# affected instrument, not just two rows (which would join the bases again).
 _bars_select_sql = """
+    adjacent AS (
+        SELECT w.*, lag(close) OVER q AS prior_raw, lag(adj_factor) OVER q AS prior_f,
+               lag(trade_date) OVER q AS prior_day
+        FROM windowed w
+        WINDOW q AS (PARTITION BY etf_code ORDER BY trade_date)
+    ),
+    checked AS (
+        SELECT a.*, bool_or(
+          close > 0 AND prior_raw > 0 AND adj_factor > 0 AND prior_f > 0
+          AND adj_factor <> prior_f AND (
+            (close BETWEEN 0.8 * prior_raw AND 1.2 * prior_raw
+             AND close * adj_factor NOT BETWEEN 0.5 * prior_raw * prior_f AND 2 * prior_raw * prior_f)
+            OR (right(etf_code,3) IN ('.SH','.SZ','.BJ')
+                AND abs(adj_factor - prior_f) > 0.001 * prior_f
+                AND ((prior_day < DATE '2022-10-25' AND trade_date >= DATE '2022-10-25')
+                  OR (prior_day < DATE '2025-01-02' AND trade_date >= DATE '2025-01-02'))
+                AND CASE WHEN pre_close > 0 THEN
+                       abs(pre_close * adj_factor - prior_raw * prior_f) > 0.001 * prior_raw * prior_f
+                    ELSE close * adj_factor NOT BETWEEN 0.8 * prior_raw * prior_f AND 1.2 * prior_raw * prior_f
+                         OR close BETWEEN 0.8 * prior_raw AND 1.2 * prior_raw END)
+          )
+        ) OVER (PARTITION BY etf_code) AS suspect_basis
+        FROM adjacent a
+    ),
     bars AS (
         SELECT
             b.etf_code,
@@ -245,7 +274,7 @@ _bars_select_sql = """
                        CASE WHEN b.adj_factor > 0 THEN b.adj_factor ELSE 1.0 END
                        / FIRST_VALUE(CASE WHEN b.adj_factor > 0 THEN b.adj_factor ELSE 1.0 END)
                          OVER (PARTITION BY b.etf_code ORDER BY b.trade_date DESC) AS qfq_factor
-                FROM windowed b
+                FROM checked b WHERE suspect_basis IS NOT TRUE
             ) scaled
         ) b
         WINDOW w_etf AS (PARTITION BY b.etf_code ORDER BY b.trade_date)

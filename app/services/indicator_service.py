@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_get, cache_set
+from app.data.adjustment_quality import check_indicator_history
 from app.models.etf import ETFIndicator, ETFInfo
 from app.schemas.indicators import IndicatorBatchResponse, IndicatorResponse
 from app.services.crypto_evidence import eligible_indicator
@@ -101,7 +102,7 @@ class IndicatorService:
             List of IndicatorResponse.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v2:history:{code}:{start}:{end}:{limit}"
+        cache_key = f"indicator:v3:history:{code}:{start}:{end}:{limit}"
         cached = cache_get(cache_key)
         if cached is not None:
             return [IndicatorResponse(**item) for item in cached]
@@ -122,6 +123,8 @@ class IndicatorService:
         else:
             indicators = query.order_by(ETFIndicator.trade_date.desc()).limit(limit).all()
             indicators.reverse()
+        if indicators:
+            check_indicator_history(self.db, code, indicators[0].trade_date, indicators[-1].trade_date)
         response = [self._to_response(ind) for ind in indicators]
         cache_set(cache_key, [item.model_dump() for item in response], ttl=300)
         return response

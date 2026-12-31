@@ -72,6 +72,7 @@ from app.api.v1 import (
 )
 from app.config import auth_settings, get_settings
 from app.core.scheduler import init_scheduler, scheduler, shutdown_scheduler
+from app.data.adjustment_quality import AdjustmentDiscontinuity
 
 settings = get_settings()
 
@@ -110,6 +111,12 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+
+@app.exception_handler(AdjustmentDiscontinuity)
+async def adjustment_blocked(_request: Request, exc: AdjustmentDiscontinuity):
+    return JSONResponse(status_code=422, content={"detail": exc.detail})
+
 
 # CORS middleware
 # Origins are loaded from the CORS_ORIGINS env var (comma-separated).

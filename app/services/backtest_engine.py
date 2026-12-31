@@ -32,6 +32,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.data.adjustment_quality import AdjustmentDiscontinuity
 from app.data.indicators.adjusted_prices import adjusted_ohlc
 from app.data.repositories import price_repository
 from app.models.etf import ETFInfo
@@ -695,6 +696,8 @@ def run_backtest(
     # Fetch historical data
     try:
         df = _load_bars(etf_code, start_date, end_date, db)
+    except AdjustmentDiscontinuity:
+        raise
     except Exception:
         # Structured "no data" result — callers can distinguish this from
         # a clean backtest that simply produced zero trades by checking
@@ -811,6 +814,8 @@ def _run_backtest_cross_sectional(
                 market=market,
                 apply_friction=apply_friction,
             )
+        except AdjustmentDiscontinuity:
+            raise
         except Exception as exc:  # noqa: BLE001 — one bad symbol shouldn't tank the run
             per_symbol_results.append({"etf_code": code, "error": str(exc)})
             continue
@@ -1111,6 +1116,8 @@ def _coerce_date(value: Any) -> date | None:
     if isinstance(value, str):
         try:
             return date.fromisoformat(value)
+        except AdjustmentDiscontinuity:
+            raise
         except ValueError:
             return None
     return None
@@ -1279,6 +1286,8 @@ def _select_best_params(
         cfg["params"] = merged
         try:
             res = run_backtest(db=db, **cfg)
+        except AdjustmentDiscontinuity:
+            raise
         except Exception as exc:  # noqa: BLE001 — keep walk-forward alive
             all_scores.append({"params": merged, "error": str(exc)})
             continue
