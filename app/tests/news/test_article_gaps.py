@@ -171,7 +171,11 @@ def test_scheduled_aggregation_and_read_only_audit(db_session, monkeypatch):
         "with_source_breakdown": 1,
         "with_local_diagnostics": 1,
         "with_body_probe": 1,
+        "with_candidate_window": 1,
     }
+    assert report["scheduled"]["candidates_seen"] == 2
+    assert report["scheduled"]["candidates_selected"] == 2
+    assert report["scheduled"]["stored_beyond_first"] == 0
     assert report["scheduled_with_local_diagnostics"]["origin_html"] == 1
     assert report["scheduled_with_local_diagnostics"]["processed"] == 2
     assert report["scheduled"]["stored_per_processed"] == 0.25

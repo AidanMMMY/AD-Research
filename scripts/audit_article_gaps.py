@@ -41,6 +41,11 @@ _METRICS = (
     "body_probe_unusable",
     "body_probe_mismatch",
     "body_probe_error",
+    "candidates_seen",
+    "candidates_selected",
+    "selected_beyond_first",
+    "stored_beyond_first",
+    "deferred_retry",
     "deferred_host",
     "deferred_pause",
 )
@@ -133,6 +138,8 @@ def audit(session, now: datetime) -> dict:
             continue
         counters = _counts(stats)
         scheduled.update({k: v for k, v in counters.items() if not k.startswith("local_")})
+        if "candidates_seen" in counters:
+            batches["with_candidate_window"] += 1
         if "body_probe_candidate" in counters:
             batches["with_body_probe"] += 1
         if "local_empty" in counters and "local_short_or_junk" in counters:

@@ -74,6 +74,11 @@ _ZERO_STATS = {
     "body_probe_unusable": 0,
     "body_probe_mismatch": 0,
     "body_probe_error": 0,
+    "candidates_seen": 0,
+    "candidates_selected": 0,
+    "selected_beyond_first": 0,
+    "stored_beyond_first": 0,
+    "deferred_retry": 0,
     "deferred_host": 0,
     "deferred_pause": 0,
 }
@@ -82,7 +87,7 @@ _ZERO_STATS = {
 _host = origin_pause.host
 
 
-def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None) -> dict[str, int]:
+def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None, beyond_first=()) -> dict[str, int]:
     """Fetch full content for ``articles``; return per-run stats."""
     from app.services.news.content_fetcher import ContentFetcher
     from app.services.news.newsroom import desk
@@ -137,6 +142,8 @@ def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None)
                     if getattr(fetcher, "kept_lead", False) is True:
                         count("local_stored_with_dateline")
                 count("stored")
+                if key in beyond_first:
+                    count("stored_beyond_first")
                 desk.committed("stored", [key])
             elif outcome == "origin_html":
                 count("origin_html_unstored")
@@ -234,7 +241,14 @@ def run_scheduled_fetch():
         },
     }
     if not stats["processed"]:
-        result.update(skipped=True, skip_reason="origin_pause" if stats["deferred_pause"] else "empty_queue")
+        reason = "empty_queue"
+        if stats["deferred_pause"]:
+            reason = "origin_pause"
+        elif stats["deferred_retry"]:
+            reason = "retry_backoff"
+        elif stats["candidates_seen"]:
+            reason = "no_eligible_candidate"
+        result.update(skipped=True, skip_reason=reason)
     elif not stats["stored"]:
         result["error"] = "no_content_persisted"
     elif stats["stored"] < stats["processed"]:
@@ -242,7 +256,7 @@ def run_scheduled_fetch():
     return result
 
 
-def _paced_ids(rows, now, stats=None):
+def _paced_ids(rows, now, stats=None, *, counts=None, limit=None):
     """Prefer untried URLs. Space failures even after the daily counter reset."""
     fresh, retries = [], []
     for key, url, attempts, last in rows:
@@ -251,10 +265,15 @@ def _paced_ids(rows, now, stats=None):
                 last = last.replace(tzinfo=UTC)
             delay = (30, 60, 120, 240)[min(3, max(0, attempts - 1))]
             if last + timedelta(minutes=delay) > now:
+                if stats is not None:
+                    stats["deferred_retry"] += 1
                 continue
         (retries if attempts or last else fresh).append((key, _host(url)))
     selected = []
-    counts = Counter()
+    if counts is None:
+        counts = Counter()
+    if limit is None:
+        limit = BATCH_SIZE
     paused = origin_pause.paused(host for _, host in fresh + retries)
     for key, host in fresh + retries:
         if host in paused:
@@ -265,9 +284,33 @@ def _paced_ids(rows, now, stats=None):
             continue
         selected.append(key)
         counts[host] += 1
-        if len(selected) >= BATCH_SIZE:
+        if len(selected) >= limit:
             break
     return selected
+
+
+def _select_paced(db, candidates, now, stats):
+    """Read narrow, ordered windows on one snapshot. Never page by a moving OFFSET."""
+    window = BATCH_SIZE * 10
+    windows = 1 if os.getenv("NEWS_FULLTEXT_LOOKAHEAD", "1") == "0" else 4
+    selected, beyond_first = [], set()
+    counts = Counter()
+    stmt = candidates.limit(window * windows).execution_options(yield_per=window)
+    result = db.execute(stmt)
+    try:
+        for index, rows in enumerate(result.partitions(window)):
+            stats["candidates_seen"] += len(rows)
+            ids = _paced_ids(rows, now, stats, counts=counts, limit=BATCH_SIZE - len(selected))
+            selected.extend(ids)
+            if index:
+                beyond_first.update(ids)
+            if len(selected) >= BATCH_SIZE:
+                break
+    finally:
+        result.close()
+    stats["candidates_selected"] = len(selected)
+    stats["selected_beyond_first"] = len(beyond_first)
+    return selected, beyond_first
 
 
 def run_fetch_full_content():
@@ -293,6 +336,7 @@ def run_fetch_full_content():
             .limit(BATCH_SIZE)
         )
         paced = os.getenv("NEWS_PACED_FULLTEXT", "1") == "1"
+        beyond_first = set()
         if paced:
             now = datetime.now(UTC)
             n = NewsArticle
@@ -307,9 +351,9 @@ def run_fetch_full_content():
                 # recent failures can hide untouched stories for the whole day.
                 (n.fulltext_attempts == 0).desc(), n.ai_cleaned_at.is_(None).desc(),
                 n.published_at.desc(), n.id.desc(),
-            ).limit(BATCH_SIZE * 10)
+            )
             skipped = dict(_ZERO_STATS)
-            ids = _paced_ids(db.execute(candidates), now, skipped)
+            ids, beyond_first = _select_paced(db, candidates, now, skipped)
             if not ids:
                 return skipped
             by_id = {row.id: row for row in db.scalars(stmt.where(n.id.in_(ids)))}
@@ -322,10 +366,14 @@ def run_fetch_full_content():
             return dict(_ZERO_STATS)
 
         counts = {}
-        stats = _fetch_batch(db, list(articles), pace=paced, source_counts=counts)
+        stats = _fetch_batch(
+            db, list(articles), pace=paced, source_counts=counts, beyond_first=beyond_first
+        )
         stats["article_sources"] = counts
         if paced:
-            stats["deferred_pause"] += skipped["deferred_pause"]
+            for key, value in skipped.items():
+                if value:
+                    stats[key] += value
         return stats
 
     finally:
