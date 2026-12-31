@@ -110,7 +110,6 @@ log_info "目标 commit: ${TARGET_SHA}"
 
 # Check the target before changing the checkout, tags or live services.
 bash "$COMPOSE_DIR/check-jobs.sh"
-bash "$COMPOSE_DIR/wait-for-tasks.sh" 30
 if ! docker image inspect "ad-research:$TARGET_SHA" >/dev/null 2>&1; then
     log_info "本地没有目标镜像，先隔离构建目标版本"
     git -C "$PROJECT_ROOT" archive "$TARGET_FULL" Dockerfile .dockerignore web app alembic alembic.ini pyproject.toml poetry.lock scripts |
@@ -150,6 +149,11 @@ fi
 } >> "$ROLLBACK_LOG" 2>&1
 
 log_info "回滚日志写入：$ROLLBACK_LOG"
+
+# A deferred deployment must not restart its still-serving scheduler via rollback.
+# Probe after a possibly slow image build, before changing checkout or containers.
+bash "$COMPOSE_DIR/wait-for-dispatch.sh"
+bash "$COMPOSE_DIR/wait-for-tasks.sh" 30 handoff
 
 # ── 2. git reset --hard ──
 log_step "2/5 git reset --hard 到目标 commit"

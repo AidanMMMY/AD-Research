@@ -405,7 +405,7 @@ def _fetch_market_range(exchange: str, start_day: date, end_day: date) -> pd.Dat
 
 
 def fetch_all_markets(
-    start_day: date, end_day: date
+    start_day: date, end_day: date, *, on_market=None
 ) -> dict[str, pd.DataFrame]:
     """Fetch the per-exchange daily futures data for every supported exchange.
 
@@ -439,6 +439,9 @@ def fetch_all_markets(
                 logger.warning("market fetch worker crashed for %s: %s", ex, exc)
                 results[ex] = pd.DataFrame()
 
+            if on_market is not None:
+                on_market(ex, results[ex])
+
     # DCE: per-variety fetch via futures_main_sina (the only working DCE
     # source from this ECS IP; see _fetch_dce_via_main_sina).
     try:
@@ -446,6 +449,9 @@ def fetch_all_markets(
     except Exception as exc:
         logger.warning("DCE fetch failed: %s", exc)
         results["DCE"] = pd.DataFrame()
+
+    if on_market is not None:
+        on_market("DCE", results["DCE"])
 
     for ex, df in results.items():
         logger.info(
@@ -844,10 +850,14 @@ class FuturesDailyPipeline(ETLPipeline):
         db: Session,
         target_date: date | None = None,
         history_days: int = 30,
+        *,
+        bounded_fetch: bool = False,
     ) -> None:
         super().__init__(provider=_AkshareFuturesProvider(), db=db)
         self.target_date = target_date
         self.history_days = history_days
+        self.bounded_fetch = bounded_fetch
+        self.fetch_info = {}
 
     def run(self) -> ETLResult:
         """Override base run() to skip the ETF-specific L2 validator.
@@ -891,12 +901,18 @@ class FuturesDailyPipeline(ETLPipeline):
             loaded = self.load(data)
             result.records = loaded
             result.success = True
-            self._update_log(status="success", records=loaded)
+            incomplete = self.fetch_info and (
+                self.fetch_info["fetch"] != "finished"
+                or not all(self.fetch_info["market_rows"].values())
+            )
+            self._update_log(status="partial" if incomplete else "success", records=loaded)
             logger.info("FuturesDailyPipeline: loaded %d daily bars", loaded)
         except Exception as exc:
             error_msg = str(exc)
             result.success = False
             result.error = error_msg
+            if self.bounded_fetch:
+                result.defer_retry = "next_daily_close"
             self._update_log(status="failed", error=error_msg)
             logger.error("FuturesDailyPipeline failed: %s", error_msg)
 
@@ -927,7 +943,15 @@ class FuturesDailyPipeline(ETLPipeline):
         start_day, end_day = self._window()
 
         try:
-            per_market = fetch_all_markets(start_day, end_day)
+            if self.bounded_fetch:
+                from app.data.pipelines.futures_fetch import fetch
+
+                self.fetch_info = {}
+                per_market, self.fetch_info = fetch(start_day, end_day)
+                if self._log is not None:
+                    self._log.extra_data = self.fetch_info
+            else:
+                per_market = fetch_all_markets(start_day, end_day)
         except Exception as exc:
             logger.exception("FuturesDailyPipeline: fetch_all_markets crashed: %s", exc)
             return pd.DataFrame()

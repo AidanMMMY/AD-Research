@@ -1566,7 +1566,7 @@ def run_futures_daily(target_date: date | None = None):
             print("⚠️ [SCHEDULER_WARN] Futures daily skipped: lock in use")
             return
         with SessionLocal() as db:
-            pipeline = FuturesDailyPipeline(db, target_date=target_date)
+            pipeline = FuturesDailyPipeline(db, target_date=target_date, bounded_fetch=True)
             result = pipeline.run_with_retry(max_attempts=2)
             print(
                 f"[Scheduler] Futures daily (target={target_date}): "

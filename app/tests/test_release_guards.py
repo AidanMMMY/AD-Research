@@ -294,3 +294,13 @@ exec "$PYTHON" -B "${@:2}"
     )
     assert result.returncode == exit_code, result.stderr
     assert 'wait-for-tasks.sh" 120 handoff' in (DEPLOY / "update.sh").read_text()
+
+
+def test_rollback_also_guards_scheduler_before_reset():
+    script = (DEPLOY.parents[1] / "scripts/rollback.sh").read_text()
+    assert (
+        script.index("docker build")
+        < script.index("wait-for-dispatch.sh")
+        < script.index('wait-for-tasks.sh" 30 handoff')
+        < script.index('git -C "$PROJECT_ROOT" reset --hard')
+    )

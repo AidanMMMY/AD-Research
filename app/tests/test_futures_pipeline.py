@@ -959,3 +959,70 @@ def test_historical_batch_and_failed_commit_cannot_replace_directory_leader(db_s
         save(30, "SC2704")
     assert service.get_contract("SC0").underlying_instrument == "SC2703"
     assert service.get_latest_bar("SC0").trade_date == date(2026, 12, 29)
+
+
+def test_bounded_daily_deadline_preserves_completed_market(db_session):
+    import subprocess
+    from pathlib import Path
+
+    from app.data.pipelines import futures_fetch
+
+    _seed_main_contract(db_session)
+    db_session.commit()
+
+    def stuck(args, **kwargs):
+        directory = Path(args[3])
+        futures_fetch._save(directory, "SHFE", SAMPLE_SHFE)
+        (directory / "CZCE.part").write_text("{")
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    with patch.object(futures_fetch.subprocess, "run", side_effect=stuck) as call:
+        job = FuturesDailyPipeline(db_session, FIXTURE_TARGET_DATE, bounded_fetch=True)
+        result = job.run_with_retry(max_attempts=2)
+    assert call.call_count == 1
+    assert result.records == 2
+    assert job._log.status == "partial"
+    assert job._log.extra_data["fetch"] == "deadline"
+    assert job._log.extra_data["market_rows"]["CZCE"] is None
+    assert job._log.extra_data["market_rows"]["SHFE"] == len(SAMPLE_SHFE)
+
+
+def test_bounded_daily_no_retry_on_timeout(db_session):
+    import subprocess
+
+    with patch("app.data.pipelines.futures_fetch.subprocess.run",
+               side_effect=subprocess.TimeoutExpired(["stub"], 240)) as call:
+        job = FuturesDailyPipeline(db_session, FIXTURE_TARGET_DATE, bounded_fetch=True)
+        result = job.run_with_retry(max_attempts=2)
+    assert call.call_count == 1
+    assert not result.success and result.defer_retry
+    assert job._log.status == "failed"
+
+
+def test_bounded_fetch_subprocess_isolation(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    import requests
+
+    from app.data.pipelines.futures_fetch import fetch
+
+    # Replace the upstream module only in the child, with no network access.
+    (tmp_path / "akshare.py").write_text("""
+import requests
+import pandas as pd
+def get_futures_daily(market, **kwargs):
+    # Inspect the isolated transport without sending a request.
+    assert requests.Session.request.__name__ == "bounded"
+    return pd.DataFrame([dict(date=20260701, symbol="CF609", close=1.125)])
+def futures_main_sina(symbol):
+    return pd.DataFrame()
+""")
+    before = requests.Session.request
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path), str(Path.cwd())]))
+    frames, info = fetch(FIXTURE_TARGET_DATE, FIXTURE_TARGET_DATE)
+    assert requests.Session.request is before
+    assert info["fetch"] == "finished"
+    sample = frames["CZCE"].iloc[0]
+    assert _coerce_date(sample.date) == date(2026, 7, 1)
+    assert sample.close == 1.125
