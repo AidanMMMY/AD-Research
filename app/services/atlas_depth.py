@@ -16,6 +16,7 @@ from app.data.providers.sec_edgar_provider import SecEdgarProvider
 from app.models.cninfo_report import CninfoReport as Report
 from app.models.etf import ETFInfo
 from app.models.sec_filing import SecFiling
+from app.services import atlas_depth_cash
 from app.services.cninfo_report_service import _DEFAULT_PDF_DIR
 from app.services.filing_changes import _source_url, title_year
 from app.services.filing_evidence import MAX_PDF, REVISION, physical
@@ -92,15 +93,14 @@ def _annual_version(row, year: int) -> bool:
     if title_year(title, "annual") == year:
         return True
     return (
-        "半年" not in title
-        and "英文" not in title
-        and bool(re.search("年报|年度报告|年度财务报告", title))
+        "英文" not in title
+        and bool(re.search("(?<!半)(?:年报|年度报告|年度财务报告)", title))
         and bool(REVISION.search(title) or re.search("取消|撤销|作废|重述", title))
         and (str(year) in title or not re.search(r"(?:19|20)[0-9]{2}年", title))
     )
 
 
-def _reviewed(rows, sample):
+def _original(rows, sample):
     if not sample or len(rows) > _VERSION_LIMIT:
         return None
     versions = [r for r in rows if _annual_version(r, sample["year"])]
@@ -123,6 +123,10 @@ def _reviewed(rows, sample):
         or not _matches_pdf(row, sample)
     ):
         return None
+    return url
+
+
+def _reviewed(sample, url):
     return {
         "title": sample["title"],
         "detail": sample["detail"],
@@ -134,10 +138,10 @@ def _reviewed(rows, sample):
     }
 
 
-def _cn(db: Session, code: str) -> list[dict]:
-    sample = _VERIFIED.get(code)
+def _catalogue(db: Session, code: str, *, versions: bool):
     stmt = (
         select(
+            Report.id,
             Report.ts_code,
             Report.stock_code,
             Report.sec_code,
@@ -157,13 +161,25 @@ def _cn(db: Session, code: str) -> list[dict]:
         .where(Report.ts_code == code, Report.announcement_time <= datetime.now(_CN))
         .order_by(Report.announcement_time.desc(), Report.id.desc())
     )
-    if not sample:
+    if not versions:
         stmt = stmt.where(Report.is_periodic.is_(True)).limit(3)
     else:
         stmt = stmt.limit(_VERSION_LIMIT + 1)
-    rows = db.execute(stmt).all()
-    verified = _reviewed(rows, sample)
-    items = [verified] if verified else []
+    return db.execute(stmt).all()
+
+
+def _cn(db: Session, code: str) -> list[dict]:
+    sample = _VERIFIED.get(code) or atlas_depth_cash.EXTRA_ANNUAL.get(code)
+    rows = _catalogue(db, code, versions=bool(sample))
+    original = _original(rows, sample)
+    items = []
+    if original:
+        if code in _VERIFIED:
+            items.append(_reviewed(sample, original))
+        report_id = next(r.id for r in rows if r.announcement_id == sample["announcement"])
+        if checked := atlas_depth_cash.entry(sample, original, code, report_id):
+            items.append(checked)
+    verified = bool(items)
     for row in rows:
         if (
             (not row.is_periodic and not (sample and _annual_version(row, sample["year"])))
@@ -179,8 +195,8 @@ def _cn(db: Session, code: str) -> list[dict]:
         caution = "目录未验证业务细节。"
         if not url:
             caution = "原件链接未核实。"
-        elif sample and row.announcement_id == sample["announcement"]:
-            caution = "原件或版本核对未通过，暂不显示收入分项。"
+        elif sample and not original and row.announcement_id == sample["announcement"]:
+            caution = "原件或版本核对未通过，暂不展示核验数字。"
         items.append(
             {
                 "title": row.announcement_title,
@@ -235,7 +251,7 @@ def _us(db: Session, ticker: str) -> list[dict]:
 
 
 def depth(db: Session, code: str) -> list[dict]:
-    """At most one verified excerpt plus recent directory entries for an eligible stock."""
+    """At most three reviewed excerpts and recent directory entries combined for an eligible stock."""
     if re.fullmatch(r"[0-9]{6}\.(SH|SZ)", code):
         return _cn(db, code)
     if re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}\.US", code):

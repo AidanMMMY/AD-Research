@@ -161,6 +161,7 @@ _ETL_JOB_LOCK_MAP: dict[str, str | list[str]] = {
     "us_stock_discovery": "us_stock_discovery",
     "us_stock_enrichment": "us_stock_enrichment",
     "atlas_cn_business": "atlas_cn_business",
+    "atlas_depth_review": "atlas_depth_review",
     "crypto_daily_etl": "crypto_daily_pipeline",
     "weekly_pool_reports": "weekly_pool_reports",
     "research_notebooks": "research_notebooks",
@@ -607,6 +608,16 @@ def run_atlas_cn_business():
     from app.services.atlas_profiles import refresh
 
     with redis_lock("atlas_cn_business", expire_seconds=600) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "collector_busy"}
+        return refresh()
+
+
+@record_etl("atlas_depth_review", source="cninfo_local")
+def run_atlas_depth_review():
+    from app.services.atlas_depth_jobs import refresh
+
+    with redis_lock("atlas_depth_review", expire_seconds=600) as acquired:
         if not acquired:
             return {"skipped": True, "skip_reason": "collector_busy"}
         return refresh()
@@ -2466,6 +2477,12 @@ def init_scheduler():
         max_instances=1,
     )
 
+    scheduler.add_job(
+        run_atlas_depth_review,
+        trigger=CronTrigger(hour="1-5,11,14,21,23", minute=37, timezone="Asia/Shanghai"),
+        id="atlas_depth_review", name="公司百科 · 原件分批复算",
+        replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=120,
+    )
     scheduler.add_job(
         run_atlas_cn_business,
         trigger=CronTrigger(day_of_week="mon", hour=1, minute=47, timezone="Asia/Shanghai"),

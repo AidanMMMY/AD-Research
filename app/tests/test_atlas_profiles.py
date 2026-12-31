@@ -105,6 +105,8 @@ def test_us_scope_and_cik():
         return build([sample], {"ABC.US": ["NYSE", "test"]}, facts, [], local or {})
 
     assert rows([identity])["ABC.US"]["cik"] == "0000000123"
+    subsidiary = identity | {"firm": "http://www.wikidata.org/entity/Q1197548", "chinese": "美光記憶體台灣"}
+    assert rows([subsidiary])["ABC.US"]["description"] == "Test products"
     assert rows([identity | {"chinese": "公司"}])["ABC.US"]["description"] == "Test products"
     assert not rows([identity, identity])
     assert not rows([identity | {"cik": "345"}])

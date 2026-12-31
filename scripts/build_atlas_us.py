@@ -122,7 +122,10 @@ def build(companies, directory, facts, relations, local, extra=()):
         fields = labels[f["firm"]]
         desc = cc.convert(f.get("chinese", "")).strip()
         # A generic two-character description like 公司 has no business content.
-        if len(desc) < 4 or "世界领先" in desc:
+        # This source's translated description names a regional entity of
+        # the issuer. Use only the matching parent record's English description.
+        regional = f["firm"].endswith("/Q1197548") and desc == "美光记忆体台湾"
+        if len(desc) < 4 or "世界领先" in desc or regional:
             desc = f["desc"].strip()
         if not 4 <= len(desc) <= 160 or re.search(r"[@<>\r\n]|://|www\.", desc):
             continue
