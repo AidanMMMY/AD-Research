@@ -43,9 +43,14 @@ export interface StreamChatHandler {
   onComplete?: () => void;
 }
 
+// Help panels can open automatically. Only an explicit assistant send uses the shared budget.
+function chatPayload(content: string, assistant: boolean) {
+  return assistant ? {content, assistant_request: crypto.randomUUID()} : {content};
+}
+
 export const chatApi = {
-  createSession: (title?: string) =>
-    client.post<ChatSession>('/research/chat/sessions', title ? { title } : {}, { timeout: CHAT_TIMEOUT }),
+  createSession: (title?: string, assistant = false) =>
+    client.post<ChatSession>('/research/chat/sessions', {title, ...(assistant ? {assistant: true} : {})}, { timeout: CHAT_TIMEOUT }),
 
   listSessions: () =>
     client.get<ChatSession[]>('/research/chat/sessions', { timeout: CHAT_TIMEOUT }),
@@ -53,8 +58,8 @@ export const chatApi = {
   deleteSession: (id: number) =>
     client.delete(`/research/chat/sessions/${id}`, { timeout: CHAT_TIMEOUT }),
 
-  sendMessage: (sessionId: number, content: string) =>
-    client.post<ChatMessage>(`/research/chat/sessions/${sessionId}/messages`, { content }, { timeout: CHAT_TIMEOUT }),
+  sendMessage: (sessionId: number, content: string, assistant = false) =>
+    client.post<ChatMessage>(`/research/chat/sessions/${sessionId}/messages`, chatPayload(content, assistant), { timeout: CHAT_TIMEOUT }),
 
   getMessages: (sessionId: number) =>
     client.get<ChatMessage[]>(`/research/chat/sessions/${sessionId}/messages`, { timeout: CHAT_TIMEOUT }),
@@ -69,7 +74,7 @@ export const chatApi = {
    * - ``settled`` is a Promise<void> that resolves when the stream fully
    *   terminates (after ``done`` or ``error``).
    */
-  streamMessage: (sessionId: number, content: string, handler: StreamChatHandler) => {
+  streamMessage: (sessionId: number, content: string, handler: StreamChatHandler, assistant = false) => {
     const controller = new AbortController();
     const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
     const token = localStorage.getItem('token');
@@ -92,7 +97,7 @@ export const chatApi = {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({ content }),
+          body: JSON.stringify(chatPayload(content, assistant)),
           signal: controller.signal,
         });
 

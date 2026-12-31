@@ -16,7 +16,7 @@ export interface AIStatus {
   model: string;
   setup_url: string;
   monthly_cost_estimate: string;
-  state?: 'available' | 'retry' | 'cooldown' | 'auth' | 'quota' | 'unconfigured' | 'restricted' | 'unknown';
+  state?: 'available' | 'chat_budget' | 'retry' | 'cooldown' | 'auth' | 'quota' | 'unconfigured' | 'restricted' | 'unknown';
   retry_after?: number | null;
 }
 
@@ -50,8 +50,8 @@ export interface SentimentAggregate {
 }
 
 export const researchApi = {
-  getAIStatus: () =>
-    client.get<AIStatus>('/research/ai/status'),
+  getAIStatus: (assistant = false) =>
+    client.get<AIStatus>('/research/ai/status', assistant ? {params: {assistant: true}} : undefined),
 
   generateNote: (instrument_code: string) =>
     client.post<ResearchNote>('/research/notes/generate', { instrument_code }, { timeout: 60000 }),

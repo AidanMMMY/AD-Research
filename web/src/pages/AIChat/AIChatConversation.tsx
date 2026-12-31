@@ -152,6 +152,12 @@ export default function AIChatConversation({
   const inputEl = (
     <div className={`phase5c-input-bar ${isSheet ? 'phase5c-input-bar--sheet' : ''}`}>
       {!input && !sending && <DraftIdeas symbol={new URLSearchParams(location.search).get('symbol')} select={setInput} />}
+      {controller.assistantStatus?.provider === 'kimi' && (
+        <small role="status">
+          Kimi K3.2 Flash · {controller.assistantStatus.monthly_cost_estimate}
+          {controller.offline ? ' · 暂停发送' : ' · 发送后按量计费'}
+        </small>
+      )}
       <div className="phase5c-input-row">
         <Input.TextArea
           value={input}
@@ -168,6 +174,7 @@ export default function AIChatConversation({
         />
         <Button
           type="primary"
+          aria-label="发送问题"
           icon={<SendOutlined />}
           onClick={() => handleSend()}
           loading={sending}

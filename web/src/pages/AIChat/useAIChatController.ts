@@ -29,7 +29,7 @@ const STEP_DEFS = [
  *    reply is there when the sheet reopens.
  */
 export function useAIChatController(visible = true) {
-  const readiness = useAIStatus(visible);
+  const readiness = useAIStatus(visible, true);
   const offline = readiness.isError || !readiness.data?.available;
   const queryClient = useQueryClient();
   const activeSession = useAIChatSheetStore((s) => s.activeSession);
@@ -44,12 +44,12 @@ export function useAIChatController(visible = true) {
     useStepStream(STEP_DEFS);
 
   const { data: sessions, isLoading: sessionsLoading, isError:sessionsFailed, refetch:reloadSessions } = useQuery({
-    queryKey: ['chat-sessions'], enabled:visible,
+    queryKey: ['chat-sessions', generation], enabled:visible,
     queryFn: () => chatApi.listSessions().then((r) => r.data),
   });
 
   const { data: messages, isLoading: messagesLoading, isError:messagesFailed, refetch:reloadMessages } = useQuery({
-    queryKey: ['chat-messages', activeSession],
+    queryKey: ['chat-messages', activeSession, generation],
     queryFn: () =>
       activeSession
         ? chatApi.getMessages(activeSession).then((r) => r.data)
@@ -58,7 +58,7 @@ export function useAIChatController(visible = true) {
   });
 
   const createMutation = useMutation({
-    mutationFn: () => chatApi.createSession('新对话'),
+    mutationFn: () => chatApi.createSession('新对话', true),
     onSuccess: (resp) => {
       if(generation !== useAuthStore.getState().session) return;
       queryClient.invalidateQueries({ queryKey: ['chat-sessions'] });
@@ -105,7 +105,7 @@ export function useAIChatController(visible = true) {
         chatApi.streamMessage(sessionId!, content, {
           onDelta: (chunk) => {
 
-            appendStreamed(chunk);
+            if (session === useAuthStore.getState().session) appendStreamed(chunk);
           },
           onDone: ({ message_id }) => {
             if (message_id == null) {
@@ -121,12 +121,13 @@ export function useAIChatController(visible = true) {
             finish('llm', 'error');
             reject(new Error(err.error));
           },
-        }).catch(reject);
+        }, true).catch(reject);
       });
       queryClient.invalidateQueries({ queryKey: ['chat-messages', sessionId] });
     } catch {
       if (session === useAuthStore.getState().session) {
         if (!useAIChatSheetStore.getState().draft) setInput(content);
+        void readiness.refetch();
         message.warning('发送未完成，请核对会话后手动重试');
       }
       finish('llm', 'error');
@@ -137,7 +138,7 @@ export function useAIChatController(visible = true) {
   };
 
   return {
-    offline, sessions, sessionsFailed, reloadSessions, messagesFailed, reloadMessages,
+    assistantStatus: readiness.data, offline, sessions, sessionsFailed, reloadSessions, messagesFailed, reloadMessages,
     sessionsLoading,
     activeSession,
     setActiveSession,

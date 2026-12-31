@@ -3,11 +3,11 @@ import { Alert, Button } from 'antd';
 import { useAuthStore } from '@/stores/auth';
 import { researchApi, type AIStatus } from '@/api/research';
 
-export function useAIStatus(enabled = true) {
+export function useAIStatus(enabled = true, assistant = false) {
   const userId = useAuthStore(state => state.user?.id);
   return useQuery({
-    queryKey: ['ai-status', userId],
-    queryFn: () => researchApi.getAIStatus().then(r => r.data),
+    queryKey: ['ai-status', userId, assistant],
+    queryFn: () => researchApi.getAIStatus(assistant).then(r => r.data),
     staleTime: 30_000, retry: false, enabled,
     refetchInterval: query => query.state.data?.available === false || query.state.data?.state === 'retry' ? 60_000 : false,
   });
@@ -15,6 +15,8 @@ export function useAIStatus(enabled = true) {
 
 export function aiStatusMessage(data?: AIStatus) {
   if (!data || data.state === 'unknown') return '暂时无法确认 AI 服务状态。';
+  if (data.state === 'chat_budget') return '助手全站共享预算暂不足，按北京时间每日和每月重置。';
+  if (data.provider === 'kimi' && !data.available) return 'Kimi 助手暂不可用，请稍后再试。';
   const name = data.model || 'AI';
   const minutes = Math.ceil((data.retry_after ?? 0) / 60);
   const next = minutes > 0 ? `约 ${minutes} 分钟后可再次尝试。` : '';
@@ -30,8 +32,8 @@ export function aiStatusMessage(data?: AIStatus) {
   return 'AI 生成暂不可用。' + next;
 }
 
-export default function AISetupBanner({onlyWhenUnavailable = true}: {onlyWhenUnavailable?: boolean}) {
-  const status = useAIStatus();
+export default function AISetupBanner({onlyWhenUnavailable = true, assistant = false}: {onlyWhenUnavailable?: boolean, assistant?: boolean}) {
+  const status = useAIStatus(true, assistant);
   const checking = status.data?.state === 'retry';
   if (status.isPending || (onlyWhenUnavailable && status.data?.available && !checking)) return null;
   if (status.data?.available) return <Alert type="info" showIcon message={aiStatusMessage(status.data)} />;

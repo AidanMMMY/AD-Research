@@ -131,7 +131,7 @@ export default function AIChat() {
 
   return (
     <PageShell className="rf-work" maxWidth="wide">
-      <AISetupBanner />
+      <AISetupBanner assistant />
       <PageHeader
         eyebrow="AI"
         title="AI 助手"

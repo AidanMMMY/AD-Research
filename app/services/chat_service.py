@@ -11,6 +11,7 @@ import logging
 from datetime import datetime
 from functools import cached_property
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.models.etf import ETFIndicator, ETFInfo
 from app.models.research import AIChatMessage, AIChatSession
 from app.models.scoring import ETFScore
-from app.services.llm import LLMService, get_llm_provider
+from app.services.llm import LLMService, get_llm_provider, kimi_chat
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,8 @@ class ChatService:
     # ------------------------------------------------------------------
 
     def send_message(
-        self, session_id: int, content: str, user_id: int | None = None
+        self, session_id: int, content: str, user_id: int | None = None,
+        *, assistant_request: UUID | None = None,
     ) -> AIChatMessage:
         """Send a user message and get AI response.
 
@@ -116,14 +118,20 @@ class ChatService:
         if not session:
             raise ValueError(f"Session {session_id} not found")
 
-        # 1. Save user message
+        if assistant_request is not None and (
+            user_id is None or not content.strip() or len(content.encode()) > kimi_chat.INPUT_BYTES
+        ):
+            raise ChatGenerationError("请检查问题长度与登录状态。")
+
+        # Keep failed foreground turns out of future prompts.
         user_msg = AIChatMessage(
             session_id=session_id,
             role="user",
             content=content,
         )
-        self.db.add(user_msg)
-        self.db.commit()
+        if assistant_request is None:
+            self.db.add(user_msg)
+            self.db.commit()
 
         # 2. Detect instrument codes mentioned
         codes = self._extract_codes(content)
@@ -132,12 +140,9 @@ class ChatService:
         context = self._build_data_context(codes) if codes else ""
 
         # 4. Build conversation history.
-        # NOTE: history already includes the user message persisted in
-        # step 1 (we committed before calling _get_history), so we use it
-        # directly as the LLM message list — appending another user message
-        # here would duplicate it (previously did so, wasting tokens and
-        # confusing the model).
-        messages = self._get_history(session_id)
+        messages = self._get_history(session_id, user_id=user_id)
+        if assistant_request is not None:
+            messages = messages[-18:] + [{"role": "user", "content": content}]
 
         # 5. Build system prompt with context
         system = CHAT_SYSTEM_PROMPT
@@ -146,16 +151,25 @@ class ChatService:
 
         # 6. Get LLM response
         try:
-            response_text = self.llm.chat_with_cache(
-                messages=messages,
-                system=system,
-                max_tokens=1024,
-                temperature=0.6,
-            )
+            if assistant_request is not None:
+                self.db.rollback()
+                response_text = kimi_chat.reply(messages, system, assistant_request)
+            else:
+                response_text = self.llm.chat_with_cache(
+                    messages=messages, system=system, max_tokens=1024, temperature=0.6,
+                )
+        except kimi_chat.ChatUnavailable as exc:
+            raise ChatGenerationError(str(exc)) from None
         except Exception as exc:
             raise ChatGenerationError("AI 生成暂不可用，请稍后再试。") from exc
         if not isinstance(response_text, str) or not response_text.strip():
             raise ChatGenerationError("AI 未返回有效内容，请稍后再试。")
+
+        if assistant_request is not None:
+            session = self.get_session(session_id, user_id=user_id)
+            if not session:
+                raise ValueError("Session not found")
+            self.db.add(user_msg)
 
         # 7. Save AI message
         ai_msg = AIChatMessage(
@@ -183,7 +197,7 @@ class ChatService:
         return (
             self.db.query(AIChatMessage)
             .filter(AIChatMessage.session_id == session_id)
-            .order_by(AIChatMessage.created_at.asc())
+            .order_by(AIChatMessage.created_at.asc(), AIChatMessage.id.asc())
             .all()
         )
 
@@ -278,7 +292,7 @@ class ChatService:
         messages = (
             self.db.query(AIChatMessage)
             .filter(AIChatMessage.session_id == session_id)
-            .order_by(AIChatMessage.created_at.desc())
+            .order_by(AIChatMessage.created_at.desc(), AIChatMessage.id.desc())
             .limit(20)
             .all()
         )

@@ -10,6 +10,7 @@ import logging
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -21,7 +22,7 @@ from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.models.user import User
 from app.services.chat_service import ChatGenerationError, ChatService
-from app.services.llm import trial
+from app.services.llm import kimi_chat, trial
 from app.services.research_service import ResearchService
 from app.services.sentiment_service import SentimentFetchError, SentimentService
 from app.services.user_activity import record
@@ -140,10 +141,12 @@ class SentimentDataAggregateResponse(BaseModel):
 
 
 class ChatSessionRequest(BaseModel):
+    assistant: bool = False
     title: str | None = None
 
 
 class ChatMessageRequest(BaseModel):
+    assistant_request: UUID | None = None
     content: str
 
 
@@ -175,10 +178,17 @@ class ChatMessageResponse(BaseModel):
 @router.get("/ai/status", response_model=AIStatusResponse)
 def get_ai_status(
     current_user: User = Depends(get_current_user),
+    assistant: bool = False,
 ):
     """Describe the actual chain without spending tokens or exposing upstream errors."""
     from app.services.llm import FallbackProvider
 
+    if assistant:
+        state = kimi_chat.state()
+        return AIStatusResponse(
+            available=state == "available", provider="kimi", model=kimi_chat.MODEL,
+            state=state, monthly_cost_estimate="全站共用每日 2 元、每月 30 元",
+        )
     if trial.enabled() and not trial.owner(current_user):
         return AIStatusResponse(available=False, state="restricted")
     try:
@@ -514,6 +524,26 @@ def sentiment_data_aggregate(
 # AI Chat
 # ------------------------------------------------------------------
 
+def _require_chat(actor: User, assistant: bool):
+    if assistant:
+        status = kimi_chat.state()
+        if status != "available":
+            raise HTTPException(status_code=503, detail=(
+                kimi_chat.PAUSED if status == "chat_budget" else kimi_chat.UNAVAILABLE
+            ))
+        return
+    with trial.scope(actor, "chat"):
+        _require_ai()
+
+
+def _send_chat(db, session_id, content, user_id, actor, request):
+    service = ChatService(db)
+    if request is not None:
+        return service.send_message(session_id, content, user_id=user_id, assistant_request=request)
+    with trial.scope(actor, "chat"):
+        return service.send_message(session_id, content, user_id=user_id)
+
+
 @router.post("/chat/sessions", response_model=ChatSessionResponse)
 def create_chat_session(
     req: ChatSessionRequest | None = None,
@@ -521,8 +551,7 @@ def create_chat_session(
     current_user: User = Depends(get_current_user),
 ):
     """Create a new AI chat session."""
-    with trial.scope(current_user, "chat"):
-        _require_ai()
+    _require_chat(current_user, bool(req and req.assistant))
     service = ChatService(db)
     session = service.create_session(current_user.id, title=req.title if req else None)
     return _session_to_response(session)
@@ -562,10 +591,8 @@ def send_chat_message(
 ):
     """Send a message in an AI chat session. Returns the AI response."""
     try:
-        with trial.scope(current_user, "chat"):
-            _require_ai()
-            service = ChatService(db)
-            msg = service.send_message(session_id, req.content, user_id=current_user.id)
+        _require_chat(current_user, req.assistant_request is not None)
+        msg = _send_chat(db, session_id, req.content, current_user.id, current_user, req.assistant_request)
     except ChatGenerationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as e:
@@ -607,6 +634,7 @@ async def _chat_stream(
     db: Session,
     user_id: int,
     actor: User | None = None,
+    assistant_request: UUID | None = None,
 ) -> AsyncGenerator[str, None]:
     """Yield SSE frames carrying the assistant reply in chunks.
 
@@ -627,9 +655,7 @@ async def _chat_stream(
         # Run synchronous LLM call + persistence in a worker thread so it
         # doesn't block the event loop while we stream chunks out.
         def _call() -> Any:
-            with trial.scope(actor, "chat"):
-                svc = ChatService(db)
-                return svc.send_message(session_id, content, user_id=user_id)
+            return _send_chat(db, session_id, content, user_id, actor, assistant_request)
 
         msg = await asyncio.get_running_loop().run_in_executor(None, _call)
         text = msg.content or ""
@@ -696,11 +722,10 @@ async def stream_chat_message(
         const decoder = new TextDecoder();
         // Parse ``event: xxx\\ndata: {json}\\n\\n`` frames...
     """
-    with trial.scope(current_user, "chat"):
-        _require_ai()
+    _require_chat(current_user, req.assistant_request is not None)
 
     return StreamingResponse(
-        _chat_stream(session_id, req.content, db, current_user.id, current_user),
+        _chat_stream(session_id, req.content, db, current_user.id, current_user, req.assistant_request),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
