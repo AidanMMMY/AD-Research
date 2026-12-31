@@ -865,7 +865,7 @@ def test_m4_editor_requires_digest_and_cannot_replace_review(subscription, monke
             assert subscription_model() == "MiniMax-M3.1-Flash"
     assert models == {"report_edit": "MiniMax-M4"}
     assert len(calls) == 1 and calls[0]["model"] == "MiniMax-M4"
-    assert calls[0]["extra_body"] == {"reasoning_effort": "medium"}
+    assert calls[0]["extra_body"] == {"reasoning_effort": "low"}
     assert calls[0]["max_tokens"] == 4248
 
 
@@ -893,3 +893,29 @@ def test_m4_note_cache_isolated_from_flash_and_other_users(subscription, monkeyp
     with trial.scope(OTHER, "research"), pytest.raises(DataProviderError):
         service.complete_with_cache("same input")
     assert provider.complete.call_count == 2
+
+
+def test_m4_editor_length_includes_thinking(subscription, monkeypatch):
+    from app.services.digest import correction, review
+
+    monkeypatch.setenv("MINIMAX_SUBSCRIPTION_REPORT_EDIT_MODEL", "MiniMax-M4")
+    calls = []
+
+    def create(**kw):
+        calls.append(kw["max_tokens"])
+        return SimpleNamespace(
+            model="MiniMax-M4",
+            usage=SimpleNamespace(
+                prompt_tokens=3265, completion_tokens=4248,
+                completion_tokens_details=SimpleNamespace(reasoning_tokens=4248),
+            ),
+            choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content=""))],
+        )
+
+    endpoint = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr("app.services.llm.minimax_provider.OpenAI", lambda **_: endpoint)
+    models = correction.EditorModels()
+    with trial.workflow("digest"), pytest.raises(trial.OutputTruncated):
+        review._call("report_edit", "edit", {}, models)
+    assert calls == [4248] and models.usage["non_reasoning_output"] == 0
+    assert models.usage["reasoning_output"] == 4248 and models.usage["finish"] == "length"

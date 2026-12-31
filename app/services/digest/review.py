@@ -56,12 +56,16 @@ def _call(kind, system, data, models):
         # The 2026-12-27 daily extraction exhausted 2,200 tokens. Stay inside
         # the existing provider cap and never retry an incomplete response.
         long_extraction = daily_extraction and len(payload) > 6000
-        result = provider.complete(
-            payload,
-            system=_SAFE + system,
-            max_tokens=4096 if long_extraction else 2200,
-            temperature=0.1,
-        )
+        try:
+            result = provider.complete(
+                payload,
+                system=_SAFE + system,
+                max_tokens=4096 if long_extraction else 2200,
+                temperature=0.1,
+            )
+        finally:
+            if kind == "report_edit" and hasattr(models, "usage"):
+                models.usage.update(getattr(provider, "edit_usage", {}))
         models[kind] = provider.returned_model
         raw = result.strip()
         fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.I | re.S)
@@ -309,11 +313,9 @@ def review_radar(payload, *, existing=None):
     return review
 
 
-def review_daily(ctx, result):
+def daily_inputs(ctx, result):
     from app.services.digest.prompts import SECTIONS
 
-    if os.getenv("REPORT_DUAL_REVIEW") != "1":
-        return {"status": "off"}
     rows = []
     parts = []
     position = 0
@@ -321,20 +323,30 @@ def review_daily(ctx, result):
         heading = f"## {spec.title}\n\n"
         start = result.content_md.find(heading, position)
         if start < 0:
-            return {"status": "pending", "reason": "sections"}
+            return None
         if parts:
             parts[-1] = result.content_md[position:start].strip()
         position = start + len(heading)
         parts.append(None)
     parts[-1] = result.content_md[position:].strip()
     if not all(parts):
-        return {"status": "pending", "reason": "sections"}
+        return None
     for spec, body in zip(SECTIONS, parts, strict=True):
         facts = "\n".join(k + " " + (ctx.facts.get(k) or "本项数据缺失") for k in spec.facts_keys)
         rows.append((spec.key, f"截至 {ctx.window_end.isoformat()}\n" + facts, body))
     rows.append(("summary", result.content_md, result.summary_md))
     news = ctx.facts.get("news") or ""
     shared = "news " + news if len(news) > 1000 else None
+    return rows, shared
+
+
+def review_daily(ctx, result):
+    if os.getenv("REPORT_DUAL_REVIEW") != "1":
+        return {"status": "off"}
+    inputs = daily_inputs(ctx, result)
+    if not inputs:
+        return {"status": "pending", "reason": "sections"}
+    rows, shared = inputs
     recovery = DailyRecovery.capture(ctx, rows, shared)
     if recovery:
         rows, shared = recovery.inputs()

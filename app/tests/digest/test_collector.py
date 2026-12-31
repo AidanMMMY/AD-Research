@@ -229,13 +229,18 @@ def test_watchlist_uses_public_scores_only(digest_db):
     _setup_watchlist(digest_db)
     collector = DigestDataCollector(digest_db)
     ctx = _ctx()
-    ctx.scores = {"cn_a": [{"etf_code": "510300.SH"}]}
+    # Same-date database template has 82.5/#7. Only the selected snapshot is authoritative.
+    ctx.scores = {"cn_a": [{"etf_code": "510300.SH", "trade_date": date(2026, 8, 1),
+                            "composite_score": 96.8, "rank_overall": 11}]}
     collector._collect_watchlist(ctx)
     assert ctx.watchlist["codes"] == ["510300.SH"]
     sh = ctx.watchlist["items"][0]
     assert "is_favorite" not in sh and "position" not in sh
     assert sh["bar"]["close"] == pytest.approx(4.123)
-    assert sh["score"]["composite_score"] == pytest.approx(82.5)
+    assert sh["score"]["composite_score"] == pytest.approx(96.8)
+    assert sh["score"]["rank_overall"] == 1
+    assert "A股榜内第 1 名" in ctx.facts["watchlist"]
+    assert "82.5" not in ctx.facts["watchlist"]
     assert len(sh["news"]) == 2
     for private in ("aidan", "AAPL.US", "持仓", "自选", "200.5", "浮盈亏"):
         assert private not in str(ctx.facts)
@@ -381,3 +386,13 @@ def test_sellside_metadata_requires_version_known_before_cutoff(digest_db):
     assert "未读取正文" in ctx.facts["sellside"]
     assert "未核实结论" not in ctx.facts["sellside"]
     assert "事后生成" not in ctx.facts["sellside"]
+
+def test_shanghai_close_only_on_same_bar_date():
+    from app.services.digest.collector import _close_relation
+
+    day = "2026-12-30"
+    assert "收盘前" in _close_relation(datetime(2026, 12, 30, 3, 26), day)
+    assert "同一分钟" in _close_relation(datetime(2026, 12, 30, 7), day)
+    assert "收盘后" in _close_relation(datetime(2026, 12, 30, 7, 1), day)
+    assert not _close_relation(datetime(2026, 12, 30, 17), day)
+    assert not _close_relation(None, day)

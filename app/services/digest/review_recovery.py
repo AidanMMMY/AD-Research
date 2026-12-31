@@ -61,6 +61,11 @@ class DailyRecovery:
         _, rows, shared = json.loads(self.snapshot)
         return rows, shared
 
+    def matches(self, ctx, rows, shared_news):
+        return self._owned(0) and self.snapshot == _freeze(
+            [ctx.window_end.isoformat(), rows, shared_news]
+        )
+
     def _owned(self, wait):
         return (
             self.day == _today()

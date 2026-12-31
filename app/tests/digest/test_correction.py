@@ -36,6 +36,7 @@ def daily(monkeypatch):
     monkeypatch.setenv("REPORT_KIMI_ENABLED", "1")
     monkeypatch.setattr(edit.trial, "request_kind", lambda: "digest")
     monkeypatch.setattr(edit.trial, "preflight_blocked", lambda: False)
+    monkeypatch.setattr(edit, "_guard", lambda *_: lambda: None)
     calls = []
 
     def once(key, v, nx, ex):
@@ -148,3 +149,48 @@ def test_critic_observes_shared_cooldown(monkeypatch):
     receipt = {}
     assert tools.digest_critique("system", "prompt", receipt) is None
     assert receipt == {"result": "cooldown", "cooldown": 126}
+
+
+def test_compact_editor_keeps_indices_and_full_original(daily, monkeypatch):
+    _, issue, meta = daily
+    key = "watchlist_lens"
+    title = next(s.title for s in SECTIONS if s.key == key)
+    lines = ["原来的范围说明。", "发布于11:26，晚于收盘。", "排名第11。", "排名第13。", "保留原句。" * 50]
+    issue.content_md = issue.content_md.replace(
+        f"## {title}\n\n" + "公开材料。" * 100, f"## {title}\n\n" + "\n\n".join(lines)
+    )
+    meta["review"]["checks"][4].update(status="conflict", reason="11:26并非晚于收盘，排名11、13不符合前三。")
+    bodies, tasks = edit._items(issue, meta["review"])
+    focus = edit._focus(tasks)
+    assert list(focus[key]["原段落"]) == ["2", "3", "4"]
+    changes = {key: {"2": "发布于11:26。", "3": "", "4": ""}, "summary": {"1": "若收益率继续上升，未来估值承压与否仍须核实。"}}
+
+    def patch(kind, system, data, models):
+        assert data["项目"] == focus
+        models[kind] = "MiniMax-M4"
+        return changes
+
+    monkeypatch.setattr(edit.review, "_call", patch)
+    new = edit._edit_once(issue, bodies, tasks, focus, {}, {})
+    assert "\n\n".join([lines[0], "发布于11:26。", lines[-1]]) in new.content_md
+    assert "晚于收盘" in issue.content_md
+    changes[key]["1"] = "不可修改范围"
+    with pytest.raises(edit.PatchError, match="out_of_scope"):
+        edit._edit_once(issue, bodies, tasks, focus, {}, {})
+
+
+@pytest.mark.parametrize("exc,code", [(edit.trial.OutputTruncated, "output_length"),
+                                      (edit.review.DuplicateReviewKey, "invalid_json")])
+def test_no_replay_on_unusable_m4(daily, monkeypatch, exc, code):
+    calls = []
+
+    def fail(*args):
+        calls.append(1)
+        raise exc("no private data")
+
+    monkeypatch.setattr(edit.review, "_call", fail)
+    ctx, old, meta = daily
+    assert edit.revise_daily(*daily) is old
+    assert meta["correction"]["failure"] == code
+    assert edit.revise_daily(ctx, old, {"review": decision()}) is old
+    assert calls == [1] and "no private data" not in str(meta)

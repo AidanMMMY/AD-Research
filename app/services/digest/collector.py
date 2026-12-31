@@ -39,7 +39,6 @@ from sqlalchemy.orm import Session
 from app.core.us_calendar import valid_bar
 from app.models.etf import ETFInfo, InstrumentDailyBar
 from app.models.research_report import ResearchReport
-from app.models.scoring import ETFScore
 from app.services import fund_flow_service, microstructure_service
 from app.services.digest.context import DigestContext
 
@@ -405,35 +404,26 @@ class DigestDataCollector:
 
     def _collect_watchlist(self, ctx: DigestContext) -> None:
         scores = ctx.scores or {}
-        codes = list(
-            dict.fromkeys(
-                row["etf_code"]
-                for market in ("cn_a", "us")
-                for row in scores.get(market, [])[:3]
-                if row.get("etf_code")
-            )
-        )
+        # Keep the exact template, date and market-local order used in the public top ten.
+        sample = {}
+        for market in ("cn_a", "us"):
+            for rank, row in enumerate(scores.get(market, [])[:3], 1):
+                if row.get("etf_code"):
+                    sample.setdefault(row["etf_code"], (market, rank, row))
+        codes = list(sample)
         window = _news_window(ctx)
 
         items = []
-        for code in codes:
+        for code, (market, rank, score) in sample.items():
+            # The 06:30 Shanghai edition precedes the domestic open.
+            last_day = ctx.window_end.astimezone(SHANGHAI).date() - timedelta(days=1)
             info = self.db.get(ETFInfo, code)
             bar = (
                 self.db.execute(
                     select(InstrumentDailyBar)
-                    .where(InstrumentDailyBar.etf_code == code)
+                    .where(InstrumentDailyBar.etf_code == code, InstrumentDailyBar.trade_date <= last_day)
                     .where(valid_bar(InstrumentDailyBar))
                     .order_by(InstrumentDailyBar.trade_date.desc())
-                    .limit(1)
-                )
-                .scalars()
-                .first()
-            )
-            score = (
-                self.db.execute(
-                    select(ETFScore)
-                    .where(ETFScore.etf_code == code)
-                    .order_by(ETFScore.trade_date.desc())
                     .limit(1)
                 )
                 .scalars()
@@ -482,19 +472,15 @@ class DigestDataCollector:
                         if bar
                         else None
                     ),
-                    "score": (
-                        {
-                            "trade_date": score.trade_date.isoformat(),
-                            "composite_score": (
-                                float(score.composite_score)
-                                if score.composite_score is not None
-                                else None
-                            ),
-                            "rank_overall": score.rank_overall,
-                        }
-                        if score
-                        else None
-                    ),
+                    "score": {
+                        "trade_date": str(score.get("trade_date") or "日期未知"),
+                        "composite_score": (
+                            float(score["composite_score"])
+                            if score.get("composite_score") is not None else None
+                        ),
+                        "rank_overall": rank,
+                        "market": "A股" if market == "cn_a" else "美股",
+                    },
                     "news": [dict(r) for r in news_rows],
                 }
             )
@@ -512,7 +498,7 @@ class DigestDataCollector:
             sc = it["score"]
             score_txt = (
                 f"综合评分 {sc['composite_score']:.1f}"
-                f"（排名 {sc['rank_overall'] or '—'}，{sc['trade_date']}）"
+                f"（{sc['market']}榜内第 {sc['rank_overall']} 名，评分日 {sc['trade_date']}）"
                 if sc and sc["composite_score"] is not None
                 else "无评分"
             )
@@ -520,7 +506,10 @@ class DigestDataCollector:
                 f"· {it['name']}({it['code']}，{it['market'] or '—'}) " f"{bar_txt}｜{score_txt}"
             )
             for r in it["news"]:
-                lines.append("    新闻：" + _render_news_line(r, with_market=False))
+                note = ""
+                if bar and sc["market"] == "A股" and it["code"].endswith((".SH", ".SZ")):
+                    note = _close_relation(r["published_at"], bar["trade_date"])
+                lines.append("    关联新闻：" + _render_news_line(r, with_market=False) + note)
         ctx.facts["watchlist"] = "\n".join(lines)
 
     # ------------------------------------------------------------------
@@ -544,6 +533,8 @@ class DigestDataCollector:
             f"跟踪样本 {len(codes)} 个标的中 {len(data)} 个有评分，"
             "按截止前 72 小时内发布、截止前已入库的评分统计。"
         ]
+        if not data:
+            lines.append("无有效标的情绪样本，方向未知。不能视为中性或用新闻级标签代替。")
         for s in data:
             lines.append(
                 f"{s.get('name_zh') or s.get('name') or s.get('instrument_code')}"
@@ -619,6 +610,17 @@ def _fmt_yi(value: Any) -> str:
     except (TypeError, ValueError):
         return "—"
     return f"{v / 1e8:+.2f} 亿"
+
+
+def _close_relation(published: datetime | None, trading_day: str) -> str:
+    if not published:
+        return ""
+    stamp = (published if published.tzinfo else published.replace(tzinfo=UTC)).astimezone(SHANGHAI)
+    if stamp.date().isoformat() != trading_day:
+        return ""
+    minute = stamp.hour * 60 + stamp.minute
+    relative = "前" if minute < 900 else "后" if minute > 900 else "同一分钟"
+    return f"（当日北京时间15:00常规收盘{relative}）"
 
 
 def _render_news_line(r: dict[str, Any], with_market: bool = True) -> str:

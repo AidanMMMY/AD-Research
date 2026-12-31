@@ -214,7 +214,11 @@ class MiniMaxProvider(LLMProvider):
             options = {
                 "max_tokens": max_tokens + 2048,
                 "extra_body": {
-                    "reasoning_effort": "medium" if self.model == _FLAGSHIP else "low",
+                    "reasoning_effort": (
+                        "medium"
+                        if self.model == _FLAGSHIP and event.get("kind") != "report_edit"
+                        else "low"
+                    ),
                 },
             }
         else:
@@ -252,6 +256,15 @@ class MiniMaxProvider(LLMProvider):
                 value = getattr(getattr(usage, details, None), key, None)
                 if type(value) is int and value >= 0:
                     event[field] = value
+            if event.get("kind") == "report_edit":
+                # The vendor enforces a single combined limit. Never infer a
+                # visible-token count when the reasoning breakdown is absent.
+                self.edit_usage = {
+                    k: event[k] for k in ("finish", "model", "input", "output", "reasoning_output")
+                    if k in event
+                }
+                if 0 <= event.get("reasoning_output", -1) <= event["output"]:
+                    self.edit_usage["non_reasoning_output"] = event["output"] - event["reasoning_output"]
             if finish == "length" and event.get("kind") in trial.REVIEWS:
                 raise trial.OutputTruncated("Subscription output truncated")
             if (

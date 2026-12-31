@@ -79,9 +79,26 @@ def audit(session, day: date) -> dict:
         or (correction.get("candidate_review") or {}).get("recovery")
         or {}
     )
+    usage = correction.get("usage") or {}
     third = verdict.get("third") or {}
     result.update(
         visible=True,
+        sentiment_at_snapshot=(meta.get("package_rows") or {}).get("sentiment"),
+        third_counts=dict(Counter(
+            v["status"] for v in third.get("checks") or []
+            if isinstance(v, dict) and label(v.get("status"), "pass unknown conflict")
+        )),
+        edit_failure=label(correction.get("failure"), "output_length invalid_json paused unavailable"),
+        edit_rejection=label(
+            (correction.get("rejection") or {}).get("reason"),
+            "incomplete_edits bad_patch type unchanged expansion format numbers section_length length "
+            "out_of_scope packet_too_large input_unavailable lease_or_input_changed",
+        ),
+        edit_finish=label(usage.get("finish"), "stop length content_filter other"),
+        edit_tokens={
+            k: usage[k] for k in ("input", "output", "reasoning_output", "non_reasoning_output")
+            if type(usage.get(k)) is int and usage[k] >= 0
+        },
         sellside_at_snapshot=(meta.get("package_rows") or {}).get("sellside"),
         delivery_gate=label(meta.get("delivery_gate"), "eligible blocked disabled"),
         valid_checks=len(valid),
@@ -99,7 +116,7 @@ def audit(session, day: date) -> dict:
         retry_stage=label(retry.get("stage"), "evidence review"),
         retry_cause=label(retry.get("cause"), "gateway invalid_json"),
         correction=label(
-            correction.get("status"), "adopted held pending unavailable already_attempted"
+            correction.get("status"), "adopted held pending unavailable already_attempted rejected"
         ),
         third=label(third.get("status"), "passed pending held"),
         third_pass_confirmed=bool(third and complete and kimi_review.approved(verdict)),

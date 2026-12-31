@@ -269,7 +269,11 @@ def test_third_objection_after_compensation_requires_full_new_review(monkeypatch
     verdict = morning.run()
     assert verdict["status"] == "held" and not kimi_review.approved(verdict)
     meta = {"review": verdict}
-    original = SimpleNamespace(content_md="测试原文", summary_md="测试摘要", status="success")
+    original = SimpleNamespace(
+        content_md="\n\n".join("## " + s.title + "\n\n测试原文" for s in SECTIONS),
+        summary_md="测试摘要",
+        status="success",
+    )
     revised = SimpleNamespace(
         content_md="\n\n".join("## " + s.title + "\n\n测试原文" for s in SECTIONS),
         summary_md="经过修订的摘要",
@@ -282,3 +286,24 @@ def test_third_objection_after_compensation_requires_full_new_review(monkeypatch
     assert len(morning.calls) == 9 and morning.third.call_count == 2
     assert kimi_review.approved(meta["review"])
     morning.redis.set.assert_called_once()
+
+
+def test_editor_guard_blocks_drift_or_lease_loss(morning):
+    from app.services.digest import correction
+
+    original = SimpleNamespace(
+        content_md="\n\n".join("## " + s.title + "\n\n测试原文" for s in SECTIONS),
+        summary_md="测试摘要",
+    )
+    verdict = morning.run()
+    check = correction._guard(morning.ctx, original, verdict)
+    check()
+    with pytest.raises(correction.PatchError, match="input_unavailable"):
+        correction._guard(morning.ctx, original, {})
+    morning.ctx.facts["news"] = "后补消息"
+    with pytest.raises(correction.PatchError, match="lease_or_input_changed"):
+        check()
+    morning.ctx.facts["news"] = "旧消息"
+    morning.redis.get.return_value = "different"
+    with pytest.raises(correction.PatchError, match="lease_or_input_changed"):
+        check()
