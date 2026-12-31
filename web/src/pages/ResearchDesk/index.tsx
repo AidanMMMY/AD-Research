@@ -5,6 +5,8 @@ import { PlusOutlined, CalendarOutlined, LockOutlined, ArrowRightOutlined } from
 import axios from 'axios';
 import { deskSelection, relatedPath } from '@/navigation';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ComputeUpdates } from '@/components/AITransmission/Updates';
+import LiquorUpdates from '../CninfoReports/LiquorUpdates';
 import { aiDraft, aiReference, trialPath } from '@/components/AITransmission/evidence';
 import { deskKey, fetchDesk, saveDesk, type Invitation, type Selection, type ResearchCase, type Verdict } from '@/api/researchDesk';
 import PageShell from '@/components/PageShell';
@@ -82,12 +84,16 @@ function CaseCard({item, view, open}: {item: ResearchCase; view: string; open: (
         </>}
       </aside>}
     </div>
+    {follow && cashReference(item.symbol, item.thesis) &&
+      <LiquorUpdates item={item} onReview={excerpt => open({kind:'review', item, excerpt})} />}
+    {follow && aiReference(item.symbol, item.thesis) &&
+      <ComputeUpdates item={item} onReview={excerpt => open({kind:'review', item, excerpt})} />}
     {item.reviews.length > 0 && <details>
       <summary>核对记录 · {item.reviews.length}</summary>
       {item.reviews.map((r,i) => <section key={i}>
         <small>{r.day} · {verdicts[r.verdict]} · 原计划 {r.original_due}</small>
         {r.outcome && <Tag>目标进展 · {outcomes[r.outcome]}</Tag>}
-        <p>{r.evidence}</p>{i > 0 && <RecordLinks symbol={item.symbol} text={r.evidence} />}{r.citation ? <Excerpt source={r.citation} label="核对原文" /> : r.report_title && <small>依据 · {r.report_title}</small>}
+        <RecordText symbol={item.symbol} text={r.evidence} />{i > 0 && <RecordLinks symbol={item.symbol} text={r.evidence} />}{r.citation ? <Excerpt source={r.citation} label="核对原文" /> : r.report_title && <small>依据 · {r.report_title}</small>}
       </section>)}
     </details>}
     {item.shared.map(x => <section key={x.id} className="rd-response">
@@ -368,7 +374,12 @@ function DeskWorkspace({owner}:{owner:string}) {
         {dialog.kind === 'review' && current && <>
           <p>{current.symbol} · {current.thesis}</p>
           <small>反证条件 · {current.contrary}</small>
-          {dialog.excerpt && <AttachedExcerpt text={dialog.excerpt}/>}
+          {dialog.excerpt && (/^(白酒|算力)核对 · /.test(dialog.excerpt)
+            ? <div className="rd-quote">
+              <strong>保存时附上本次核对材料</strong><p>{dialog.excerpt}</p>
+              <small>材料仅作线索，请先核对原件并写下自己的判断。</small>
+            </div>
+            : <AttachedExcerpt text={dialog.excerpt}/>)}
           {current.target && <>
             <Excerpt source={current.target} label="经营目标" />
             <Targets symbol={current.symbol} caseId={current.id} selection={selection} onSelect={select} />

@@ -153,3 +153,6 @@
 .rd-record-links a { padding-block: 3px; }
 .rd-form .rd-quote { margin: 0; font-size: 13px; }
 .rd-attached { display: block; margin-top: 8px; white-space: pre-wrap; }
+
+.rd-receipt { margin: 6px 0; font-size: 13px; overflow-wrap: anywhere; }
+.rd-form .rd-quote, .rd-record-links { min-width: 0; overflow-wrap: anywhere; }
