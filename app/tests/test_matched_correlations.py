@@ -57,3 +57,26 @@ def test_pair_bounds_exclude_unmatched_edges_and_keep_interior_gaps():
     result = matched_correlations(["A", "B"], {"A": a, "B": b}, "pearson")
     assert result["observations"][0][1] == 4
     assert result["interval_bounds"][0][1] == ["2026-01-02", "2026-01-08"]
+
+
+def test_reject_suspect_correlation_window_but_allow_clean_recent_quotes(db_session):
+    from app.data.adjustment_quality import AdjustmentDiscontinuity
+
+    for symbol in ["BAD.SH", "OK.SH"]:
+        for i in range(6):
+            db_session.add(
+                InstrumentDailyBar(
+                    etf_code=symbol,
+                    trade_date=date(2025, 8, 1) + timedelta(days=i),
+                    adj_factor=2 if symbol == "BAD.SH" and i == 0 else 1,
+                    close=200 if symbol == "BAD.SH" and i == 0 else 100 + i,
+                    open=100, low=95, high=201, volume=12,
+                )
+            )
+    db_session.flush()
+    svc = AnalysisService(db_session)
+    with pytest.raises(AdjustmentDiscontinuity) as err:
+        svc.correlation_matrix(["OK.SH", "BAD.SH"], window=5)
+    assert err.value.detail["symbol"] == "BAD.SH"
+    result = svc.correlation_matrix(["OK.SH", "BAD.SH"], window=4)
+    assert result["observations"] == [[4, 4], [4, 4]]

@@ -888,11 +888,15 @@ def test_sql_rejects_only_the_mixed_series_and_allows_recent_window(parity_db):
 
     db, register = parity_db
     bad, good = _short_code("basis"), _short_code("steady")
-    for code in (bad, good):
+    doubled = _short_code("double_split")
+    for code in (bad, good, doubled):
         register(code)
         bars = _make_synthetic_bars(n=420, seed=42)
         if code == bad:
             bars.loc[bars.index[:50], "adj_factor"] = 8.5
+        elif code == doubled:
+            bars.loc[bars.index[:50], "adj_factor"] = 2.0
+            bars.loc[bars.index[:50], "close"] *= 2
         _insert_synthetic_bars(db, code, bars)
-    assert {r["etf_code"] for r in sql_calculate_full_history(db, [bad, good])} == {good}
-    assert {r["etf_code"] for r in sql_calculate_latest(db, [bad, good])} == {bad, good}
+    assert {r["etf_code"] for r in sql_calculate_full_history(db, [bad, good, doubled])} == {good}
+    assert {r["etf_code"] for r in sql_calculate_latest(db, [bad, good, doubled])} == {bad, good, doubled}

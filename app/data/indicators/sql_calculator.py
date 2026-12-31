@@ -234,8 +234,11 @@ _bars_select_sql = """
         SELECT a.*, bool_or(
           close > 0 AND prior_raw > 0 AND adj_factor > 0 AND prior_f > 0
           AND adj_factor <> prior_f AND (
-            (close BETWEEN 0.8 * prior_raw AND 1.2 * prior_raw
-             AND close * adj_factor NOT BETWEEN 0.5 * prior_raw * prior_f AND 2 * prior_raw * prior_f)
+            (close * adj_factor NOT BETWEEN 0.5 * prior_raw * prior_f AND 2 * prior_raw * prior_f
+             AND (close BETWEEN 0.8 * prior_raw AND 1.2 * prior_raw
+               OR ((close-prior_raw)*(adj_factor-prior_f) > 0
+                 AND abs(adj_factor-prior_f) > 0.15*prior_f
+                 AND close*prior_f BETWEEN 0.8*prior_raw*adj_factor AND 1.2*prior_raw*adj_factor)))
             OR (right(etf_code,3) IN ('.SH','.SZ','.BJ')
                 AND abs(adj_factor - prior_f) > 0.001 * prior_f
                 AND ((prior_day < DATE '2022-10-25' AND trade_date >= DATE '2022-10-25')

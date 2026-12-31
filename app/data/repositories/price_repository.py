@@ -235,6 +235,7 @@ def recent_closes_by_code(db: Session, codes: list[str], limit: int) -> dict:
             bar.trade_date,
             bar.close,
             bar.adj_factor,
+            bar.pre_close,
             func.row_number().over(
                 partition_by=bar.etf_code, order_by=bar.trade_date.desc()
             ).label("position"),
@@ -243,7 +244,13 @@ def recent_closes_by_code(db: Session, codes: list[str], limit: int) -> dict:
         .subquery()
     )
     prices = {}
-    for row in db.execute(select(ranked).where(ranked.c.position <= limit)):
+    rows = db.execute(
+        select(ranked)
+        .where(ranked.c.position <= limit)
+        .order_by(ranked.c.etf_code, ranked.c.trade_date)
+    ).all()
+    check_bars(rows)
+    for row in rows:
         factor = float(row.adj_factor) if row.adj_factor is not None else 1.0
         prices.setdefault(row.etf_code, {})[row.trade_date] = (
             float(row.close) * factor if row.close is not None and factor > 0 else None

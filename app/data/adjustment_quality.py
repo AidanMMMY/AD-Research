@@ -1,6 +1,7 @@
 """Quarantine suspect *joins* between factor bases, never infer a replacement factor."""
 
 from datetime import date
+from itertools import chain
 
 SEAMS = (date(2022, 10, 25), date(2025, 1, 2))
 
@@ -30,8 +31,13 @@ def suspect(code, before, after, previous, current, f0, f1, pre_close=None):
     if min(previous, current, f0, f1) <= 0:
         return False
     raw, ratio = current / previous, f1 / f0
-    if 0.8 <= raw <= 1.2 and not 0.5 <= raw * ratio <= 2:
-        return True
+    if not 0.5 <= raw * ratio <= 2:
+        if 0.8 <= raw <= 1.2:
+            return True
+        # A real split normally moves the raw price and factor in opposite
+        # directions. Treat a near-duplicate move as suspect, never invert it.
+        if (raw - 1) * (ratio - 1) > 0 and abs(ratio - 1) > 0.15 and 0.8 <= raw / ratio <= 1.2:
+            return True
     if not code.endswith((".SH", ".SZ", ".BJ")) or abs(ratio - 1) <= 0.001:
         return False
     if not any(before < boundary <= after for boundary in SEAMS):
@@ -61,53 +67,83 @@ def check_bars(bars):
         last[code] = bar
 
 
-def check_indicator_history(db, code, first, last):
+def _check_persisted_range(code, first, last):
     """A corrected price does not retroactively repair persisted rolling metrics."""
-    if not code.endswith((".SH", ".SZ", ".BJ")) or last < SEAMS[0]:
+    if code != "600519.SH":
         return
-    if code == "600519.SH" and first < date(2026, 4, 1):
-        # Last 300-session warmup crossing the second seam ends March 31.
-        # Release only after independently validating replacement indicators.
-        error = AdjustmentDiscontinuity(code, SEAMS[0], date(2026, 3, 31))
+    # Frozen audit windows, independent of the now-repaired bar factors.
+    # Last 300-session warmup crossing the second seam ends March 31.
+    # Nov 24 and Dec 29 onward agree with the replay and stay available.
+    for start, end, reason in (
+        (date(2022, 10, 24), date(2026, 3, 31), "历史复权因子已修复，旧指标尚待重核"),
+        (date(2026, 11, 9), date(2026, 11, 23), "历史指标与现有行情复算有差异"),
+        (date(2026, 11, 25), date(2026, 12, 28), "补入行情后旧指标窗口不完整"),
+    ):
+        if first <= end and last >= start:
+            error = AdjustmentDiscontinuity(code, start, end)
+            error.detail.update(
+                code="indicator_history_quarantined",
+                message=f"{code} 在 {start} 至 {end}，{reason}，暂不展示。",
+            )
+            raise error
+
+
+def _check_indicator_bars(rows):
+    try:
+        check_bars(rows)
+    except AdjustmentDiscontinuity as error:
         error.detail.update(
             code="indicator_history_quarantined",
-            message="该区间历史指标受旧复权基准影响，尚未完成独立复核。",
+            message="该区间或指标预热期的复权因子待核，暂不展示受影响的指标。",
         )
-        raise error
+        raise
+
+
+def check_indicator_history(db, code, first, last):
+    if not code.endswith((".SH", ".SZ", ".BJ", ".US")):
+        return
+    _check_persisted_range(code, first, last)
     from sqlalchemy import select
 
     from app.models.etf import InstrumentDailyBar as Bar
 
-    # Two small index probes per boundary, only on historical read misses.
+    # Cold single-instrument reads only. Use the same observations as the
+    # 300-session default lookback, including suspensions and post-split gaps.
     stmt = select(Bar.etf_code, Bar.trade_date, Bar.close, Bar.pre_close, Bar.adj_factor).where(
         Bar.etf_code == code
     )
-    for boundary in SEAMS:
-        if boundary > last:
-            continue
-        prev = db.execute(
-            stmt.where(Bar.trade_date < boundary).order_by(Bar.trade_date.desc()).limit(1)
-        ).first()
-        if prev is None:
-            continue
-        current = db.execute(
-            stmt.where(Bar.trade_date.between(boundary, last)).order_by(Bar.trade_date).limit(1)
-        ).first()
-        if current is None:
-            continue
-        if first >= boundary and db.scalar(
-            select(Bar.trade_date)
-            .where(Bar.etf_code == code, Bar.trade_date.between(boundary, first))
-            .order_by(Bar.trade_date)
-            .offset(299)
-            .limit(1)
-        ):
-            continue
-        try:
-            check_bars([prev, current])
-        except AdjustmentDiscontinuity as error:
-            error.detail.update(
-                code="indicator_history_quarantined",
-                message="该历史区间的复权因子衔接待核，暂不展示可能受影响的指标。",
+    prior = db.execute(
+        stmt.where(Bar.trade_date < first).order_by(Bar.trade_date.desc()).limit(299)
+    ).all()
+    selected = db.execute(stmt.where(Bar.trade_date.between(first, last)).order_by(Bar.trade_date))
+
+    with selected:
+        _check_indicator_bars(chain(reversed(prior), selected))
+
+
+def check_latest_batch(db, indicators):
+    """Keep each instrument's actual as-of and index limit, even in a mixed batch."""
+    from sqlalchemy import select, union_all
+
+    from app.models.etf import InstrumentDailyBar as Bar
+
+    stmt = select(Bar.etf_code, Bar.trade_date, Bar.close, Bar.pre_close, Bar.adj_factor)
+    for offset in range(0, len(indicators), 32):
+        windows = []
+        for row in indicators[offset : offset + 32]:
+            code, day = row.etf_code, row.trade_date
+            if not code.endswith((".SH", ".SZ", ".BJ", ".US")):
+                continue
+            _check_persisted_range(code, day, day)
+            prices = (
+                stmt.where(Bar.etf_code == code, Bar.trade_date <= day)
+                .order_by(Bar.trade_date.desc())
+                .limit(300)
+                .subquery()
             )
-            raise
+            windows.append(select(prices))
+        if windows:
+            # Fetch at most 32 x 300 rows, not the whole price table or one trip per code.
+            query = union_all(*windows).order_by("etf_code", "trade_date")
+            with db.execute(query) as result:
+                _check_indicator_bars(result)

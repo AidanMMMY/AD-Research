@@ -219,3 +219,26 @@ def test_empty_calculator_result_retains_input_count_without_upsert(db_session, 
     assert svc.last_score_windows[0]["indicators"] == 1
     assert svc.last_score_windows[0]["written"] == 0
     assert db_session.query(ETFScore).one().composite_score == 54
+
+
+def test_latest_batch_checks_each_asof_without_hiding_failed_member(db_session, local_cache):
+    from app.data.adjustment_quality import AdjustmentDiscontinuity
+
+    for code in ["ONE.US", "TWO.US"]:
+        add(db_session, code, DAY, market="US", kind="ETF", adj_factor=1)
+    add(db_session, "TWO.US", DAY - timedelta(days=1), market="US", kind="ETF", adj_factor=3)
+    # A later suspect observation must not leak into the earlier indicator.
+    db_session.add(
+        InstrumentDailyBar(
+            etf_code="ONE.US", trade_date=DAY + timedelta(days=1), close=2, adj_factor=4
+        )
+    )
+    db_session.flush()
+    svc = IndicatorService(db_session)
+    assert svc.get_batch(["ONE.US"]).count == 1
+    local_cache["indicator:v2:batch:ONE.US,TWO.US:all"] = {"items": [], "count": 0}
+    with pytest.raises(AdjustmentDiscontinuity) as err:
+        svc.get_batch(["ONE.US", "TWO.US"])
+    assert err.value.detail["symbol"] == "TWO.US"
+    assert err.value.detail["code"] == "indicator_history_quarantined"
+    assert not any(k.startswith("indicator:v3:batch:ONE.US,TWO.US") for k in local_cache)

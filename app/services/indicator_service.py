@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_get, cache_set
-from app.data.adjustment_quality import check_indicator_history
+from app.data.adjustment_quality import check_indicator_history, check_latest_batch
 from app.models.etf import ETFIndicator, ETFInfo
 from app.schemas.indicators import IndicatorBatchResponse, IndicatorResponse
 from app.services.crypto_evidence import eligible_indicator
@@ -53,12 +53,15 @@ class IndicatorService:
             IndicatorResponse or None if no data.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v2:latest:{code}"
+        cache_key = f"indicator:v3:latest:{code}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorResponse(**cached) if cached else None
 
         indicators = self._latest_rows([code])
+        if indicators:
+            day = indicators[0].trade_date
+            check_indicator_history(self.db, code, day, day)
         response = self._to_response(indicators[0]) if indicators else None
         cache_set(cache_key, response.model_dump() if response else None, ttl=300)
         return response
@@ -102,7 +105,7 @@ class IndicatorService:
             List of IndicatorResponse.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v3:history:{code}:{start}:{end}:{limit}"
+        cache_key = f"indicator:v4:history:{code}:{start}:{end}:{limit}"
         cached = cache_get(cache_key)
         if cached is not None:
             return [IndicatorResponse(**item) for item in cached]
@@ -124,7 +127,9 @@ class IndicatorService:
             indicators = query.order_by(ETFIndicator.trade_date.desc()).limit(limit).all()
             indicators.reverse()
         if indicators:
-            check_indicator_history(self.db, code, indicators[0].trade_date, indicators[-1].trade_date)
+            check_indicator_history(
+                self.db, code, indicators[0].trade_date, indicators[-1].trade_date
+            )
         response = [self._to_response(ind) for ind in indicators]
         cache_set(cache_key, [item.model_dump() for item in response], ttl=300)
         return response
@@ -142,7 +147,7 @@ class IndicatorService:
         Returns:
             IndicatorBatchResponse.
         """
-        cache_key = f"indicator:v2:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
+        cache_key = f"indicator:v3:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorBatchResponse(**cached)
@@ -151,6 +156,7 @@ class IndicatorService:
             return IndicatorBatchResponse(items=[], count=0)
 
         indicators = self._latest_rows(codes)
+        check_latest_batch(self.db, indicators)
         items = [self._to_response(ind) for ind in indicators]
 
         # If fields filter is specified, trim the response

@@ -62,3 +62,75 @@ def test_reference_dividend_split_cross_market_and_multi_code():
     with pytest.raises(AdjustmentDiscontinuity) as err:
         check_indicator_history(None, "600519.SH", a, b)
     assert err.value.detail["code"] == "indicator_history_quarantined"
+
+
+def test_double_split_and_real_split_are_distinct():
+    a, b = date(2025, 8, 1), date(2025, 8, 4)
+    assert suspect("512000.SH", a, b, 1.138, 0.572, 1.98951049, 1)
+    assert not suspect("512000.SH", a, b, 1.138, 0.572, 1, 2)
+    assert suspect("X.US", a, b, 10, 30, 1, 3)
+    assert not suspect("X.US", a, b, 10, 30, 3, 1)
+    assert not suspect("X.US", a, b, 10, 30, 1, 1)
+
+
+def test_legacy_etf_writer_cannot_open_a_session(monkeypatch):
+    from scripts import fix_etf_adj_factor as legacy
+
+    monkeypatch.setattr("sys.argv", ["fix_etf_adj_factor.py"])
+    monkeypatch.setattr(legacy, "SessionLocal", lambda: pytest.fail("unexpected database access"))
+    with pytest.raises(SystemExit) as exc:
+        legacy.main()
+    assert exc.value.code == 2
+
+
+def test_persisted_indicator_warmup_and_pre_event_view(db_session):
+    from datetime import timedelta
+
+    from app.models.etf import ETFInfo, InstrumentDailyBar
+
+    code = "EXAMPLE.US"
+    day = date(2025, 1, 3)
+    db_session.add(ETFInfo(code=code, market="US", name="Example", instrument_type="ETF"))
+    db_session.flush()
+    for i in range(301):
+        db_session.add(
+            InstrumentDailyBar(
+                etf_code=code,
+                trade_date=day + timedelta(days=i),
+                close=200 if i == 0 else 100,
+                adj_factor=2 if i == 0 else 1,
+            )
+        )
+    db_session.flush()
+    check_indicator_history(db_session, code, day, day)
+    endpoint = day + timedelta(days=299)
+    with pytest.raises(AdjustmentDiscontinuity) as err:
+        check_indicator_history(db_session, code, endpoint, endpoint)
+    assert err.value.detail["code"] == "indicator_history_quarantined"
+    check_indicator_history(
+        db_session, code, endpoint + timedelta(days=1), endpoint + timedelta(days=1)
+    )
+
+
+@pytest.mark.parametrize(
+    "day",
+    ["2022-10-24", "2026-03-31", "2026-11-09", "2026-11-23", "2026-11-30", "2026-12-28"],
+)
+def test_replay_mismatch_cannot_escape_through_batch_or_single(day):
+    from app.data.adjustment_quality import check_latest_batch
+
+    d = date.fromisoformat(day)
+    with pytest.raises(AdjustmentDiscontinuity):
+        check_indicator_history(None, "600519.SH", d, d)
+    with pytest.raises(AdjustmentDiscontinuity):
+        check_latest_batch(None, [Bar(etf_code="600519.SH", trade_date=d)])
+
+
+def test_unaffected_windows_still_readable(db_session):
+    from app.data.adjustment_quality import check_latest_batch
+
+    for day in ["2022-10-21", "2026-04-01", "2026-11-24", "2026-12-29", "2026-12-30"]:
+        d = date.fromisoformat(day)
+        check_indicator_history(db_session, "600519.SH", d, d)
+        check_latest_batch(db_session, [Bar(etf_code="600519.SH", trade_date=d)])
+    check_indicator_history(db_session, "600518.SH", date(2026, 11, 30), date(2026, 12, 28))
