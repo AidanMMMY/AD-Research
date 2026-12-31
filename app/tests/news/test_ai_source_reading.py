@@ -176,7 +176,11 @@ def test_weaker_page_does_not_replace_material_or_retry(db_session, monkeypatch,
     ):
         for _ in range(2):
             assert not ContentFetcher(db_session).fetch(row.id).success
-        assert row.engagement == {"feed_text_kind": "feed_summary", "feed_only_reason": reason}
+        assert row.engagement["reading_check"]["result"] == reason
+        assert {k:v for k,v in row.engagement.items() if k != "reading_check"} == {
+            "feed_text_kind": "feed_summary", "feed_only_reason": reason,
+            **({"reading_hold": reason} if reason == "forum_template" else {}),
+        }
         assert row.full_content is None and row.body == rss
         assert source_reading.rejected_page(row, rss + " Fresh evidence here.") is None
         assert call.call_count == 1

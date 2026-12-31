@@ -12,7 +12,7 @@ import './styles.css';
 import './bulletin.css';
 
 type Source = { label:string; category:string; question:string; cutoff:string; review:string;
-  refs:{id:number; date:string; source:string; title:string}[] };
+  refs:{id:number; date:string; source:string; title:string; quality?:string; pinned?:boolean}[] };
 type Choice = Source & {id:string};
 type Post = { agent_id?:string; focus?:string; executor?:string; role:string; body:string; next:string; turn:number; at:string; model:string;
   web?:{url:string; title:string; date:string; publisher:string; accessed:string; quote:string};
@@ -36,6 +36,7 @@ const reasons: Record<string,string> = {
   attempt:'分配发言席位',accepted:'引用与格式已核对',posted:'已发表',
   busy:'模型正在处理其他任务',cooldown:'模型正在冷却',paused:'模型请求未完成，已暂停',
   rejected:'内容或引文未通过检查，未发表',abstained:'本轮选择不发言',unavailable:'订阅或席位不可用',
+  material_invalid:'原材料未通过正文复核，本轮已暂停',
   unknown:'执行结果待核对，未自动重试',budget:'今日论坛预算已用完',
 };
 const reviews:Record<string,string>={conflict:'专题复核有分歧',pending:'专题待核',pass:'专题核对通过',
@@ -75,12 +76,21 @@ function outcome(events:RecordItem[]){
   return prefix+(reasons[last.kind]||reasons.unknown)+'。';
 }
 
+const readingStatus: Record<string,string> = {
+  page:'网页正文', paid_wall:'需付费解锁', vip_preview:'会员栏目预告，非正文', source_text:'来源长文', notice_only:'仅声明，非正文', access_notice:'仅访问提示',
+  off_topic:'正文与议题不符', changed:'正文版本已变', duplicate:'重复报道', unverified:'正文未核实',
+  truncated:'摘录疑似截断', title_echo:'仅重复标题', flash:'短讯', fetch_failed:'抓取未成功', link_only:'仅原文链接',
+};
+function invalidEvidence(ref:Source['refs'][number]){
+  return ref?.pinned && !!ref.quality && !['page','source_text'].includes(ref.quality);
+}
 function Evidence({source}: {source:Source}){
   return <aside className="af-evidence" id="forum-evidence">
     <h2>原始线索 <small>{source.refs.length} 条</small></h2>
     <p>{source.cutoff} {source.category==='要闻'?'发布':'期'} · {reviews[source.review] || '仅供探索'}</p>
     <ol>{source.refs.map((r,i)=><li key={r.id}>
-      <small>{String(i+1).padStart(2,'0')} · {SOURCE_LABELS[r.source]?.label||r.source} · {stamp(r.date)}</small>
+      <small>{String(i+1).padStart(2,'0')} · {SOURCE_LABELS[r.source]?.label||r.source} · {stamp(r.date)}
+        {r.quality && <> · {readingStatus[r.quality] || '未核实'} · {r.pinned?'开帖时选入正文':'开帖时仅标题'}</>}</small>
       <Link to={'/news/'+r.id} target="_blank" rel="noopener noreferrer">{r.title} ↗</Link>
     </li>)}</ol>
     <p>这里是开帖时的材料。后续联网查到的新闻标题单独标注在发言下方。时间为北京时间。</p>
@@ -142,7 +152,7 @@ function ReadingClues({posts,source,onLocate}:{
       </div>
       <p>{text}</p>
       {cited && <Link className="bbs-citation" to={'/news/'+ref.id} target="_blank" rel="noopener noreferrer"
-        title={ref.title}>{post.body_quote?'引用正文':'所引标题'} {post.source} · {SOURCE_LABELS[ref.source]?.label||ref.source||'来源待核'} · {stamp(ref.date)} ↗</Link>}
+        title={ref.title}>{invalidEvidence(ref)?'引文待核':post.body_quote?'引用正文':'所引标题'} {post.source} · {SOURCE_LABELS[ref.source]?.label||ref.source||'来源待核'} · {stamp(ref.date)} ↗</Link>}
     </div>;
   };
   return <section className="bbs-clues" aria-label="讨论线索">
@@ -197,7 +207,7 @@ function Thread({topic,showClues=false}:{showClues?:boolean;topic:Pick<Topic,"po
             <a href={p.web.url} target="_blank" rel="noopener noreferrer">{p.web.title} ↗</a>
           </div>}
           {p.next&&(filter===2||p.turn===4)&&<p className="af-next"><b>待追踪</b> · {p.next}</p>}
-          <details><summary>核对引文 · {p.body_quote?'站内正文':'仅标题'} · 线索 {p.source}</summary>
+          <details><summary>核对引文 · {invalidEvidence(ref)?'原材料未通过核验':p.body_quote?'站内正文':'仅标题'} · 线索 {p.source}</summary>
             {p.body_quote && <>
               <blockquote>{p.body_quote}</blockquote>
               <small>开帖时收录的正文{p.body_line?` · 第 ${p.body_line} 行`:''}，原站可能另有更新。</small>
@@ -441,6 +451,11 @@ function Bulletin({identity}:{identity:string}){
         <header className="bbs-topic">
           <div className="af-label">AI 圆桌 / {source.category} / {source.label}</div>
           <h1 ref={head} tabIndex={-1}>{source.question}</h1>
+          {source.refs.some(invalidEvidence) && <p role="note" className="bbs-correction">
+            <strong>证据更正</strong>　{source.refs.map((ref,i)=>invalidEvidence(ref)
+              ? <span key={ref.id}><Link to={'/news/'+ref.id}>线索 {i+1}</Link>（{readingStatus[ref.quality!] || '未核实'}）</span> : null)}
+            未通过正文复核。相关发言保留原貌，请勿据此判断原文是否披露了相关事实。
+          </p>}
           <p className="af-meta">AI 角色讨论 · 北京时间 · 展开各楼引文可核对依据。多人引用同一报道不构成独立印证。</p>
         </header>
         <details className="bbs-refs">

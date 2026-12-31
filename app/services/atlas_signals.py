@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.etf import ETFInfo
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.acceptance import admitted
 from app.services.news.ai_chain import _url_key
 from app.services.news.evidence import _evidence, marked_us_codes, us_evidence
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -124,7 +125,7 @@ def signals(db: Session, code: str, name: str) -> list[dict]:
             stock.status == "active",
             stock.market == ("US" if code.endswith(".US") else "A股"),
             (stock.name == name) | (stock.name_zh == name),
-            a.duplicate_of.is_(None),
+            a.duplicate_of.is_(None), admitted(a),
             a.published_at <= datetime.now(UTC).replace(tzinfo=None),
             a.source.notin_(LINK_ONLY_SOURCES),
         )

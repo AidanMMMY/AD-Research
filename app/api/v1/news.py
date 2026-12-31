@@ -40,6 +40,7 @@ from app.models.favorite import UserFavorite
 from app.schemas.auth import UserResponse
 from app.services.llm import trial
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.acceptance import HELD, admitted
 from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
@@ -214,6 +215,18 @@ def _article_to_dict(
     ``get_article``). Either form is normalised to the dict list shape
     expected by the frontend.
     """
+    from app.services.news.acceptance import classify, usable
+
+    quality = None if compact else classify(article)
+    invalid = quality in HELD or quality in ("title_echo", "truncated")
+    engagement = article.engagement or {}
+    if isinstance(engagement,dict) and "reading_check" in engagement:
+        if not compact and not article.full_content:
+            last = engagement["reading_check"]
+            if isinstance(last,dict) and last.get("result") in ("access_notice","notice_only"):
+                quality = last["result"]
+                invalid = True
+        engagement = {k:v for k,v in engagement.items() if k != "reading_check"}
     normalized_symbols: list[dict[str, Any]] = []
     if symbols:
         for item in symbols:
@@ -238,15 +251,15 @@ def _article_to_dict(
         # ``news_summarize_10m`` drain job; ≥3-importance rows, all
         # languages). ``None`` until the job reaches the row. The feed
         # renders it as a single digest line under the title when present.
-        "summary_zh": usable_summary(
+        "summary_zh": None if invalid else usable_summary(
             article.summary_zh, source=article.source, title=article.title,
             title_zh=article.title_zh,
         ),
-        "summary": None if compact else article.summary,
+        "summary": None if compact else usable(article.summary),
         # 2026-08-08 功能审计：以下 5 个字段模型有列但序列化遗漏，前端
         # NewsCard / News/detail 按必填读取，导致重要性星级、事件分类、
         # 情绪置信度/驱动词区块静默不渲染。
-        "body": None if compact else article.body,
+        "body": None if compact else usable(article.body),
         "importance": article.importance,
         "event_category": article.event_category,
         "sentiment_confidence": article.sentiment_confidence,
@@ -258,7 +271,8 @@ def _article_to_dict(
         "published_at": _iso_utc(article.published_at),
         "fetched_at": _iso_utc(article.fetched_at),
         "duplicate_of":article.duplicate_of,
-        "engagement": article.engagement or {},
+        "engagement": engagement,
+        "content_quality": quality,
         "sentiment_score": article.sentiment_score,
         "sentiment_label": article.sentiment_label,
         "symbols": normalized_symbols,
@@ -268,7 +282,7 @@ def _article_to_dict(
         # hide that noise so the detail page keeps showing the summary
         # and the "load full text" button stays available for a retry.
         "full_content": (
-            article.full_content if not compact and article.ai_cleanup_status != "failed" else None
+            article.full_content if not compact and not invalid and article.ai_cleanup_status != "failed" else None
         ),
         "full_content_fetched_at": (
             _iso_utc(article.full_content_fetched_at)
@@ -276,7 +290,7 @@ def _article_to_dict(
             else None
         ),
         # The reader can compare a previous excerpt translation to a newer original.
-        "translated_zh": None if compact else article.translated_zh,
+        "translated_zh": None if compact or invalid else article.translated_zh,
         "translation_generated_at": _iso_utc(article.translation_generated_at),
         # AI-cleanup observability (M22-3, 2026-07-05). ``None`` when
         # the scheduler has not yet fetched this article; one of
@@ -384,8 +398,8 @@ def list_news(
     stmt = select(NewsArticle)
     count_stmt = select(func.count(NewsArticle.id))
 
-    stmt = _filter_language(_filter_market(stmt, market), language)
-    count_stmt = _filter_language(_filter_market(count_stmt, market), language)
+    stmt = _filter_language(_filter_market(stmt.where(admitted(NewsArticle)), market), language)
+    count_stmt = _filter_language(_filter_market(count_stmt.where(admitted(NewsArticle)), market), language)
     if source:
         stmt = stmt.where(NewsArticle.source == source)
         count_stmt = count_stmt.where(NewsArticle.source == source)
@@ -593,8 +607,8 @@ def list_watchlist_news(
         .where(NewsArticle.id.in_(select(linked_sub.c.article_id)))
     )
 
-    stmt = _filter_language(_filter_market(stmt, market), language)
-    count_stmt = _filter_language(_filter_market(count_stmt, market), language)
+    stmt = _filter_language(_filter_market(stmt.where(admitted(NewsArticle)), market), language)
+    count_stmt = _filter_language(_filter_market(count_stmt.where(admitted(NewsArticle)), market), language)
     if source:
         stmt = stmt.where(NewsArticle.source == source)
         count_stmt = count_stmt.where(NewsArticle.source == source)
@@ -637,7 +651,7 @@ def list_watchlist_news(
         .join(NewsArticle, NewsArticle.id == NewsArticleSymbol.article_id)
         .where(trusted_link(), NewsArticleSymbol.symbol.in_(favorite_codes))
     )
-    covered_q = _filter_language(_filter_market(covered_q, market), language)
+    covered_q = _filter_language(_filter_market(covered_q.where(admitted(NewsArticle)), market), language)
     if source:
         covered_q = covered_q.where(NewsArticle.source == source)
     if from_dt is not None:
@@ -1291,6 +1305,14 @@ def news_health(
 
     # Scheduler introspection — safe even when the BackgroundScheduler
     # was never started (returns empty list + running=false).
+    reading_review = None
+    if getattr(current_user, "role", None) == "admin":
+        from app.services.news.reading_watch import last
+
+        if recent := last(db):
+            reading_review = {k:recent.get(k) for k in ("at","scanned","sample","counts","last_suggestion")}
+            reading_review["held"] = len(recent.get("held",[]))
+            reading_review["affected"] = len(recent.get("affected",[]))
     scheduler_running = is_scheduler_running()
     scheduler_jobs = get_scheduler_jobs()
     news_jobs = [
@@ -1351,6 +1373,7 @@ def news_health(
     return {
         "as_of": now.isoformat(),
         "scheduler_running": scheduler_running,
+        "reading_review": reading_review,
         "scheduler_jobs": news_jobs,
         "scheduler_total_jobs": len(scheduler_jobs),
         "sources": sources,

@@ -67,12 +67,13 @@ def _pending_summary_ids(db, limit: int) -> list[int]:
     """
     from app.config import get_settings
     from app.services.news._model_loader import NewsArticle
+    from app.services.news.acceptance import admitted
     from app.services.news.summary_service import _MAX_SUMMARY_ATTEMPTS
 
     stmt = (
         select(NewsArticle.id)
         .where(
-            NewsArticle.summary_zh.is_(None),
+            NewsArticle.summary_zh.is_(None), admitted(NewsArticle),
             NewsArticle.duplicate_of.is_(None),
             NewsArticle.source.not_in(LINK_ONLY_SOURCES),
             # A headline-only item must not take the subscription's single slot.

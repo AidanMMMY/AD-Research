@@ -13,6 +13,7 @@ from app.services.agent_forum import public_tools
 from app.services.digest.radar import SHANGHAI, latest_cutoff
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
+from app.services.news.acceptance import notice_quote
 
 VERSION = "roundtable-7"
 MAX_BODY_CHARS = 1800
@@ -205,6 +206,7 @@ def _citation_choices(item):
                 8 <= len(part) <= 64
                 and len(part.split()) <= 20
                 and len(clean(part)) >= 4
+                and not notice_quote(part)
                 and clean(part) not in headline
             ):
                 candidates[part] = None
@@ -281,7 +283,7 @@ def messages(source, posts, seat=None, options=(), news=()):
             "保留 quote_id，JSON 另加 body_quote_id，值为该原题下支撑判断的「正文短引」的键。若无适合短引，"
             "改用 body_quote 逐字摘录该条站内正文中连续的 8–64 个字符，"
             "不跨行，不超过 20 个英文单词，不能只摘标题。仅所选标题和正文短引能支撑该报道的数字。"
-            "未附正文的材料仅可当题录，不能当作读过内文。"
+            "未附正文的材料仅可当题录，不能当作读过内文。请引用与提问有关的具体叙述。声明、营销话术不能作证，未见数据不等于该事实不存在。"
         )
     else:
         task += "只看到了题录，没有正文。不要推断内文，无新信息可跳过。"
@@ -401,7 +403,7 @@ def checked(raw, source, posts, options=(), news=()):
     if any(r.get("_text") for r in source["refs"]):
         if (
             not text or not isinstance(excerpt, str) or not 8 <= len(excerpt) <= 64
-            or len(excerpt.split()) > 20 or not excerpt.strip() or excerpt not in text
+            or len(excerpt.split()) > 20 or not excerpt.strip() or excerpt not in text or notice_quote(excerpt)
             or clean(excerpt) in clean(ref["title"]) or re.search(r"[\r\n]", excerpt)
         ):
             raise InvalidPost("body_quote")

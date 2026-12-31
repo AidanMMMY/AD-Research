@@ -31,6 +31,7 @@ from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client, redis_lock
 from app.models.research import SentimentData
 from app.services.llm import trial
+from app.services.news.acceptance import admitted
 from app.services.news.evidence import PIPELINES, trusted_sentiment
 from app.services.news.sentiment import LLMPipelineMonitor, SentimentPipeline
 from app.services.news.sentiment.cache import SentimentCache
@@ -182,9 +183,11 @@ def run_sentiment_low_latency(window_minutes: int = 5) -> int:
 def _rating_text(row):
     """Use the best available lead at claim time; never revive rejected content."""
     title = (row.title or "").strip()
-    full = (row.full_content or "").strip() if row.ai_cleanup_status != "failed" else ""
+    from app.services.news.acceptance import usable
+
+    full = (usable(row.full_content) or "").strip() if row.ai_cleanup_status != "failed" else ""
     excerpt = next(
-        (t.strip() for t in (row.body, row.summary) if t and t.strip() not in ("", title)), ""
+        (t.strip() for t in map(usable, (row.body, row.summary)) if t and t.strip() not in ("", title)), ""
     )
     # Reject a title echo or a parser that only retained a prefix of the feed.
     if full and full != title and not (len(full) < len(excerpt) and excerpt.startswith(full)):
@@ -198,7 +201,7 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
 
     pending = db.query(NewsArticle).filter(
         NewsArticle.sentiment_processed_at.is_(None),
-        NewsArticle.source.notin_(LINK_ONLY_SOURCES),
+        NewsArticle.source.notin_(LINK_ONLY_SOURCES), admitted(NewsArticle),
     )
     if trial.workflows():
         pending = pending.filter(*trial.fresh_news(NewsArticle))

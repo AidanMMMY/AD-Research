@@ -140,6 +140,7 @@ def source(row):
 
 
 def pending(db, now):
+    from app.services.news.acceptance import admitted
     # Rank does not depend on the rating queue. Never materialize the historical backlog.
     body_missing = (
         N.source.notin_(LINK_ONLY_SOURCES)
@@ -149,7 +150,7 @@ def pending(db, now):
     query = select(N.id, N.language, N.title_zh).where(
         N.published_at.between(now - timedelta(days=1), now),
         func.lower(func.coalesce(N.language, "und")).notin_(_CHINESE_LANGUAGE_CODES),
-        N.translation_attempts < 5,
+        N.translation_attempts < 5, admitted(N),
         N.duplicate_of.is_(None),
         or_(N.title_zh.is_(None), body_missing),
     )

@@ -112,9 +112,12 @@ def thread(db, user, key):
     ).all()
     if len(posts) < len(protocol.ROLES):
         raise HTTPException(404, "没有可阅读的讨论")
+    from app.services.agent_forum import material
+
+    opening = db.scalar(select(Entry.data).where(Entry.topic == key, Entry.kind == "opened"))
     return {
         "id": key,
-        "source": topic.source,
+        "source": material.annotated(db,topic.source,(opening or {}).get("reading")),
         "owner": trial.owner(user) and topic.owner == user.id,
         "posts": [dict(e.data, at=iso(e.at), seq=e.seq) for e in posts],
     }

@@ -122,6 +122,7 @@ export default function NewsHealth() {
   const data = readableData(health);
   const isMobile = useIsMobile();
 
+  const review = data?.reading_review;
   const schedulerRunning = data?.scheduler_running;
   const jobs = data?.scheduler_jobs ?? [];
   const sources = data?.sources ?? NO_SOURCES;
@@ -467,6 +468,15 @@ export default function NewsHealth() {
           <span className="ad-text-tertiary">{data.scheduler_jobs ? '暂无 news_* 任务' : '任务列表未知'}</span>
         )}
       </details>
+
+      {review && <Panel title="正文验收与历史复核" padding="md" className="ad-mb-4">
+        <p>最近抽查 {review.sample} 条 · 北京时间 {review.at?.slice(0,19).replace('T',' ')} · 历史首批进度 {review.scanned} / 5,000</p>
+        <p>网页正文 {review.counts.page ?? 0} · 来源长文 {review.counts.source_text ?? 0} · 快讯 {review.counts.flash ?? 0} ·
+          付费或会员预告 {(review.counts.paid_wall ?? 0)+(review.counts.vip_preview ?? 0)} ·
+          声明或访问提示 {(review.counts.notice_only ?? 0)+(review.counts.access_notice ?? 0)}</p>
+        <p>本轮新增隔离 {review.held} 条，涉及既有加工或论坛引用的待复核记录 {review.affected} 条。样本含近期、历史及公开讨论引用，各轮可能重叠。</p>
+        {review.last_suggestion && <p>最近模型建议 · {review.last_suggestion.at.slice(0,10)} · {review.last_suggestion.source} · {review.last_suggestion.hint}，待人工确认。</p>}
+      </Panel>}
 
       {/* AI cleanup observability (M22-3, 2026-07-05).
           Surfaces the silent-degradation case in ContentFetcher:

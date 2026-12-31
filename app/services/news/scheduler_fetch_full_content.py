@@ -32,6 +32,7 @@ from app.core.database import SessionLocal
 from app.core.etl_log_helper import record_etl
 from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
+from app.services.news.acceptance import admitted
 from app.services.news.source_reading import eligible_for_page_fetch
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
@@ -202,7 +203,7 @@ def fetch_full_content_for_ids(
                 select(NewsArticle)
                 .where(NewsArticle.id.in_(ids))
                 .where(NewsArticle.full_content.is_(None))
-                .where(NewsArticle.source.notin_(LINK_ONLY_SOURCES), eligible_for_page_fetch())
+                .where(NewsArticle.source.notin_(LINK_ONLY_SOURCES), admitted(NewsArticle), eligible_for_page_fetch())
                 .where(NewsArticle.url.isnot(None))
                 .where(NewsArticle.fulltext_attempts < _MAX_FULLTEXT_ATTEMPTS)
             )
@@ -285,7 +286,7 @@ def run_fetch_full_content():
         stmt = (
             select(NewsArticle)
             .where(NewsArticle.full_content.is_(None))
-            .where(NewsArticle.source.notin_(LINK_ONLY_SOURCES), eligible_for_page_fetch())
+            .where(NewsArticle.source.notin_(LINK_ONLY_SOURCES), admitted(NewsArticle), eligible_for_page_fetch())
             .where(NewsArticle.url.isnot(None))
             .where(NewsArticle.fulltext_attempts < _MAX_FULLTEXT_ATTEMPTS)
             .order_by(NewsArticle.published_at.desc())

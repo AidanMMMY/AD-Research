@@ -226,7 +226,7 @@ def board(db, user, page=1, focus=None):
 
 
 def candidates_for(user, db):
-    return {protocol.fingerprint([user.id, k])[:32]: v for k, v in protocol.candidates(db).items()}
+    return {protocol.fingerprint([user.id, k])[:32]: v for k, v in material.screened(db, protocol.candidates(db)).items()}
 
 
 def commit(db):
@@ -340,7 +340,10 @@ def command(db, user, key, action, version, via="web"):
         reason = scheduled_panel(db, started) if via == "scheduler" else None
         dual = reason is not None
         check_gate(0, key, 1, dual=dual)
-        reading = material.pin(source, material.documents(db, [source]))
+        docs = material.documents(db, [source])
+        reading = material.pin(source, docs)
+        if material.required() and not material.current(source,reading,docs):
+            raise HTTPException(409,"没有通过核验的正文，暂不开题")
         t = Topic(id=key, source=source, owner=user.id, version=0, shared=False)
         db.add(t)
         append(
@@ -360,6 +363,10 @@ def command(db, user, key, action, version, via="web"):
     else:
         entries = ledger(db, t)
         index = len(posts(entries))
+        if material.required() and not material.current(
+            t.source, entries[0].data.get("reading"), material.documents(db,[t.source])
+        ):
+            raise HTTPException(409,"原始材料未通过当前正文核验，已暂停续帖")
         if action == "reply":
             if not t.shared or index < len(protocol.ROLES):
                 raise HTTPException(409, "当前讨论无法追加回复")
@@ -458,6 +465,14 @@ def _turn(key, seq):
             )
             commit(db)
             return None
+        if material.required():
+            frozen = entries[0].data.get("reading")
+            approved = material.documents(db,[source,*(s for s,_ in choices)])
+            if not material.current(source,frozen,approved):
+                t.active = None
+                append(db,t,"material_invalid",{"turn":len(previous)+1})
+                commit(db)
+                return None
         if not free:
             pin = next((e.data.get("reading") for e in entries if e.kind == "opened"), None)
             other_pins = {}
@@ -471,13 +486,18 @@ def _turn(key, seq):
                     )
                 }
             if pin or any(other_pins.values()):
-                docs = material.documents(db, [source, *(s for s, _ in choices)])
+                docs = approved if material.required() else material.documents(db, [source, *(s for s, _ in choices)])
                 source, remaining = material.packet(source, pin, docs, material.MAX_CHARS)
                 for i, (other, history) in enumerate(choices):
                     other, remaining = material.packet(
                         other, other_pins.get(snapshots[i][0]), docs, remaining
                     )
                     choices[i] = (other, history)
+                if material.required():
+                    keep = [i for i,(other,_) in enumerate(choices)
+                            if all(r.get("_text") for r in other["refs"])]
+                    choices = [choices[i] for i in keep]
+                    snapshots = [snapshots[i] for i in keep]
                 meta["article_chars"] = material.MAX_CHARS - remaining
         append(db, t, "attempt", dict(meta), day, count + 1)
         attempt = t.version

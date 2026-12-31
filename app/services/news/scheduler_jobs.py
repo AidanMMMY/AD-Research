@@ -426,8 +426,15 @@ def run_cninfo_crawl() -> dict[str, Any]:
                 )
             )
             if article is not None:
+                from app.services.news.acceptance import invalid_text, stamp
+
+                if reason := invalid_text(r.extracted_text):
+                    stamp(article, "supplement", reason, r.extracted_text)
+                    db.commit()
+                    continue
                 article.full_content = r.extracted_text
                 article.full_content_fetched_at = now
+                stamp(article, "supplement")
                 # Normalization can roll back its own session on a malformed row.
                 # Preserve previous writes and only count committed records.
                 db.commit()

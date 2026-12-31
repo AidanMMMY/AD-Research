@@ -148,6 +148,7 @@ function Story({item}: {item: NewsArticle}) {
     onSuccess: data => {
       update({
         full_content: data.content,
+        content_quality: undefined,
         full_content_fetched_at: data.full_content_fetched_at ?? null,
         ai_cleanup_status: data.ai_cleanup_status ?? null,
       });
@@ -169,6 +170,8 @@ function Story({item}: {item: NewsArticle}) {
   const topicLink = '/news?event_category=' + encodeURIComponent(item.event_category || '');
   const error = translation.error as {response?:{status?:number}} | null;
   const disabled = fetchBody.isPending || translation.isPending;
+  const paidOnly = ['paid_wall','vip_preview'].includes(item.content_quality ?? '');
+  const noticeOnly = ['access_notice', 'notice_only'].includes(item.content_quality ?? '');
   const canTranslate = !item.link_only && !/^(zh|cn)(-|$)/i.test(item.language || '') && text.original && (!text.translation || text.stale);
   return <div className="press-grid">
     <article>
@@ -179,10 +182,13 @@ function Story({item}: {item: NewsArticle}) {
       <h1>{item.title_zh || item.title}</h1>
       {item.title_zh && item.title !== item.title_zh && <p className="story-original">原文标题：{item.title}</p>}
       <ArticleMeta item={item}/>
+      {paidOnly && <p role="note">来源为付费或会员栏目，平台未取得可用正文。已停止自动补抓，并从圆桌证据中排除。</p>}
+      {noticeOnly && <p role="note">来源页面仅返回声明或访问提示，未取得可用正文。该片段已排除在圆桌证据之外，请从原文入口核对。</p>}
+      {item.content_quality === 'truncated' && <p role="note">原文栏疑似截断，当前仅供查看来源线索。</p>}
       <SourceCheck item={item} original={text.original} label={text.label} initial={initialCheck} onChange={setChecking}/>
       <ArticleReading item={item} hideSummary={checking}
         pending={translation.isPending} actions={<>
-          {!text.stored && originalUrl(item.url) && <Button size="small" disabled={disabled} loading={fetchBody.isPending}
+          {!noticeOnly && !paidOnly && !text.stored && originalUrl(item.url) && <Button size="small" disabled={disabled} loading={fetchBody.isPending}
             onClick={() => fetchBody.mutate()}>尝试读取正文</Button>}
           {canTranslate && (item.can_translate === false ? <span>当前账号未开放翻译</span> :
             <Button size="small" disabled={disabled} loading={translation.isPending} onClick={() => translation.mutate()}>

@@ -3097,6 +3097,17 @@ def init_scheduler():
     except ImportError:
         pass
 
+    import os
+
+    if os.getenv("NEWS_READING_WATCH") == "1":
+        from app.services.news.reading_watch import run as review_news_reading
+
+        scheduler.add_job(
+            review_news_reading, trigger=CronTrigger(minute="8,28,48", second=15, timezone="Asia/Shanghai"),
+            id="news_reading_review", name="资讯正文验收与历史复核", replace_existing=True,
+            max_instances=1, coalesce=True, misfire_grace_time=120,
+        )
+
     # News full content fetcher (runs after xueqiu crawler, every 10 minutes)
     try:
         from app.services.news.scheduler_fetch_full_content import run_scheduled_fetch

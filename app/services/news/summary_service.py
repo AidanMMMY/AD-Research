@@ -82,7 +82,9 @@ def _truncate_input(text: str) -> str:
 def _pick_source(article: NewsArticle) -> str | None:
     """Pick the best source text: ``full_content`` → ``body`` → ``summary``."""
     full = article.full_content if article.ai_cleanup_status != "failed" else None
-    for text in (full, article.body, article.summary):
+    from app.services.news.acceptance import usable
+
+    for text in map(usable, (full, article.body, article.summary)):
         if text and text.strip() and text.strip() != (article.title or "").strip():
             return text
     return None

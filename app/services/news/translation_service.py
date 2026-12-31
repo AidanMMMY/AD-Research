@@ -152,9 +152,11 @@ def translation_material(
     if article.source in LINK_ONLY_SOURCES:
         return "none", None
     title = (article.title or "").strip()
-    full = article.full_content if article.ai_cleanup_status != "failed" else None
+    from app.services.news.acceptance import usable
+
+    full = usable(article.full_content) if article.ai_cleanup_status != "failed" else None
     clean = (full or "").strip()
-    body = (article.body or "").strip()
+    body = (usable(article.body) or "").strip()
     if clean and clean != title:
         # Only prefer a longer feed when the entire extracted field is its
         # exact prefix. A longer but different teaser is not better evidence.
@@ -163,7 +165,7 @@ def translation_material(
         return "full_field", full
     if body and body != title:
         return "source_body", article.body
-    if allow_summary and (article.summary or "").strip() not in ("", title):
+    if allow_summary and (usable(article.summary) or "").strip() not in ("", title):
         return "excerpt", article.summary
     return "none", None
 

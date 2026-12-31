@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
+from app.services.news.acceptance import invalid_text, page_signals, preview, stamp
 from app.services.news.source_reading import rejected_page
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
@@ -1083,6 +1084,7 @@ class ContentFetcher:
         call failed and the caller should fall back to ``article.body``.
         """
         self.origin_outcome = None
+        self.origin_http = None
         self.local_result = None
         self.kept_lead = False
         self.body_probe = None
@@ -1091,7 +1093,7 @@ class ContentFetcher:
         if article is None:
             return FetchResult(success=False, content=None, cached=False,
                                error="article not found")
-        if article.source in LINK_ONLY_SOURCES:
+        if article.source in LINK_ONLY_SOURCES or preview(article):
             return FetchResult(success=False, content=None, cached=False, error="请前往原文阅读")
         if isinstance(article.engagement, dict) and article.engagement.get("feed_only_reason"):
             return FetchResult(False, article.body, False, error="仅有来源说明或摘录，请前往原文阅读")
@@ -1107,6 +1109,7 @@ class ContentFetcher:
         if (
             not force
             and self._is_cache_fresh(article)
+            and not invalid_text(article.full_content)
             and not _looks_flattened(article.full_content)
         ):
             return FetchResult(
@@ -1132,6 +1135,15 @@ class ContentFetcher:
         last_error = "all extraction tiers failed"
 
         html = self._fetch_html(article.url)
+        try:
+            signals = page_signals(html,self.origin_outcome,self.origin_http)
+        except (ValueError, TypeError, RecursionError):
+            signals = {"origin":"parse_failed"}
+        article._reading_signals = signals
+        if signals.get("marker"):
+            stamp(article,"fetch",signals["marker"],"")
+            self.db.commit()
+            return FetchResult(False,None,False,error="来源显示访问限制，已停止尝试")
         denied = self.origin_outcome in {"origin_denied", "origin_limited", "origin_challenge"}
         if denied:
             last_error = self.origin_outcome
@@ -1218,6 +1230,7 @@ class ContentFetcher:
             # 2026-08-17: count the failed attempt so the drain stops
             # picking permanently-failing rows at the cap.
             self._record_attempt_outcome(article, succeeded=False)
+            stamp(article, "fetch", self.origin_outcome if self.origin_outcome and not html else "empty_extraction", "")
             try:
                 self.db.commit()
             except Exception as exc:  # noqa: BLE001
@@ -1249,9 +1262,18 @@ class ContentFetcher:
 
         # A template or shorter publisher preview is not a flash. Preserve
         # any earlier body and do not queue another attempt for this page.
+        if reason := invalid_text(cleaned):
+            self._record_attempt_outcome(article, succeeded=False)
+            if not article.full_content or invalid_text(article.full_content):
+                article.ai_cleanup_status = "failed"
+                article.ai_cleaned_at = datetime.now(tz=UTC)
+            stamp(article, "fetch", reason, cleaned)
+            self.db.commit()
+            return FetchResult(False, None, False, error="页面仅有声明或访问提示，未取得正文")
         if reason := rejected_page(article, cleaned):
             if not article.full_content and (article.engagement is None or isinstance(article.engagement, dict)):
                 article.engagement = {**(article.engagement or {}), "feed_only_reason": reason}
+                stamp(article, "fetch", reason, cleaned)
                 try:
                     self.db.commit()
                 except Exception:
@@ -1272,6 +1294,7 @@ class ContentFetcher:
             article.ai_cleaned_at = datetime.now(tz=UTC)
             article.ai_cleanup_status = "cleaned"
             self._record_attempt_outcome(article, succeeded=True)
+            stamp(article, "fetch")
             try:
                 self.db.commit()
                 persisted = True
@@ -1304,6 +1327,7 @@ class ContentFetcher:
             article.ai_cleaned_at = datetime.now(tz=UTC)
             article.ai_cleanup_status = "failed"
             self._record_attempt_outcome(article, succeeded=False)
+            stamp(article, "fetch", "thin_or_junk", cleaned)
             try:
                 self.db.commit()
             except Exception as exc:  # noqa: BLE001
@@ -1342,6 +1366,7 @@ class ContentFetcher:
         article.ai_cleaned_at = datetime.now(tz=UTC)
         article.ai_cleanup_status = ai_status
         self._record_attempt_outcome(article, succeeded=True)
+        stamp(article, "fetch")
         persisted = False
         try:
             self.db.commit()
@@ -1466,6 +1491,7 @@ class ContentFetcher:
             self.origin_outcome = "origin_network"
             logger.debug("ContentFetcher: html download failed for %s: %s", url, exc)
             return None
+        self.origin_http = response.status_code
         if response.status_code >= 400:
             paused = origin_pause.record(url, response)
             if response.status_code == 429 or (response.status_code == 503 and paused):

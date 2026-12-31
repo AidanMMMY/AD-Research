@@ -25,7 +25,7 @@ WEEK = 7 * 86400
 WINDOW = 5 * 3600
 _IN_DIGEST = ContextVar("digest_owner", default=False)
 REVIEWS = {"report_evidence", "report_review", "report_edit"}
-WORKFLOWS = {*REVIEWS, "digest", "rating", "news_summary", "news_translate", "report_summary"}
+WORKFLOWS = {*REVIEWS, "reading_diagnosis", "digest", "rating", "news_summary", "news_translate", "report_summary"}
 FORUM = {"forum_author", "forum_critic"}
 OPTIONAL = {"translate", "summary", "article"} | FORUM
 _KIND = ContextVar("m3_request_kind", default="")

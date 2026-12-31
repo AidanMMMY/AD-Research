@@ -92,9 +92,16 @@ def eligible(db, user):
         .order_by(service.Topic.updated.desc(), service.Topic.id)
         .limit(12)
     ).all()
+    from app.services.agent_forum import material
+
+    docs = material.documents(db,[r.source for r in rows]) if material.required() else {}
     # Offer the least recently attempted of the active conversations first.
     for topic in reversed(rows):
         items = service.ledger(db, topic)
+        if material.required() and (not items or not material.current(
+            topic.source,items[0].data.get("reading"),docs
+        )):
+            continue
         if not _ready_for_new_reply(items):
             continue
         yield topic, service.posts(items)
@@ -127,6 +134,11 @@ def _deferred_round(db, rows, calls):
         entries = service.ledger(db, topic)
         if any(e.kind == "resumed" for e in entries):
             continue  # At most one continuation, including any manual intervention.
+        from app.services.agent_forum import material
+        if material.required() and not material.current(
+            topic.source,opening.data.get("reading"),material.documents(db,[topic.source])
+        ):
+            continue
         last = entries[-1]
         remaining = len(discussion.ROLES) - len(service.posts(entries))
         if not 0 < remaining <= service.MAX_CALLS - calls:

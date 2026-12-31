@@ -246,6 +246,18 @@ class NewsNormalizer:
                 "extra": raw.extra or {},
             }),
         )
+        from app.services.news.acceptance import invalid_text, stamp
+
+        if isinstance(article.engagement, dict):
+            article.engagement = {
+                k: v for k, v in article.engagement.items()
+                if k not in {"reading_check", "reading_hold", "reading_review"}
+            }
+        failure = invalid_text(article.full_content or article.body)
+        stamp(article, "ingest", failure, article.full_content or article.body)
+        if failure or article.engagement.get("reading_hold"):
+            # Preserve native source fields and the receipt, never promote a notice.
+            article.full_content = None
         self.db.add(article)
         # Flush so the article.id is available for the symbol rows
         # below. We do NOT commit — caller batches.

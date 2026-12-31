@@ -44,6 +44,7 @@ export interface NewsEngagement {
 
 /** A single news article surfaced by the news collector. */
 export interface NewsArticle {
+  content_quality?: string | null;
   duplicate_of?: number | null;
   link_only?: boolean;
   can_translate?: boolean;
@@ -306,6 +307,8 @@ export interface NewsWorkerStatus {
 
 /** Full response shape of /news/health. */
 export interface NewsHealthResponse {
+  reading_review?: {at:string; scanned:number; sample:number; counts:Record<string,number>;
+    affected:number; held:number; last_suggestion?:{source:string; hint:string; at:string}|null} | null;
   as_of: string;
   scheduler_running: boolean;
   scheduler_jobs: NewsSchedulerJob[];

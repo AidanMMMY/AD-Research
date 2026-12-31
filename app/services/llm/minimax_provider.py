@@ -74,6 +74,10 @@ _SUBSCRIPTION_ROUTES = {
 def subscription_model(translation_language: str | None = None) -> str:
     """Only trust server configuration for the currently authorized workflow."""
     kind = trial.request_kind()
+    if kind == "reading_diagnosis":
+        if not trial.workflows():
+            raise trial.TrialPaused("News diagnosis unavailable")
+        return _FLASH
     if kind in trial.FORUM:
         if not trial.workflows():
             raise trial.TrialPaused("Forum subscription unavailable")
