@@ -361,14 +361,24 @@ def _snapshot(db: Session, cutoff: date, period: str = "week") -> dict:
     }
 
 
+def _frozen_result(edition: OpportunityEdition) -> dict:
+    # Preserve idempotency without mistaking an incomplete review for publication.
+    review = edition.payload.get("review") or {}
+    status = review.get("status")
+    if status in ("pending", "held", "restricted", "insufficient"):
+        return {"skipped": True, "skip_reason": f"review_{status}", "written": 0}
+    return {"skipped": True, "skip_reason": "already_published", "written": 0}
+
+
 def publish_edition(
     db: Session, now: datetime | None = None, period: str = "week", *, archive: bool = False
 ) -> dict:
     """Publish once. A rerun returns the frozen edition without re-reading news."""
     instant = now or datetime.now(UTC)
     cutoff = latest_cutoff(instant, period)
-    if db.get(OpportunityEdition, (period, cutoff)):
-        return {"skipped": True, "skip_reason": "already_published", "written": 0}
+    previous = db.get(OpportunityEdition, (period, cutoff))
+    if previous:
+        return _frozen_result(previous)
     payload = _snapshot(db, cutoff, period)
     if not payload["scanned"]:
         return {"skipped": True, "skip_reason": "no_source_data", "written": 0}
@@ -393,9 +403,10 @@ def publish_edition(
         db.commit()
     except IntegrityError:
         db.rollback()
-        if not db.get(OpportunityEdition, (period, cutoff)):
+        previous = db.get(OpportunityEdition, (period, cutoff))
+        if not previous:
             raise
-        return {"skipped": True, "skip_reason": "already_published", "written": 0}
+        return _frozen_result(previous)
     status = payload["review"]["status"]
     reason = None
     if status not in ("off", "passed"):

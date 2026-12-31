@@ -304,7 +304,15 @@ def review_radar(payload, *, existing=None):
                 payload["headline"] + " " + payload["summary"],
             )
         )
-    review = existing if existing is not None else verify(rows)
+    if existing is None:
+        # Apply the daily source-span contract to fresh radar issues only.
+        # Keep original facts for the independent reviewer and Kimi.
+        indexed = os.getenv("RADAR_INDEXED_EVIDENCE", "1") == "1"
+        review = verify(rows, indexed=indexed)
+        if indexed:
+            review["evidence_format"] = "source_span_v1"
+    else:
+        review = existing
     if not payload.get("archive") and kimi_review.enabled():
         issue = f"{payload['period']} · 北京时间 {payload['cutoff']} 00:00 前"
         review = kimi_review.apply(review, rows, issue)

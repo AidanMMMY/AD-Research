@@ -1260,7 +1260,8 @@ def test_glm_recovery_on_real_response_even_if_no_post(throttled_glm, monkeypatc
     assert forum.scheduled_panel(db, 2) is None
 
 
-def test_forum_body_is_frozen_and_auditable_without_copying_article(setup_forum, monkeypatch):
+@pytest.mark.parametrize("indexed", [False, True])
+def test_forum_body_is_frozen_and_auditable_without_copying_article(setup_forum, monkeypatch, indexed):
     from app.services.agent_forum import material
     from app.services.news._model_loader import NewsArticle
 
@@ -1324,6 +1325,13 @@ def test_forum_body_is_frozen_and_auditable_without_copying_article(setup_forum,
         assert payload["原题"][0]["站内正文"] == text
         assert "只看到了题录" not in kw["system"]
         self.forum_usage = {"model": self.model, "http": 200, "result": "ok"}
+        if indexed:
+            item = payload["原题"][0]
+            code = next(k for k, v in item["正文短引"].items() if v == excerpt + "。")
+            return json.dumps({
+                "quote_id": item["标题码"], "body_quote_id": code, "source": 1,
+                "body": WORDS[len(calls) - 1],
+            })
         return json.dumps({**raw, "body": WORDS[len(calls)-1]})
 
     monkeypatch.setattr(protocol.MiniMaxProvider, "complete", answer)
@@ -1331,7 +1339,9 @@ def test_forum_body_is_frozen_and_auditable_without_copying_article(setup_forum,
     assert len(calls) == 4 and not calls[1]["已有观点"]
     db.expire_all()
     visible = view(db, OTHER)["topics"][0]
-    assert all(p["body_quote"] == excerpt and p["body_line"] == 2 for p in visible["posts"])
+    expected = excerpt + "。" if indexed else excerpt
+    assert len(visible["posts"]) == 4
+    assert all(p["body_quote"] == expected and p["body_line"] == 2 for p in visible["posts"])
     assert "问卷没有覆盖" not in json.dumps(visible, ensure_ascii=False)
     assert "问卷没有覆盖" not in json.dumps(view(db), ensure_ascii=False)
 
@@ -1354,3 +1364,39 @@ def test_two_feeds_share_one_budget_and_distinct_reading_angles():
     assert "优先核对原题序号 5" in blind and "楼主观点" not in context
     assert "丙" not in context and "丁" in context
     assert material.packet(src, pins, docs, left)[0] == src
+
+
+def test_explicit_citation_codes_resolve_only_inside_frozen_article():
+    excerpt = "客流增加12%，周末营业时间也延长。"
+    text = TITLE + "\n" + excerpt
+    ref = {"id": 22, "title": TITLE, "_text": text}
+    src = {"label": "文化", "category": "专题", "question": "客流变化？",
+           "refs": [ref, dict(ref, id=23)]}
+    system, prompt = protocol.messages(src, [])
+    first, second = json.loads(prompt)["原题"]
+    assert first["站内正文"] == text and list(first["正文短引"].values()) == [excerpt]
+    assert "quote_id" in system and "body_quote_id" in system
+    raw = {
+        "source": 1,
+        "quote_id": first["标题码"],
+        "body_quote_id": next(iter(first["正文短引"])),
+        "body": "客流增加12%，先核对时长。",
+    }
+    result = protocol.checked(json.dumps(raw), src, [])
+    assert result["quote"] == TITLE and result["body_quote"] == excerpt and result["body_line"] == 2
+    assert "quote_id" not in result and "body_quote_id" not in result
+    for change in [
+        {"source": 2}, {"quote_id": second["标题码"]}, {"body_quote_id": None},
+        {"body_quote_id": next(iter(second["正文短引"]))}, {"body": "客流增加22%"},
+        {"quote": "错误原题"}, {"body_quote": "错误正文"}, {"body_quote_id": []},
+    ]:
+        with pytest.raises(protocol.InvalidPost):
+            protocol.checked(json.dumps({**raw, **change}), src, [])
+    changed = dict(src, refs=[dict(ref, _text=text + "后来更正。")])
+    with pytest.raises(protocol.InvalidPost):
+        protocol.checked(json.dumps(raw), changed, [])
+    without_excerpt = {k: v for k, v in raw.items() if k != "body_quote_id"}
+    with pytest.raises(protocol.InvalidPost):
+        protocol.checked(json.dumps(without_excerpt), src, [])
+    # Raw excerpt fallback remains available when a chosen passage has no selector.
+    assert protocol.checked(json.dumps(dict(without_excerpt, body_quote=excerpt)), src, []) == result

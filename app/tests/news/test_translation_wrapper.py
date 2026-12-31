@@ -102,3 +102,19 @@ def test_saved_padding_and_rejection_categories_reach_etl(monkeypatch, db_sessio
     assert metrics["wrapper_number_errors"] == metrics["token_number_errors"] == 1
     assert metrics["padded_number_writes"] == 1 and metrics["rejected_numbers"] == 2
     assert "价格" not in str(metrics)
+
+
+def test_chinese_clause_boundary_is_not_decimal_or_grouping():
+    assert bt.valid("Count 6 in 2026", "数量6，2026年")
+    assert bt.valid("Count 6 then 120", "数量6，120个")
+    assert not bt.valid("Count 6,120", "数量6，120个")
+    assert not bt.valid("Price 6,12", "价格6，12元")
+
+
+@pytest.mark.parametrize(
+    "literal",
+    ["+$1,250", "+€1,250", "+$1250", "$1,250", "+$1,250额外20", "", "⟦+$1,250"],
+)
+def test_missing_pair_only_if_exact_unwrapped_literal_and_count(literal):
+    answer = ANSWER.replace("⟦+$1,250\u00a0⟧", literal)
+    assert bt.valid(SOURCE, translated(answer)) == (literal == "+$1,250")

@@ -116,7 +116,7 @@ def test_overview_tracks_only_its_own_subjects_without_dropping_other_checks(
     assert set(item["overview_keys"]) == {"比亚迪/马来西亚/本地制造", "长城汽车/马来西亚/渠道建设"}
     calls = []
 
-    def capture(rows):
+    def capture(rows, *, indexed):
         calls.append(rows)
         return {"status": "held"}
 
@@ -167,7 +167,7 @@ def test_passed_review_with_missing_days_is_not_an_unqualified_success(db_sessio
     from app.services.digest import delivery, review
 
     _add(db_session, 1, "BYD assembly in Malaysia")
-    monkeypatch.setattr(review, "verify", lambda _: {"status": "passed"})
+    monkeypatch.setattr(review, "verify", lambda _, *, indexed: {"status": "passed"})
     monkeypatch.setattr(delivery, "enqueue", lambda *_: (_ for _ in ()).throw(AssertionError()))
     result = radar.publish_edition(db_session, NOW)
     assert result["written"] == 1 and result["partial_reason"] == "coverage_gaps"
@@ -211,3 +211,77 @@ def test_audit_reports_effective_version_without_replaying_or_emitting_content(d
     assert out["delivery"] == {"accepted": 1}
     assert "private" not in str(out)
     assert "week" not in audit(db_session, "week", CUTOFF - radar.WEEK)
+
+
+def test_indexed_radar_keeps_exact_sources_and_never_replays_pending(db_session, monkeypatch):
+    from app.services.digest import delivery, review
+
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setenv("RADAR_INDEXED_EVIDENCE", "1")
+    monkeypatch.setenv("REPORT_KIMI_ENABLED", "0")
+    monkeypatch.setattr(delivery, "enqueue", lambda *_: (_ for _ in ()).throw(AssertionError()))
+    _add(db_session, 1, 'BYD assembly in Malaysia "pilot"')
+    calls = []
+
+    def call(kind, system, data, models):
+        calls.append(kind)
+        assert set(data) == {"T1", "OVERVIEW"}
+        assert data["T1"].startswith("[1] ") and data["OVERVIEW"].startswith("[2] ")
+        # Identical headline text does not grant permission to borrow another item's ID.
+        return {key: {"source": 1, "finding": "试点计划尚未落地"} for key in data}
+
+    monkeypatch.setattr(review, "_call", call)
+    result = radar.publish_edition(db_session, NOW)
+    assert result["partial_reason"] == "review_pending"
+    saved = db_session.get(OpportunityEdition, ("week", CUTOFF)).payload
+    verdict = saved["review"]
+    assert verdict["evidence_format"] == "source_span_v1"
+    assert verdict["stage"] == "evidence" and verdict["failed_batch"] == 1
+    assert verdict["reason"] == "quote" and verdict["completed"] == 0
+    assert radar.publish_edition(db_session, NOW) == {
+        "skipped": True, "skip_reason": "review_pending", "written": 0
+    }
+    assert calls == ["report_evidence"]
+
+
+def test_thirteen_radar_items_keep_final_overview_separate_and_honor_veto(monkeypatch):
+    from app.services.digest import review
+
+    monkeypatch.setenv("REPORT_DUAL_REVIEW", "1")
+    monkeypatch.setenv("RADAR_INDEXED_EVIDENCE", "1")
+    monkeypatch.setenv("REPORT_KIMI_ENABLED", "0")
+    payload = {
+        "days": 30, "calendar_days": 30, "truncated": False, "archive": True,
+        "topics": [
+            {
+                "key": f"主题{i}", "question": "有订单吗", "risk": "仅为意向",
+                "evidence": [{"source": "press", "published": "2026-11-26",
+                              "title": f'公司{i} 发布 "合作意向"'}],
+            }
+            for i in range(12)
+        ],
+        "overview_keys": ["主题0"], "headline": "公司0签订订单", "summary": "拟合作",
+    }
+    calls = []
+
+    def call(kind, system, data, models):
+        calls.append(kind)
+        if kind == "report_evidence":
+            return {
+                key: {"source": i, "finding": "目前仅有合作意向"}
+                for i, key in enumerate(data, 1)
+            }
+        for key, item in data.items():
+            assert item["独立核对"]["quote"] == item["原料"]
+            if key == "OVERVIEW":
+                assert item["原料"] == '2026-11-26 公司0 发布 "合作意向"'
+        return {
+            key: {"status": "conflict" if key == "OVERVIEW" else "pass", "reason": "仅有合作意向"}
+            for key in data
+        }
+
+    monkeypatch.setattr(review, "_call", call)
+    value = review.review_radar(payload)
+    assert calls == ["report_evidence", "report_review"] * 4
+    assert value["status"] == "held" and len(value["checks"]) == 13
+    assert value["checks"][-1]["status"] == "conflict" and "third" not in value

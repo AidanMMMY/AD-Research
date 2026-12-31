@@ -1,4 +1,4 @@
-"""Daily extraction: the model selects a source span, never retypes a quotation."""
+"""Daily and periodic extraction: the model selects a source span, never retypes a quotation."""
 
 import json
 import os

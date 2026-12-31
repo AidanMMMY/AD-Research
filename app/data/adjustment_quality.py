@@ -67,13 +67,20 @@ def check_bars(bars):
         last[code] = bar
 
 
+def mixed_basis_atr(code: str, day: date) -> bool:
+    """Frozen 2026-12-31 replay. Retire only after a verified same-basis rebuild."""
+    return code == "600519.SH" and (
+        date(2026, 4, 1) <= day <= date(2026, 11, 8) or day == date(2026, 11, 24)
+    )
+
+
 def _check_persisted_range(code, first, last):
     """A corrected price does not retroactively repair persisted rolling metrics."""
     if code != "600519.SH":
         return
     # Frozen audit windows, independent of the now-repaired bar factors.
     # Last 300-session warmup crossing the second seam ends March 31.
-    # Nov 24 and Dec 29 onward agree with the replay and stay available.
+    # Nov 24 returns agree but mixed-basis ATR is handled separately at serialization.
     for start, end, reason in (
         (date(2022, 10, 24), date(2026, 3, 31), "历史复权因子已修复，旧指标尚待重核"),
         (date(2026, 11, 9), date(2026, 11, 23), "历史指标与现有行情复算有差异"),

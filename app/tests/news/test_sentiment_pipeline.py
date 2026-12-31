@@ -645,3 +645,20 @@ def test_real_zero_is_valid_and_bad_siblings_do_not_dilute_scores(db_session, fa
         stored = db_session.query(SentimentData).filter_by(url=article["url"]).one()
         assert float(stored.sentiment_score) == float(score)
         assert stored.confidence is None
+
+
+def test_rating_error_identifies_phase_without_payload(db_session, fake_redis, monkeypatch, caplog):
+    from app.services.llm import trial
+
+    pipe = _make_pipeline(db_session, fake_redis)
+
+    def paused(**kwargs):
+        raise trial.TrialPaused("unavailable")
+
+    monkeypatch.setattr(pipe.llm.provider, "complete", paused)
+    item = _article()
+    item["body"] = "private_fixture_marker"
+    result = asyncio.run(pipe.process_article(item))
+    assert not result.success
+    assert "stage=entity failed cap=600 cause=TrialPaused" in caplog.text
+    assert "private_fixture_marker" not in caplog.text

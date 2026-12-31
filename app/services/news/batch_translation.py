@@ -71,6 +71,9 @@ def _unique_fields(pairs):
 def _numbers(text):
     # Keep signs and percentage units attached to their value, even after reordering.
     # Hyphens inside dates and numerical ranges are separators, not negative signs.
+    # A Chinese clause boundary must not become a decimal or thousands
+    # separator when NFKC maps the full-width comma to ASCII.
+    text = text.replace("，", "、")
     text = unicodedata.normalize("NFKC", text).replace("−", "-").replace("٪", "%")
     text = re.sub(r"(?<=\d)[, ](?=\d{3}(?!\d))", "", text)
     text = re.sub(r"(?<=\d)-(?=\d)", " ", text)
@@ -112,10 +115,21 @@ def _unprotect(marked, value):
         return value
     if "⟦" not in value and "⟧" not in value:
         return value  # ordinary full numeric validation still follows
-    if not marked or Counter(_FROZEN.findall(marked)) != Counter(_FROZEN.findall(value)):
+    if not marked:
         return None
     clean = _FROZEN.sub(r"\1", value)
-    return None if "⟦" in clean or "⟧" in clean else clean
+    if "⟦" in clean or "⟧" in clean:
+        return None
+    expected = Counter(_FROZEN.findall(marked))
+    wrapped = Counter(_FROZEN.findall(value))
+    if wrapped == expected:
+        return clean
+    # Some models drop a pair of brackets, but keep the exact literal.
+    # Never restore or substitute a number. Verify every remaining wrapper
+    # and all unwrapped literals (currency, sign, date, units and repeats).
+    if wrapped < expected and Counter(_LITERAL.findall(clean)) == expected:
+        return clean
+    return None
 
 
 def source(row):
@@ -173,12 +187,13 @@ def _candidate_ids(ready):
     return (bodies[:12] + titles + bodies[12:])[:35]
 
 
-def _defer_rejected(state, targets, signature=None):
-    with suppress(RedisError), state.pipeline() as pipe:
+def _defer_rejected(state, targets, signature=None, *, reason="batch_422"):
+    with suppress(RedisError):
+        pipe = state.pipeline()
         if signature:
-            pipe.set(signature, "batch_422", ex=6 * 3600, nx=True)
+            pipe.set(signature, reason, ex=6 * 3600, nx=True)
         for row_id in targets:
-            pipe.set(PREFIX + str(row_id), "batch_422", ex=900, nx=True)
+            pipe.set(PREFIX + str(row_id), reason, ex=900, nx=True)
         pipe.execute()
 
 
@@ -323,9 +338,10 @@ def run_batch():
         # Never keep rejected text in Redis or infer which field caused a 422.
         digest = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
         signature = PREFIX + "batch:" + digest
-        if state.get(signature) == "batch_422":
-            _defer_rejected(state, targets)
-            return {"skipped": True, "skip_reason": "repeated_batch_422", "written": 0}
+        deferred = state.get(signature)
+        if deferred in ("batch_422", "invalid_batch"):
+            _defer_rejected(state, targets, reason=deferred)
+            return {"skipped": True, "skip_reason": f"repeated_{deferred}", "written": 0}
         provider = MiniMaxProvider(translation_language="ko" if lane else "und")
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
@@ -361,7 +377,11 @@ def run_batch():
         except (ValueError, TypeError):
             invalid_response = 1
             decoded = {}
-        saved = titles = bodies = padded_writes = 0
+        if invalid_response:
+            # The envelope is unusable. Keep the six-hour hold on this
+            # exact request, not on every article in an unrelated grouping.
+            _defer_rejected(state, targets, signature, reason="invalid_batch")
+        saved = titles = bodies = padded_writes = partial_wrapper_writes = 0
         origins = Counter()
         title_ids, body_ids = [], []
         rejections = Counter()
@@ -406,11 +426,17 @@ def run_batch():
                     continue
                 if _PADDED.search(decoded[field]):
                     padded_writes += 1
+                if (
+                    field in protected
+                    and "⟦" in decoded[field]
+                    and decoded[field].count("⟦") < protected[field].count("⟦")
+                ):
+                    partial_wrapper_writes += 1
                 changed = True
             saved += int(changed)
-            if not changed:
+            if not changed and not invalid_response:
                 state.set(PREFIX + str(row.id), "recheck", ex=6 * 3600)
-            elif len(targets[row.id]) == 2 and (
+            elif changed and len(targets[row.id]) == 2 and (
                 not row.title_zh or not row.translated_zh or translation_is_stale(row)
             ):
                 # A valid sibling field must not immediately requeue a failed one.
@@ -440,6 +466,7 @@ def run_batch():
             "wrapper_number_errors": number_errors["wrapper"],
             "token_number_errors": number_errors["tokens"],
             "padded_number_writes": padded_writes,
+            "partial_wrapper_writes": partial_wrapper_writes,
             "invalid_response": invalid_response,
             "fields_missing": len(material) - len(decoded),
             "fields_rejected": rejections.total(),

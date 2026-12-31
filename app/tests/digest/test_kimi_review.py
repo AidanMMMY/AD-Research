@@ -148,7 +148,7 @@ def test_periodic_end_to_end_and_archive(setup, monkeypatch):
     monkeypatch.setattr(
         review,
         "verify",
-        lambda _: {
+        lambda _, *, indexed: {
             **DUAL,
             "total": 2,
             "checks": [{"key": name, "status": "pass"} for name in ["T1", "OVERVIEW"]],

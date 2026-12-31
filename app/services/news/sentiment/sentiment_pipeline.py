@@ -258,7 +258,18 @@ class SentimentPipeline:
     ) -> tuple[Any, int, int, float]:
         """Run one LLM stage, record cost, return (parsed_json, p_tok, c_tok, usd)."""
         start = time.time()
-        result = await self._llm_complete(system, user_prompt, max_tokens=max_tokens)
+        try:
+            result = await self._llm_complete(system, user_prompt, max_tokens=max_tokens)
+        except DataProviderError as exc:
+            # Sentiment and impact share a token cap. Keep stage attribution
+            # without logging any part of the provider response or article.
+            logger.warning(
+                "LLM stage=%s failed cap=%d cause=%s",
+                stage_name,
+                max_tokens,
+                type(exc.__cause__ or exc).__name__,
+            )
+            raise
         elapsed_ms = int((time.time() - start) * 1000)
         parsed = self._parse_json(result)
         # MiniMax / DeepSeek do not return token counts on every endpoint,

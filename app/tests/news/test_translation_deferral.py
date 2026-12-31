@@ -260,3 +260,31 @@ def test_reserve_tracks_source_and_skips_duplicates(
     assert result["full_field_written"] == 1 + int(stale)
     assert result["source_body_written"] == result["excerpt_written"] == 1
     assert result["bodies"] == 3 + int(stale)
+
+
+@pytest.mark.parametrize("bad", ["{", '{"t1":"甲","t1":"乙"}', '{"unexpected":"意外字段"}'])
+def test_invalid_envelope_rotates_rows_but_not_the_same_payload(
+    db_session, monkeypatch, _isolated_test_redis, bad
+):
+    cache = _isolated_test_redis
+    if cache is None:
+        pytest.skip("needs isolated Redis")
+    now = datetime(2026, 12, 29, 1, 4)
+    provider = _queue(db_session, monkeypatch, cache, now)
+    db_session.add_all(_story(i, now) for i in (1, 2))
+    db_session.commit()
+    provider.complete.return_value = bad
+    result = bt.run_batch()
+    assert result["invalid_response"] == 1 and result["written"] == 0
+    assert result["fields_missing"] == 2
+    assert 898 <= cache.ttl(bt.PREFIX + "1") <= 900
+    keys = [bt.PREFIX + str(i) for i in (1, 2)]
+    cache.delete(*keys)
+    assert bt.run_batch()["skip_reason"] == "repeated_invalid_batch"
+    assert provider.complete.call_count == 1
+    cache.delete(*keys)
+    db_session.add(_story(3, now))
+    db_session.commit()
+    provider.complete.return_value = '{"t1":"甲","t2":"乙","t3":"丙"}'
+    assert bt.run_batch()["titles"] == 3
+    assert provider.complete.call_count == 2

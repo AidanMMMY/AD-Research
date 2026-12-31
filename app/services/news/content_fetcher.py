@@ -339,6 +339,10 @@ def _extract_markdown_section(raw: str) -> str:
     return raw.strip()
 
 
+def _is_lead_sentence(line: str) -> bool:
+    return len(line) >= _FLASH_MIN_CHARS and bool(re.search(r"[。！？]", line))
+
+
 def _strip_leading_title_and_metadata(text: str, title: str) -> str:
     """Remove the repeated title, date, source and author lines at the top.
 
@@ -364,8 +368,10 @@ def _strip_leading_title_and_metadata(text: str, title: str) -> str:
             start = i + 1
             continue
 
-        # Any date / source / author metadata line.
-        if _METADATA_RE.match(stripped):
+        # A dateline/byline can be part of the first (or only) paragraph.
+        # The old pattern also matched entire news stories containing 记者,
+        # 日报 or an ISO date anywhere. Keep sentences, not bare bylines.
+        if _METADATA_RE.match(stripped) and not _is_lead_sentence(stripped):
             start = i + 1
             continue
 
@@ -1078,6 +1084,7 @@ class ContentFetcher:
         """
         self.origin_outcome = None
         self.local_result = None
+        self.kept_lead = False
         self.body_probe = None
         self._probe_eligible = False
         article = self.db.get(NewsArticle, article_id)
@@ -1143,7 +1150,10 @@ class ContentFetcher:
                 # are kept as a last resort so a thin-but-legit flash
                 # body still reaches the flash check below when every
                 # other tier fails.
-                if not _extraction_is_junk(_clean_jina_body(tier1_md, article.title)):
+                candidate = _clean_jina_body(tier1_md, article.title)
+                if not _extraction_is_junk(candidate):
+                    lead = candidate.partition("\n")[0].strip()
+                    self.kept_lead = _is_lead_sentence(lead) and bool(_METADATA_RE.match(lead))
                     md = tier1_md
                     method = "trafilatura"
                     self.local_result = "local_candidate"

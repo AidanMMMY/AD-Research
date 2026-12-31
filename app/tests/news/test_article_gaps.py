@@ -435,3 +435,32 @@ def test_unattempted_older_article_not_buried_below_retries(db_session, monkeypa
     ):
         drain.run_fetch_full_content()
         assert batch.call_args.args[1] == [untouched]
+
+
+@pytest.mark.parametrize("intro", ["2026年12月31日", "据记者了解", "据当地日报报道"])
+def test_local_preserves_dateline_prose_before_rating(db_session, monkeypatch, intro):
+    from app.services.news.sentiment.scheduler_sentiment import _rating_text
+
+    monkeypatch.setenv("NEWS_ORIGIN_PAUSE", "0")
+    article = add_row(db_session, 42)
+    article.language = "zh"
+    article.body = "仅有来源摘录"
+    body = (
+        intro + "，公司在年度业务说明会上披露了明年的设备采购计划。"
+        "公司强调，预算尚待董事会审议，目前没有签署任何具有约束力的采购合同。"
+        "实际订单仍取决于最终审批结果和设备验收进度。"
+    )
+    markdown = f"# {article.title}\n\n2026年12月31日 16:30\n证券日报记者 张某\n\n{body}"
+    response = SimpleNamespace(status_code=200, text="<article></article>")
+    with (
+        patch("app.services.news.content_fetcher.httpx.get", return_value=response),
+        patch("app.services.news.content_fetcher._extract_with_trafilatura", return_value=markdown),
+        patch.object(ContentFetcher, "_call_jina") as reader,
+        patch.object(ContentFetcher, "_extract_with_llm_tier") as model,
+    ):
+        stats = drain._fetch_batch(db_session, [article], source_counts={})
+    assert stats["local_stored"] == stats["local_stored_with_dateline"] == 1
+    db_session.refresh(article)
+    assert article.full_content == _rating_text(article) == body
+    reader.assert_not_called()
+    model.assert_not_called()

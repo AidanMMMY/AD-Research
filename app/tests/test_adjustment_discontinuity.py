@@ -134,3 +134,25 @@ def test_unaffected_windows_still_readable(db_session):
         check_indicator_history(db_session, "600519.SH", d, d)
         check_latest_batch(db_session, [Bar(etf_code="600519.SH", trade_date=d)])
     check_indicator_history(db_session, "600518.SH", date(2026, 11, 30), date(2026, 12, 28))
+
+
+@pytest.mark.parametrize(
+    "symbol,day,hidden",
+    [
+        ("600519.SH", "2026-04-01", True),
+        ("600519.SH", "2026-11-06", True),
+        ("600519.SH", "2026-11-24", True),
+        ("600519.SH", "2026-12-29", False),
+        ("600518.SH", "2026-11-24", False),
+    ],
+)
+def test_only_affected_atr_is_withheld(symbol, day, hidden):
+    from app.models.etf import ETFIndicator
+    from app.services.indicator_service import IndicatorService
+
+    row = ETFIndicator(
+        etf_code=symbol, trade_date=date.fromisoformat(day), atr14=34.3381, return_1y=0.08, rsi14=40
+    )
+    out = IndicatorService._to_response(row)
+    assert (out.atr14 is None) is hidden and bool(out.atr14_note) is hidden
+    assert (row.atr14, out.return_1y, out.rsi14) == (34.3381, 0.08, 40)

@@ -65,6 +65,7 @@ _ZERO_STATS = {
     "local_short_or_junk": 0,
     "local_candidate": 0,
     "local_stored": 0,
+    "local_stored_with_dateline": 0,
     "body_probe_candidate": 0,
     "body_probe_absent": 0,
     "body_probe_skipped": 0,
@@ -132,6 +133,8 @@ def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None)
             if result.success and getattr(result, "persisted", False) is True:
                 if local == "local_candidate":
                     count("local_stored")
+                    if getattr(fetcher, "kept_lead", False) is True:
+                        count("local_stored_with_dateline")
                 count("stored")
                 desk.committed("stored", [key])
             elif outcome == "origin_html":

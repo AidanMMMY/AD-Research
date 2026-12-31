@@ -241,4 +241,4 @@ def test_latest_batch_checks_each_asof_without_hiding_failed_member(db_session, 
         svc.get_batch(["ONE.US", "TWO.US"])
     assert err.value.detail["symbol"] == "TWO.US"
     assert err.value.detail["code"] == "indicator_history_quarantined"
-    assert not any(k.startswith("indicator:v3:batch:ONE.US,TWO.US") for k in local_cache)
+    assert not any(k.startswith("indicator:v5:batch:ONE.US,TWO.US") for k in local_cache)

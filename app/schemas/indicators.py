@@ -29,6 +29,7 @@ class IndicatorResponse(BaseModel):
     return_1y: float | None = None
     # 其他
     atr14: float | None = None
+    atr14_note: str | None = None
     bb_upper: float | None = None
     bb_lower: float | None = None
 

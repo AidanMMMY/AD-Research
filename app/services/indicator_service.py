@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.cache import cache_get, cache_set
-from app.data.adjustment_quality import check_indicator_history, check_latest_batch
+from app.data.adjustment_quality import check_indicator_history, check_latest_batch, mixed_basis_atr
 from app.models.etf import ETFIndicator, ETFInfo
 from app.schemas.indicators import IndicatorBatchResponse, IndicatorResponse
 from app.services.crypto_evidence import eligible_indicator
@@ -53,7 +53,7 @@ class IndicatorService:
             IndicatorResponse or None if no data.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v3:latest:{code}"
+        cache_key = f"indicator:v5:latest:{code}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorResponse(**cached) if cached else None
@@ -105,7 +105,7 @@ class IndicatorService:
             List of IndicatorResponse.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v4:history:{code}:{start}:{end}:{limit}"
+        cache_key = f"indicator:v5:history:{code}:{start}:{end}:{limit}"
         cached = cache_get(cache_key)
         if cached is not None:
             return [IndicatorResponse(**item) for item in cached]
@@ -147,7 +147,7 @@ class IndicatorService:
         Returns:
             IndicatorBatchResponse.
         """
-        cache_key = f"indicator:v3:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
+        cache_key = f"indicator:v5:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorBatchResponse(**cached)
@@ -161,11 +161,12 @@ class IndicatorService:
 
         # If fields filter is specified, trim the response
         if fields:
+            extra = ["atr14_note"] if "atr14" in fields else []
             items = [
                 IndicatorResponse(
                     **{
                         k: getattr(item, k)
-                        for k in fields + ["etf_code", "trade_date"]
+                        for k in fields + ["etf_code", "trade_date"] + extra
                         if hasattr(item, k)
                     }
                 )
@@ -179,6 +180,7 @@ class IndicatorService:
     @staticmethod
     def _to_response(indicator: ETFIndicator) -> IndicatorResponse:
         """Convert an ETFIndicator ORM object to IndicatorResponse."""
+        withheld = mixed_basis_atr(indicator.etf_code, indicator.trade_date)
         return IndicatorResponse(
             etf_code=indicator.etf_code,
             trade_date=indicator.trade_date,
@@ -232,7 +234,10 @@ class IndicatorService:
             if indicator.return_1y is not None
             else None,
             atr14=float(indicator.atr14)
-            if indicator.atr14 is not None
+            if indicator.atr14 is not None and not withheld
+            else None,
+            atr14_note="旧 ATR 混用了不同复权口径，暂不展示，待按同一口径重算。"
+            if withheld
             else None,
             bb_upper=float(indicator.bb_upper)
             if indicator.bb_upper is not None
