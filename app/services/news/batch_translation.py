@@ -22,6 +22,7 @@ from app.services.llm.minimax_provider import MiniMaxProvider
 from app.services.news import translation_recovery as recovery
 from app.services.news._model_loader import NewsArticle as N
 from app.services.news.newsroom import desk
+from app.services.news.translation_numbers import literal_conflict
 from app.services.news.translation_service import (
     _CHINESE_LANGUAGE_CODES,
     translation_is_stale,
@@ -50,7 +51,7 @@ def _rejection(original, value):
         return "script"
     if re.search(r"<[^>]+>|https?://", value):
         return "markup"
-    if _numbers(original) != _numbers(value):
+    if _numbers(original) != _numbers(value) or literal_conflict(original, value):
         return "numbers"
     return None
 

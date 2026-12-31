@@ -21,6 +21,8 @@ _USD = re.compile(
 )
 _CN_USD = re.compile(r"(?<![+\-.,0-9])([0-9]{1,16}(?:\.[0-9]{1,8})?)\s*(亿|万)美元")
 _UNSAFE = re.compile(
+    r"[~～≈<>≤≥]|以上|以下|左右|大约|约为|约(?=\s*\d)|近似|多于|少于|不到|逾|"
+    r"\b(?:approximately|around|about|over|under|above|below|nearly|roughly|more|less)\b|"
     r"不|未|无|非|否|没|并无|从|达到|超过|不足|低于|至少|至多|负增长|负值|难以|避免|拒绝|上限|下限|至|百分点|基点|倍|[零〇壹贰叁肆伍陆柒捌玖拾]|\b(?:not|never|no|neither|from|to|bps|points?)\b",
     re.I,
 )
@@ -28,6 +30,67 @@ _MONEY = re.compile(
     r"[$€£¥]|美元|美金|欧元|日元|英镑|人民币|港元|加元|澳元|万元|亿元|[万亿兆]|\b(?:USD|EUR|GBP|JPY|CNY|RMB|million|billion|trillion|thousand)\b",
     re.I,
 )
+_OTHER_DIGIT = re.compile(r"[^\D0-9]")
+_OPPOSITE_SIGN = re.compile(
+    r"(?:(?:下跌|下降|减少|降低)\s*\+|(?:上涨|上升|增加|增长)\s*-)\s*\d+(?:[.,٫]\d+)?\s*[%‰٪]"
+)
+_LOCAL_LITERAL = re.compile(
+    r"[+-]?[ \u00a0]{0,2}[$€£¥₹₩]?[ \u00a0]{0,2}\d+(?:[.,:/٫٬–-]\d+)*(?:[ \u00a0]{0,2}[%‰٪])?"
+)
+_PREFIX_MONEY = re.compile(
+    r"(?<![a-z])(?P<currency>US\$|USD|EUR|GBP|CNY|JPY|[$€£])\s{0,3}[+-]?\s{0,3}"
+    r"[0-9]+(?:[.,][0-9]+)*(?:\s*(?P<scale>thousand|million|billion|trillion)(?![a-z]))?"
+    r"(?![0-9a-z]|[.,][0-9])",
+    re.I,
+)
+_SUFFIX_MONEY = re.compile(
+    r"(?<![0-9.,])[0-9]+(?:[.,][0-9]+)*\s{0,3}(?P<scale>万亿|千亿|百亿|十亿|亿|千万|百万|十万|万|千|百)?"
+    r"\s{0,3}(?P<currency>美元|美金|欧元|英镑|人民币|日元)"
+)
+_CURRENCIES = {
+    "us$": "usd",
+    "美元": "usd",
+    "美金": "usd",
+    "€": "eur",
+    "欧元": "eur",
+    "£": "gbp",
+    "英镑": "gbp",
+    "人民币": "cny",
+    "日元": "jpy",
+}
+_SCALES = {"thousand": "千", "million": "百万", "billion": "十亿", "trillion": "万亿"}
+
+
+def _local_literals(text):
+    return Counter(
+        item.strip() for item in _LOCAL_LITERAL.findall(text) if _OTHER_DIGIT.search(item)
+    )
+
+
+def literal_conflict(original: str, candidate: str) -> bool:
+    """Additional vetoes after the ordinary numeric tokens match. Never grant equivalence."""
+    a, b = original.translate(_WIDE), candidate.translate(_WIDE)
+    if _OPPOSITE_SIGN.search(b):
+        return True
+    if _OTHER_DIGIT.search(a) or _OTHER_DIGIT.search(b):
+        # Keep non-ASCII decimal digits opaque, including signs, separators and units.
+        if _local_literals(a) != _local_literals(b):
+            return True
+    if not (src := _PREFIX_MONEY.search(a)) or len(_NUMBER.findall(a)) != 1:
+        return False
+    dst = _SUFFIX_MONEY.search(b) or _PREFIX_MONEY.search(b)
+    if not dst or len(_NUMBER.findall(b)) != 1:
+        return False
+    currency = src["currency"].lower()
+    translated = dst["currency"].lower()
+    left = _CURRENCIES.get(currency, currency)
+    right = _CURRENCIES.get(translated, translated)
+    # A bare dollar sign cannot prove USD. Only rule out clear contradictions.
+    if left != right and {left, right} != {"$", "usd"}:
+        return True
+    scale = (src["scale"] or "").lower()
+    translated_scale = (dst["scale"] or "").lower()
+    return _SCALES.get(scale, scale) != _SCALES.get(translated_scale, translated_scale)
 
 
 def _tokens(text, en):
@@ -48,7 +111,8 @@ def strict_match(original, candidate, lang):
     a, b = original.translate(_WIDE), candidate.translate(_WIDE)
     en = lang == "en"
     return (
-        _tokens(a, en) == _tokens(b, en)
+        not _OTHER_DIGIT.search(a + b)
+        and _tokens(a, en) == _tokens(b, en)
         and _money(a) == _money(b)
         and not re.search(r"[0-9]\s*[十百千万亿兆倍]", b)
         and not re.search(r"(?:百分之|千分之|百分点|基点)", b)
@@ -71,7 +135,12 @@ def equivalent(original, value, lang, rejection):
         return None
     a = original.translate(_WIDE)
     b = candidate
-    if len(_NUMBER.findall(a)) != 1 or _UNSAFE.search(a + " " + b) or len(a) > 400:
+    if (
+        len(a) > 400
+        or _OTHER_DIGIT.search(a + b)
+        or len(_NUMBER.findall(a)) != 1
+        or _UNSAFE.search(a + " " + b)
+    ):
         return None
     if re.search(r"[一二三四五六七八九十百千万亿两]+(?:人|元|倍|个|次|天|年|家|万|亿|点)", b):
         return None
@@ -96,7 +165,11 @@ def equivalent(original, value, lang, rejection):
         ):
             return candidate, "semantic"
     if (m := _USD.search(a)) and (c := _CN_USD.search(b)):
-        if _MONEY.search(_USD.sub("", a) + _CN_USD.sub("", b)) or re.search(r"[%‰+\-]", a + b):
+        if (
+            not Decimal(m[1])
+            or _MONEY.search(_USD.sub("", a) + _CN_USD.sub("", b))
+            or re.search(r"[%‰+\-]", a + b)
+        ):
             return None
         if Decimal(m[1]) * (10**6 if m[2].lower() == "million" else 10**9) == Decimal(c[1]) * (
             10**8 if c[2] == "亿" else 10**4
