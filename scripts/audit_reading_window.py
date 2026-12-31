@@ -46,6 +46,7 @@ _TRANSLATION = (
     "bodies",
     "full_field_written",
     "source_body_written",
+    "longer_feed_written",
     "excerpt_written",
     "stale_refreshed",
     "fields_missing",
@@ -61,6 +62,7 @@ _TRANSLATION = (
     "wrapper_number_errors",
     "token_number_errors",
     "padded_number_writes",
+    "partial_wrapper_writes",
     "invalid_response",
 )
 _RETRIEVAL = (
@@ -76,6 +78,7 @@ _RETRIEVAL = (
     "local_empty",
     "local_short_or_junk",
     "local_stored",
+    "local_stored_with_dateline",
     "body_probe_candidate",
     "deferred_pause",
 )
@@ -147,7 +150,26 @@ def summarize(rows, since, until, links, desks):
 def _counts(data, keys):
     if not isinstance(data, dict):
         return {}
-    return {k: data[k] for k in keys if type(data.get(k)) is int and data[k] >= 0}
+    selected = {k: data[k] for k in keys if type(data.get(k)) is int and data[k] >= 0}
+    # Older deployments omitted these counters. Only include their corresponding
+    # denominators in batches which actually emitted the subset metric.
+    for subset, parents in (
+        ("longer_feed_written", ("source_body_written",)),
+        ("local_stored_with_dateline", ("local_stored",)),
+        ("partial_wrapper_writes", ("titles", "bodies")),
+    ):
+        if subset not in selected:
+            continue
+        if not all(k in selected for k in parents):
+            del selected[subset]
+            continue
+        total = sum(selected[k] for k in parents)
+        if selected[subset] > total:
+            del selected[subset]
+            continue
+        selected[subset + "_batches"] = 1
+        selected[subset + "_denominator"] = total
+    return selected
 
 
 def _numeric_overlap(batch):

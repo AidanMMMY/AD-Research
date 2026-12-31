@@ -158,3 +158,38 @@ def test_numeric_bounds_are_per_batch_and_missing_telemetry_is_unknown():
     assert values["numeric_batches"] == values["numeric_error_batches"] == 2
     assert (values["numeric_protected_min"], values["numeric_protected_max"]) == (2, 3)
     assert "padded_number_writes" not in values
+
+
+def test_subsets_ignore_old_missing_and_inconsistent_counters():
+    title = "news_translate_multilingual_1m"
+    fetch = "news_full_content_10m"
+    current = {
+        "source_body_written": 2,
+        "longer_feed_written": 1,
+        "titles": 5,
+        "bodies": 3,
+        "partial_wrapper_writes": 0,
+    }
+    local = {"local_stored": 3, "local_stored_with_dateline": 1}
+    data = jobs(
+        [
+            (title, A, {"source_body_written": 8}),
+            (title, A, current),
+            (title, A, {"longer_feed_written": 1}),
+            (title, A, {"source_body_written": 1, "longer_feed_written": 2}),
+            (title, None, current),
+            (fetch, A, {"per_source": {"scheduled": local, "article_sources": {"a": local}}}),
+            (fetch, A, {"per_source": {"scheduled": {"local_stored": 4}}}),
+        ],
+        B,
+    )
+    t = data["translation"]
+    assert t["source_body_written"] == 11
+    assert t["longer_feed_written"] == t["longer_feed_written_batches"] == 1
+    assert t["longer_feed_written_denominator"] == 2
+    assert t["partial_wrapper_writes"] == 0 and t["partial_wrapper_writes_batches"] == 1
+    assert t["partial_wrapper_writes_denominator"] == 8
+    for k in ("retrieval", "origin:a"):
+        assert data[k]["local_stored_with_dateline"] == 1
+        assert data[k]["local_stored_with_dateline_denominator"] == 3
+    assert data["retrieval"]["local_stored"] == 7
