@@ -1,7 +1,8 @@
+import { linkPanes, type Pane } from './KLinePanes';
 import { zoomWindow } from './ChartWindow';
 import { adjustOHLC, validBars } from '@/utils/priceBars';
 import { Component, useEffect, useRef, useState } from 'react';
-import { createChart, IChartApi, ISeriesApi, CandlestickData, HistogramData, LineData, Time, ColorType, LineStyle } from 'lightweight-charts';
+import { createChart, IChartApi, ISeriesApi, CandlestickData, HistogramData, Time, ColorType, LineStyle, CrosshairMode, LogicalRange, AutoscaleInfo } from 'lightweight-charts';
 import type { OHLCV } from '@/types/instrument';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { resolveChartColor, subscribeChartThemeCache } from '@/utils/chartColors';
@@ -140,12 +141,15 @@ export default class KLineChart extends Component<KLineChartProps, {failed:boole
 
 function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, precision = 2 }: KLineChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  const panesRef = useRef<ReturnType<typeof linkPanes> | null>(null);
+  const savedRange = useRef<LogicalRange | null>(null);
   const dates = useRef<string[]>([]);
   const [extent, setExtent] = useState('');
   function zoom(factor: number) {
     const scale = chartRef.current?.timeScale();
     const range = scale?.getVisibleLogicalRange();
     if (scale && range && dates.current.length > 1) {
+      panesRef.current?.main();
       scale.setVisibleLogicalRange(zoomWindow(range.from, range.to, dates.current.length, factor));
     }
   }
@@ -165,6 +169,12 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
 
   const isMobile = useIsMobile();
   const containerHeight = isMobile ? 350 : 500;
+  // An entirely empty series has no logical anchor in v4. Omit it rather
+  // than drawing an offset date axis or filling missing observations.
+  const bars = validBars(data);
+  const showVolume = bars.some(d => Number.isFinite(d.volume));
+  const showRSI = !!overlays.rsi && bars.length > 14;
+  const showMACD = !!overlays.macd;
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => subscribeChartThemeCache(() => setThemeTick(t => t + 1)), []);
 
@@ -186,21 +196,34 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       short: resolveChartColor('--chart-series-7'),
     };
 
-    const chart = createChart(container, {
-      layout: {
-        background: { type: ColorType.Solid, color: c.bgBase },
-        textColor: c.textSecondary,
-      },
-      grid: {
-        vertLines: { color: c.borderDefault },
-        horzLines: { color: c.borderDefault },
-      },
-      crosshair: { mode: 1 as any },
-      rightPriceScale: { borderColor: c.borderDefault },
-      timeScale: { borderColor: c.borderDefault, minBarSpacing: 0.01, lockVisibleTimeRangeOnResize: true },
-      height: containerHeight,
-    });
-
+    // Leave room for a legible intermediate tick even on a 350 px chart.
+    const band = Math.max(60, Math.floor(containerHeight * 0.155));
+    const height = containerHeight - band * (Number(showVolume) + Number(showRSI) + Number(showMACD)) - 28;
+    const plot = (kind: 'price' | 'volume' | 'rsi' | 'macd', last = false) => {
+      const chart = createChart(container, {
+        layout: {
+          background: { type: ColorType.Solid, color: c.bgBase },
+          textColor: c.textSecondary, attributionLogo: kind === 'price',
+          fontSize: kind !== 'price' && band === 60 ? 11 : 12,
+        },
+        grid: {
+          vertLines: { color: c.borderDefault },
+          horzLines: { color: c.borderDefault },
+        },
+        crosshair: { mode: CrosshairMode.Magnet },
+        handleScale: { axisPressedMouseMove: { price: kind === 'price', time: true } },
+        rightPriceScale: {
+          borderColor: c.borderDefault, minimumWidth: 58, entireTextOnly: true,
+          scaleMargins: kind === 'rsi' ? { top:0, bottom:0 } :
+            { top:0.08, bottom:kind === 'macd' ? 0.04 : 0 },
+        },
+        timeScale: { visible:last, borderColor: c.borderDefault, minBarSpacing: 0.01, lockVisibleTimeRangeOnResize: true },
+        height: kind === 'price' ? height : band + (last ? 28 : 0),
+      });
+      chart.chartElement().dataset.study = kind;
+      return chart;
+    };
+    const chart = plot('price', !showVolume && !showRSI && !showMACD);
     chartRef.current = chart;
     const scale = chart.timeScale();
     const updateExtent = () => {
@@ -215,6 +238,15 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
 
     const candlestick = chart.addCandlestickSeries({
       priceFormat: { type:'price', precision, minMove: 10 ** -precision },
+      // Add breathing room below candles without projecting a long positive
+      // history into negative space. Signed global series keep their real lows.
+      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
+        const info = original();
+        if (!info) return null;
+        const { minValue, maxValue } = info.priceRange;
+        const lower = minValue - (maxValue - minValue) * 0.04;
+        return {...info, priceRange:{minValue:minValue >= 0 ? Math.max(0, lower) : lower, maxValue}};
+      },
       upColor: resolvedUpColor,
       downColor: resolvedDownColor,
       borderUpColor: resolvedUpColor,
@@ -224,13 +256,16 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
     });
     candlestickRef.current = candlestick;
 
-    const volume = chart.addHistogramSeries({
-      color: c.mid,
-      priceFormat: { type: 'volume' },
-      priceScaleId: 'volume',
-      priceLineVisible: false, lastValueVisible: false,
-    });
-    volumeRef.current = volume;
+    const panes: Pane[] = [{chart,series:candlestick}];
+    if (showVolume) {
+      const volumeChart = plot('volume', !showRSI && !showMACD);
+      volumeRef.current = volumeChart.addHistogramSeries({
+        color: c.mid,
+        priceFormat: { type: 'volume' },
+        priceLineVisible: false, lastValueVisible: false,
+      });
+      panes.push({chart:volumeChart,series:volumeRef.current});
+    }
 
     const maOptions = { lastValueVisible: false, priceLineVisible: false, priceScaleId: 'right' };
     ma5Ref.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, ...maOptions });
@@ -241,26 +276,26 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
     bbUpperRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
     bbLowerRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, lineStyle: LineStyle.Dashed, ...maOptions });
 
-    rsiRef.current = chart.addLineSeries({
-      color: c.long,
-      lineWidth: 1,
-      lastValueVisible: false,
-      priceLineVisible: false,
-      priceScaleId: 'rsi',
-    });
-
-    macdHistRef.current = chart.addHistogramSeries({
-      priceScaleId: 'macd',
-      lastValueVisible: false,
-      priceLineVisible: false,
-    });
-    macdDifRef.current = chart.addLineSeries({ color: c.textTertiary, lineWidth: 1, priceScaleId: 'macd', lastValueVisible: false, priceLineVisible: false });
-    macdDeaRef.current = chart.addLineSeries({ color: c.accent, lineWidth: 1, priceScaleId: 'macd', lastValueVisible: false, priceLineVisible: false });
-
+    if (showRSI) {
+      const rsi = plot('rsi', !showMACD);
+      rsiRef.current = rsi.addLineSeries({
+        color: c.long, lineWidth: 1, lastValueVisible: false, priceLineVisible:false,
+        autoscaleInfoProvider: () => ({priceRange:{ minValue:0, maxValue:100 }}),
+      });
+      panes.push({chart:rsi, series:rsiRef.current});
+    }
+    if (showMACD) {
+      const macd = plot('macd', true);
+      const options = {lastValueVisible:false, priceLineVisible:false};
+      macdHistRef.current = macd.addHistogramSeries(options);
+      macdDifRef.current = macd.addLineSeries({ color: c.textTertiary, lineWidth: 1, ...options });
+      macdDeaRef.current = macd.addLineSeries({ color: c.accent, lineWidth: 1, ...options });
+      panes.push({chart:macd, series:macdHistRef.current});
+    }
+    const linked = linkPanes(panes);
+    panesRef.current = linked;
     const handleResize = () => {
-      if (chartContainerRef.current) {
-        chart.applyOptions({ width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight || containerHeight });
-      }
+      if (container.clientWidth) linked.resize(container.clientWidth);
     };
 
     // Use ResizeObserver for container-driven resize (works for drawer open/close, orientation change etc.)
@@ -268,6 +303,7 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
     ro.observe(container);
 
     const handleDoubleClick = () => {
+      linked.main();
       chart.timeScale().fitContent();
     };
     container.addEventListener('dblclick', handleDoubleClick);
@@ -277,21 +313,26 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       container.removeEventListener('dblclick', handleDoubleClick);
       scale.unsubscribeVisibleLogicalRangeChange(updateExtent);
       chartRef.current = null;
-      dates.current = [];
-      chart.remove();
+      savedRange.current = scale.getVisibleLogicalRange();
+      panesRef.current = null;
+      volumeRef.current = null;
+      rsiRef.current = null;
+      macdHistRef.current = macdDifRef.current = macdDeaRef.current = null;
+      linked.remove();
     };
-  }, [containerHeight, precision, themeTick]);
+  }, [containerHeight, precision, themeTick, showRSI, showMACD, showVolume]);
 
   // Refill the series on a theme or breakpoint change, even with the same data.
   useEffect(() => {
-    if (!candlestickRef.current || !volumeRef.current) return;
+    if (!candlestickRef.current) return;
     const resolvedUpColor = resolveChartColor('--color-rise');
     const resolvedDownColor = resolveChartColor('--color-fall');
     const validData = validBars(data);
     const previous = dates.current;
     dates.current = validData.map(item => item.trade_date);
     const preserve = previous.length === validData.length && previous.every((day,i) => day === dates.current[i]);
-    const range = preserve && chartRef.current?.timeScale().getVisibleLogicalRange();
+    const range = preserve && (savedRange.current ?? chartRef.current?.timeScale().getVisibleLogicalRange());
+    savedRange.current = null;
     // An empty update must clear the prior candle and indicator series.
     if (!validData.length) {
       for (const series of [candlestickRef, volumeRef, ma5Ref, ma10Ref, ma20Ref, ma60Ref,
@@ -301,14 +342,7 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       return;
     }
 
-    // Independent overlay scales share a canvas. Reserve a band for each lower study.
-    const macdBand = overlays.macd ? 0.16 : 0;
-    const rsiBand = overlays.rsi ? 0.15 : 0;
-    const studies = macdBand + rsiBand;
-    candlestickRef.current.priceScale().applyOptions({scaleMargins:{top:0.06, bottom:0.18+studies}});
-    volumeRef.current.priceScale().applyOptions({scaleMargins:{top:0.86-studies, bottom:0.015+studies}});
-    if (rsiBand) rsiRef.current?.priceScale().applyOptions({scaleMargins:{top:1-studies, bottom:macdBand+0.025}});
-    if (macdBand) macdHistRef.current?.priceScale().applyOptions({scaleMargins:{top:1-macdBand, bottom:0.02}});
+    panesRef.current?.main();
     const adjustedData = adjusted ? adjustOHLC(validData) : validData;
 
     const toTime = (d: { trade_date: string }) => d.trade_date as Time;
@@ -322,24 +356,24 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       close: d.close,
     }));
 
-    const volumeData: HistogramData[] = adjustedData.filter(d => Number.isFinite(d.volume)).map((d) => ({
+    const volumeData = adjustedData.map((d) => !Number.isFinite(d.volume) ? { time: toTime(d) } : ({
       time: toTime(d),
       value: d.volume!,
       color: d.close >= d.open ? resolvedUpColor : resolvedDownColor,
     }));
 
     candlestickRef.current.setData(candleData);
-    volumeRef.current.setData(volumeData);
+    volumeRef.current?.setData(volumeData);
 
     const ma5Data = calcSMA(adjustedData, 5);
     const ma10Data = calcSMA(adjustedData, 10);
     const ma20Data = calcSMA(adjustedData, 20);
     const ma60Data = calcSMA(adjustedData, 60);
 
-    const toLineData = (values: (number | null)[]): LineData[] =>
-      values
-        .map((v, i) => (v !== null ? { time: times[i], value: v } : null))
-        .filter((d): d is LineData => d !== null);
+    // Preserve the same logical date index on every plot, including warmup
+    // periods and missing observations. Whitespace has no numeric value.
+    const toLineData = (values: (number | null)[]) =>
+      values.map((value, i) => value === null ? {time:times[i]} : {time:times[i], value});
 
     if (overlays.ma5) ma5Ref.current?.setData(toLineData(ma5Data));
     else ma5Ref.current?.setData([]);
@@ -365,10 +399,8 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
     if (overlays.rsi) {
       const rsiData = calcRSI(adjustedData, 14);
       rsiRef.current?.setData(toLineData(rsiData));
-      chartRef.current?.priceScale('rsi').applyOptions({ visible: true });
     } else {
       rsiRef.current?.setData([]);
-      chartRef.current?.priceScale('rsi').applyOptions({ visible: false });
     }
 
     if (overlays.macd) {
@@ -381,12 +413,10 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
       macdHistRef.current?.setData(histData);
       macdDifRef.current?.setData(toLineData(macd.dif));
       macdDeaRef.current?.setData(toLineData(macd.dea));
-      chartRef.current?.priceScale('macd').applyOptions({ visible: true });
     } else {
       macdHistRef.current?.setData([]);
       macdDifRef.current?.setData([]);
       macdDeaRef.current?.setData([]);
-      chartRef.current?.priceScale('macd').applyOptions({ visible: false });
     }
 
     const scale = chartRef.current?.timeScale();
@@ -397,9 +427,11 @@ function ChartCanvas({ data, overlays = DEFAULT_OVERLAYS, adjusted = false, prec
   return <>
     {data.length > 0 && <div className="chart-lens" role="group" aria-label="K线视窗">
       <span>可见 {extent}</span>
+      {!showVolume && <small>暂无成交量</small>}
+      {overlays.rsi && !showRSI && <small>样本不足，暂无 RSI</small>}
       <button type="button" aria-label="缩小时间轴" onClick={() => zoom(1.6)}>−</button>
       <button type="button" aria-label="放大时间轴" onClick={() => zoom(0.6)}>＋</button>
-      <button type="button" onClick={() => chartRef.current?.timeScale().fitContent()}>适合窗口</button>
+      <button type="button" onClick={() => { panesRef.current?.main(); chartRef.current?.timeScale().fitContent(); }}>适合窗口</button>
       <small>{isMobile ? '双指缩放 · 拖动平移' : '滚轮缩放 · 拖动平移'}</small>
     </div>}
     <div ref={chartContainerRef} className="kline-chart" style={{ height: containerHeight }} {...chartA11yProps('K 线图')} />

@@ -117,6 +117,11 @@ function formatMarketCap(value: number, market?: string) {
   return `${(value / 1e6).toFixed(1)}M USD`;
 }
 
+function adjustmentRejected(error: unknown) {
+  return isAxiosError(error) && error.response?.status === 422 &&
+    error.response?.data?.detail?.code === 'adjustment_discontinuity';
+}
+
 export default function InstrumentDetail() {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
@@ -216,12 +221,16 @@ export default function InstrumentDetail() {
   };
 
   const ai = useAIStatus(activeTab === 'ai');
-  const { data: historyData, isLoading: historyLoading, isError: historyError, refetch: retryHistory } = useQuery({
+  const { data: historyData, isLoading: historyLoading, isError: historyError, error: historyFailure, refetch: retryHistory } = useQuery({
     queryKey: ['instrument-history', code, timeRange, adjusted],
     queryFn: () => marketApi.history(code || '', { limit: timeRange, adjusted }).then((r) => r.data),
     enabled: !!code && !!instrument,
-    retry: 1,
+    retry: (count, error) => count < 1 && !adjustmentRejected(error),
   });
+  const adjustmentBlocked = adjusted && adjustmentRejected(historyFailure);
+  const gap = adjustmentBlocked && isAxiosError(historyFailure) ? historyFailure.response?.data?.detail : null;
+  const gapWindow = /^\d{4}-\d{2}-\d{2}$/.test(gap?.start) && /^\d{4}-\d{2}-\d{2}$/.test(gap?.end)
+    ? gap.start + ' 至 ' + gap.end + ' 的复权因子衔接待核。' : '';
 
   const indicatorQuery = useQuery({
     queryKey: ['instrument-indicator', code],
@@ -267,7 +276,7 @@ export default function InstrumentDetail() {
      error / not-found branches, so React keeps a stable hook order across
      renders (otherwise error #310 fires when the early-return paths give
      way to the success path). */
-  const safeHistoryItems = historyData?.items || [];
+  const safeHistoryItems = adjustmentBlocked ? [] : historyData?.items || [];
   // Adjust against the latest known factor before slicing the historical viewport.
   const candles = dates ? (adjusted ? adjustOHLC(safeHistoryItems) : safeHistoryItems)
     .filter(b => b.trade_date >= dates.from && b.trade_date <= dates.to) : safeHistoryItems;
@@ -364,7 +373,7 @@ export default function InstrumentDetail() {
         <div className="symbol-price">
           <strong>{latestBar ? latestBar.close.toLocaleString('zh-CN', {minimumFractionDigits: instrument.instrument_type === 'ETF' ? 3 : 2, maximumFractionDigits: precision}) : '—'}</strong>
           <ReturnTag value={dayChange} />
-          <small>{latestBar ? latestBar.trade_date + (spotEnd ? ' · 下架前收盘' : adjusted ? ' · 前复权收盘' : ' · 收盘') : historyLoading ? '正在读取行情' : historyError ? '行情读取失败' : '暂无收盘数据'}</small>
+          <small>{latestBar ? latestBar.trade_date + (spotEnd ? ' · 下架前收盘' : adjusted ? ' · 前复权收盘' : crypto ? ' · 收盘' : ' · 不复权收盘') : adjustmentBlocked ? '前复权基准待核' : historyLoading ? '正在读取行情' : historyError ? '行情读取失败' : '暂无收盘数据'}</small>
         </div>
         <div className="symbol-actions">
           <Button icon={isFavorite ? <StarFilled /> : <StarOutlined />} loading={isToggling}
@@ -501,6 +510,9 @@ export default function InstrumentDetail() {
         {missingPrices > 0 && <Alert type="warning" showIcon message={`已隔离 ${missingPrices} 条异常日线`}
           description="本次读取中有价格为零或无效的记录，已从图表排除。滚动报价请看下方现货行情。" />}
         {historyLoading && safeHistoryItems.length === 0 ? <LoadingBlock size="sm" /> : (
+          adjustmentBlocked ? <Alert type="warning" showIcon message="前复权基准可能不连续"
+            description={<div>{gapWindow}已暂停显示该区间的前复权行情。查看原始成交价格时，请留意分红、送转或拆股带来的价格变化。
+              <div><Button onClick={() => setAdjusted(false)}>切换到不复权</Button></div></div>} /> :
           historyError ? <Alert type="warning" message="行情读取失败" action={<Button onClick={() => retryHistory()}>重试</Button>} /> :
           latestBar ? (
             <div className="detail-chart-stack">
@@ -511,7 +523,7 @@ export default function InstrumentDetail() {
               <div className="daily-legend" aria-label="图层从上至下">
                 {activeLines.filter(l => !['rsi','macd'].includes(l.value)).map(l =>
                   <span key={l.value} data-line={l.value}>{l.label}</span>)}
-                <span>成交量</span>{overlays.rsi && <span data-line="rsi">RSI 14</span>}
+                <span>成交量</span>{overlays.rsi && <span data-line="rsi">RSI 14 · 0–100</span>}
                 {overlays.macd && <span data-line="macd">MACD</span>}
               </div>
               {dates && <span className="chart-coverage">已载入 {safeHistoryItems[0]?.trade_date} 至 {latestBar.trade_date} · {safeHistoryItems.length} 期</span>}
