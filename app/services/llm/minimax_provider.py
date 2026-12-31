@@ -92,6 +92,19 @@ def subscription_model(translation_language: str | None = None) -> str:
     return selected
 
 
+def _translation_route(language, stage):
+    if stage and (stage not in {"repair", "verify"} or trial.request_kind() != "news_translate"
+                  or not trial.workflows()):
+        raise trial.TrialPaused("Numeric translation recovery unavailable")
+    primary = subscription_model(language)
+    if stage == "verify":
+        # The two existing subscription routes only. Never accept a caller-supplied ID.
+        if primary not in {_FLASH, _RATING_MODEL}:
+            raise trial.TrialPaused("No independent translation reviewer")
+        return _RATING_MODEL if primary == _FLASH else _FLASH
+    return primary
+
+
 class MiniMaxProvider(LLMProvider):
     """MiniMax LLM provider via OpenAI-compatible API.
 
@@ -99,13 +112,19 @@ class MiniMaxProvider(LLMProvider):
     Supports both global (api.minimax.io) and China (api.minimax.cn) endpoints.
     """
 
-    def __init__(self, model: str | None = None, *, translation_language: str | None = None) -> None:
+    def __init__(
+        self, model: str | None = None, *, translation_language: str | None = None,
+        translation_stage: str = "",
+    ) -> None:
+        self._translation_stage = translation_stage
+        if translation_stage and not trial.enabled():
+            raise trial.TrialPaused("Translation recovery requires subscription")
         self._translation_language = translation_language
         # Prioritize China endpoint key, then global key
         api_key = os.getenv("MINIMAX_CN_API_KEY", "") or os.getenv("MINIMAX_API_KEY", "")
         if trial.enabled():
             api_key = os.getenv("MINIMAX_CN_API_KEY", "")
-            model = subscription_model(translation_language)
+            model = _translation_route(translation_language, translation_stage)
         self._available = bool(api_key) and trial.permitted() and not trial.uses_ark()
 
         # Use China endpoint if:
@@ -126,7 +145,7 @@ class MiniMaxProvider(LLMProvider):
                 api_key=api_key,
                 base_url=base_url,
                 max_retries=0,
-                timeout=httpx.Timeout(60.0, connect=10.0),
+                timeout=httpx.Timeout(15.0 if translation_stage else 60.0, connect=8.0 if translation_stage else 10.0),
             )
         requested = model or os.getenv("MINIMAX_MODEL", "") or _DEFAULT_MODEL
         self.model = _DEFAULT_MODEL if requested.lower() == "minimax-m3" else requested
@@ -184,7 +203,11 @@ class MiniMaxProvider(LLMProvider):
             raise RuntimeError("MiniMax unavailable")
         if trial.enabled() and (len(str(messages)) > 24000 or max_tokens > 4096):
             raise trial.TrialPaused("Subscription prompt exceeds context guard")
-        if trial.enabled() and self.model != subscription_model(self._translation_language):
+        if self._translation_stage and not trial.enabled():
+            raise trial.TrialPaused("Subscription unavailable")
+        if trial.enabled() and self.model != _translation_route(
+            self._translation_language, self._translation_stage
+        ):
             raise trial.TrialPaused("Subscription scope changed")
         with trial.reservation() as event:
             if trial.request_kind() in trial.FORUM:
@@ -199,6 +222,8 @@ class MiniMaxProvider(LLMProvider):
         # translation tasks must leave room for the actual response.
         if trial.enabled():
             event["requested"] = self.model
+            if self._translation_stage:
+                event["translation_stage"] = self._translation_stage
         compact = (is_m3 or self.model == _RATING_MODEL) and event.get("kind") in {
             "research",
             "chat",

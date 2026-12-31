@@ -40,6 +40,11 @@ FROM recent
 """
 
 _TRANSLATION = (
+    "first_numeric_rejected", "first_titles", "first_bodies",
+    "format_saved", "semantic_saved", "repair_requested", "repair_calls", "repair_saved",
+    "repair_failed", "verify_requested", "verify_calls", "verify_failed", "verify_pass",
+    "verify_veto", "verify_saved", "recovery_deferred", "recovery_guarded",
+    "recovery_titles", "recovery_bodies",
     "titles_requested",
     "bodies_requested",
     "titles",

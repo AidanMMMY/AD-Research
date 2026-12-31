@@ -344,3 +344,40 @@ def test_manual_and_background_translation_agree(full, body, status, expected, t
     assert bt._source_tier(row) == tier
     row.source = next(iter(bt.LINK_ONLY_SOURCES))
     assert bt.translation_source(row) is None and bt.source(row) == ""
+
+
+def test_numeric_recovery_commits_only_approved_fields(
+    db_session, monkeypatch, _isolated_test_redis
+):
+    from app.services.news import translation_recovery as rec
+    now = datetime(2026, 12, 29, 1, 4)
+    provider = _queue(db_session, monkeypatch, _isolated_test_redis, now)
+    provider.model = "first"
+    monkeypatch.setenv("NEWS_TRANSLATION_RECOVERY", "1")
+    monkeypatch.setattr(bt.trial, "workflows", lambda: True)
+    monkeypatch.setattr(bt.trial, "deferred", lambda: False)
+    for i, (source, rating) in enumerate(
+        [("Sales -3%", 4), ("Oil +8%", 4), ("Q3 sales", 1), ("No numbers", None)], 1
+    ):
+        row = _story(i, now, importance=rating)
+        row.title = source
+        db_session.add(row)
+    db_session.commit()
+    provider.complete.return_value = '{"t1":"销售额3%","t2":"油价上涨8%","t3":"第三季度销售额","t4":"无数字"}'
+    repair = Mock(model="first", is_available=True)
+    verify = Mock(model="second", is_available=True)
+    repair.complete.return_value = '{"t1":"销售额变动-3%"}'
+    verify.complete.return_value = '{"t1":true,"t2":false}'
+    monkeypatch.setattr(rec, "MiniMaxProvider", lambda translation_stage, **kw:
+                        repair if translation_stage=="repair" else verify)
+    result = bt.run_batch()
+    assert result["titles"] == result["written"] == 3
+    assert result["first_titles"] == 1 and result["first_numeric_rejected"] == 3
+    assert result["repair_saved"] == result["semantic_saved"] == 1
+    assert result["verify_saved"] == result["verify_veto"] == result["rejected_numbers"] == 1
+    assert result["recovery_titles"] == 2
+    assert db_session.get(bt.N, 1).title_zh == "销售额变动-3%"
+    assert db_session.get(bt.N, 2).title_zh is None
+    assert db_session.get(bt.N, 3).title_zh == "第三季度销售额"
+    assert db_session.get(bt.N, 4).title_zh == "无数字"
+    assert "销售额" not in str(result)

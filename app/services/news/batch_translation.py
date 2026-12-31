@@ -5,6 +5,7 @@ import html
 import json
 import os
 import re
+import time
 import unicodedata
 from collections import Counter
 from contextlib import ExitStack, suppress
@@ -18,6 +19,7 @@ from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client, redis_lock
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
+from app.services.news import translation_recovery as recovery
 from app.services.news._model_loader import NewsArticle as N
 from app.services.news.newsroom import desk
 from app.services.news.translation_service import (
@@ -237,6 +239,7 @@ def _body_order(ids, rows, used, *, priority_taken=False):
 def run_batch():
     if not enabled() or trial.request_kind() != "news_translate":
         return {"skipped": True, "skip_reason": "disabled", "written": 0}
+    started = time.monotonic()
     state = get_redis_client()
     now = datetime.now(UTC).replace(tzinfo=None)
     with SessionLocal() as db, ExitStack() as locks:
@@ -267,6 +270,7 @@ def run_batch():
                         N.title_zh,
                         N.source,
                         N.language,
+                        N.importance,
                         N.full_content,
                         N.body,
                         N.summary,
@@ -330,6 +334,11 @@ def run_batch():
                 if phase == "priority":
                     priority_taken = True
                     break
+        metadata = {
+            key[0] + str(i): ((rows[i].language or "und").lower().split("-")[0], rows[i].importance)
+            for i, fields in targets.items()
+            for key in fields
+        }
         db.rollback()
         if not material:
             return {"fetched": 0, "written": 0}
@@ -380,6 +389,30 @@ def run_batch():
             # The envelope is unusable. Keep the six-hour hold on this
             # exact request, not on every article in an unrelated grouping.
             _defer_rejected(state, targets, signature, reason="invalid_batch")
+        checks = {}
+        failures = []
+        for field, value in decoded.items():
+            text = _unprotect(protected.get(field), value)
+            reason = _rejection(material[field], text)
+            if text is None and isinstance(value, str):
+                reason = "numbers"
+            checks[field] = (text, reason)
+            if reason == "numbers":
+                failures.append(field)
+        recovered, approved, metrics = {}, set(), Counter()
+        if failures and recovery.active():
+            recovered, approved, metrics = recovery.recover(
+                material,
+                decoded,
+                failures,
+                metadata,
+                state,
+                "ko" if lane else "und",
+                started,
+                provider.model,
+                _rejection,
+            )
+        metrics["first_numeric_rejected"] = len(failures)
         saved = titles = bodies = padded_writes = partial_wrapper_writes = 0
         origins = Counter()
         title_ids, body_ids = [], []
@@ -396,10 +429,15 @@ def run_batch():
                 field = key[0] + str(row.id)
                 if field not in decoded:
                     continue
-                text = _unprotect(protected.get(field), decoded[field])
-                reason = _rejection(material[field], text)
-                if text is None and isinstance(decoded[field], str):
-                    reason = "numbers"
+                text, reason = checks[field]
+                stage = None
+                if field in recovered:
+                    language, _ = metadata[field]
+                    if ((row.importance or 0) < 4 or field in approved) and (
+                        (row.language or "und").lower().split("-")[0] == language
+                    ):
+                        text, stage = recovered[field]
+                        reason = None
                 if reason:
                     rejections[reason] += 1
                     if reason == "numbers":
@@ -430,6 +468,12 @@ def run_batch():
                     body_ids.append(row.id)
                 else:
                     continue
+                if stage:
+                    metrics[stage + "_saved"] += 1
+                    metrics["recovery_" + ("titles" if key == "title" else "bodies")] += 1
+                    metrics["verify_saved"] += int(field in approved)
+                    changed = True
+                    continue
                 if _PADDED.search(decoded[field]):
                     padded_writes += 1
                 if (
@@ -442,8 +486,10 @@ def run_batch():
             saved += int(changed)
             if not changed and not invalid_response:
                 state.set(PREFIX + str(row.id), "recheck", ex=6 * 3600)
-            elif changed and len(targets[row.id]) == 2 and (
-                not row.title_zh or not row.translated_zh or translation_is_stale(row)
+            elif (
+                changed
+                and len(targets[row.id]) == 2
+                and (not row.title_zh or not row.translated_zh or translation_is_stale(row))
             ):
                 # A valid sibling field must not immediately requeue a failed one.
                 state.set(PREFIX + str(row.id), "partial", ex=900, nx=True)
@@ -454,7 +500,10 @@ def run_batch():
         # One row can write two fields. Keep field counts separate from
         # saved rows, and never store translation payloads in scheduler logs.
         requested = sum(field.startswith("t") for field in material)
+        metrics["first_titles"] = titles - metrics["recovery_titles"]
+        metrics["first_bodies"] = bodies - metrics["recovery_bodies"]
         return {
+            **{k: metrics[k] for k in recovery.METRICS},
             "fetched": len(targets),
             "written": saved,
             "titles": titles,

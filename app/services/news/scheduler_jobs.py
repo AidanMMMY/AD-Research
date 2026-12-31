@@ -231,7 +231,10 @@ def _record_etl(
                                     log_row.status = "partial" if records else "failed"
                                     log_row.error_msg = log_row.error_msg or field
                         if job_id == "news_translate_multilingual_1m":
+                            from app.services.news.translation_recovery import METRICS
+
                             for field in (
+                                *METRICS,
                                 "titles", "bodies", "titles_requested", "bodies_requested",
                                 "invalid_response", "fields_missing", "fields_rejected",
                                 "fields_unapplied", "duplicate_keys", "rejected_not_text",
