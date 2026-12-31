@@ -4,7 +4,7 @@ from threading import Lock
 from time import monotonic
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -32,3 +32,18 @@ def read_chain(
         result = industry_chain(db, window)
         _latest[window] = (db.get_bind(), monotonic() + 60, result)
         return result
+
+
+@router.get("/transmission")
+def read_transmission(
+    baseline: Literal["2026-11-07", "2026-12-05"],
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.news.compute_updates import compute_updates
+
+    if len(request.query_params.getlist("baseline")) != 1:
+        raise HTTPException(422, "请指定唯一基准日")
+    response.headers["Cache-Control"] = "private, no-store"
+    return compute_updates(db, baseline)

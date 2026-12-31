@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { cutoff, dates, question, sources, trialPath, type Cutoff } from './evidence';
+import { ExploreUpdates } from './Updates';
 import './styles.css';
 
 function Original({ item }: { item: keyof typeof sources }) {
@@ -45,6 +46,7 @@ function Evidence({ day, path }: { day: Cutoff; path: string }) {
       <p>核查同产品新增订单与取消量、同线路监管批复、送电日期和实测负荷。若订单减少或接入延迟，需重新判断传导速度。未披露分项时仍为未知。</p>
       <p>同一家公司的多次披露和转载不重复计证。{updated && 'WEC 两版第 12 页为同一项预测，第 13 页新增进展属于另一项目。'}这些样本无法证明 Teradyne、微软和 WEC 存在直接供货链。</p>
     </details>
+    <ExploreUpdates day={day}/>
   </>;
 }
 
@@ -65,7 +67,7 @@ export function TransmissionPanel({filtersReady}: {filtersReady: boolean}) {
   }
   return <Link ref={intro} className="ait-intro" to={pathname + search + '#' + question}
     state={state} replace preventScrollReset>
-    <span>持续研究</span><strong>{heading}</strong><span>回看两期披露 ↓</span>
+    <span>持续研究</span><strong>{heading}</strong><span>回看两期披露与后续资料 ↓</span>
   </Link>;
 }
 
