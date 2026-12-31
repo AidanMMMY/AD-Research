@@ -269,3 +269,92 @@ def test_combined_correction_also_blocks_annual():
     assert not atlas._annual_version(
         SimpleNamespace(announcement_title="2025年半年度报告更正公告"), 2025
     )
+
+
+COMBINED = """2025年度合并及公司现金流量表(除特别注明外，金额单位为人民币千元)
+项目附注2025年度2024年度2025年度2024年度 合并 合并 公司 公司 一、经营活动产生/(使用)的现金流量
+经营活动现金流入小计 449,542,460 412,775,133 1,047,622 6,563,018
+经营活动现金流出小计 (396,196,530) (352,263,561) (12,675,680) (1,917,143)
+经营活动产生/(使用)的现金流量净额 四(64)(h) 53,345,930 60,511,572 (11,628,058) 4,645,875
+二、投资活动产生/(使用)的现金流量"""
+SPLIT = """5、合并现金流量表单位：元项目2025年度2024年度一、经营活动产生的现金流量：
+经营活动现金流入小计 28,520,870,603.68 41,014,285,259.97
+经营活动现金流出小计 21,397,651,925.80 21,832,516,896.32
+经营活动产生的现金流量净额 7,123,218,677.88 19,181,768,363.65
+二、投资活动产生的现金流量："""
+
+
+def pinned(code):
+    return next(s for s in jobs.queue() if s["code"] == code)
+
+
+def test_combined_annual_scope_and_version_isolation(cache):
+    s = pinned("000333.SZ")
+    pages = [""] * 136 + [COMBINED]
+    c = parser.inspect_cash(pages, s)
+    assert c["net"] == ["53,345,930,000.00", "60,511,572,000.00"]
+    assert parser.evidence_pages(c, s) == {137}
+    assert sum(not parser.key(x).startswith(parser.PREFIX) for x in jobs.queue()) == 2
+    for mutation in (
+        {"code": "000568.SZ"},
+        {"period": "semi"},
+        {"year": 2024},
+        {"sha256": "a" * 64},
+        {"announcement": "0"},
+    ):
+        with pytest.raises(ValueError):
+            parser.inspect_cash(pages, s | mutation)
+    record = s | {
+        "status": "checked",
+        "report_id": 1,
+        "versions": [1],
+        "original": s["sha256"],
+        "pages": 140,
+        "repaired": False,
+        "issues": [],
+        "no_text": [],
+        "unreadable": [],
+        "cells": c,
+        "cash_pages": [137, 137],
+    }
+    cache.data[parser.key(s)] = json.dumps(record)
+    entry = parser.entry(s, "test", s["code"], 1)
+    assert "人民币千元" in entry["detail"] and "11,628" not in str(entry)
+    assert entry["url"].endswith("#page=137")
+    c.update(header=136, end=136)
+    cache.data[parser.key(s)] = json.dumps(record | {"cash_pages": [136, 136]})
+    assert parser.entry(s, "test", s["code"], 1) is None
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("合并 合并 公司 公司", "公司 公司 合并 合并"),
+        ("人民币千元", "人民币元"),
+        ("1,047,622", "1,047,622 1,000"),
+        ("4,645,875", "4,645,876"),
+        ("二、投资活动", ""),
+        ("四(64)(h)", "四(64)"),
+        ("(396,196,530)", "396,196,530"),
+        ("流入小计", "流入小计 经营活动现金流入小计"),
+        ("53,345,930", "53,345,931"),
+        ("2024年度", "2023年度"),
+    ],
+)
+def test_ambiguous_combined_rows(old, new):
+    with pytest.raises(ValueError):
+        parser.inspect_cash([""] * 136 + [COMBINED.replace(old, new)], pinned("000333.SZ"))
+
+
+def test_separate_currency_page_required():
+    pages = [""] * 98
+    pages[81], pages[82] = SPLIT, "母公司现金流量表" + SPLIT
+    s = pinned("000568.SZ")
+    for text in ("", "4、记账本位币以美元为记账本位币。"):
+        pages[97] = text
+        with pytest.raises(ValueError, match="cash_currency"):
+            parser.inspect_cash(pages, s)
+    pages[97] = "4、记账本位币以人民币为记账本位币。"
+    c = parser.inspect_cash(pages, s)
+    assert c["net"] == ["7,123,218,677.88", "19,181,768,363.65"]
+    assert parser.evidence_pages(c, s) == {82, 98}

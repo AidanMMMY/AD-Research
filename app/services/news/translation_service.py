@@ -145,15 +145,31 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def translation_source(article: NewsArticle, *, allow_summary: bool = False) -> str | None:
-    """Use the same readable text as the detail page, never a failed extraction."""
+def translation_material(
+    article: NewsArticle, *, allow_summary: bool = False
+) -> tuple[str, str | None]:
+    """Select one source, never splice passages or treat a title echo as a body."""
     if article.source in LINK_ONLY_SOURCES:
-        return None
+        return "none", None
+    title = (article.title or "").strip()
     full = article.full_content if article.ai_cleanup_status != "failed" else None
-    for text in (full, article.body, article.summary if allow_summary else None):
-        if text and text.strip():
-            return text
-    return None
+    clean = (full or "").strip()
+    body = (article.body or "").strip()
+    if clean and clean != title:
+        # Only prefer a longer feed when the entire extracted field is its
+        # exact prefix. A longer but different teaser is not better evidence.
+        if body != title and len(body) > len(clean) and body.startswith(clean):
+            return "source_body", article.body
+        return "full_field", full
+    if body and body != title:
+        return "source_body", article.body
+    if allow_summary and (article.summary or "").strip() not in ("", title):
+        return "excerpt", article.summary
+    return "none", None
+
+
+def translation_source(article: NewsArticle, *, allow_summary: bool = False) -> str | None:
+    return translation_material(article, allow_summary=allow_summary)[1]
 
 
 def _version(article: NewsArticle, allow_summary: bool) -> tuple:

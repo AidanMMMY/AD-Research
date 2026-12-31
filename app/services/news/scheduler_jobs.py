@@ -240,7 +240,7 @@ def _record_etl(
                                 "title_number_errors", "body_number_errors",
                                 "wrapper_number_errors", "token_number_errors",
                                 "padded_number_writes", "partial_wrapper_writes",
-                                "full_field_written", "source_body_written",
+                                "full_field_written", "source_body_written", "longer_feed_written",
                                 "excerpt_written", "stale_refreshed",
                             ):
                                 if type(result.get(field)) is int and result[field] >= 0:

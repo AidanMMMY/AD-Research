@@ -81,13 +81,16 @@ def quoted():
 
 def test_horizon_exact_start_no_hindsight_or_survivor_filter():
     dates, bars = quoted()
-    assert summarize([CODE], dates, 5, bars, set())[5]["descriptive_only"] is None
-    ready = summarize([CODE], dates, 7, bars, {(CODE, dates[6])})
+    cleared = {CODE: [], "000002.SZ": []}
+    assert (
+        summarize([CODE], dates, 5, bars, set(), input_flags=cleared)[5]["descriptive_only"] is None
+    )
+    ready = summarize([CODE], dates, 7, bars, {(CODE, dates[6])}, input_flags=cleared)
     assert ready[5]["descriptive_only"] == pytest.approx(
         {"median_change": 0.10, "median_max_drawdown": -0.10}
     )
     assert ready[20]["state"] == "not_due"
-    partial = summarize([CODE, "000002.SZ"], dates, 7, bars, set())[5]
+    partial = summarize([CODE, "000002.SZ"], dates, 7, bars, set(), input_flags=cleared)[5]
     assert partial["state"] == "held" and partial["descriptive_only"] is None
     assert partial["checks_through_available_close"] == {"no_start": 1, "observed": 1}
     del bars[CODE, dates[2]]
@@ -147,3 +150,80 @@ def test_freeze_readback_separates_input_drift_from_unverified_factors(monkeypat
     assert counts["matches"] == 9 and counts["unusable"] == 2
     assert counts["unverified_factor"] == 2 and counts["same_factor"] == 8
     assert counts["affected"] == {"2": 1} and counts["max_relative_gap"] == pytest.approx(0.01)
+    assert counts["member_flags"] == {
+        "0": [],
+        "1": [],
+        "2": ["different"],
+        "3": ["unverified_factor"],
+        "4": ["unusable"],
+        "5": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "reason", ["different", "conflict", "unverified_factor", "unusable", "not_checked"]
+)
+def test_due_result_held_even_when_subsequent_quotes_are_complete(reason):
+    dates, bars = quoted()
+    flags = {CODE: [reason, reason]} if reason != "not_checked" else None
+    evidence = summarize([CODE], dates, 7, bars, set(), input_flags=flags)
+    assert evidence[5]["state"] == "held"
+    assert evidence[5]["descriptive_only"] is None
+    assert evidence[5]["checks_through_available_close"] == {"observed": 1}
+    assert evidence[5]["input_holds_by_reason"] == {reason: 1}
+    assert evidence[5]["input_held_members"] == 1
+    assert evidence[20]["state"] == "not_due"
+    assert evidence[20]["input_holds_by_reason"] == {reason: 1}
+    assert (
+        summarize([CODE], dates, 7, bars, set(), input_flags={"other": ["different"], CODE: []})[5][
+            "state"
+        ]
+        == "complete"
+    )
+
+
+def test_terminal_normalization_and_small_difference_are_both_held(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import audit_edition_outcomes as probe
+
+    dates = [date(2026, 9, 25), date(2026, 9, 30), date(2026, 12, 24)]
+
+    def select(_db, sql, args):
+        for d, close, factor in zip(
+            dates, [1082.28, 1065.11, 1020.0], [1.0, 0.99963501, 0.99979904], strict=True
+        ):
+            yield SimpleNamespace(
+                etf_code="MU.US",
+                trade_date=d,
+                close=close,
+                adj_factor=factor,
+                source="fixture",
+                volume=5,
+                is_synthetic=False,
+            )
+
+    monkeypatch.setattr(probe, "_read", select)
+    counts = probe.input_audit(
+        None,
+        {
+            "dates": list(map(str, dates)),
+            "stories": [{"items": [{"code": "MU.US", "window": [1082.28, 1064.935258, 1020.0]}]}],
+        },
+    )
+    assert counts["matches"] == 1 and counts["different"] == 2
+    assert counts["member_flags"] == {"MU.US": ["different"]}
+    patterns = counts["drift"]["MU.US"]["by_pattern"]
+    assert patterns["product_matches_without_terminal_division"]["dates"] == ["2026-09-25"]
+    tiny = patterns["below_close_storage_unit"]
+    assert tiny["dates"] == ["2026-09-30"]
+    assert tiny["max_absolute_gap"] == 0.000003
+
+
+def test_two_distinct_input_reasons_do_not_double_count_one_member():
+    dates, bars = quoted()
+    held = summarize(
+        [CODE], dates, 6, bars, set(), input_flags={CODE: ["different", "unverified_factor"]}
+    )[5]
+    assert held["state"] == "held" and held["input_held_members"] == 1
+    assert held["input_holds_by_reason"] == {"different": 1, "unverified_factor": 1}

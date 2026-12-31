@@ -14,7 +14,7 @@ from app.core.database import SessionLocal
 from app.core.redis_client import get_cache_redis_client
 from app.models.cninfo_report import CninfoReport as Report
 from app.services import atlas_depth as atlas
-from app.services.atlas_depth_cash import EXTRA_ANNUAL, cash, key
+from app.services.atlas_depth_cash import EXTRA_ANNUAL, evidence_pages, inspect_cash, key
 from app.services.filing_changes import title_year
 from app.services.filing_evidence import REVISION, describe_pdf, physical, sha
 
@@ -174,10 +174,10 @@ def inspect(sample):
     if stats["no_text"] or stats["unreadable"] or stats["repaired"]:
         issues.append("page_integrity")
     try:
-        cells = cash(pages, sample["year"], sample["period"])
-        target = range(cells["header"], cells["end"] + 1)
+        cells = inspect_cash(pages, sample)
+        target = evidence_pages(cells, sample)
         receipt["cash_pages"] = [cells["header"], cells["end"]]
-        if set(target).intersection(stats["images"] + stats["sparse"]):
+        if target.intersection(stats["images"] + stats["sparse"]):
             issues.append("target_visual_review")
         if not issues:
             receipt.update(status="checked", cells=cells)

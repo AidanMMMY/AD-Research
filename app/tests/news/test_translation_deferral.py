@@ -288,3 +288,59 @@ def test_invalid_envelope_rotates_rows_but_not_the_same_payload(
     provider.complete.return_value = '{"t1":"甲","t2":"乙","t3":"丙"}'
     assert bt.run_batch()["titles"] == 3
     assert provider.complete.call_count == 2
+
+
+def test_uses_longer_feed_without_translating_title_echo_as_body(
+    db_session, monkeypatch, _isolated_test_redis
+):
+    if _isolated_test_redis is None:
+        pytest.skip("needs isolated Redis")
+    now = datetime(2026, 12, 31, 1, 3)
+    provider = _queue(db_session, monkeypatch, _isolated_test_redis, now)
+    longer = "Sales rose. Correction: figures refer to projected sales."
+    db_session.add_all(
+        [
+            _story(1, now, full_content="Sales rose.", body=longer, title_zh="新闻"),
+            _story(2, now, full_content="News", body="News", summary="News"),
+            _story(3, now, full_content="A real filing.", body=longer, title_zh="标题"),
+            _story(4, now, body="News", summary="Other evidence", title_zh="消息"),
+        ]
+    )
+    db_session.commit()
+    provider.complete.side_effect = lambda raw, **_: json.dumps(
+        dict.fromkeys(json.loads(raw), "相关内容")
+    )
+    result = bt.run_batch()
+    provider.complete.assert_called_once()
+    submitted = json.loads(provider.complete.call_args.args[0])
+    assert submitted == {"b1": longer, "t2": "News", "b3": "A real filing.", "b4": "Other evidence"}
+    assert result["source_body_written"] == result["longer_feed_written"] == 1
+    assert result["full_field_written"] == result["excerpt_written"] == 1
+    assert db_session.get(bt.N, 2).translated_zh is None
+    assert db_session.get(bt.N, 1).full_content == "Sales rose."
+
+
+@pytest.mark.parametrize(
+    ("full", "body", "status", "expected", "tier"),
+    [
+        (" News ", "News", None, None, "none"),
+        (" Intro ", "  Intro more. ", None, "  Intro more. ", "source_body"),
+        ("Intro", "Another story.", None, "Intro", "full_field"),
+        ("Intro", "Intro", "cleaned", "Intro", "full_field"),
+        ("Intro", "Intro more", "failed", "Intro more", "source_body"),
+    ],
+)
+def test_manual_and_background_translation_agree(full, body, status, expected, tier):
+    row = bt.N(
+        title="News",
+        body=body,
+        summary="News",
+        source="wire",
+        full_content=full,
+        ai_cleanup_status=status,
+    )
+    assert bt.translation_source(row) == expected
+    assert bt.source(row) == (expected or "").strip()
+    assert bt._source_tier(row) == tier
+    row.source = next(iter(bt.LINK_ONLY_SOURCES))
+    assert bt.translation_source(row) is None and bt.source(row) == ""

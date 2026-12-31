@@ -156,14 +156,25 @@ def inspect_path(code, days, bars, actions):
     return "observed", (values[-1] / values[0] - 1, worst)
 
 
-def summarize(codes, dates, closed, bars, actions):
+def summarize(codes, dates, closed, bars, actions, *, input_flags=None):
+    """An intact later price path cannot rehabilitate an unverified selection."""
+    held = Counter()
+    held_members = 0
+    for code in codes:
+        reasons = (input_flags or {}).get(code)
+        if reasons is None or reasons:
+            held_members += 1
+        if reasons is None:
+            held["not_checked"] += 1
+        else:
+            held.update(set(reasons))
     out = {}
     for h in HORIZONS:
         due = closed > h
         checks = [inspect_path(c, dates[: min(closed, h + 1)], bars, actions) for c in codes]
         values = [v for _, v in checks if v is not None]
         stats = None
-        if due and codes and len(values) == len(codes):
+        if due and codes and not held and len(values) == len(codes):
             stats = {
                 "median_change": median(v[0] for v in values),
                 "median_max_drawdown": median(v[1] for v in values),
@@ -171,6 +182,8 @@ def summarize(codes, dates, closed, bars, actions):
         out[h] = {
             "target": dates[h],
             "state": "not_due" if not due else "complete" if stats else "held",
+            "input_held_members": held_members,
+            "input_holds_by_reason": dict(held),
             "checks_through_available_close": Counter(k for k, _ in checks),
             "descriptive_only": stats,
         }
@@ -187,6 +200,8 @@ def input_audit(db, content):
     samples = {i["code"]: i["window"] for story in content["stories"] for i in story["items"]}
     counts = Counter()
     divergent = Counter()
+    flags = {code: set() for code in samples}
+    drift = {}
     largest = 0.0
     for i in range(0, len(samples), 5):
         args = {"codes": list(samples)[i : i + 5], "start": dates[0], "end": dates[-1]}
@@ -210,27 +225,69 @@ def input_audit(db, content):
                 factor = factors.get(key)
                 if (
                     not last
-                    or not valid(last.adj_factor)
+                    or last.is_synthetic is not False
+                    or not all(valid(k) for k in [last.close, last.adj_factor, last.volume])
                     or not bar
                     or bar.is_synthetic is not False
                     or not all(valid(k) for k in [bar.close, bar.adj_factor, bar.volume])
                 ):
                     counts["unusable"] += 1
+                    flags[code].add("unusable")
                     continue
                 value = round(float(bar.close) * float(bar.adj_factor) / float(last.adj_factor), 6)
                 counts["matches" if value == v else "different"] += 1
                 if value != v:
                     divergent[code] += 1
                     largest = max(largest, abs(value / v - 1))
+                    flags[code].add("different")
+                    # Diagnostic controls only. None changes the six-decimal match rule.
+                    delta = round(abs(value - v), 6)
+                    unscaled = round(float(bar.close) * float(bar.adj_factor), 6)
+                    if unscaled == v and last.adj_factor != 1:
+                        kind = "product_matches_without_terminal_division"
+                    elif delta < 0.0001:
+                        kind = "below_close_storage_unit"
+                    else:
+                        kind = "other"
+                    detail = drift.setdefault(
+                        code,
+                        {
+                            "end_factor": str(last.adj_factor),
+                            "by_pattern": {},
+                        },
+                    )
+                    pattern = detail["by_pattern"].setdefault(
+                        kind,
+                        {
+                            "dates": [],
+                            "max_absolute_gap": 0.0,
+                            "max_relative_gap": 0.0,
+                            "example": {
+                                "frozen": v,
+                                "recomputed": value,
+                                "close": str(bar.close),
+                                "factor": str(bar.adj_factor),
+                            },
+                        },
+                    )
+                    pattern["dates"].append(d.isoformat())
+                    pattern["max_absolute_gap"] = max(pattern["max_absolute_gap"], delta)
+                    pattern["max_relative_gap"] = max(
+                        pattern["max_relative_gap"], abs(value / v - 1)
+                    )
                 if not factor or factor.adj_factor is None or not (factor.source or "").strip():
                     counts["unverified_factor"] += 1
+                    flags[code].add("unverified_factor")
                 elif factor.adj_factor != bar.adj_factor:
                     counts["conflict"] += 1
+                    flags[code].add("conflict")
                 else:
                     counts["same_factor"] += 1
     return {
         **counts,
         "affected": dict(divergent),
+        "drift": drift,
+        "member_flags": {code: sorted(reasons) for code, reasons in flags.items()},
         "max_relative_gap": largest if divergent else None,
     }
 
@@ -292,7 +349,17 @@ def audit(db, week=None):
                     raise ValueError("Duplicate price")
                 rows[key] = row
         target["stories"] = {
-            k: {"n": len(v), "horizons": summarize(v, dates, closed, rows, actions)}
+            k: {
+                "n": len(v),
+                "horizons": summarize(
+                    v,
+                    dates,
+                    closed,
+                    rows,
+                    actions,
+                    input_flags=target["input_readback"]["member_flags"],
+                ),
+            }
             for k, v in groups.items()
         }
     return report

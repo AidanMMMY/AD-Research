@@ -23,6 +23,7 @@ from app.services.news.newsroom import desk
 from app.services.news.translation_service import (
     _CHINESE_LANGUAGE_CODES,
     translation_is_stale,
+    translation_material,
     translation_source,
 )
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -200,9 +201,7 @@ def _defer_rejected(state, targets, signature=None, *, reason="batch_422"):
 def _source_tier(row):
     # Field provenance only. Neither a long excerpt nor a populated field
     # establishes that the publisher supplied an entire article.
-    if row.ai_cleanup_status != "failed" and (row.full_content or "").strip():
-        return "full_field"
-    return "source_body" if (row.body or "").strip() else "excerpt"
+    return translation_material(row, allow_summary=True)[0]
 
 
 def _priority_order(ids, rows):
@@ -211,7 +210,7 @@ def _priority_order(ids, rows):
         row = rows[i]
         if translation_is_stale(row):
             return 0
-        return {"full_field": 1, "source_body": 2, "excerpt": 3}[_source_tier(row)]
+        return {"full_field": 1, "source_body": 2, "excerpt": 3, "none": 4}[_source_tier(row)]
 
     return sorted((i for i in ids if i in rows), key=rank)
 
@@ -416,7 +415,14 @@ def run_batch():
                     and raw == source(row)
                     and (not row.translated_zh or translation_is_stale(row))
                 ):
-                    origins[_source_tier(row)] += 1
+                    tier = _source_tier(row)
+                    origins[tier] += 1
+                    if (
+                        tier == "source_body"
+                        and row.ai_cleanup_status != "failed"
+                        and (row.full_content or "").strip() not in ("", row.title.strip())
+                    ):
+                        origins["longer_feed"] += 1
                     origins["stale"] += int(translation_is_stale(row))
                     row.translated_zh = text.strip()
                     row.translation_generated_at = datetime.now(UTC).replace(tzinfo=None)
@@ -455,6 +461,7 @@ def run_batch():
             "bodies": bodies,
             "full_field_written": origins["full_field"],
             "source_body_written": origins["source_body"],
+            "longer_feed_written": origins["longer_feed"],
             "excerpt_written": origins["excerpt"],
             "stale_refreshed": origins["stale"],
             "titles_requested": requested,
