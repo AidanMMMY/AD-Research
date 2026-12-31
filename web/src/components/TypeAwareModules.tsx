@@ -29,6 +29,8 @@ import {
   EtfHoldingsWeightTrend,
 } from '@/components/EtfHoldingsAnalytics';
 import { holdingSource, isNavigableCode } from '@/utils/etfHoldings';
+import { shanghaiDate } from '@/utils/market';
+import type { DailyValuation } from '@/api/stockFundamental';
 import './TypeAwareModules.css';
 import type { ETFHoldingSnapshot } from '@/types/instrument';
 import type { InstrumentInfo } from '@/types/instrument';
@@ -407,7 +409,100 @@ function StockFundamentalsModule({ instrument }: { instrument: InstrumentInfo })
           />
         </div>
       )}
+      {instrument.market === 'A股' && (
+        <ValuationHistory key={instrument.code} instrument={instrument} latest={stockFund?.trade_date} />
+      )}
     </Panel>
+  );
+}
+
+const valuationGroups = {
+  估值倍数: [['pe_ttm', 'PE（TTM）'], ['pe', 'PE（静态）'], ['pb', 'PB']],
+  换手与量比: [['turnover_rate', '换手率（%）'], ['turnover_rate_f', '自由流通换手率（%）'], ['volume_ratio', '量比']],
+  股本与市值: [
+    ['total_share', '总股本（万股）'], ['float_share', '流通股本（万股）'],
+    ['free_share', '自由流通股本（万股）'], ['total_mv', '总市值（万元）'], ['circ_mv', '流通市值（万元）'],
+  ],
+} as const satisfies Record<string, readonly [Exclude<keyof DailyValuation, 'trade_date'>, string][]>;
+type ValuationGroup = keyof typeof valuationGroups;
+const valuationNumber = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+function ValuationHistory({ instrument, latest }: TypeAwareModulesProps & { latest?: string }) {
+  const today = shanghaiDate();
+  const first = instrument.inception_date && instrument.inception_date > '2000-01-01'
+    ? instrument.inception_date : '2000-01-01';
+  const thisYear = Number(today.slice(0, 4));
+  const years = Array.from({ length: thisYear - Number(first.slice(0, 4)) + 1 }, (_, i) => thisYear - i);
+  const [open, setOpen] = useState(false);
+  const [year, setYear] = useState(thisYear);
+  const [group, setGroup] = useState<ValuationGroup>('估值倍数');
+  const start = first > `${year}-01-01` ? first : `${year}-01-01`;
+  const end = year === thisYear ? today : `${year}-12-31`;
+  const columns = valuationGroups[group];
+  const history = useQuery({
+    queryKey: ['valuation-history', instrument.code, start, end],
+    queryFn: async ({ signal }) =>
+      (await stockFundamentalApi.history(instrument.code, start, end, signal)).data.items.slice().reverse(),
+    enabled: open && start <= end,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+  });
+  const rows = history.data || [];
+  const measured = rows.filter(row => columns.some(([field]) => row[field] != null)).length;
+
+  if (first > today) return null;
+  return (
+    <section className="valuation-history">
+      <button type="button" className="valuation-history__toggle" aria-expanded={open}
+        onClick={() => {
+          if (!open && !history.isFetched && latest && latest >= first && latest <= today) {
+            setYear(Number(latest.slice(0, 4)));
+          }
+          setOpen(!open);
+        }}>
+        逐日估值与换手率 <span aria-hidden="true">{open ? '−' : '＋'}</span>
+      </button>
+      {open && <>
+        <div className="valuation-history__tools">
+          <select aria-label="估值年份" value={year} onChange={e => setYear(Number(e.target.value))}>
+            {years.map(y => <option key={y} value={y}>{y} 年</option>)}
+          </select>
+          <select aria-label="逐日指标" value={group} onChange={e => setGroup(e.target.value as ValuationGroup)}>
+            {Object.keys(valuationGroups).map(g => <option key={g}>{g}</option>)}
+          </select>
+          <span role="status">
+            {start} 至 {end}
+            {history.isLoading ? ' · 读取中…' : history.isSuccess && (
+              rows.length ? ` · ${rows.length} 条记录，其中 ${measured} 天有本组数据` : ' · 暂无逐日记录'
+            )}
+          </span>
+        </div>
+        {history.isError ? (
+          <Alert type="warning" message="逐日估值读取失败" action={<Button onClick={() => history.refetch()}>重试</Button>} />
+        ) : rows.length > 0 && (
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- arrow-key scrolling in Safari
+          <div key={year} tabIndex={0} role="region" aria-label="逐日指标滚动表" className="valuation-history__scroll">
+            <table aria-label={`${instrument.code} ${year} 年${group}`}>
+              <thead><tr>
+                <th scope="col">交易日</th>
+                {columns.map(([field, label]) => <th key={field} scope="col">{label}</th>)}
+              </tr></thead>
+              <tbody>{rows.map(row => (
+                <tr key={row.trade_date}>
+                  <th scope="row">{row.trade_date}</th>
+                  {columns.map(([field]) => {
+                    const value = row[field];
+                    return <td key={field}>{value == null ? '—' : valuationNumber.format(value)}</td>;
+                  })}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        <p>Tushare 逐日数据仍在补录，日期可能不连续。— 表示缺测或不适用。历史估值可能经事后修订，不能据此还原当时已披露的财务信息。</p>
+      </>}
+    </section>
   );
 }
 

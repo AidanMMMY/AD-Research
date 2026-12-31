@@ -10,6 +10,7 @@ import logging
 from datetime import date, timedelta
 
 import pandas as pd
+from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -80,14 +81,13 @@ class AStockFundamentalPipeline(ETLPipeline):
         df = provider.fetch_daily_basic(trade_date=target_date)
 
         if df is None or df.empty:
-            logger.warning(
-                "AStockFundamentalPipeline: Empty daily_basic for %s", target_date
-            )
+            logger.warning("AStockFundamentalPipeline: Empty daily_basic for %s", target_date)
             return pd.DataFrame()
 
         logger.info(
             "AStockFundamentalPipeline: Got %d rows from daily_basic for %s",
-            len(df), target_date,
+            len(df),
+            target_date,
         )
         return df
 
@@ -103,8 +103,8 @@ class AStockFundamentalPipeline(ETLPipeline):
 
         # Filter to known instrument codes to avoid FK violations
         known_codes = {
-            row[0] for row in
-            self.db.query(ETFInfo.code)
+            row[0]
+            for row in self.db.query(ETFInfo.code)
             .filter(ETFInfo.market == "A股", ETFInfo.instrument_type == "STOCK")
             .all()
         }
@@ -118,6 +118,8 @@ class AStockFundamentalPipeline(ETLPipeline):
         field_map: list[tuple[str, str]] = [
             ("etf_code", "stock_code"),
             ("trade_date", "trade_date"),
+            ("pe", "pe"),
+            ("turnover_rate", "turnover_rate"),
             ("pe_ttm", "pe_ttm"),
             ("pb", "pb"),
             ("total_mv", "total_mv"),
@@ -153,15 +155,12 @@ class AStockFundamentalPipeline(ETLPipeline):
             .on_conflict_do_update(
                 index_elements=["stock_code", "trade_date"],
                 set_={
-                    "pe_ttm": insert(StockFundamental).excluded.pe_ttm,
-                    "pb": insert(StockFundamental).excluded.pb,
-                    "total_mv": insert(StockFundamental).excluded.total_mv,
-                    "circ_mv": insert(StockFundamental).excluded.circ_mv,
-                    "turnover_rate_f": insert(StockFundamental).excluded.turnover_rate_f,
-                    "volume_ratio": insert(StockFundamental).excluded.volume_ratio,
-                    "total_share": insert(StockFundamental).excluded.total_share,
-                    "float_share": insert(StockFundamental).excluded.float_share,
-                    "free_share": insert(StockFundamental).excluded.free_share,
+                    col: func.coalesce(
+                        getattr(insert(StockFundamental).excluded, col),
+                        getattr(StockFundamental, col),
+                    )
+                    for _, col in field_map
+                    if col not in {"stock_code", "trade_date"}
                 },
             )
         )

@@ -3,6 +3,8 @@
 Provides read-only queries against stock_fundamental and stock_income tables.
 """
 
+from datetime import date
+
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -14,6 +16,16 @@ class StockFundamentalService:
 
     def __init__(self, db: Session):
         self.db = db
+
+    def history(self, code: str, start: date, end: date) -> list[StockFundamental]:
+        return (
+            self.db.query(StockFundamental)
+            .filter(
+                StockFundamental.stock_code == code, StockFundamental.trade_date.between(start, end)
+            )
+            .order_by(StockFundamental.trade_date)
+            .all()
+        )
 
     def get_latest(self, stock_code: str) -> dict | None:
         """Return the latest fundamental + income snapshot for a stock.
@@ -42,7 +54,9 @@ class StockFundamentalService:
             "pb": float(fund.pb) if fund.pb is not None else None,
             "total_mv": float(fund.total_mv) if fund.total_mv is not None else None,
             "circ_mv": float(fund.circ_mv) if fund.circ_mv is not None else None,
-            "turnover_rate_f": float(fund.turnover_rate_f) if fund.turnover_rate_f is not None else None,
+            "turnover_rate_f": (
+                float(fund.turnover_rate_f) if fund.turnover_rate_f is not None else None
+            ),
             "volume_ratio": float(fund.volume_ratio) if fund.volume_ratio is not None else None,
             "total_share": float(fund.total_share) if fund.total_share is not None else None,
             "float_share": float(fund.float_share) if fund.float_share is not None else None,
@@ -59,15 +73,19 @@ class StockFundamentalService:
         if income is not None:
             result["eps"] = float(income.basic_eps) if income.basic_eps is not None else None
             result["roe"] = float(income.roe) if income.roe is not None else None
-            result["revenue_yoy"] = float(income.revenue_yoy) if income.revenue_yoy is not None else None
-            result["grossprofit_margin"] = float(income.grossprofit_margin) if income.grossprofit_margin is not None else None
-            result["netprofit_margin"] = float(income.netprofit_margin) if income.netprofit_margin is not None else None
+            result["revenue_yoy"] = (
+                float(income.revenue_yoy) if income.revenue_yoy is not None else None
+            )
+            result["grossprofit_margin"] = (
+                float(income.grossprofit_margin) if income.grossprofit_margin is not None else None
+            )
+            result["netprofit_margin"] = (
+                float(income.netprofit_margin) if income.netprofit_margin is not None else None
+            )
 
         return result
 
-    def get_financials_history(
-        self, stock_code: str, limit: int = 20
-    ) -> dict:
+    def get_financials_history(self, stock_code: str, limit: int = 20) -> dict:
         """Return historical income statements and balance sheets for a stock.
 
         Returns a dict with ``income`` and ``balance_sheet`` arrays, each

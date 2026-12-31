@@ -2632,6 +2632,10 @@ def init_scheduler():
         max_instances=1,
     )
 
+    from app.scheduler_jobs.ashare_archive import register as register_ashare_archive
+
+    register_ashare_archive(scheduler)
+
     # ── ETF Holdings Quarterly (Phase 9b) ──
     # Three cron jobs in the seasonal disclosure windows (Q1 / mid-year /
     # Q3) that fire a deterministic catch-up refresh of the top-10

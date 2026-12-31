@@ -241,6 +241,8 @@ def test_forward_migration_rejects_an_unknown_version_before_stopping():
         ("6 19 59 59", 0),
         ("7 06 29 08", 142),
         ("1 08 00 09", 81),
+        ("4 15 59 59", 91),
+        ("4 16 29 30", 120),
     ],
 )
 def test_scheduler_handoff_window(clock, delay):
@@ -280,7 +282,7 @@ exec "$PYTHON" -B "${@:2}"
     (core / "redis_client.py").write_text(
         "class Client:\n"
         "    def exists(self, *keys):\n"
-        "        assert keys == ('lock:m3_scheduled_news','lock:daily_digest','test:inflight')\n"
+        "        assert keys == ('lock:m3_scheduled_news','lock:daily_digest','test:inflight','lock:ashare_archive','lock:a_stock_daily_pipeline','lock:a_stock_fundamental_pipeline')\n"
         f"        return {locks}\n"
         "def get_redis_client(): return Client()\n"
     )

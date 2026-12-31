@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -517,6 +518,28 @@ class FXRate(Base):
 # ===========================================================================
 
 
+class AShareArchiveBatch(Base):
+    """One private source response set and one atomic publication receipt per slice."""
+
+    __tablename__ = "ashare_archive_batch"
+    batch = Column(String(48), primary_key=True)
+    code = Column(String(20), nullable=False)
+    listed = Column(Date)
+    start = Column(Date)
+    end = Column(Date)
+    priority = Column(Integer, nullable=False)
+    state = Column(String(20), nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    available = Column(DateTime(timezone=True), nullable=False)
+    started = Column(DateTime(timezone=True))
+    received = Column(DateTime(timezone=True))
+    finished = Column(DateTime(timezone=True))
+    sha256 = Column(String(64))
+    snapshot = Column(LargeBinary)
+    receipt = Column(JSON)
+    __table_args__ = (Index("ix_ashare_queue", "state", "priority", "batch"),)
+
+
 class StockFundamental(Base):
     """A-share individual stock daily valuation & market data.
 
@@ -534,6 +557,8 @@ class StockFundamental(Base):
     trade_date = Column(Date, primary_key=True, comment="Trade date")
 
     # Valuation
+    pe = Column(DECIMAL(14, 4), comment="Reported static PE, separate from TTM")
+    turnover_rate = Column(DECIMAL(14, 4), comment="Standard turnover (%), not free float")
     pe_ttm = Column(DECIMAL(12, 4), comment="PE (TTM)")
     pb = Column(DECIMAL(12, 4), comment="PB (latest)")
     total_mv = Column(DECIMAL(18, 4), comment="Total market cap (万元 CNY)")

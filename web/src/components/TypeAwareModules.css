@@ -47,3 +47,91 @@
 .type-aware-weight-trend__label {
   margin-bottom: var(--space-2);
 }
+
+.valuation-history {
+  min-width: 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.valuation-history__toggle {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 0;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.valuation-history__tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 4px 12px;
+}
+
+.valuation-history select {
+  min-height: 36px;
+  padding-inline: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.valuation-history :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.valuation-history__scroll {
+  max-height: 340px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.valuation-history table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.valuation-history :is(th, td) {
+  padding: 7px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.valuation-history th {
+  position: sticky;
+  background: var(--bg-elevated);
+  font-weight: 500;
+}
+
+.valuation-history th:first-child {
+  left: 0;
+  text-align: left;
+}
+
+.valuation-history thead th {
+  top: 0;
+  z-index: 1;
+  background: var(--bg-surface);
+}
+
+.valuation-history thead th:first-child { z-index: 2; }
+.valuation-history tbody tr:hover { background: var(--bg-hover); }
+.valuation-history p { margin: 10px 0 0; line-height: 1.65; }

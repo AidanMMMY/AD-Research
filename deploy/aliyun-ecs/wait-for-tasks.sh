@@ -24,7 +24,9 @@ while True:
     print(f"[INFO] Celery responses={len(replies)}/{expected} active={active}", flush=True)
     # Celery cannot see scheduler-owned translations or digest leases.
     # Only observe. Never unlock, cancel or replay the old invocation.
-    busy = handoff and redis.exists("lock:m3_scheduled_news", "lock:daily_digest", PREFIX + "inflight")
+    busy = handoff and redis.exists("lock:m3_scheduled_news", "lock:daily_digest", PREFIX + "inflight",
+                                    "lock:ashare_archive", "lock:a_stock_daily_pipeline",
+                                    "lock:a_stock_fundamental_pipeline")
     if busy:
         print("[INFO] Waiting for active generation leases", flush=True)
     if len(replies) >= expected and active == 0 and not busy:
