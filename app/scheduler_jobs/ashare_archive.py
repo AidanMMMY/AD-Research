@@ -23,7 +23,7 @@ _PRIMARY_LOCKS = (
 _LOG = logging.getLogger(__name__)
 
 
-def run_once(*, operator: bool = False) -> dict:
+def run_once(*, operator: bool = False, resume_amount: str | None = None) -> dict:
     """An explicit operator call bypasses only the hour check, never the safety checks."""
     now = datetime.now(_ZONE)
     if operator is not True and not any(start <= now.hour <= end for start, end in _WINDOWS):
@@ -52,6 +52,10 @@ def run_once(*, operator: bool = False) -> dict:
             phase = "worker"
             from app.services.ashare_archive import run_next
 
+            if resume_amount is not None:
+                if operator is not True:
+                    return {"status": "not_eligible"}
+                return run_next(resume_amount=resume_amount)
             return run_next()
     except Exception:
         # Avoid APScheduler logging provider URLs, parameters or SQL from the exception.

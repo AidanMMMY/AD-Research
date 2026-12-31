@@ -377,7 +377,7 @@ def publish(db, j):
     }
 
 
-def _claim(db, now):
+def _claim(db, now, *, resume_amount=None):
     control = db.get(Batch, CONTROL, with_for_update=True)
     if not control or control.state not in ("pilot", "active"):
         return {"status": "inactive"}
@@ -417,22 +417,37 @@ def _claim(db, now):
     completed = db.scalar(select(func.count()).select_from(Batch).where(Batch.state == "done"))
     if attempts >= (12 if completed < 8 else 144):
         return {"status": "daily_limit"}
-    # Round-robin across the three date bands; include the explicit canary first.
-    priorities = (1, 2, 3)
-    turn = priorities[attempts % 3]
-    stmt = select(Batch).where(Batch.state == "queued", Batch.available <= now)
-    if control.state == "pilot":
-        stmt = stmt.where(Batch.batch == PILOT)
-    j = db.scalar(
-        stmt.order_by(
-            (Batch.priority == 0).desc(),
-            (Batch.priority == turn).desc(),
-            Batch.priority,
-            Batch.batch,
+    if resume_amount is not None:
+        # Explicit local re-validation only. No queued work, HTTP retries, or
+        # permission holds can be picked up by this operation.
+        j = db.get(Batch, resume_amount, with_for_update=True)
+        if (
+            control.state != "active"
+            or not j
+            or j.state != "held"
+            or j.attempts != 1
+            or not j.snapshot
+            or not j.sha256
+            or j.receipt != {"reason": "invalid_number", "detail": {"field": "amount"}}
+        ):
+            return {"status": "not_eligible"}
+    else:
+        # Round-robin across the three date bands; include the explicit canary first.
+        priorities = (1, 2, 3)
+        turn = priorities[attempts % 3]
+        stmt = select(Batch).where(Batch.state == "queued", Batch.available <= now)
+        if control.state == "pilot":
+            stmt = stmt.where(Batch.batch == PILOT)
+        j = db.scalar(
+            stmt.order_by(
+                (Batch.priority == 0).desc(),
+                (Batch.priority == turn).desc(),
+                Batch.priority,
+                Batch.batch,
+            )
+            .limit(1)
+            .with_for_update(skip_locked=True)
         )
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
     if not j:
         return {"status": "empty"}
     control.receipt = {**usage, "day": stamp, "runs": attempts + 1}
@@ -449,9 +464,9 @@ def _owned(db, key, attempt):
     return j
 
 
-def run_next():
+def run_next(*, resume_amount=None):
     with SessionLocal.begin() as db:
-        claim = _claim(db, datetime.now(UTC))
+        claim = _claim(db, datetime.now(UTC), resume_amount=resume_amount)
     if isinstance(claim, dict):
         return claim
     key, attempt, code, start, end, has_snapshot = claim
@@ -476,6 +491,8 @@ def run_next():
                 )
                 else "done"
             )
+            if resume_amount is not None:
+                summary["resumed_from"] = j.receipt
             j.receipt = summary
             j.finished = datetime.now(UTC)
             result = {

@@ -44,12 +44,18 @@ def main():
     parser.add_argument(
         "action", nargs="?", choices=("status", "pilot", "enable", "once"), default="status"
     )
-    action = parser.parse_args().action
+    parser.add_argument(
+        "--resume-amount", metavar="BATCH", help="Revalidate one held snapshot offline"
+    )
+    args = parser.parse_args()
+    action = args.action
+    if args.resume_amount is not None and action != "once":
+        parser.error("--resume-amount requires once")
     if action in ("pilot", "enable"):
         with SessionLocal.begin() as db:
             print(json.dumps(seed(db, pilot_only=action == "pilot")))
     if action == "once":
-        print(json.dumps(run_once(operator=True)))
+        print(json.dumps(run_once(operator=True, resume_amount=args.resume_amount)))
     print(json.dumps(status()))
 
 

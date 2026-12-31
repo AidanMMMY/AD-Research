@@ -7,7 +7,7 @@ normalizes a cumulative factor, or derives a new reference close.
 
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 _EXCHANGES = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}
 
@@ -79,13 +79,20 @@ def _bar(code: str, day: date, row: dict, factor: Decimal, diagnostics: dict) ->
     if not 0 < volume < 2**63:
         raise ArchiveValidationError("invalid_volume", day=str(day))
     diagnostics["fractional_volume"] += int(volume != lots)
+    # Tushare quotes amounts in thousands of yuan, down to one fen.
+    # Preserve the snapshot and match PostgreSQL NUMERIC(18,4) on the bar.
+    exact_amount = _number(row, "amount", 19, 5)
+    amount = exact_amount.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if not 0 < amount < 10**14:
+        raise ArchiveValidationError("invalid_number", field="amount")
+    diagnostics["rounded_amount_days"] += int(amount != exact_amount)
     return {
         "etf_code": code,
         "trade_date": day,
         **prices,
         "change_pct": change,
         "volume": volume,
-        "amount": _number(row, "amount", 18, 4),  # thousands of yuan
+        "amount": amount,
         "adj_factor": factor,
         "is_synthetic": False,
     }
@@ -161,6 +168,7 @@ def validate_prices(
         "missing_open_days": sorted(map(str, opened - quotes.keys() - suspended)),
         "missing_factor_days": sorted(map(str, quotes.keys() - factors.keys())),
         "fractional_volume": 0,
+        "rounded_amount_days": 0,
         "factor_gaps_after_halt": [],
     }
     if diagnostics["missing_open_days"]:

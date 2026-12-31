@@ -184,3 +184,24 @@ def test_changed_factor_with_unadjusted_reference_flagged_only_after_halt():
     snap["daily"].append({**snap["daily"][1], "trade_date": "20000105"})
     with pytest.raises(ValueError, match="factor_discontinuity"):
         _validate(snap)
+
+
+@pytest.mark.parametrize(
+    ("exact", "expected"),
+    [(1645152.04392, "1645152.0439"), ("9.00005", "9.0001"), ("9.00004", "9.0000")],
+)
+def test_amount_in_thousand_yuan_keeps_source_fen(exact, expected):
+    snap = _slice()
+    snap["daily"][0]["amount"] = exact
+    bars, diagnostics = _validate(snap)
+    assert bars[-1]["amount"] == Decimal(expected)
+    assert diagnostics["rounded_amount_days"] == 1
+    assert snap["daily"][0]["amount"] == exact
+
+
+@pytest.mark.parametrize("amount", ["0.00001", "1.000001", "-4.12556", "99999999999999.99995"])
+def test_no_zero_sub_fen_or_rounded_overflow(amount):
+    snap = _slice()
+    snap["daily"][0]["amount"] = amount
+    with pytest.raises(ArchiveValidationError, match="invalid_number"):
+        _validate(snap)

@@ -198,3 +198,29 @@ def test_rate_wait_and_pause(pilot, monkeypatch):
         assert db.scalar(select(a.Batch.attempts).where(a.Batch.batch == a.PILOT)) == 1
         db.get(a.Batch, a.CONTROL).state = "paused"
     assert a.run_next()["status"] == "inactive"
+
+
+def test_resume_only_exact_amount_failure_once_without_provider(pilot, monkeypatch):
+    sessions, raw = pilot
+    raw["daily"][0]["amount"] = 1645152.04392
+    issue = {"reason": "invalid_number", "detail": {"field": "amount"}}
+    with sessions.begin() as db:
+        j = db.get(a.Batch, a.PILOT)
+        a.freeze(j, raw, datetime.now(UTC))
+        frozen = j.sha256
+        j.state, j.attempts = "held", 1
+        j.receipt = {"reason": "invalid_number", "detail": {"field": "vol"}}
+        db.get(a.Batch, a.CONTROL).state = "active"
+    monkeypatch.setattr(a, "fetch", lambda *args: pytest.fail("attempted network"))
+    assert a.run_next(resume_amount=a.PILOT)["status"] == "not_eligible"
+    with sessions.begin() as db:
+        db.get(a.Batch, a.PILOT).receipt = issue
+    assert a.run_next(resume_amount="missing")["status"] == "not_eligible"
+    assert a.run_next(resume_amount=a.PILOT)["status"] == "done"
+    assert a.run_next(resume_amount=a.PILOT)["status"] == "not_eligible"
+    with sessions() as db:
+        j = db.get(a.Batch, a.PILOT)
+        assert j.sha256 == frozen and j.attempts == 2
+        assert j.receipt["resumed_from"] == issue
+        assert j.receipt["prices"]["rounded_amount_days"] == 1
+        assert db.get(a.Batch, a.CONTROL).receipt["runs"] == 1
