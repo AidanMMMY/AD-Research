@@ -247,7 +247,7 @@ def _article_to_dict(
                   or (article.summary_zh and not has_summary)):
         why = "stale_analysis"
     quality = None if compact else classify(article)
-    invalid = quality in HELD or quality in ("title_echo", "truncated")
+    invalid = quality in HELD or quality in ("title_echo", "truncated", "ranking_tail")
     engagement = {k: v for k, v in meta.items() if k not in BINDINGS}
     if isinstance(engagement,dict) and "reading_check" in engagement:
         if not compact and not article.full_content:
@@ -317,7 +317,7 @@ def _article_to_dict(
         ),
         "full_content_fetched_at": (
             _iso_utc(article.full_content_fetched_at)
-            if article.ai_cleanup_status != "failed"
+            if article.ai_cleanup_status != "failed" and quality != "ranking_tail"
             else None
         ),
         # The reader can compare a previous excerpt translation to a newer original.
@@ -329,7 +329,7 @@ def _article_to_dict(
         # The frontend uses ``ai_cleanup_status`` to render the
         # "AI didn't work" alert bar on the detail page.
         "ai_cleaned_at": _iso_utc(article.ai_cleaned_at),
-        "ai_cleanup_status": article.ai_cleanup_status,
+        "ai_cleanup_status": "failed" if quality == "ranking_tail" else article.ai_cleanup_status,
     }
 
 

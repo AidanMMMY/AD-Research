@@ -189,3 +189,26 @@ def test_people_dates_and_channel_failures(db_session):
     source_backlog.feed_failures(db_session, {}, result)
     assert {r["reason"] for r in result["feed_backlog"]} == {"unverified_time", "origin_network"}
     assert all(r["sample_id"] is None for r in result["feed_backlog"])
+
+
+def test_dated_rankings_block_old_analysis_even_with_a_matching_digest(db_session):
+    from app.services.news.reading_evidence import fingerprint
+
+    bad, good, other = (sample(i) for i in (301, 302, 303))
+    bad.source = good.source = "jiemian"
+    other.source = "another_publisher"
+    for row in (bad, other):
+        row.full_content += "\n\n热门排行January 01\n\n- 一条推荐\n- 另一条推荐"
+        token = fingerprint(row.full_content)
+        row.engagement["reading_check"]["sha256"] = token
+        row.engagement["rating_input_sha256"] = row.engagement["summary_input_sha256"] = token
+    good.full_content += "\n热门排行发生变化，以下为原文的数据。"
+    stamp(good, "fetch")
+    db_session.add_all([bad, good, other])
+    db_session.flush()
+    assert reason(bad) == "ranking_tail"
+    assert reason(other) is None and reason(good) is None
+    assert set(db_session.scalars(select(A.id).where(eligible(A)))) == {302, 303}
+    data = _article_to_dict(bad)
+    assert data["full_content"] is None and data["summary_zh"] is None
+    assert data["evidence_status"] == "lead_only" and data["importance"] is None

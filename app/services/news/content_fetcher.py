@@ -50,7 +50,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
-from app.services.news.acceptance import invalid_text, page_signals, preview, stamp
+from app.services.news.acceptance import invalid_text, page_signals, preview, ranking_start, stamp
 from app.services.news.public_paragraphs import explicit_access_limit, visible_paragraphs
 from app.services.news.source_reading import rejected_page
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -1131,6 +1131,7 @@ class ContentFetcher:
             not force
             and self._is_cache_fresh(article)
             and not invalid_text(article.full_content)
+            and not ranking_start(article.source, article.full_content)
             and not _looks_flattened(article.full_content)
         ):
             return FetchResult(
@@ -1320,6 +1321,22 @@ class ContentFetcher:
         cleaned = convert_article_text_fields(
             {"full_content": cleaned}, language=article.language
         )["full_content"]
+
+        if boundary := ranking_start(article.source, cleaned):
+            # Never validate a flash or a stored excerpt using the length of adjacent headlines.
+            prefix = cleaned[:boundary.start()].strip()
+            ref = (article.body or article.summary or "").strip()
+            if not prefix or (len(prefix) < 240 and not _is_confirmed_flash(prefix, ref)) or (
+                len(prefix) >= 240 and not re.search(r"[。！？.][”’）】]*$", prefix)
+            ):
+                self._record_attempt_outcome(article, succeeded=False)
+                if not article.full_content or ranking_start(article.source, article.full_content):
+                    article.ai_cleanup_status = "failed"
+                    article.ai_cleaned_at = datetime.now(tz=UTC)
+                    stamp(article, "fetch", "ranking_tail", prefix)
+                self.db.commit()
+                return FetchResult(False, None, False, error="剔除热门排行后未确认正文，请核对原文")
+            cleaned = prefix
 
         # A template or shorter publisher preview is not a flash. Preserve
         # any earlier body and do not queue another attempt for this page.

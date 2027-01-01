@@ -1136,3 +1136,20 @@ def test_extraction_does_not_claim_persistence_after_rollback(db_session, seeded
         result = ContentFetcher(db_session).fetch(seeded_article.id, force=True)
     assert result.success
     assert not result.persisted
+
+
+@pytest.mark.parametrize("long_form", [False, True])
+def test_jiemian_dated_rankings_are_never_the_body(db_session, long_form):
+    article = _seed_full_text_article(db_session)
+    article.source = "jiemian"
+    article.body = "一条与榜单无关的摘录。"
+    article.full_content = None
+    db_session.commit()
+    body = "某项指标更新。" if not long_form else "这是一段经过整理的消息。" * 26
+    markdown = body + "\n\n热门排行January 01\n\n" + "- 推荐列表中无关的其他新闻。\n" * 24
+    raw = _jina_structured(article.title, "2026-07-11 15:59", markdown)
+    with patch("app.services.news.content_fetcher.httpx.get", return_value=_fake_response(raw)):
+        result = ContentFetcher(db_session).fetch(article.id, force=True)
+    assert result.success == long_form
+    assert "热门排行" not in (article.full_content or "")
+    assert article.engagement["reading_check"]["result"] == ("page" if long_form else "ranking_tail")

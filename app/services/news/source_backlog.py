@@ -11,6 +11,7 @@ ACTIONS = {
     "origin_empty": "核对响应类型和来源维护状态",
     "origin_http_error": "核对来源地址与 HTTP 状态",
     "origin_network": "核对网络与超时回执",
+    "ranking_tail": "去掉界面新闻热门排行后核对原稿，短讯不作长文",
     "thin_or_junk": "抽查导语、正文容器及页面模板",
     "empty_extraction": "核对可见段落与解析器输出",
     "storage_clipped": "核对原件长度与入库上限",

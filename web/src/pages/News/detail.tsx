@@ -186,6 +186,7 @@ function Story({item}: {item: NewsArticle}) {
       {item.source === 'cn_nea' && <p className="story-original">来源为国家能源局网站 · <a href={item.url} target="_blank" rel="noreferrer">核对官方原文</a></p>}
       {item.source === 'hk_isd_zh' && <p className="story-original">来源为香港特别行政区政府新闻处 · <a href="https://data.gov.hk/sc-data/dataset/hk-isd-gnmis-gnmis/resource/70d46d9a-659e-4ee9-9e19-28b62e1e6882" target="_blank" rel="noreferrer">DATA.GOV.HK</a>，资料及知识产权归香港特区政府及有关机构所有。</p>}
       <EvidenceNote item={item}/>
+      {item.evidence_reason === 'ranking_tail' && <p role="note">这条资讯混入了网页的热门排行，暂时只展示来源线索。请查看原文核对。</p>}
       {!leadOnly(item) && paidOnly && <p role="note">来源为付费或会员栏目，平台未取得可用正文。已停止自动补抓，并从圆桌证据中排除。</p>}
       {!leadOnly(item) && noticeOnly && <p role="note">来源页面仅返回声明或访问提示，未取得可用正文。该片段已排除在圆桌证据之外，请从原文入口核对。</p>}
       {!leadOnly(item) && item.content_quality === 'truncated' && <p role="note">原文栏疑似截断，当前仅供查看来源线索。</p>}

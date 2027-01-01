@@ -8,7 +8,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
-from app.services.news.acceptance import CONTINUATION, VERSION, admitted, classify
+from app.services.news.acceptance import CONTINUATION, RANKING, VERSION, admitted, classify
 from app.services.news.translation_input import YONHAP_SOURCES
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
@@ -64,6 +64,7 @@ def reason(row):
             "origin_empty",
             "origin_http_error",
             "origin_network",
+            "ranking_tail",
             "thin_or_junk",
             "empty_extraction",
             "paid_wall",
@@ -114,6 +115,7 @@ def eligible(a):
         func.coalesce(signals["selected_tier"].as_string(), "") != "llm",
         func.coalesce(signals["http"].as_string().cast(String), "") != "206",
         ~a.full_content.regexp_match(CONTINUATION),
+        or_(a.source != "jiemian", ~a.full_content.regexp_match(RANKING)),
         check["sha256"].as_string() == _Digest(a.full_content),
     )
 

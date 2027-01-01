@@ -93,6 +93,16 @@ def direct(row, text):
     )
 
 
+# Identical Python and SQL boundaries. This is a dated list, not a mention of rankings.
+RANKING = r"(^|[\r\n])[ #\t]*热门排行[ \t]*[A-Za-z]{3,9}[ \t]+[0-9]{1,2}[ \t\r\n]+- "
+
+
+def ranking_start(source, body):
+    if source == "jiemian" and body and "热门排行" in body:
+        return re.search(RANKING, body)
+    return None
+
+
 def classify(row):
     meta = row.engagement if isinstance(row.engagement, dict) else {}
     if meta.get("reading_hold") in HELD:
@@ -108,6 +118,8 @@ def classify(row):
         if row.ai_cleanup_status == "failed":
             return "fetch_failed"
         return "excerpt_only" if (row.body or getattr(row, "summary", None) or "").strip() else "title_only"
+    if ranking_start(row.source, text):
+        return "ranking_tail"
     reason = invalid_text(text)
     if reason:
         return reason
