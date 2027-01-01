@@ -77,6 +77,13 @@ def direct(row, text):
         return False
     domain = DIRECT_HOSTS.get(row.source)
     named = domain and (host == domain or host.endswith("." + domain))
+    if row.source == "hk_isd_zh":
+        extra = meta.get("extra")
+        if not (host == "www.info.gov.hk" and isinstance(extra, dict)
+                and extra.get("verified_rss") == "https://www.info.gov.hk/gia/rss/general_zh.xml"
+                and extra.get("original_sha256") == hashlib.sha256(text.encode()).hexdigest()):
+            return False
+        named = True
     return (
         (named or meta.get("feed_text_kind") == "rss_encoded")
         and 600 <= len(text) < 8000

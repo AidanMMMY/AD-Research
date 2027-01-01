@@ -641,6 +641,7 @@ class TestNewsApi:
         # Kept in sync with ``_NEWS_SOURCES`` in app/api/v1/news.py.
         source_ids = {s["source"] for s in payload["sources"]}
         assert source_ids == {
+            "hk_isd_zh",
             "cninfo",
             "sina_finance",
             "wechat_zeping",

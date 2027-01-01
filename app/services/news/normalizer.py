@@ -207,7 +207,8 @@ class NewsNormalizer:
         # 文本原样通过。截断在转换之后做，避免把转换后的字符切半。
         converted = convert_article_text_fields(
             {"title": raw.title, "body": full_body},
-            language=language,
+            # Preserve the original open-data release for byte-level comparison.
+            language="original" if raw.source == "hk_isd_zh" else language,
         )
         title = (converted["title"] or raw.title)[:1000]
         full_body = converted["body"]

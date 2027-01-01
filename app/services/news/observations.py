@@ -10,6 +10,7 @@ from app.models.etl import ETLLog
 # ``app/core/scheduler.py``). Used to look up the latest ETL log row
 # for that job.
 SOURCE_TO_JOB: dict[str, str] = {
+    "hk_isd_zh": "news_isd_releases_30m",
     "cninfo": "news_cninfo_10m",
     "sina_finance": "news_sina_5m",
     "wechat_zeping": "news_wechat_zeping_15m",

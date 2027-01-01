@@ -1,0 +1,235 @@
+{
+  "天津日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.tianjinwe.com/tjrb/html/2027-01/01/node_1.htm?v=1",
+      "links": 3,
+      "url": "https://epaper.tianjinwe.com/tjrb/html/2027-01/01/content_143078_4167258.htm",
+      "state": "bounded",
+      "chars": 1299,
+      "paragraphs": 11,
+      "digest": "71dc95d131298aaac0c75c760ccfb92d3c54e67ab85939b44e76c2c7b30de7fc"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.tianjinwe.com/tjrb/html/2027-01/01/node_1.htm?v=1",
+      "links": 3,
+      "url": "https://epaper.tianjinwe.com/tjrb/html/2027-01/01/content_143078_4167258.htm",
+      "state": "bounded",
+      "chars": 1299,
+      "paragraphs": 11,
+      "digest": "71dc95d131298aaac0c75c760ccfb92d3c54e67ab85939b44e76c2c7b30de7fc"
+    }
+  },
+  "河北日报": {
+    "check": "连接失败"
+  },
+  "山西日报": {
+    "check": "访问规则 HTTP 301"
+  },
+  "内蒙古日报": {
+    "check": "访问规则 HTTP 301"
+  },
+  "辽宁日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.lnd.com.cn/lnrbepaper/pc/layout/202701/01/node_01.html",
+      "links": 8,
+      "url": "https://epaper.lnd.com.cn/lnrbepaper/pc/con/202701/01/content_349558.html",
+      "state": "thin"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.lnd.com.cn/lnrbepaper/pc/layout/202701/01/node_01.html",
+      "links": 8,
+      "url": "https://epaper.lnd.com.cn/lnrbepaper/pc/con/202701/01/content_349558.html",
+      "state": "thin"
+    }
+  },
+  "吉林日报": {
+    "check": "当期稿件有多段正文，版次回链待核",
+    "sample": "http://jlrbszb.dajilin.com/pc/paper/c/202701/01/content_1072111.html"
+  },
+  "黑龙江日报": {
+    "check": "抽查页仅见标题，正文待核",
+    "sample": "http://epaper.hljnews.cn/hljrb/pc/con/202701/01/content_300378.html"
+  },
+  "解放日报": {
+    "check": "入口 HTTP 302"
+  },
+  "新华日报": {
+    "check": "连接超时"
+  },
+  "安徽日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://szb.ahnews.com.cn/ahrb/layout/202701/01/node_01.html",
+      "links": 2,
+      "url": "https://szb.ahnews.com.cn/ahrb/content/202701/01/c1168115.html",
+      "state": "bounded",
+      "chars": 1848,
+      "paragraphs": 20,
+      "digest": "6dbf240bb504cf3e2aa115d44a7c033e10448ae8ff16a29824f4ac20824ad5e9"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://szb.ahnews.com.cn/ahrb/layout/202701/01/node_01.html",
+      "state": "network"
+    }
+  },
+  "福建日报": {
+    "check": "入口列出 2026-12-11，时效待核",
+    "sample": "https://fjrb.fjdaily.com/pc/col/"
+  },
+  "江西日报": {
+    "check": "访问规则 HTTP 301"
+  },
+  "大众日报": {
+    "check": "连接失败"
+  },
+  "河南日报": {
+    "check": "访问规则 HTTP 403"
+  },
+  "湖北日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.hubeidaily.net/pc/column/202701/01/node_01.html",
+      "links": 10,
+      "url": "https://epaper.hubeidaily.net/pc/content/202701/01/content_367037.html",
+      "state": "bounded",
+      "chars": 1305,
+      "paragraphs": 11,
+      "digest": "a212b28c08f5d8a17d6066f2af7a15e1a901ff6e2764b62754f9c2fce6550ff1"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.hubeidaily.net/pc/column/202701/01/node_01.html",
+      "state": "network"
+    }
+  },
+  "南方日报": {
+    "check": "访问规则 HTTP 302"
+  },
+  "广西日报": {
+    "check": "访问规则 HTTP 302"
+  },
+  "海南日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://news.hndaily.cn/html/2027-01/01/node_1.htm?v=1",
+      "links": 9,
+      "url": "https://news.hndaily.cn/html/2027-01/01/content_58464_20162352.htm",
+      "state": "thin"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://news.hndaily.cn/html/2027-01/01/node_1.htm?v=1",
+      "state": "access"
+    }
+  },
+  "四川日报": {
+    "check": "访问规则 HTTP 301"
+  },
+  "贵州日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://szb.eyesnews.cn/pad/layout/202701/01/node_01.html",
+      "links": 84,
+      "url": "https://szb.eyesnews.cn/pad/cont/202701/01/content_199523.html",
+      "state": "issue"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://szb.eyesnews.cn/pad/layout/202701/01/node_01.html",
+      "state": "network"
+    }
+  },
+  "云南日报": {
+    "check": "访问规则 HTTP 521"
+  },
+  "西藏日报": {
+    "check": "连接失败"
+  },
+  "陕西日报": {
+    "check": "访问规则 HTTP 301"
+  },
+  "甘肃日报": {
+    "check": "当期头版可定位，稿件模板待核",
+    "sample": "https://szb.gansudaily.com.cn/gsrb/pad/layout/202701/01/col01.html"
+  },
+  "宁夏日报": {
+    "check": "连接失败"
+  },
+  "新疆日报": {
+    "check": "入口可达，待核当期"
+  },
+  "青海日报": {
+    "check": "入口可达，待核当期"
+  },
+  "湖南日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.voc.com.cn/hnrb/html/2027-01/01/node_201.htm",
+      "links": 9,
+      "url": "https://epaper.voc.com.cn/hnrb/html/2027-01/01/content_1814881.htm?div=-1",
+      "state": "visibility"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.voc.com.cn/hnrb/html/2027-01/01/node_201.htm",
+      "links": 9,
+      "url": "https://epaper.voc.com.cn/hnrb/html/2027-01/01/content_1814881.htm?div=-1",
+      "state": "visibility"
+    }
+  },
+  "浙江日报": {
+    "check": "当期头版可定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://zjrb.zjol.com.cn/html/2027-01/01/node_18.htm",
+      "links": 5,
+      "url": "https://zjrb.zjol.com.cn/html/2027-01/01/content_3958966.htm?div=-1",
+      "state": "bounded",
+      "chars": 812,
+      "paragraphs": 4,
+      "digest": "c1f47375511b9a3edc8658c1fd14908248b756b8cf316c792c7a481fd99346c1"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://zjrb.zjol.com.cn/html/2027-01/01/node_18.htm",
+      "links": 5,
+      "url": "https://zjrb.zjol.com.cn/html/2027-01/01/content_3958966.htm?div=-1",
+      "state": "bounded",
+      "chars": 812,
+      "paragraphs": 4,
+      "digest": "c1f47375511b9a3edc8658c1fd14908248b756b8cf316c792c7a481fd99346c1"
+    }
+  },
+  "人民日报": {
+    "check": "当期头版可定位",
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://paper.people.com.cn/rmrb/pc/layout/202701/01/node_01.html",
+      "links": 4,
+      "url": "https://paper.people.com.cn/rmrb/pc/content/202701/01/content_30201509.html",
+      "state": "date_conflict"
+    }
+  },
+  "光明日报": {
+    "check": "当期头版可定位",
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.gmw.cn/gmrb/html/layout/202701/01/node_01.html",
+      "links": 5,
+      "url": "https://epaper.gmw.cn/gmrb/html/content/202701/01/content_34441.html",
+      "state": "title"
+    }
+  }
+}
