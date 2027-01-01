@@ -37,7 +37,11 @@ def mark_program_notes(row) -> bool:
 
 def eligible_for_page_fetch():
     """A known unusable page must not displace fresh articles on every drain."""
-    return NewsArticle.engagement["feed_only_reason"].as_string().is_(None)
+    from sqlalchemy import func
+
+    return NewsArticle.engagement["feed_only_reason"].as_string().is_(None) & (
+        func.coalesce(NewsArticle.engagement["reading_check"]["result"].as_string(), "") != "wire_line"
+    )
 
 
 def rejected_page(article, text: str) -> str | None:

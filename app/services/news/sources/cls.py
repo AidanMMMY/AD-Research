@@ -151,11 +151,22 @@ class ClsCrawler(BaseCrawler):
         if not title:
             return None
 
+        valid_time = True
         try:
             published_at = datetime.fromtimestamp(int(item.get("ctime", 0)), tz=UTC)
-        except (TypeError, ValueError, OSError):
+        except (TypeError, ValueError, OSError, OverflowError):
+            valid_time = False
             published_at = datetime.now(tz=UTC)
 
+        # Preserve whether the feed supplied the complete dispatch, only a teaser,
+        # or a standalone headline. Never infer this later from text length.
+        payload = "content" if content_text else "brief" if brief else "title"
+        if (not valid_time or not item.get("ctime") or content_html and not content_text
+                or re.search(r"<(?:img|video|audio|iframe|table)\b", content_html or "", re.I)
+                or any(item.get(k) for k in ("is_vip", "is_pay", "has_more", "content_more",
+                                              "images", "attachments", "video"))
+                or brief and content_text and len(brief) > len(content_text)):
+            payload = "uncertain"
         return RawArticle(
             source=self.source_name,
             source_id=str(item_id),
@@ -167,5 +178,5 @@ class ClsCrawler(BaseCrawler):
             published_at=published_at,
             language=self.language,
             market=self.market,
-            extra={"cls_type": item.get("type")},
+            extra={"cls_type": item.get("type"), "cls_payload": payload},
         )

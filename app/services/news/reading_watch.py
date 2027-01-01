@@ -71,6 +71,8 @@ def inspect_rows(db, previous):
             load_only(
                 A.id,
                 A.source,
+                A.source_id,
+                A.published_at,
                 A.engagement,
                 A.title,
                 A.body,
@@ -105,7 +107,7 @@ def inspect_rows(db, previous):
             code = "duplicate"
         counts[code] += 1
         totals[row.source] += 1
-        if code in {"page", "source_text", "flash", "duplicate", "link_only"}:
+        if code in {"page", "source_text", "flash", "wire_line", "duplicate", "link_only"}:
             continue
         failures[row.source][code] += 1
         if code in acceptance.HELD:

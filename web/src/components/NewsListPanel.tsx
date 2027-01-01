@@ -104,6 +104,7 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
                       {formatRelative(a.published_at)}
                     </span>
                   </Tooltip>
+                  {a.evidence_status === 'flash' && <span className="news-list-panel__meta-text">快讯</span>}
                   {lead ? <span className="news-list-panel__meta-text">仅线索 · {leadReason(a)}</span> : a.importance && (
                     <span className="news-list-panel__importance">
                       {Array.from({ length: 5 }).map((_, i) => (

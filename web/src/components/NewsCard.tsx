@@ -530,6 +530,7 @@ export default function NewsCard({
         <Tooltip title={formatDateTimeSeconds(article.published_at)}>
           <span>{formatRelative(article.published_at)}</span>
         </Tooltip>
+        {article.evidence_status === 'flash' && <span>快讯</span>}
         {lead ? <span>仅线索 · {leadReason(article)}</span> : <ImportanceStars level={article.importance} />}
         {/* 收藏（稍后读）按钮——只在知识库语境渲染（showBookmark）。
             已收藏用实心高亮；点击 stopPropagation 避免触发卡片打开。 */}

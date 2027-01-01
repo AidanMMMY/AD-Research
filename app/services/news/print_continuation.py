@@ -140,7 +140,14 @@ def _append(lines, incoming):
     lines.extend(incoming)
 
 
-def join_issue(issue: date, title: str, first: int, read: Callable[[str], bytes]) -> Joined:
+def join_issue(
+    issue: date,
+    title: str,
+    first: int,
+    read: Callable[[str], bytes],
+    *,
+    allow_standalone: bool = False,
+) -> Joined:
     """Resolve one named article via an authorized read callback, never guessing URLs."""
     _require(title and title == title.strip() and 1 <= first <= 99, "input")
     prefix = f"{ROOT}{issue:%Y/%m/%d}/"
@@ -197,7 +204,7 @@ def join_issue(issue: date, title: str, first: int, read: Callable[[str], bytes]
         _append(lines, part)
         sections.append(dict(meta, page=page, listing=prefix + listing, article=prefix + article))
         previous, number = number, onward
-    _require(len(sections) >= 2, "not_split")
+    _require(allow_standalone or len(sections) >= 2, "not_split")
     _require(
         sum(len(p.text) for p in lines) >= 240 and lines[-1].text.endswith(("。", "！", "？")),
         "truncated",

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client
 from app.models.etl import ETLLog
+from app.services.news import press_discovery
 from app.services.news._model_loader import NewsArticle as A
 from app.services.news.press_sampling import PAPERS, PublicReader, sample
 from app.services.news.scheduler_jobs import _record_etl, _write_to_db
@@ -79,6 +80,10 @@ def poll_isd():
 
 
 def _probe(name, today):
+    if name in press_discovery.ROOTS:
+        return press_discovery.check(
+            name, today, PublicReader(press_discovery.ROOTS[name], get_redis_client())
+        )
     # Read the index only once. A second story is allowed for content issues only.
     read = lru_cache(maxsize=3)(PublicReader(PAPERS[name][0], get_redis_client()))
     first = sample(name, today, read=read)
@@ -106,7 +111,7 @@ def poll_papers():
             for name, result in (data or {}).get("press", {}).items()
             if result.get("issue") == today.isoformat()
         }
-    todo = [name for name in PAPERS if name not in done][:2]
+    todo = [name for name in (*PAPERS, *press_discovery.ROOTS) if name not in done][:2]
     if not todo:
         return {"skipped": True, "skip_reason": "issue_checked"}
     receipts = {name: _probe(name, today) for name in todo}

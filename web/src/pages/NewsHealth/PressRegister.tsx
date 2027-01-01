@@ -4,16 +4,16 @@ import { Link } from 'react-router-dom';
 import client from '@/api/client';
 import { formatDateTime } from '@/utils/datetime';
 
-type Sample = {first?: Sample; credit?: string; state: string; issue: string; chars?: number; paragraphs?: number; url?: string; front: string};
+type Sample = {first?: Sample; article_date?: string; parts?: number; credit?: string; state: string; issue: string; chars?: number; paragraphs?: number; url?: string; front: string};
 type Entry = {
   name: string; kind: string; province?: string; owner?: string; page?: number;
   check?: string; local?: Sample; server?: Sample; repeated?: boolean;
-  party?: boolean; review?: string; sample?: string;
+  party?: boolean; scheduled?: boolean; review?: string; sample?: string;
 };
 type Registry = {
   at: string; date: string; pdf: string; partyDirectory: string;
   entries: Entry[];
-  channels: Record<string, {source: string; seen: number; accepted: number; missing: number; short: number; days?: number}[]>;
+  channels: Record<string, {source: string; seen: number; accepted: number; missing: number; short: number; single?: number; days?: number}[]>;
 };
 
 const states: Record<string, string> = {
@@ -28,7 +28,7 @@ const states: Record<string, string> = {
 };
 
 function SampleResult({result, origin}: {result: Sample; origin: string}) {
-  return <div>{result.first && <SampleResult result={result.first} origin={origin+'首抽'} />}{origin}{result.first ? '补抽' : ''}{result.credit ? ' · '+result.credit : ''} · {result.issue} · {states[result.state] || '待核对'}
+  return <div>{result.first && <SampleResult result={result.first} origin={origin+'首抽'} />}{origin}{result.first ? '补抽' : ''}{result.credit ? ' · '+result.credit : ''} · {result.issue}{result.article_date && ` 抽查 · 稿件 ${result.article_date}`}{result.parts && result.parts > 1 && ` · 跨 ${result.parts} 版`} · {states[result.state] || '待核对'}
     {result.chars && ` · ${result.paragraphs} 段 ${result.chars} 字`}
     {' '}<a href={result.front} target="_blank" rel="noreferrer">版面</a>
     {result.url && <a href={result.url} target="_blank" rel="noreferrer">稿件</a>}
@@ -45,16 +45,17 @@ function Coverage({data}: {data: Registry}) {
   const channels = (e: Entry) => data.channels[e.name];
   const mapped = data.entries.filter(e => channels(e)?.length);
   const passing = mapped.filter(e => channels(e).some(c => c.accepted > 0));
+  const wires = mapped.filter(e => channels(e).some(c => c.short || c.single));
   const frequent = (e: Entry) => channels(e)?.some(c => (c.days ?? 0) >= 5);
   const entries = data.entries.filter(e =>
     (!province || e.province === province) &&
-    (!kind || (kind === '省级党报' ? e.party : kind === '有合格正文' ? passing.includes(e) : kind === '高频达标' ? frequent(e) : kind === '已映射栏目' ? channels(e) : kind === '按日抽查' ? e.server : kind === '已抽查' ? e.check || e.review && e.review !== 'directory_only' && e.review !== 'duplicate' : kind === e.kind)) &&
+    (!kind || (kind === '省级党报' ? e.party : kind === '有合格正文' ? passing.includes(e) : kind === '有快讯' ? wires.includes(e) : kind === '高频达标' ? frequent(e) : kind === '已映射栏目' ? channels(e) : kind === '按日抽查' ? e.scheduled ?? !!e.server : kind === '已抽查' ? e.check || e.review && e.review !== 'directory_only' && e.review !== 'duplicate' : kind === e.kind)) &&
     [e.name, e.owner, e.province].some(s => s?.includes(text.trim()))
   );
   return <>
     <p>按 {data.date} 稿源名单和省级党报目录查漏。网站、报纸、政务平台分别列示，可能同源。目录记录不代表已采集、已授权或独立信源。</p>
-    <p><strong>已映射 {mapped.length} 项 · 有合格正文 {passing.length} 项 · 高频达标 {passing.filter(frequent).length} 项</strong></p>
-    <p>按近 168 小时发稿显示「合格正文 / 去重收录」，快讯单列。高频达标指同一渠道近 7 个北京时间自然日（含今天）至少 5 天入库过目前验收合格的正文。低频发布另看刊期。旧稿缺回执、未映射均待核。统计于 {formatDateTime(data.at)}。</p>
+    <p><strong>已映射 {mapped.length} 项 · 有合格正文 {passing.length} 项 · 有快讯 {wires.length} 项 · 长文高频达标 {passing.filter(frequent).length} 项</strong></p>
+    <p>按近 168 小时发稿显示「合格正文 / 去重收录」，快讯单列，含原本只有一句话的电报，不因没有长文判为失败。长文高频达标指同一渠道近 7 个北京时间自然日（含今天）至少 5 天入库过目前验收合格的正文。低频发布另看刊期。旧稿缺回执、未映射均待核。统计于 {formatDateTime(data.at)}。</p>
     {data.channels['香港特区政府新闻公报']?.map(c => <p key={c.source}>
       名单外公开数据 · <Link to={'/news?source='+c.source}>香港特区政府新闻公报 · {c.accepted} / {c.seen}</Link>
     </p>)}
@@ -63,14 +64,14 @@ function Coverage({data}: {data: Registry}) {
         onChange={e => { setText(e.target.value); setLimit(10); }} />
       <select aria-label="稿源层级与类型" value={kind} onChange={e => { setKind(e.target.value); setLimit(10); }}>
         <option value="">全部类型</option>
-        {['省级党报','有合格正文','高频达标','已映射栏目','已抽查','按日抽查',...kinds].map(k => <option key={k}>{k}</option>)}
+        {['省级党报','有合格正文','有快讯','高频达标','已映射栏目','已抽查','按日抽查',...kinds].map(k => <option key={k}>{k}</option>)}
       </select>
       <select aria-label="稿源地区" value={province} onChange={e => { setProvince(e.target.value); setLimit(10); }}>
         <option value="">全部地区</option>{provinces.map(p => <option key={p}>{p}</option>)}
       </select>
       <span aria-live="polite">{entries.length} 条记录</span>
     </div>
-    {entries.some(e => e.check) && <p>入口初查于 2027-01-01。按日抽查每报每期选一篇，遇短稿、转版等最多补抽一篇。抽查只核对版面与正文结构，不计入正文入库。不同报纸可能转载同一篇稿件。</p>}
+    {entries.some(e => e.check || e.scheduled || e.server) && <p>按日抽查每个入口选一篇，遇短稿、转版等最多补抽一篇。抽查只核对版面与正文结构，不计入正文入库。不同报纸可能转载同一篇稿件。</p>}
     <ul>
       {entries.slice(0, limit).map(e => <li key={[e.kind,e.name,e.province,e.owner].join('/')}>
         <div><strong>{e.name}</strong> · {e.party ? '省级党报' : e.kind} {e.province || e.owner}
@@ -78,9 +79,10 @@ function Coverage({data}: {data: Registry}) {
             target="_blank" rel="noreferrer">{e.page ? '名单第 ' + e.page + ' 页' : e.party ? '仅见党报目录' : '地方补充样本'}</a>
         </div>
         <div>{channels(e)?.map(c =>
-          <Link key={c.source} to={'/news?source=' + c.source}>{c.source.startsWith('wechat_') ? '同名公众号 · ' : ''}{c.source} · {c.accepted} / {c.seen}{c.days != null && ` · 合格入库 ${c.days} 天`}{c.missing > 0 && ` · 缺回执 ${c.missing}`}{c.short > 0 && ` · 快讯标记 ${c.short}`}</Link>
+          <Link key={c.source} to={'/news?source=' + c.source}>{c.source.startsWith('wechat_') ? '同名公众号 · ' : ''}{c.source} · {c.accepted} / {c.seen}{c.days != null && ` · 合格入库 ${c.days} 天`}{c.missing > 0 && ` · 缺回执 ${c.missing}`}{c.short > 0 && ` · 已核快讯 ${c.short}`}{!!c.single && ` · 另有单句电报 ${c.single}（含历史识别）`}</Link>
         ) ?? (e.check || states[e.review ?? ''] || '待核对入口与正文')}
         {e.page && e.sample && e.sample !== e.server?.url && <> · <a href={e.sample} target="_blank" rel="noreferrer">原版样本</a></>}
+        {e.scheduled && !e.server && <div>已排入按日抽查，待首轮回执</div>}
         {e.local && <SampleResult origin="本地抽样" result={e.local}/>}
         {e.server && <SampleResult origin="服务器" result={e.server}/>}
         {e.repeated && <small>与其他抽样正文相同</small>}</div>

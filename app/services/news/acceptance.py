@@ -111,6 +111,10 @@ def classify(row):
         return "vip_preview"
     if row.source in LINK_ONLY_SOURCES:
         return "link_only"
+    from app.services.news.wire_line import single_dispatch
+
+    if single_dispatch(row):
+        return "wire_line"
     text = (row.full_content or "").strip()
     if not text:
         if meta.get("feed_only_reason"):
@@ -133,6 +137,9 @@ def classify(row):
         return "truncated"
     if row.full_content_fetched_at and row.ai_cleanup_status == "cleaned":
         return "page" if len(text) >= 240 else "flash"
+    extra = meta.get("extra")
+    if row.source == "cls" and isinstance(extra, dict) and extra.get("cls_payload") in ("brief","uncertain"):
+        return "excerpt_only"
     if row.source in {"cls", "wallstreetcn"} and (row.body or "").strip() == text:
         return "flash"
     if direct(row, text):
@@ -147,6 +154,8 @@ def stamp(row, stage, reason=None, candidate=None):
     prev = prev if isinstance(prev, dict) else {}
     code = reason or classify(row)
     text = (candidate if candidate is not None else row.full_content) or ""
+    if code == "wire_line":
+        text = row.title
     now = datetime.now(UTC).isoformat(timespec="seconds")
     result = {
         "v": VERSION,
@@ -160,7 +169,7 @@ def stamp(row, stage, reason=None, candidate=None):
         result["ai_restricted"] = True
     if text:
         result["sha256"] = hashlib.sha256(text.encode()).hexdigest()
-    if code not in ("page", "source_text", "flash"):
+    if code not in ("page", "source_text", "flash", "wire_line"):
         result.update(last_failure=code, failed_at=now)
     elif prev.get("last_failure"):
         result.update(last_failure=prev["last_failure"], failed_at=prev.get("failed_at"))

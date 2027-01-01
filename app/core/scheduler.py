@@ -2972,8 +2972,8 @@ def init_scheduler():
             max_instances=1, coalesce=True, misfire_grace_time=60,
         )
         scheduler.add_job(
-            poll_papers, trigger=CronTrigger(hour="7,9,10,12,14,16,17", minute=37, second=24, timezone="Asia/Shanghai"),
-            id=PRESS_JOB, name="中央与省级党报当期抽查", replace_existing=True,
+            poll_papers, trigger=CronTrigger(hour="7,9,10,12,14,16,17,18,20", minute=37, second=24, timezone="Asia/Shanghai"),
+            id=PRESS_JOB, name="中央、地方媒体与党报当期抽查", replace_existing=True,
             max_instances=1, coalesce=True, misfire_grace_time=120,
         )
         scheduler.add_job(

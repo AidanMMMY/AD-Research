@@ -682,7 +682,7 @@ export default function NewsFeed() {
                   <article className="wire-item" data-expanded={open} id={'headline-' + a.id}>
                     <div className="wire-time">
                       <time dateTime={a.published_at}>{formatDateTime(a.published_at,'HH:mm','—')}</time>
-                      <span data-important={!lead && (a.importance ?? 0) >= 4}>{lead ? '仅线索' : a.importance ? '重要度 '+a.importance : a.evidence_reason === 'stale_analysis' ? '待复核' : '未评级'}</span>
+                      <span data-important={!lead && (a.importance ?? 0) >= 4}>{lead ? '仅线索' : a.evidence_status === 'flash' && !a.importance ? '快讯' : a.importance ? '重要度 '+a.importance : a.evidence_reason === 'stale_analysis' ? '待复核' : '未评级'}</span>
                     </div>
                     <div>
                       <button type="button" className="wire-head" {...reader.trigger(a.id)}
@@ -694,6 +694,7 @@ export default function NewsFeed() {
                       <RelatedHeadlines item={a} others={groups.get(a.id)} />
                       {!lead && a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
                       <div className="wire-meta">
+                        {a.evidence_status === 'flash' && a.importance && <span>快讯</span>}
                         {lead && !a.link_only && !open && <span>{leadReason(a)}</span>}
                         <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
                         {a.source.startsWith('global_medium_') ? <span>作者观点 · {a.author || '未署名'}</span> : a.link_only ? '行业与媒体原文索引' : !isWorldView(market) && MARKET_BADGE[a.market]?.label}

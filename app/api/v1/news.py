@@ -207,7 +207,7 @@ def _iso_utc(value: datetime | None) -> str | None:
 def _article_to_dict(
     article: NewsArticle,
     symbols: list[str] | list[dict[str, Any]] | None = None,
-    *, compact: bool = False, checked: bool | None = None,
+    *, compact: bool = False, checked: bool | None = None, wire_line: bool = False,
 ) -> dict:
     """Render a :class:`NewsArticle` row as a JSON-safe dict.
 
@@ -247,6 +247,9 @@ def _article_to_dict(
                   or (article.summary_zh and not has_summary)):
         why = "stale_analysis"
     quality = None if compact else classify(article)
+    wire_line = wire_line if compact else quality == "wire_line" and article.duplicate_of is None
+    if wire_line:
+        quality = "wire_line"
     invalid = quality in HELD or quality in ("title_echo", "truncated", "ranking_tail")
     engagement = {k: v for k, v in meta.items() if k not in BINDINGS}
     if isinstance(engagement,dict) and "reading_check" in engagement:
@@ -302,8 +305,8 @@ def _article_to_dict(
         "duplicate_of":article.duplicate_of,
         "engagement": engagement,
         "content_quality": quality,
-        "evidence_status": "lead_only" if not valid else ("flash" if check["result"] == "flash" else "article"),
-        "evidence_reason": why,
+        "evidence_status": "flash" if wire_line else "lead_only" if not valid else ("flash" if check["result"] == "flash" else "article"),
+        "evidence_reason": None if wire_line else why,
         "sentiment_score": article.sentiment_score if has_rating else None,
         "sentiment_label": article.sentiment_label if has_rating else None,
         "symbols": normalized_symbols,
@@ -381,7 +384,11 @@ def _page_items(db, rows, compact):
     good = set(db.scalars(select(NewsArticle.id).where(
         NewsArticle.id.in_([r.id for r in rows]), eligible(NewsArticle)
     ))) if rows and compact else set()
-    return [_article_to_dict(r, links.get(r.id, []), compact=compact,
+    from app.services.news.wire_line import matching_ids
+
+    wires = [r.id for r in rows if r.source == "cls"] if compact else []
+    singles = matching_ids(db, NewsArticle, NewsArticle.id.in_(wires)) if wires else set()
+    return [_article_to_dict(r, links.get(r.id, []), compact=compact, wire_line=r.id in singles,
                              checked=r.id in good if compact else None) for r in rows]
 
 
@@ -1709,6 +1716,10 @@ def fetch_article_content(
 
     if article.source in LINK_ONLY_SOURCES:
         raise HTTPException(status_code=409, detail="仅收录标题与出处，请到来源网站阅读。")
+    from app.services.news.wire_line import single_dispatch
+
+    if single_dispatch(article):
+        return {"success": True, "cached": True, "content": article.title, "error": None}
     fetcher = ContentFetcher(db)
     result = fetcher.fetch(article_id)
 

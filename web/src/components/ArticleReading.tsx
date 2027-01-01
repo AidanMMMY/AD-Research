@@ -74,6 +74,9 @@ export function ArticleReading({item, pending = false, actions, preview = 0, hid
     {item.source.startsWith('global_voices_') && <> · Global Voices <a target="_blank" rel="noopener noreferrer" href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></>}
     {item.source.startsWith('global_pressenza_') && <> · <a target="_blank" rel="noopener noreferrer" href="https://www.pressenza.com/it/informazioni/">Pressenza 授权说明</a></>}
   </p>;
+  if (item.evidence_status === 'flash' && item.content_quality === 'wire_line') {
+    return <div className="story-reading"><p className="story-evidence">单句快讯 · 上方已显示收录的整句电报，未见另附长文。</p></div>;
+  }
   const language = (item.language || '').toLowerCase();
   const foreign = !!language && !/^(zh|cn)(-|$)/.test(language);
   const translated = !!translation && (!original || !preferOriginal);

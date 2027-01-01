@@ -9,6 +9,8 @@ from sqlalchemy import func, select, text
 
 from app.models.etl import ETLLog
 from app.services.news._model_loader import NewsArticle as A
+from app.services.news.press_discovery import ROOTS
+from app.services.news.press_sampling import PAPERS
 from app.services.news.reading_evidence import ARTICLES, eligible
 
 MAPPING = {
@@ -55,7 +57,7 @@ def _reviewed(db, now):
             ETLLog.job_name == "news_provincial_probe", ETLLog.end_time >= now - timedelta(days=7)
         )
         .order_by(ETLLog.end_time.desc())
-        .limit(42)
+        .limit(64)
     ):
         for name, check in (data or {}).get("press", {}).items():
             latest.setdefault(name, check)
@@ -66,6 +68,9 @@ def _reviewed(db, now):
         name = entry["name"]
         if (entry.get("party") or entry["kind"] == "中央新闻单位") and name in _checks():
             entry.update(_checks()[name])
+        if name in ROOTS or name in PAPERS:
+            entry["scheduled"] = True
+        if name in ROOTS or (entry.get("party") or entry["kind"] == "中央新闻单位"):
             if name in latest:
                 entry["server"] = latest[name]
             check = entry.get("server") or {}
@@ -82,7 +87,8 @@ def snapshot(db):
     end = now.replace(tzinfo=None)
     codes = [c for channels in MAPPING.values() for c in channels]
     kind = A.engagement["reading_check"]["result"].as_string()
-    passed = eligible(A) & kind.in_(ARTICLES)
+    verified = eligible(A)
+    passed = verified & kind.in_(ARTICLES)
     # The reporting day is the original ingestion day, not today's re-check date.
     day = (
         func.date(A.fetched_at, "+8 hours")
@@ -97,7 +103,7 @@ def snapshot(db):
             func.count(A.id),
             func.count(A.id).filter(passed),
             func.count(A.id).filter(kind.is_(None)),
-            func.count(A.id).filter(kind == "flash"),
+            func.count(A.id).filter((kind == "flash") & verified),
         )
         .where(
             A.published_at >= end - timedelta(days=7),
@@ -123,6 +129,17 @@ def snapshot(db):
             record[key] += value
         if accepted and fetched and str(fetched) >= first.isoformat():
             record["days"] += 1
+    from app.services.news.wire_line import matching_ids
+
+    counts["cls"]["single"] = len(
+        matching_ids(
+            db,
+            A,
+            A.published_at >= end - timedelta(days=7),
+            A.published_at < end,
+            A.fetched_at <= end,
+        )
+    )
     return {
         **directory(),
         "entries": _reviewed(db, now),
