@@ -55,15 +55,18 @@ class PublicReader:
         self.last = 0
         self.rules = None
 
+    def _request(self, url):
+        return requests.get(
+            url, timeout=(7, 9), headers={"User-Agent": UA}, stream=True, allow_redirects=False
+        )
+
     def _get(self, url, policy=False):
         time.sleep(max(0, self.last + 5 - time.monotonic()))
         if self.state is not None and self.state.exists(self.key):
             raise Hold("cooldown")
         started = time.monotonic()
         try:
-            with requests.get(
-                url, timeout=(7, 9), headers={"User-Agent": UA}, stream=True, allow_redirects=False
-            ) as res:
+            with self._request(url) as res:
                 if policy and res.status_code == 404:
                     return b""
                 if res.status_code in (401, 403, 429, 451, 503) or "Retry-After" in res.headers:

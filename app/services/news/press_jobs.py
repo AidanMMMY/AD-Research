@@ -1,6 +1,7 @@
 """Low-frequency public checks, disjoint article and sampling receipts."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -8,9 +9,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.core.database import SessionLocal
-from app.core.redis_client import get_redis_client
+from app.core.redis_client import get_redis_client, redis_lock
 from app.models.etl import ETLLog
-from app.services.news import press_discovery
+from app.services.news import press_discovery, press_queue
 from app.services.news._model_loader import NewsArticle as A
 from app.services.news.press_sampling import PAPERS, PublicReader, sample
 from app.services.news.scheduler_jobs import _record_etl, _write_to_db
@@ -159,3 +160,41 @@ def poll_nea():
         if k not in {"existing", "deferred", "candidates", "checked", "held"}
     )
     return {"press": stats, "fetched": len(rows), "written": written, "problems": errors}
+
+
+@_record_etl(press_queue.JOB, fail_soft=True)
+def _run_intake():
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        todo = press_queue.pending(press_queue.receipts(db, now), now)
+    if not todo:
+        return {"skipped": True, "skip_reason": "no_due_targets"}
+
+    state = get_redis_client()
+    today = now.astimezone(SH).date()
+
+    def probe(name):
+        front = press_queue.targets()[name][0]
+        return press_queue.check(name, today, press_queue.DirectoryReader(front, state))
+
+    with ThreadPoolExecutor(
+        max_workers=press_queue.WORKERS, thread_name_prefix="press-check"
+    ) as executor:
+        results = dict(zip(todo, executor.map(probe, todo), strict=True))
+    errors = sum(r["state"] in {"check_error", "unsafe"} for r in results.values())
+    return {
+        "press": results,
+        "written": 0,
+        "fetched": sum(bool(r.get("opened")) for r in results.values()),
+        "problems": errors,
+    }
+
+
+def poll_intake():
+    if os.getenv("NEWS_PROVINCIAL_PROBE") == "0" or os.getenv("NEWS_PRESS_INTAKE") == "0":
+        return {"skipped": True, "skip_reason": "disabled"}
+    # Lock until the ETL receipt is committed, including manual and scheduled overlap.
+    with redis_lock(press_queue.JOB, expire_seconds=900) as acquired:
+        if not acquired:
+            return {"skipped": True, "skip_reason": "busy"}
+        return _run_intake()

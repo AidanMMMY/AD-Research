@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlalchemy import func, select, text
 
 from app.models.etl import ETLLog
+from app.services.news import press_queue
 from app.services.news._model_loader import NewsArticle as A
 from app.services.news.press_discovery import ROOTS
 from app.services.news.press_sampling import PAPERS
@@ -61,11 +62,17 @@ def _reviewed(db, now):
     ):
         for name, check in (data or {}).get("press", {}).items():
             latest.setdefault(name, check)
+    intake = press_queue.receipts(db, now)
     entries = []
     digests = set()
     for original in directory()["entries"]:
         entry = original.copy()
         name = entry["name"]
+        if name in press_queue.targets():
+            front, source = press_queue.targets()[name]
+            entry["candidate"] = {"front": front, "source": source}
+            if name in intake:
+                entry["intake"] = intake[name]
         if (entry.get("party") or entry["kind"] == "中央新闻单位") and name in _checks():
             entry.update(_checks()[name])
         if name in ROOTS or name in PAPERS:

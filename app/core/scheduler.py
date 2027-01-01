@@ -2955,6 +2955,7 @@ def init_scheduler():
             ISD_JOB,
             NEA_JOB,
             PRESS_JOB,
+            poll_intake,
             poll_isd,
             poll_nea,
             poll_papers,
@@ -2970,6 +2971,13 @@ def init_scheduler():
             poll_isd, trigger=CronTrigger(minute="04,34", second=36, timezone="Asia/Shanghai"),
             id=ISD_JOB, name="香港特区政府新闻公报原文核对", replace_existing=True,
             max_instances=1, coalesce=True, misfire_grace_time=60,
+        )
+        from app.services.news.press_queue import JOB as PRESS_INTAKE_JOB
+
+        scheduler.add_job(
+            poll_intake, trigger=CronTrigger(minute="12,32,52", second=24, timezone="Asia/Shanghai"),
+            id=PRESS_INTAKE_JOB, name="全国稿源分站并行初核", replace_existing=True,
+            max_instances=1, coalesce=True, misfire_grace_time=90,
         )
         scheduler.add_job(
             poll_papers, trigger=CronTrigger(hour="7,9,10,12,14,16,17,18,20", minute=37, second=24, timezone="Asia/Shanghai"),
