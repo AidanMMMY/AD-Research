@@ -300,6 +300,7 @@ export const SOURCE_LABELS: Record<string, { emoji: string; label: string }> = {
   cls: { emoji: '⚡', label: '财联社' },
   wallstreetcn: { emoji: '📈', label: '华尔街见闻' },
   chinanews_finance: { emoji: '📰', label: '中新网财经' },
+  cn_nea: { emoji: '📰', label: '国家能源局' },
   hk_isd_zh: { emoji: '📰', label: '香港特区政府新闻公报' },
   xueqiu: { emoji: '📈', label: '雪球' },
   reddit: { emoji: '🦍', label: 'Reddit' },

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.models.etl import ETLLog
 from app.services.news._model_loader import NewsArticle as A
@@ -13,6 +13,15 @@ from app.services.news.reading_evidence import ARTICLES, eligible
 
 MAPPING = {
     "香港特区政府新闻公报": ("hk_isd_zh",),
+    "国家能源局": ("cn_nea",),
+    "国家统计局": ("stats_gov",),
+    "界面新闻": ("jiemian",),
+    "财联社": ("cls",),
+    "第一财经": ("wechat_yicai",),
+    "中国新闻周刊": ("wechat_xinwenzhoukan",),
+    "每日经济新闻": ("wechat_nbd",),
+    "南方周末": ("wechat_nanfangzhoumo",),
+    "南风窗杂志": ("wechat_nanfengchuang",),
     "人民网": ("cn_people_it", "cn_people_scitech", "cn_people_energy"),
     "新华网": ("xinhua_rss",),
     "中国新闻网": (
@@ -74,9 +83,17 @@ def snapshot(db):
     codes = [c for channels in MAPPING.values() for c in channels]
     kind = A.engagement["reading_check"]["result"].as_string()
     passed = eligible(A) & kind.in_(ARTICLES)
+    # The reporting day is the original ingestion day, not today's re-check date.
+    day = (
+        func.date(A.fetched_at, "+8 hours")
+        if db.get_bind().dialect.name == "sqlite"
+        else func.date(A.fetched_at + text("interval '8 hours'"))
+    )
+    first = (end + timedelta(hours=8)).date() - timedelta(days=6)
     query = (
         select(
             A.source,
+            day,
             func.count(A.id),
             func.count(A.id).filter(passed),
             func.count(A.id).filter(kind.is_(None)),
@@ -89,21 +106,26 @@ def snapshot(db):
             A.source.in_(codes),
             A.duplicate_of.is_(None),
         )
-        .group_by(A.source)
+        .group_by(A.source, day)
     )
     counts = {
-        code: {"seen": seen, "accepted": accepted, "missing": missing, "short": short}
-        for code, seen, accepted, missing, short in db.execute(query)
+        code: {"source": code, "seen": 0, "accepted": 0, "missing": 0, "short": 0, "days": 0}
+        for code in codes
     }
+    for code, fetched, seen, accepted, missing, short in db.execute(query):
+        record = counts[code]
+        for key, value in (
+            ("seen", seen),
+            ("accepted", accepted),
+            ("missing", missing),
+            ("short", short),
+        ):
+            record[key] += value
+        if accepted and fetched and str(fetched) >= first.isoformat():
+            record["days"] += 1
     return {
         **directory(),
         "entries": _reviewed(db, now),
         "at": now.isoformat(timespec="seconds"),
-        "channels": {
-            name: [
-                {"source": c, **counts.get(c, {"seen": 0, "accepted": 0, "missing": 0, "short": 0})}
-                for c in channels
-            ]
-            for name, channels in MAPPING.items()
-        },
+        "channels": {name: [counts[c] for c in channels] for name, channels in MAPPING.items()},
     }

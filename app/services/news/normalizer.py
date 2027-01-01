@@ -208,7 +208,7 @@ class NewsNormalizer:
         converted = convert_article_text_fields(
             {"title": raw.title, "body": full_body},
             # Preserve the original open-data release for byte-level comparison.
-            language="original" if raw.source == "hk_isd_zh" else language,
+            language="original" if raw.source in {"hk_isd_zh", "cn_nea"} else language,
         )
         title = (converted["title"] or raw.title)[:1000]
         full_body = converted["body"]
@@ -258,8 +258,24 @@ class NewsNormalizer:
                 k: v for k, v in article.engagement.items()
                 if k not in {"reading_check", "reading_hold", "reading_review", "rating_input_sha256", "summary_input_sha256"}
             }
+        if raw.source == "cn_nea":
+            from app.services.news.sources.nea import PATH, Release
+
+            if not (
+                isinstance(raw, Release) and PATH.fullmatch(raw.url)
+                and full_body and 240 <= len(full_body) < 10000
+                and raw.extra.get("original_sha256") == hashlib.sha256(full_body.encode()).hexdigest()
+            ):
+                raise ValueError("unverified NEA release")
+            article.full_content = full_body
+            article.full_content_fetched_at = datetime.now(UTC).replace(tzinfo=None)
+            article.ai_cleanup_status = "cleaned"
+            article._reading_signals = {"selected_tier": "official_html", "http": 200}
         failure = invalid_text(article.full_content or article.body)
-        stamp(article, "ingest", failure, article.full_content or article.body)
+        stamp(
+            article, "fetch" if raw.source == "cn_nea" else "ingest",
+            failure, article.full_content or article.body,
+        )
         if failure or article.engagement.get("reading_hold"):
             # Preserve native source fields and the receipt, never promote a notice.
             article.full_content = None

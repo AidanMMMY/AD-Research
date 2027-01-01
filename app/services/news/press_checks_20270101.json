@@ -29,7 +29,29 @@
     "check": "访问规则 HTTP 301"
   },
   "内蒙古日报": {
-    "check": "访问规则 HTTP 301"
+    "check": "头版入口已定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://szb.northnews.cn/nmgrb/html/2027-01/01/node_1.htm?v=1",
+      "links": 8,
+      "url": "https://szb.northnews.cn/nmgrb/html/2027-01/01/content_59500_293440.htm",
+      "credit": "本报评论员",
+      "state": "bounded",
+      "chars": 1041,
+      "paragraphs": 5,
+      "digest": "98622e762674fd9721277fc1ab2e7017be8d6a2cbc2406727b5a9feddf592cbe"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://szb.northnews.cn/nmgrb/html/2027-01/01/node_1.htm?v=1",
+      "links": 8,
+      "url": "https://szb.northnews.cn/nmgrb/html/2027-01/01/content_59500_293440.htm",
+      "credit": "本报评论员",
+      "state": "bounded",
+      "chars": 1041,
+      "paragraphs": 5,
+      "digest": "98622e762674fd9721277fc1ab2e7017be8d6a2cbc2406727b5a9feddf592cbe"
+    }
   },
   "辽宁日报": {
     "check": "当期头版可定位",
@@ -85,7 +107,22 @@
     "sample": "https://fjrb.fjdaily.com/pc/col/"
   },
   "江西日报": {
-    "check": "访问规则 HTTP 301"
+    "check": "头版入口已定位",
+    "local": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.jxxw.com.cn/html/2027-01/01/node_1.htm?v=1",
+      "links": 9,
+      "url": "https://epaper.jxxw.com.cn/html/2027-01/01/content_1_252649.htm",
+      "state": "bounded",
+      "chars": 1888,
+      "paragraphs": 16,
+      "digest": "d977a560ccc9c985c991645c40750b302ee38ffae8ff00ea73dc59a433199a55"
+    },
+    "server": {
+      "issue": "2027-01-01",
+      "front": "https://epaper.jxxw.com.cn/html/2027-01/01/node_1.htm?v=1",
+      "state": "network"
+    }
   },
   "大众日报": {
     "check": "连接失败"

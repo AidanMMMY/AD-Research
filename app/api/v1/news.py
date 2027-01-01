@@ -1232,6 +1232,7 @@ def _worker_status_row(db: Session, job_id: str, job_name: str) -> dict[str, Any
 # return 404.
 _NEWS_SOURCES: list[str] = [
     "hk_isd_zh",
+    "cn_nea",
     "cninfo",
     "sina_finance",
     "wechat_zeping",

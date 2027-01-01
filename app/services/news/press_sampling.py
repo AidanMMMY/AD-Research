@@ -17,6 +17,8 @@ UA = "AlloyResearch-SourceReview/1.0 (+https://www.alloyresearch.net)"
 NATIONAL = {"人民日报", "光明日报"}
 LEGACY = {"湖南日报": "node_201.htm", "浙江日报": "node_18.htm"}
 PAPERS = {
+    "江西日报": ("https://epaper.jxxw.com.cn/html/", "", "", "content_"),
+    "内蒙古日报": ("https://szb.northnews.cn/nmgrb/html/", "", "", "content_"),
     "人民日报": ("https://paper.people.com.cn/rmrb/pc/", "layout", "content", "content_"),
     "光明日报": ("https://epaper.gmw.cn/gmrb/html/", "layout", "content", "content_"),
     "湖南日报": ("https://epaper.voc.com.cn/hnrb/html/", "", "", "content_"),
@@ -114,7 +116,31 @@ def document(raw):
     return doc
 
 
-def sample(name, issue, read=None):
+def _paragraphs(name, body, raw):
+    """Accept implied paragraph endings only if both trees give exactly the same text."""
+    byline = ""
+    if name in {"江西日报", "内蒙古日报"}:
+        roots = BeautifulSoup(raw.decode("utf-8-sig", errors="replace"), "lxml").select(
+            "founder-content"
+        )
+        require(len(roots) == 1, "template")
+        parsed = roots[0]
+        require(not parsed.select("p p, img,video,table,iframe,script,style,[hidden]"), "mixed")
+        require(compact(parsed.get_text()) == compact(body.get_text()), "template")
+        if name == "内蒙古日报" and compact(parsed.get_text()).startswith("本报评论员"):
+            # The credit must be a separate text node before the first paragraph.
+            first = next((x for x in parsed.children if compact(x.get_text())), None)
+            if isinstance(first, str) and compact(first) == "本报评论员":
+                byline = "本报评论员"
+        body = parsed
+    paragraphs = [p.get_text(strip=True) for p in body.select("p") if p.get_text(strip=True)]
+    text = "".join(paragraphs)
+    require(len(paragraphs) >= 2 and 240 <= len(text) < 30000, "thin")
+    require(compact(byline + text) == compact(body.get_text()), "unmatched_text")
+    return paragraphs, text, byline
+
+
+def sample(name, issue, read=None, offset=0):
     """One first-page story per issue. Only keep location and audit measurements."""
     root, section, story, prefix = PAPERS[name]
     read = read or PublicReader(root)
@@ -142,7 +168,8 @@ def sample(name, issue, read=None):
                 links.setdefault(url, set()).add(heading)
         result["links"] = len(links)
         require(links, "no_stories")
-        url = list(links)[(issue.toordinal() % len(links))]
+        require(offset < len(links), "no_stories")
+        url = list(links)[((issue.toordinal() + offset) % len(links))]
         result["url"] = url
         require(len(links[url]) == 1, "ambiguous")
         title = next(iter(links[url]))
@@ -196,14 +223,9 @@ def sample(name, issue, read=None):
             ),
             "visibility",
         )
-        paragraphs = [p.get_text(strip=True) for p in body.select("p") if p.get_text(strip=True)]
-        text = "".join(paragraphs)
-        require(
-            len(paragraphs) >= 2
-            and 240 <= len(text) < 30000
-            and compact(text) == compact(body.get_text()),
-            "thin",
-        )
+        paragraphs, text, byline = _paragraphs(name, body, raw)
+        if byline:
+            result["credit"] = byline
         require(
             not invalid_text(text)
             and not re.search(CONTINUATION + "|未完待续|下续|续见|转第|下接|另见第|展开全文", text),

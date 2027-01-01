@@ -183,6 +183,7 @@ function Story({item}: {item: NewsArticle}) {
       <h1>{item.title_zh || item.title}</h1>
       {item.title_zh && item.title !== item.title_zh && <p className="story-original">原文标题：{item.title}</p>}
       <ArticleMeta item={item}/>
+      {item.source === 'cn_nea' && <p className="story-original">来源为国家能源局网站 · <a href={item.url} target="_blank" rel="noreferrer">核对官方原文</a></p>}
       {item.source === 'hk_isd_zh' && <p className="story-original">来源为香港特别行政区政府新闻处 · <a href="https://data.gov.hk/sc-data/dataset/hk-isd-gnmis-gnmis/resource/70d46d9a-659e-4ee9-9e19-28b62e1e6882" target="_blank" rel="noreferrer">DATA.GOV.HK</a>，资料及知识产权归香港特区政府及有关机构所有。</p>}
       <EvidenceNote item={item}/>
       {!leadOnly(item) && paidOnly && <p role="note">来源为付费或会员栏目，平台未取得可用正文。已停止自动补抓，并从圆桌证据中排除。</p>}

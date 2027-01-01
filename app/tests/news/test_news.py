@@ -642,6 +642,7 @@ class TestNewsApi:
         source_ids = {s["source"] for s in payload["sources"]}
         assert source_ids == {
             "hk_isd_zh",
+            "cn_nea",
             "cninfo",
             "sina_finance",
             "wechat_zeping",

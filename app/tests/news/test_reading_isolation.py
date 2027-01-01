@@ -151,6 +151,7 @@ def test_registry_does_not_turn_directory_entries_into_live_feeds(db_session):
     assert len([r for r in entries if r["name"] == "贺州新闻网"]) == 1
     assert info["channels"]["中国新闻网"][0] == {
         "source": "chinanews_finance",
+        "days": 1,
         "seen": 2,
         "accepted": 1,
         "short": 0,

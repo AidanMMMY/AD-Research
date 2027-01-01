@@ -2951,7 +2951,13 @@ def init_scheduler():
             max_instances=1,
             coalesce=True,
         )
-        from app.services.news.press_jobs import ISD_JOB, PRESS_JOB, poll_isd, poll_papers
+        from app.services.news.press_jobs import ISD_JOB, NEA_JOB, PRESS_JOB, poll_isd, poll_nea, poll_papers
+
+        scheduler.add_job(
+            poll_nea, trigger=CronTrigger(hour="*/2", minute=48, second=18, timezone="Asia/Shanghai"),
+            id=NEA_JOB, name="国家能源局官网原文核对", replace_existing=True,
+            max_instances=1, coalesce=True, misfire_grace_time=90,
+        )
 
         scheduler.add_job(
             poll_isd, trigger=CronTrigger(minute="04,34", second=36, timezone="Asia/Shanghai"),
@@ -2959,7 +2965,7 @@ def init_scheduler():
             max_instances=1, coalesce=True, misfire_grace_time=60,
         )
         scheduler.add_job(
-            poll_papers, trigger=CronTrigger(hour="7,10,12,14,17", minute=37, second=24, timezone="Asia/Shanghai"),
+            poll_papers, trigger=CronTrigger(hour="7,9,10,12,14,16,17", minute=37, second=24, timezone="Asia/Shanghai"),
             id=PRESS_JOB, name="中央与省级党报当期抽查", replace_existing=True,
             max_instances=1, coalesce=True, misfire_grace_time=120,
         )

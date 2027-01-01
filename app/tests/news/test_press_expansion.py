@@ -143,7 +143,7 @@ def test_admin_snapshot_uses_latest_receipt_without_changing_directory(db_sessio
     assert len(papers) == 31 and all(
         e.get("review") != "directory_only" or e.get("check") for e in papers
     )
-    assert len([e for e in papers if e.get("server")]) == 8
+    assert len([e for e in papers if e.get("server")]) == 10
     assert len([e for e in papers if e.get("repeated")]) == 1
 
 
@@ -191,3 +191,86 @@ def test_national_date_conflict_preserved():
         "人民日报", date(2027, 1, 1), lambda url: (index if "node_" in url else DOC).encode()
     )
     assert check["state"] == "date_conflict" and "digest" not in check
+
+
+def test_implicit_paragraph_endings_and_byline():
+    from app.services.news.press_sampling import _paragraphs, document
+
+    def parsed(name, extra=""):
+        raw = f"<title>核对</title><founder-content>{extra}<p>{'甲' * 140}<p>{'乙' * 140}。</founder-content>".encode()
+        return _paragraphs(name, document(raw).select_one("founder-content"), raw)
+
+    parts, body, byline = parsed("内蒙古日报", "本报评论员")
+    assert byline == "本报评论员" and len(parts) == 2 and len(body) == 281
+    assert len(parsed("江西日报")[1]) == 281
+    with pytest.raises(Hold, match="unmatched_text"):
+        parsed("内蒙古日报", "本报评论员遗漏内容")
+    with pytest.raises(Hold, match="unmatched_text"):
+        parsed("江西日报", "本报评论员")
+
+
+def test_only_retry_a_content_issue(monkeypatch):
+    monkeypatch.setattr(press_jobs, "get_redis_client", lambda: None)
+    for state in ["access", "policy", "network", "thin"]:
+        calls = []
+
+        def probe(*args, offset=0, state=state, calls=calls, **kwargs):
+            calls.append(offset)
+            return {"state": "bounded" if offset else state, "links": 2}
+
+        monkeypatch.setattr(press_jobs, "sample", probe)
+        result = press_jobs._probe("内蒙古日报", date(2027, 1, 1))
+        if state == "thin":
+            assert (
+                calls == [0, 1]
+                and result["first"]["state"] == state
+                and result["state"] == "bounded"
+            )
+        else:
+            assert calls == [0] and result["state"] == state
+
+
+def test_energy_release_and_dedup(db_session):
+    from datetime import timedelta
+
+    from app.services.news.sources import nea
+
+    now = datetime.now(UTC)
+    local = now.astimezone(nea.SH)
+    day = local.date().isoformat()
+    title = "能源市场公开数据核对"
+    path = local.strftime("%Y%m%d") + "/" + ("a" * 32) + "/c.html"
+    root = f'<title>国家能源局</title><a href="{path}">{title}</a>'.encode()
+    story = f"""<title>{title}</title>
+    <meta name="SiteDomain" content="www.nea.gov.cn"><meta name="ContentSource" content="国家能源局">
+    <meta name="ArticleTitle" content="{title}"><meta name="PubDate" content="{local:%Y-%m-%d %H:%M:%S}">
+    <meta name="publishdate" content="{day}">
+    <div class="article-title">{title}<span class="author">来源：国家能源局</span><span class="times">发布时间：{day}</span></div>
+    <div id="detail"><div class="article-content"><p>{"市场公开数据。" * 25}</p><p>{"重点数据核对。" * 20}</p></div></div>"""
+    url = nea.ROOT + path
+
+    def fetch(page, old=(), hold=()):
+        return nea.collect(
+            {nea.ROOT: root, url: page.encode()}.__getitem__, lambda _: old, now, hold
+        )
+
+    rows, stats = fetch(story)
+    assert len(rows) == 1 and not stats["held"]
+    assert len(persist_batch(db_session, rows)) == 1 and not persist_batch(db_session, rows)
+    row = db_session.scalar(select(A).where(eligible(A)))
+    assert row and reason(row) is None and row.full_content == rows[0].body
+    assert row.engagement["reading_check"]["signals"]["selected_tier"] == "official_html"
+    row.fetched_at = now.replace(tzinfo=None) - timedelta(milliseconds=1)
+    db_session.flush()
+    assert snapshot(db_session)["channels"]["国家能源局"][0]["days"] == 1
+    assert fetch(story, old={"a" * 32})[1]["existing"] == 1
+    assert fetch(story, hold={"a" * 32})[1]["deferred"] == 1
+    for part, alt in [
+        ("<p>", "<p hidden>"),
+        ("<p>", "<p><img>"),
+        ("来源：国家能源局", "来源：其他"),
+        ("发布时间：" + day, "发布时间：2020-01-01"),
+        ("重点数据核对", "下转第2版"),
+        ("市场公开数据", "见附件"),
+    ]:
+        assert not fetch(story.replace(part, alt))[0]

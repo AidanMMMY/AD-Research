@@ -2,6 +2,7 @@
 
 import os
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -77,6 +78,22 @@ def poll_isd():
     return {"fetched": len(rows), "written": written, "press": stats, "problems": errors}
 
 
+def _probe(name, today):
+    # Read the index only once. A second story is allowed for content issues only.
+    read = lru_cache(maxsize=3)(PublicReader(PAPERS[name][0], get_redis_client()))
+    first = sample(name, today, read=read)
+    if first.get("links", 0) < 2 or first["state"] not in {
+        "thin",
+        "mixed",
+        "continuation",
+        "ending",
+        "unmatched_text",
+    }:
+        return first
+    second = sample(name, today, read=read, offset=1)
+    return {**second, "first": first}
+
+
 @_record_etl(PRESS_JOB, fail_soft=True)
 def poll_papers():
     if os.getenv("NEWS_PROVINCIAL_PROBE") == "0":
@@ -92,9 +109,48 @@ def poll_papers():
     todo = [name for name in PAPERS if name not in done][:2]
     if not todo:
         return {"skipped": True, "skip_reason": "issue_checked"}
-    receipts = {
-        name: sample(name, today, read=PublicReader(PAPERS[name][0], get_redis_client()))
-        for name in todo
-    }
+    receipts = {name: _probe(name, today) for name in todo}
     bad = sum(r["state"] != "bounded" for r in receipts.values())
     return {"press": receipts, "written": 0, "fetched": len(todo) - bad, "problems": bad}
+
+
+NEA_JOB = "news_nea_2h"
+
+
+@_record_etl(NEA_JOB, fail_soft=True)
+def poll_nea():
+    from app.services.news.sources import nea
+
+    if os.getenv("NEWS_NEA_RELEASES") == "0":
+        return {"skipped": True, "skip_reason": "disabled"}
+    now = datetime.now(UTC)
+    deferred = set()
+    with SessionLocal() as db:
+        for data in recent(db, NEA_JOB, now - timedelta(hours=24)):
+            old = (data or {}).get("press", {})
+            if old.get("access") or old.get("policy"):
+                return {"skipped": True, "skip_reason": "publisher_pause"}
+            deferred.update(old.get("held", {}))
+
+    def known(ids):
+        with SessionLocal() as db:
+            return set(
+                db.scalars(select(A.source_id).where(A.source == nea.SOURCE, A.source_id.in_(ids)))
+            )
+
+    rows, stats = nea.collect(PublicReader(nea.ROOT, get_redis_client()), known, now, deferred)
+    outcomes = {}
+    written = _write_to_db(rows, outcomes=outcomes)
+    failed = sum(
+        n
+        for k, n in outcomes.get(nea.SOURCE, {}).items()
+        if k in {"invalid", "failed", "unverified"}
+    )
+    if failed:
+        stats["write_failed"] = failed
+    errors = sum(
+        n
+        for k, n in stats.items()
+        if k not in {"existing", "deferred", "candidates", "checked", "held"}
+    )
+    return {"press": stats, "fetched": len(rows), "written": written, "problems": errors}
