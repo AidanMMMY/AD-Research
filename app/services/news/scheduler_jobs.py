@@ -92,7 +92,7 @@ def _poll_cooldown(db, job_id: str) -> str | None:
 
 def _record_feed_health(row: ETLLog, result: dict) -> None:
     """A quiet feed is a successful observation. A refused request is not."""
-    if row.job_name in {"news_provincial_probe", "news_isd_releases_30m", "news_nea_2h", "news_press_intake"}:
+    if row.job_name in {"news_provincial_probe", "news_isd_releases_30m", "news_nea_2h", "news_press_intake", "news_cn_cas_yx_6h", "news_cn_zyshgzb_6h"}:
         if "press" in result:
             row.extra_data = {**row.extra_data, "press": result["press"]}
             if result.get("problems"):

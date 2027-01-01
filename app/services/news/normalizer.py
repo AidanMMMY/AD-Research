@@ -33,6 +33,7 @@ from app.models.etf import ETFInfo
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.crawler.types import RawArticle
 from app.services.news.evidence import issuer_candidates, marked_us_codes, us_evidence
+from app.services.news.sources import institutional
 from app.services.news.symbol_extractor import SymbolExtractor
 from app.services.news.translation_input import translation_restriction
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -208,7 +209,7 @@ class NewsNormalizer:
         converted = convert_article_text_fields(
             {"title": raw.title, "body": full_body},
             # Preserve the original open-data release for byte-level comparison.
-            language="original" if raw.source in {"hk_isd_zh", "cn_nea"} else language,
+            language="original" if raw.source in {"hk_isd_zh", "cn_nea", *institutional.SITES} else language,
         )
         title = (converted["title"] or raw.title)[:1000]
         full_body = converted["body"]
@@ -258,7 +259,14 @@ class NewsNormalizer:
                 k: v for k, v in article.engagement.items()
                 if k not in {"reading_check", "reading_hold", "reading_review", "rating_input_sha256", "summary_input_sha256"}
             }
-        if raw.source == "cn_nea":
+        if raw.source in institutional.SITES:
+            if not institutional.verified(raw) or full_body != raw.body:
+                raise ValueError("unverified institutional publication")
+            article.full_content = full_body
+            article.full_content_fetched_at = datetime.now(UTC).replace(tzinfo=None)
+            article.ai_cleanup_status = "cleaned"
+            article._reading_signals = {"selected_tier": "official_html", "http": 200}
+        elif raw.source == "cn_nea":
             from app.services.news.sources.nea import PATH, Release
 
             if not (
@@ -273,7 +281,7 @@ class NewsNormalizer:
             article._reading_signals = {"selected_tier": "official_html", "http": 200}
         failure = invalid_text(article.full_content or article.body)
         stamp(
-            article, "fetch" if raw.source == "cn_nea" else "ingest",
+            article, "fetch" if raw.source in {"cn_nea", *institutional.SITES} else "ingest",
             failure, article.full_content or article.body,
         )
         if failure or article.engagement.get("reading_hold"):

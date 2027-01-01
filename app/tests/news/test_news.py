@@ -643,6 +643,8 @@ class TestNewsApi:
         assert source_ids == {
             "hk_isd_zh",
             "cn_nea",
+            "cn_cas_yx",
+            "cn_zyshgzb",
             "cninfo",
             "sina_finance",
             "wechat_zeping",

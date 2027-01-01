@@ -2956,6 +2956,7 @@ def init_scheduler():
             NEA_JOB,
             PRESS_JOB,
             poll_intake,
+            poll_institution,
             poll_isd,
             poll_nea,
             poll_papers,
@@ -2972,6 +2973,16 @@ def init_scheduler():
             id=ISD_JOB, name="香港特区政府新闻公报原文核对", replace_existing=True,
             max_instances=1, coalesce=True, misfire_grace_time=60,
         )
+        for source, minute, label in (
+            ("cn_cas_yx", 17, "中国科学院院所动态"),
+            ("cn_zyshgzb", 41, "中央社会工作部原文"),
+        ):
+            scheduler.add_job(
+                poll_institution, args=[source],
+                trigger=CronTrigger(hour="1,7,13,19", minute=minute, second=10, timezone="Asia/Shanghai"),
+                id=f"news_{source}_6h", name=label, replace_existing=True,
+                max_instances=1, coalesce=True, misfire_grace_time=90,
+            )
         from app.services.news.press_queue import JOB as PRESS_INTAKE_JOB
 
         scheduler.add_job(

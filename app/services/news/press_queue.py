@@ -1,6 +1,5 @@
 """First-pass validation of reviewed directory URLs. Never write news or follow redirects."""
 
-import hashlib
 import ipaddress
 import json
 import re
@@ -16,7 +15,7 @@ import urllib3
 from sqlalchemy import select
 
 from app.models.etl import ETLLog
-from app.services.news.acceptance import CONTINUATION, invalid_text
+from app.services.news import press_text
 from app.services.news.press_sampling import UA, Hold, PublicReader, compact, document, require
 
 JOB = "news_press_intake"
@@ -68,6 +67,13 @@ def pending(latest, now, limit=BATCH):
             queue.append((0, name))
             continue
         state = receipt["state"]
+        if (
+            receipt.get("parser", 1) < 2
+            and state in REVIEWABLE
+            and urlsplit(targets()[name][0]).hostname in press_text.LAYOUTS
+        ):
+            queue.append((-1, name))
+            continue
         hours = (
             168
             if state in {"access", "policy", "cooldown", "unsafe"}
@@ -165,61 +171,53 @@ def _links(doc, front, today):
 
 
 def _story(doc, day, titles, result):
-    heads = {compact(h.get_text()) for h in doc.select("h1")}
-    require(
-        len(heads & titles) == 1 and next(iter(heads & titles)) in compact(doc.title.get_text()),
-        "title",
+    press_text.extract(doc, day, titles, result)
+
+
+REVIEWABLE = {"title", "thin", "template", "mixed", "video", "ending", "unmatched_text"}
+MEDIA = re.compile(r"视频|图集|直播|图解|一图|海报|镜头|组图|图说|漫画|高清")
+
+
+def _sample(choices, first, read, result, today):
+    keys = [first]
+    # One alternative only after a parsed page fails local structural checks.
+    options = sorted(
+        (k for k in choices if k != first and not any(MEDIA.search(t) for t in choices[k])),
+        key=lambda k: (k[0] != first[0], k[0]),
+        reverse=True,
     )
-    visible = compact(doc.get_text())
-    require(
-        day.isoformat() in visible
-        or day.strftime("%Y年%m月%d日") in visible
-        or day.strftime("%Y/%m/%d") in visible,
-        "date_conflict",
-    )
-    nodes = doc.select(
-        "founder-content, #ozoom, .TRS_Editor, #contentText, #articleContent, .article-content, .article_content, .articleText, .article-body, #ContentBody, #zoom, #detailContent, article"
-    )
-    require(nodes, "template")
-    body = nodes[-1]
-    require(all(node in body.parents for node in nodes[:-1]), "template")
-    require(
-        not body.select("img,svg,audio,video,iframe,object,table,script,style,form,p p"), "mixed"
-    )
-    for t in [*body.parents, body, *body.find_all()]:
-        require(
-            not t.has_attr("hidden")
-            and t.get("aria-hidden") != "true"
-            and not re.search(
-                r"display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|line-clamp",
-                t.get("style", ""),
-                re.I,
-            ),
-            "visibility",
-        )
-    lines = [p.get_text(strip=True) for p in body.select("p") if p.get_text(strip=True)]
-    text = "\n".join(lines)
-    require(compact(text) == compact(body.get_text()), "unmatched_text")
-    require(len(lines) >= 2 and 240 <= len(text) < 30000, "thin")
-    require(
-        not invalid_text(text)
-        and not re.search(
-            CONTINUATION + "|转第|未完待续|下续|展开全文|阅读全文|下一页|登录后|解锁全文", visible
-        ),
-        "continuation",
-    )
-    require(re.search("[。！？][”’）】]*$", text), "ending")
-    result.update(
-        state="text_candidate",
-        chars=len(text),
-        paragraphs=len(lines),
-        digest=hashlib.sha256(compact(text).encode()).hexdigest(),
-    )
+    if options:
+        keys.append(options[0])
+    for key in keys:
+        day, url = key
+        current = {"url": url, "article_date": day.isoformat()}
+        try:
+            page = document(read(url))
+        except Hold:
+            result.update(current)
+            raise
+        current["story_opened"] = True
+        try:
+            _story(page, day, choices[key], current)
+            if (
+                not today - timedelta(days=6)
+                <= date.fromisoformat(current["article_date"])
+                <= today
+            ):
+                current.pop("digest", None)
+                raise Hold("date_conflict")
+        except Hold as exc:
+            current["state"] = str(exc)
+            if key == first and len(keys) > 1 and str(exc) in REVIEWABLE:
+                result["first"] = current
+                continue
+        result.update(current)
+        return
 
 
 def check(name, today, read):
     front = targets()[name][0]
-    result = {"issue": today.isoformat(), "front": front}
+    result = {"issue": today.isoformat(), "front": front, "parser": 2}
     started = time.monotonic()
     try:
         doc = document(read(front))
@@ -231,10 +229,7 @@ def check(name, today, read):
         day = max(d for d, _ in choices)
         options = [url for d, url in choices if d == day]
         url = options[today.toordinal() % len(options)]
-        result.update(url=url, article_date=day.isoformat())
-        page = document(read(url))
-        result["story_opened"] = True
-        _story(page, day, choices[day, url], result)
+        _sample(choices, (day, url), read, result, today)
     except Hold as exc:
         result["state"] = str(exc)
     except Exception as exc:

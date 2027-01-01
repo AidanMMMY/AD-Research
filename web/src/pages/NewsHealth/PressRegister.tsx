@@ -9,7 +9,7 @@ type Entry = {
   name: string; kind: string; province?: string; owner?: string; page?: number;
   check?: string; local?: Sample; server?: Sample; repeated?: boolean;
   candidate?: {front: string; source: string};
-  intake?: Sample & {checked_at: string; links?: number; opened?: boolean; story_opened?: boolean; distinct_days?: number};
+  intake?: Sample & {checked_at: string; path_date?: string; links?: number; opened?: boolean; story_opened?: boolean; distinct_days?: number};
   party?: boolean; scheduled?: boolean; review?: string; sample?: string;
 };
 type Registry = {
@@ -19,7 +19,7 @@ type Registry = {
 };
 
 const states: Record<string, string> = {
-  masthead: '站名待核', redirect: '入口跳转待核', unsafe: '地址未通过检查', text_candidate: '正文样本待复核',
+  video: '音视频稿待核', masthead: '站名待核', redirect: '入口跳转待核', unsafe: '地址未通过检查', text_candidate: '正文样本待复核',
   check_error: '检查异常', oversize: '页面过大', timeout: '读取超时', incomplete: '响应不完整', empty: '空响应',
   unmatched_text: '段落与整页文字不符', bounded: '正文首尾可读', issue: '刊期待核', thin: '短稿或段落缺失', mixed: '图文混排待核',
   template: '版式待核', ending: '缺少完整结尾', continuation: '转版或内容待核', access: '访问受限',
@@ -78,7 +78,7 @@ function Coverage({data}: {data: Registry}) {
     <p>按 {data.date} 稿源名单和省级党报目录查漏。网站、报纸、政务平台分别列示，可能同源。目录记录不代表已采集、已授权或独立信源。</p>
     <p><strong>已映射 {mapped.length} 项 · 有合格正文 {passing.length} 项 · 有快讯 {wires.length} 项 · 长文高频达标 {passing.filter(frequent).length} 项</strong></p>
     {queued.length > 0 && <p><strong>并行初核 {checked.length} / {queued.length} 项</strong> · 入口可读 {checked.filter(e => e.intake?.opened).length} · 已读到稿件页 {checked.filter(e => e.intake?.story_opened).length} · 正文样本 {sampled.length} · 多日样本 {ready.length}<br/>
-      取最近 8 天各入口的最新结果。多日样本需有至少两个发稿日的不同正文，供接入复核。未找到近期稿件可能与链接格式或刊期有关。初核不写入资讯库。</p>}
+      取最近 8 天各入口的最新结果。多日样本需有至少两个发稿日的不同正文，供接入复核。未找到近期稿件可能与链接格式或刊期有关。首篇遇图片、音视频、短文或结构不符时，最多补抽一篇。初核不写入资讯库。</p>}
     <p>按近 168 小时发稿显示「合格正文 / 去重收录」，快讯单列，含原本只有一句话的电报，不因没有长文判为失败。长文高频达标指同一渠道近 7 个北京时间自然日（含今天）至少 5 天入库过目前验收合格的正文。低频发布另看刊期。旧稿缺回执、未映射均待核。统计于 {formatDateTime(data.at)}。</p>
     {data.channels['香港特区政府新闻公报']?.map(c => <p key={c.source}>
       名单外公开数据 · <Link to={'/news?source='+c.source}>香港特区政府新闻公报 · {c.accepted} / {c.seen}</Link>
@@ -109,9 +109,11 @@ function Coverage({data}: {data: Registry}) {
         {e.candidate && <div>
           <a href={e.candidate.source} target="_blank" rel="noreferrer">目录依据</a>
           {e.intake ? <>
+            {e.intake.first && <span>首抽 · {states[e.intake.first.state] || '待核对'} <a href={e.intake.first.url} target="_blank" rel="noreferrer">首篇</a> · 补抽 </span>}
             初核 {formatDateTime(e.intake.checked_at)} · {states[e.intake.state] || '待核对'}
             {e.intake.links != null && ` · 近期链接 ${e.intake.links}`}
             {e.intake.article_date && ` · 稿件日期 ${e.intake.article_date}`}
+            {e.intake.path_date && ` · 链接日期 ${e.intake.path_date}`}
             {e.intake.chars && ` · ${e.intake.paragraphs} 段 ${e.intake.chars} 字`}
             {e.intake.state === 'text_candidate' && ` · 不同正文覆盖 ${e.intake.distinct_days} 天`}
             {' '}{e.intake.opened && <a href={e.candidate.front} target="_blank" rel="noreferrer">入口</a>}

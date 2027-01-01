@@ -172,7 +172,7 @@ def test_parallel_bounded_and_durable(db_session, monkeypatch):
 def test_first_pass_covers_whole_queue_across_restarts():
     now = datetime.now(UTC)
     latest = {}
-    for i in range(45):
+    for i in range((len(q.targets()) + q.BATCH - 1) // q.BATCH):
         batch = q.pending(latest, now)
         assert not set(batch).intersection(latest)
         for name in batch:

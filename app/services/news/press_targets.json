@@ -1,5 +1,8 @@
 {
   "sources": {
+    "anhui": "https://www.ahwx.gov.cn/gzzc/bbdt/202610/t20261010_9648845.html",
+    "fujian": "https://fjnews.fjsen.com/wap/2026-09/30/content_32261548.htm",
+    "shaanxi": "https://app.sxdaily.com.cn/sxrbs/site1/mweb/jaa4o/content_20156016.html",
     "chinaso": "https://123.chinaso.com/",
     "cpc": "https://cpc.people.com.cn/n1/2021/0115/c64162-32000419.html",
     "paper": "https://paper.chinaso.com/papertt/news/index.html",
@@ -372,6 +375,17 @@
     "黑龙江省人民政府网站": ["https://www.hlj.gov.cn/", "5748954"],
     "齐鲁晚报": ["https://epaper.qlwb.com.cn/", "paper"],
     "齐鲁网": ["https://www.iqilu.com/", "people"],
-    "龙虎网": ["https://www.longhoo.net/", "23"]
+    "龙虎网": ["https://www.longhoo.net/", "23"],
+    "蚌埠新闻网": ["https://www.bbnews.cn/", "anhui"],
+    "安徽经济网": ["https://www.ahjjw.com.cn/", "anhui"],
+    "池州新闻网": ["https://www.chiznews.com/", "anhui"],
+    "闽南网": ["https://www.mnw.cn/", "fujian"],
+    "台海网": ["https://www.taihainet.com/", "fujian"],
+    "晋江新闻网": ["https://www.ijjnews.com/", "fujian"],
+    "海都报网": ["https://www.hxdsb.com/", "fujian"],
+    "榆林网（塞上明珠网）": ["https://www.ylrb.com/", "shaanxi"],
+    "各界新闻网": ["https://www.gjnews.cn/", "shaanxi"],
+    "商洛新闻网": ["https://www.sxslnews.com/", "shaanxi"],
+    "阳光网": ["https://www.iygw.cn/", "shaanxi"]
   }
 }

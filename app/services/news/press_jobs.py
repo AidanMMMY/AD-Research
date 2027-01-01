@@ -198,3 +198,53 @@ def poll_intake():
         if not acquired:
             return {"skipped": True, "skip_reason": "busy"}
         return _run_intake()
+
+
+def poll_institution(source):
+    """Only explicitly reviewed institutional channels, outside directory sampling."""
+    from app.services.news.sources import institutional
+
+    name, _ = institutional.SITES[source]
+    job = f"news_{source}_6h"
+
+    @_record_etl(job, fail_soft=True)
+    def run():
+        if (
+            os.getenv("NEWS_INSTITUTIONAL_RELEASES") == "0"
+            or os.getenv(source.upper() + "_ENABLED") == "0"
+        ):
+            return {"skipped": True, "skip_reason": "disabled"}
+        now = datetime.now(UTC)
+        deferred = set()
+        with SessionLocal() as db:
+            for data in recent(db, job, now - timedelta(hours=24)):
+                review = (data or {}).get("press", {})
+                if review.get("stop") in {"access", "policy", "restriction", "cooldown"}:
+                    return {"skipped": True, "skip_reason": "publisher_pause"}
+                deferred.update(review.get("held", {}))
+
+        def known(ids):
+            with SessionLocal() as db:
+                return set(
+                    db.scalars(select(A.source_id).where(A.source == source, A.source_id.in_(ids)))
+                )
+
+        front = press_queue.targets()[name][0]
+        rows, stats = institutional.collect(
+            source, press_queue.DirectoryReader(front, get_redis_client()), known, now, deferred
+        )
+        outcomes = {}
+        written = _write_to_db(rows, outcomes=outcomes)
+        stats["outcomes"] = outcomes.get(source, {})
+        failed = sum(
+            n for k, n in stats["outcomes"].items() if k in {"failed", "invalid", "unverified"}
+        )
+        return {
+            "press": stats,
+            "written": written,
+            "fetched": len(rows),
+            "problems": failed + int("stop" in stats),
+        }
+
+    with redis_lock(press_queue.JOB, expire_seconds=900) as acquired:
+        return run() if acquired else {"skipped": True, "skip_reason": "busy"}
