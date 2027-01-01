@@ -53,7 +53,7 @@ class IndicatorService:
             IndicatorResponse or None if no data.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v5:latest:{code}"
+        cache_key = f"indicator:v6:latest:{code}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorResponse(**cached) if cached else None
@@ -105,7 +105,7 @@ class IndicatorService:
             List of IndicatorResponse.
         """
         code = self._resolve_a_share_code(code)
-        cache_key = f"indicator:v5:history:{code}:{start}:{end}:{limit}"
+        cache_key = f"indicator:v6:history:{code}:{start}:{end}:{limit}"
         cached = cache_get(cache_key)
         if cached is not None:
             return [IndicatorResponse(**item) for item in cached]
@@ -147,7 +147,7 @@ class IndicatorService:
         Returns:
             IndicatorBatchResponse.
         """
-        cache_key = f"indicator:v5:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
+        cache_key = f"indicator:v6:batch:{','.join(sorted(codes))}:{','.join(sorted(fields)) if fields else 'all'}"
         cached = cache_get(cache_key)
         if cached is not None:
             return IndicatorBatchResponse(**cached)

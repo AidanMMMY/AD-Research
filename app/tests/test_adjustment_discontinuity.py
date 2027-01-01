@@ -156,3 +156,18 @@ def test_only_affected_atr_is_withheld(symbol, day, hidden):
     out = IndicatorService._to_response(row)
     assert (out.atr14 is None) is hidden and bool(out.atr14_note) is hidden
     assert (row.atr14, out.return_1y, out.rsi14) == (34.3381, 0.08, 40)
+
+
+@pytest.mark.parametrize("code", ["600026.SH", "000001.SZ"])
+def test_old_returns_stay_quarantined_after_price_repair(db_session, code):
+    from app.data.adjustment_quality import check_latest_batch
+
+    for d in (date(2022, 10, 24), date(2025, 1, 2), date(2026, 4, 1)):
+        with pytest.raises(AdjustmentDiscontinuity) as exc:
+            check_indicator_history(db_session, code, d, d)
+        assert exc.value.detail["code"] == "indicator_history_quarantined"
+        with pytest.raises(AdjustmentDiscontinuity):
+            check_latest_batch(db_session, [Bar(etf_code=code, trade_date=d)])
+    for d in (date(2022, 10, 21), date(2026, 4, 2), date(2026, 12, 31)):
+        check_indicator_history(db_session, code, d, d)
+        check_latest_batch(db_session, [Bar(etf_code=code, trade_date=d)])

@@ -76,6 +76,17 @@ def mixed_basis_atr(code: str, day: date) -> bool:
 
 def _check_persisted_range(code, first, last):
     """A corrected price does not retroactively repair persisted rolling metrics."""
+    # Last 299 observed quotes after the right repair boundary, inclusive.
+    # Retain this independent hold until old indicator rows are revalidated.
+    if code in {"600026.SH", "000001.SZ"}:
+        start, end = date(2022, 10, 24), date(2026, 4, 1)
+        if first <= end and last >= start:
+            error = AdjustmentDiscontinuity(code, start, end)
+            error.detail.update(
+                code="indicator_history_quarantined",
+                message=f"{code} 在 {start} 至 {end} 的历史指标涉及复权异常，暂不展示。可查看不复权行情。",
+            )
+            raise error
     if code != "600519.SH":
         return
     # Frozen audit windows, independent of the now-repaired bar factors.
