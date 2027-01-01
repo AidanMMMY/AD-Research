@@ -943,7 +943,8 @@ class FuturesDailyPipeline(ETLPipeline):
                 self.fetch_info["fetch"] != "finished"
                 or not all(self.fetch_info["market_rows"].values())
             )
-            self._update_log(status="partial" if incomplete else "success", records=loaded)
+            result.quality = "partial" if incomplete else "success"
+            self._update_log(status=result.quality, records=loaded)
             logger.info("FuturesDailyPipeline: loaded %d daily bars", loaded)
         except Exception as exc:
             error_msg = str(exc)

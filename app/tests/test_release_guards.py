@@ -282,7 +282,7 @@ exec "$PYTHON" -B "${@:2}"
     (core / "redis_client.py").write_text(
         "class Client:\n"
         "    def exists(self, *keys):\n"
-        "        assert keys == ('lock:m3_scheduled_news','lock:daily_digest','test:inflight','lock:ashare_archive','lock:a_stock_daily_pipeline','lock:a_stock_fundamental_pipeline','lock:futures_daily','lock:shfe_supplement','lock:daily_pipeline')\n"
+        "        assert keys == ('lock:m3_scheduled_news','lock:daily_digest','test:inflight','lock:ashare_archive','lock:a_stock_daily_pipeline','lock:a_stock_fundamental_pipeline','lock:futures_daily','lock:etf_holdings','lock:etf_holdings_quarterly','lock:futures_contracts_refresh','lock:futures_refresh','lock:monthly_opportunity_radar','lock:quarterly_opportunity_radar','lock:shfe_supplement','lock:daily_pipeline')\n"
         f"        return {locks}\n"
         "def get_redis_client(): return Client()\n"
     )

@@ -160,3 +160,29 @@ def test_monthly_partial_preserves_dce_and_skips_guesses(db_session):
         "M0": "M2705",
         "CU0": "CU2703",
     }
+
+
+@pytest.mark.parametrize("discovery", [True, False])
+def test_manual_futures_refresh_uses_same_limits(discovery):
+    from app.api.v1 import futures as api
+    from app.data.pipelines.base import ETLResult
+
+    with (
+        patch.object(api, "redis_lock") as lock,
+        patch.object(api, "SessionLocal") as create,
+        patch.object(api, "FuturesContractDiscoveryPipeline") as directory,
+        patch.object(api, "FuturesDailyPipeline") as daily,
+    ):
+        lock.return_value.__enter__.return_value = True
+        directory.return_value.run_with_retry.return_value = ETLResult(
+            success=True, records=4, quality="partial"
+        )
+        daily.return_value.run_with_retry.return_value = ETLResult(success=True, records=7)
+        result = api.refresh_futures(None, discovery)
+        if discovery:
+            directory.assert_called_once_with(create.return_value, bounded_fetch=True)
+        else:
+            directory.assert_not_called()
+        daily.assert_called_once_with(create.return_value, bounded_fetch=True)
+        assert result["status"] == ("partial" if discovery else "ok")
+        create.return_value.close.assert_called_once()

@@ -163,7 +163,7 @@ def refresh_futures(
         db = SessionLocal()
         try:
             if include_discovery:
-                discovery = FuturesContractDiscoveryPipeline(db)
+                discovery = FuturesContractDiscoveryPipeline(db, bounded_fetch=True)
                 discovery_result = discovery.run_with_retry(max_attempts=1)
                 if not discovery_result.success:
                     raise HTTPException(
@@ -171,7 +171,7 @@ def refresh_futures(
                         detail=f"Futures contract discovery failed: {discovery_result.error}",
                     )
 
-            daily = FuturesDailyPipeline(db)
+            daily = FuturesDailyPipeline(db, bounded_fetch=True)
             daily_result = daily.run_with_retry(max_attempts=1)
             if not daily_result.success:
                 raise HTTPException(
@@ -180,7 +180,10 @@ def refresh_futures(
                 )
 
             return {
-                "status": "ok",
+                "status": "partial"
+                if daily_result.quality == "partial"
+                or (include_discovery and discovery_result.quality == "partial")
+                else "ok",
                 "contracts": str(discovery_result.records if include_discovery else 0),
                 "daily_bars": str(daily_result.records),
             }

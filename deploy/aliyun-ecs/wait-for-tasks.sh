@@ -28,7 +28,8 @@ while True:
                                     "lock:ashare_archive", "lock:a_stock_daily_pipeline",
                                     "lock:a_stock_fundamental_pipeline", "lock:futures_daily",
                                     "lock:etf_holdings", "lock:etf_holdings_quarterly",
-                                    "lock:futures_contracts_refresh",
+                                    "lock:futures_contracts_refresh", "lock:futures_refresh",
+                                    "lock:monthly_opportunity_radar", "lock:quarterly_opportunity_radar",
                                     "lock:shfe_supplement", "lock:daily_pipeline")
     if busy:
         print("[INFO] Waiting for active generation leases", flush=True)
