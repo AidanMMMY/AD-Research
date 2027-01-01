@@ -15,9 +15,15 @@ SITES = {
         "中国科学院",
         re.compile(r"https://www\.cas\.cn/yx/(20\d{4})/t(20\d{6})_(\d+)\.shtml"),
     ),
+    "cn_cas_office": (
+        "中国科学院",
+        re.compile(r"https://www\.cas\.cn/(?:yw|sygz)/(20\d{4})/t(20\d{6})_(\d+)\.shtml"),
+    ),
     "cn_zyshgzb": (
         "中央社会工作部",
-        re.compile(r"https://www\.zyshgzb\.gov\.cn/n1/(20\d{2})/(\d{4})/c(459393)-(\d+)\.html"),
+        re.compile(
+            r"https://www\.zyshgzb\.gov\.cn/n1/(20\d{2})/(\d{4})/c(459393|459387)-(\d+)\.html"
+        ),
     ),
 }
 
@@ -61,10 +67,24 @@ def parse(source, url, day, titles, raw, now):
         and not re.search("附件|附表|附图|下载全文|详见链接|请点击|下转|上接", body),
         "annex",
     )
-    if source == "cn_cas_yx":
+    if source in {"cn_cas_yx", "cn_cas_office"}:
         require(match[1] == day.strftime("%Y%m") and match[2] == day.strftime("%Y%m%d"), "identity")
-        author = press_text.meta(doc, "ContentSource").removesuffix(",中国科学院")
-        require(re.fullmatch(r"[\u4e00-\u9fff]{2,30}(?:研究所|研究院|信息中心)", author), "origin")
+        origin = press_text.meta(doc, "ContentSource")
+        author = origin.removesuffix(",中国科学院")
+        if source == "cn_cas_office":
+            column = "院内要闻" if "/yw/" in url else "工作进展"
+            require(
+                press_text.meta(doc, "SiteDomain") == "www.cas.cn"
+                and press_text.meta(doc, "SiteName") == name
+                and press_text.meta(doc, "ColumnName") == column
+                and compact(press_text.meta(doc, "ArticleTitle")) == compact(title),
+                "identity",
+            )
+            require(origin == "办公厅,中国科学院", "origin")
+        else:
+            require(
+                re.fullmatch(r"[\u4e00-\u9fff]{2,30}(?:研究所|研究院|信息中心)", author), "origin"
+            )
         stamp = press_text.meta(doc, "PubDate")
         labels = [
             s
@@ -73,7 +93,9 @@ def parse(source, url, day, titles, raw, now):
             == stamp[:10].replace("-", "年", 1).replace("-", "月") + "日" + author
         ]
         require(len(labels) == 1, "origin")
-        press_text.visible(labels[0])
+        press_text.visible_label(labels[0])
+        if source == "cn_cas_office":
+            author = "中国科学院办公厅"
         fmt = "%Y-%m-%d %H:%M"
     else:
         require(
@@ -83,9 +105,11 @@ def parse(source, url, day, titles, raw, now):
             "identity",
         )
         author = name
+        origin_label = press_text.one(doc, "span.origin")
+        press_text.visible_label(origin_label)
         require(
             press_text.meta(doc, "source") == "来源：" + author
-            and compact(press_text.one(doc, "span.origin").text) == "|来源：" + author,
+            and compact(origin_label.text) == "|来源：" + author,
             "origin",
         )
         stamp = compact(press_text.one(doc, "span.date").text)

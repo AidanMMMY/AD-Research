@@ -205,6 +205,7 @@ def poll_institution(source):
     from app.services.news.sources import institutional
 
     name, _ = institutional.SITES[source]
+    channels = [key for key, (site, _) in institutional.SITES.items() if site == name]
     job = f"news_{source}_6h"
 
     @_record_etl(job, fail_soft=True)
@@ -217,16 +218,20 @@ def poll_institution(source):
         now = datetime.now(UTC)
         deferred = set()
         with SessionLocal() as db:
-            for data in recent(db, job, now - timedelta(hours=24)):
-                review = (data or {}).get("press", {})
-                if review.get("stop") in {"access", "policy", "restriction", "cooldown"}:
-                    return {"skipped": True, "skip_reason": "publisher_pause"}
-                deferred.update(review.get("held", {}))
+            # Same host, separate sections. A refusal pauses the whole publisher.
+            for channel in channels:
+                for data in recent(db, f"news_{channel}_6h", now - timedelta(hours=24)):
+                    review = (data or {}).get("press", {})
+                    if review.get("stop") in {"access", "policy", "restriction", "cooldown"}:
+                        return {"skipped": True, "skip_reason": "publisher_pause"}
+                    deferred.update(review.get("held", {}))
 
         def known(ids):
             with SessionLocal() as db:
                 return set(
-                    db.scalars(select(A.source_id).where(A.source == source, A.source_id.in_(ids)))
+                    db.scalars(
+                        select(A.source_id).where(A.source.in_(channels), A.source_id.in_(ids))
+                    )
                 )
 
         front = press_queue.targets()[name][0]

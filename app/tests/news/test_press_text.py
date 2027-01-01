@@ -154,3 +154,116 @@ def test_no_repeat_after_hold():
     rows, stats = feed.collect("cn_cas_yx", read, lambda ids: {"9"}, NOW, {"8"})
     assert len(rows) == 2 and stats["checked"] == 3 and stats["stop"] == "policy"
     assert stats["held"] == {"5": "policy"}
+
+
+OFFICE = CAS.replace("/yx/", "/yw/")
+OFFICE_PAGE = (
+    PAGE.replace("软件研究所", "办公厅")
+    + f"""
+<meta name="SiteName" content="中国科学院">
+<meta name="SiteDomain" content="www.cas.cn">
+<meta name="ColumnName" content="院内要闻">
+<meta name="ArticleTitle" content="{TITLE}">"""
+)
+
+
+@pytest.mark.parametrize("path,column", [("yw", "院内要闻"), ("sygz", "工作进展")])
+def test_office_identity_and_storage(db_session, path, column):
+    url = OFFICE.replace("/yw/", f"/{path}/")
+    html = OFFICE_PAGE.replace("院内要闻", column).encode()
+    row = feed.parse("cn_cas_office", url, DAY, {TITLE}, html, NOW)
+    assert row.author == "中国科学院办公厅" and row.published_at.date() == DAY + timedelta(days=1)
+    assert feed.verified(row) and len(persist_batch(db_session, [row])) == 1
+    assert not persist_batch(db_session, [row])
+    item = db_session.scalar(select(A).where(eligible(A)))
+    assert item and reason(item) is None and item.full_content == row.body
+    with pytest.raises(Hold, match="identity"):
+        feed.parse("cn_cas_yx", url, DAY, {TITLE}, html, NOW)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("办公厅,中国科学院", "办公厅"),
+        ("办公厅,中国科学院", "其他人,中国科学院"),
+        ("办公厅</div>", "科研所</div>"),
+        ("办公厅</div>", "<span hidden>办公厅</span></div>"),
+        ("院内要闻", "工作进展"),
+        ("www.cas.cn", "other.cas.cn"),
+        (f'content="{TITLE}"', 'content="题文不符"'),
+        ("<p>", "<p><img>"),
+        ("<p>", "<p>附件"),
+    ],
+)
+def test_office_rejects_unverified_pages(old, new):
+    html = OFFICE_PAGE.replace(old, new).encode()
+    with pytest.raises(Hold):
+        feed.parse("cn_cas_office", OFFICE, DAY, {TITLE}, html, NOW)
+
+
+def test_ministry_notice_only():
+    html = GOV_PAGE.replace("459393", "459387")
+    url = GOV.replace("459393", "459387")
+    assert feed.verified(parse(html, url))
+    with pytest.raises(Hold, match="identity"):
+        parse(GOV_PAGE, url)
+    with pytest.raises(Hold, match="origin"):
+        parse(html.replace("中央社会工作部", "地方社会工作"), url)
+    with pytest.raises(Hold, match="visibility"):
+        parse(html.replace('class="origin"', 'class="origin" hidden'), url)
+
+
+@pytest.mark.parametrize("region,source", [("福建", "福建社会工作"), ("重庆", "重庆社会工作瞭望")])
+def test_local_news_is_only_a_sample(region, source):
+    from app.services.news.press_sampling import document
+
+    html = (
+        GOV_PAGE.replace("459393", "459403")
+        .replace("来源：中央社会工作部", "来源：" + source)
+        .replace(TITLE, region + TITLE)
+        .replace("</title>", "--中共中央社会工作部</title>")
+    )
+    url = GOV.replace("459393", "459403")
+    titles = {region + "|" + TITLE}
+    result = {"url": url}
+    q._story(document(html.encode()), DAY, titles, result)
+    assert result["state"] == "text_candidate"
+    with pytest.raises(Hold, match="identity"):
+        feed.parse("cn_zyshgzb", url, DAY, titles, html.encode(), NOW)
+    with pytest.raises(Hold, match="title"):
+        q._story(document(html.encode()), DAY, {region + "|" + TITLE[:-1]}, result)
+    with pytest.raises(Hold, match="origin"):
+        q._story(document(html.replace(source, "未知").encode()), DAY, titles, result)
+    with pytest.raises(Hold, match="origin"):
+        q._story(document(html.replace("12345", "12346").encode()), DAY, titles, result)
+
+
+def test_pause_is_shared_by_publisher(db_session, monkeypatch):
+    from contextlib import nullcontext
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core import database
+    from app.models.etl import ETLLog
+    from app.services.news import press_jobs
+
+    factory = sessionmaker(bind=db_session.get_bind())
+    monkeypatch.setattr(press_jobs, "SessionLocal", factory)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    monkeypatch.setattr(press_jobs, "redis_lock", lambda *a, **kw: nullcontext(True))
+    monkeypatch.setattr(press_jobs, "get_redis_client", lambda: None)
+    monkeypatch.setattr(press_jobs, "_write_to_db", lambda *a, **kw: 0)
+    calls = []
+
+    def denied(self, url):
+        calls.append(url)
+        raise Hold("access")
+
+    monkeypatch.setattr(q.DirectoryReader, "__call__", denied)
+    assert press_jobs.poll_institution("cn_cas_office")["press"]["stop"] == "access"
+    assert press_jobs.poll_institution("cn_cas_yx")["skip_reason"] == "publisher_pause"
+    assert calls == [q.targets()["中国科学院"][0]]
+    receipt = db_session.scalar(select(ETLLog).where(ETLLog.job_name == "news_cn_cas_office_6h"))
+    assert receipt.status == "failed" and receipt.extra_data["press"]["stop"] == "access"
+    monkeypatch.setenv("CN_CAS_OFFICE_ENABLED", "0")
+    assert press_jobs.poll_institution("cn_cas_office")["skip_reason"] == "disabled"

@@ -50,6 +50,11 @@ def visible(tag):
     )
 
 
+def visible_label(tag):
+    for node in [*tag.parents, tag, *tag.find_all()]:
+        visible(node)
+
+
 def publication_day(doc, host, day):
     if host == "www.cas.cn":
         try:
@@ -124,11 +129,36 @@ def furniture(host, body):
         footer[0].decompose()
 
 
+def _regional_titles(doc, url, titles):
+    """Directory sampling only. Never treat a local byline as a ministry release."""
+    match = re.fullmatch(r"https://www\.zyshgzb\.gov\.cn/n1/20\d{2}/\d{4}/c459403-(\d+)\.html", url)
+    if not match or len(titles) != 1:
+        return titles
+    region, separator, subject = next(iter(titles)).partition("|")
+    local = {"重庆": "重庆社会工作瞭望", "福建": "福建社会工作"}.get(region)
+    if not local or not separator or not subject or "|" in subject:
+        return titles
+    origin = one(doc, "span.origin")
+    visible_label(origin)
+    require(
+        meta(doc, "catalogs") == "459403"
+        and meta(doc, "contentid") == match[1]
+        and meta(doc, "source") == "来源：" + local
+        and compact(origin.text) == "|来源：" + local,
+        "origin",
+    )
+    # Retain every character except the specific navigation delimiter.
+    require(compact(doc.title.text) == region + subject + "--中共中央社会工作部", "title")
+    return {region + subject}
+
+
 def extract(doc, day, titles, result):
     host = urlsplit(result.get("url", "")).hostname
     head, selector = LAYOUTS.get(host, DEFAULT)
     if doc.select("div.page_content video, #con video"):
         raise Hold("video")
+    if host == "www.zyshgzb.gov.cn":
+        titles = _regional_titles(doc, result["url"], titles)
     heads = {compact(h.text): h for h in doc.select(head) if compact(h.text) in titles}
     require(len(heads) == 1 and next(iter(heads)) in compact(doc.title.text), "title")
     heading = next(iter(heads.values()))

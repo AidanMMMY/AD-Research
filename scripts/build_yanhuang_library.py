@@ -16,9 +16,10 @@ sys.path.insert(0, str(ROOT))
 import fitz
 
 from app.services.yanhuang import normalize
+from scripts.yanhuang_reprints import add_reprints
 
 
-def build(source: Path, ocr: Path, target: Path) -> None:
+def build(source: Path, ocr: Path, target: Path, reprints: Path | None = None) -> None:
     target.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (ROOT / "docs/product/20270102-yanhuang.csv").open() as stream:
         catalog = {x["year"] + "-" + x["issue"]: x for x in csv.DictReader(stream)}
@@ -76,6 +77,8 @@ def build(source: Path, ocr: Path, target: Path) -> None:
             )
         if not hashes:
             raise ValueError("Empty library")
+        if reprints is not None:
+            add_reprints(db, reprints)
         db.commit()
         if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
             raise ValueError("Invalid index")
@@ -95,5 +98,8 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("ocr", type=Path, help="Local OCR sidecars, named YYYY-NN.ocr.json")
     parser.add_argument("target", type=Path, help="New private staging directory")
+    parser.add_argument(
+        "--reprints", type=Path, help="Directory of reviewed institutional HTML snapshots"
+    )
     args = parser.parse_args()
-    build(args.source, args.ocr, args.target)
+    build(args.source, args.ocr, args.target, args.reprints)

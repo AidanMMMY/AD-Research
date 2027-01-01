@@ -79,3 +79,28 @@ def test_no_leak_to_other_member_or_admin(shelf):
     assert client.get(f"/{REV}/{ISSUE}/1").status_code == 403
     client.app.dependency_overrides.clear()
     assert client.get("/catalog").status_code in (401, 403)
+
+
+def test_reprint_is_not_a_pdf_and_stays_private(shelf):
+    client, principal, folder = shelf
+    endpoint = f"/{REV}/reprint/2016-10"
+    assert client.get(endpoint).status_code == 404
+    with sqlite3.connect(folder / "pages.sqlite") as db:
+        db.execute("create table reprint(id,title,posted,source,digest,body,flat)")
+        db.execute(
+            "insert into reprint values('2016-10','题名','2017-02-15','https://example.org','digest','文 本','文本')"
+        )
+    shelf_data = client.get("/catalog").json()
+    assert len(shelf_data["issues"]) == 1
+    assert set(shelf_data["reprints"][0]) == {"id", "title", "posted", "source"}
+    result = client.post(f"/{REV}/search", json={"text": "文本", "year": 2016}).json()
+    assert result["total"] == 0 and result["reprints"][0]["id"] == "2016-10"
+    assert not client.post(f"/{REV}/search", json={"text": "文本", "year": 2015}).json()["reprints"]
+    response = client.get(endpoint)
+    assert response.json()["body"] == "文 本"
+    assert response.headers["Cache-Control"] == "private, no-store"
+    assert client.get(f"/{REV}/2016-10/1").status_code == 404
+    principal.id = 8
+    principal.role = "admin"
+    assert client.get(endpoint).status_code == 403
+    assert "reprints" not in client.get("/catalog").json()

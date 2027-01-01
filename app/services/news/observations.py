@@ -11,6 +11,7 @@ from app.models.etl import ETLLog
 # for that job.
 SOURCE_TO_JOB: dict[str, str] = {
     "cn_cas_yx": "news_cn_cas_yx_6h",
+    "cn_cas_office": "news_cn_cas_office_6h",
     "cn_zyshgzb": "news_cn_zyshgzb_6h",
     "cn_nea": "news_nea_2h",
     "hk_isd_zh": "news_isd_releases_30m",

@@ -15,7 +15,7 @@ from app.services.news.press_sampling import PAPERS
 from app.services.news.reading_evidence import ARTICLES, eligible
 
 MAPPING = {
-    "中国科学院": ("cn_cas_yx",),
+    "中国科学院": ("cn_cas_yx", "cn_cas_office"),
     "中央社会工作部": ("cn_zyshgzb",),
     "香港特区政府新闻公报": ("hk_isd_zh",),
     "国家能源局": ("cn_nea",),

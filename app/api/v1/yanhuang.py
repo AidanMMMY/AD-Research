@@ -58,6 +58,12 @@ def search(revision: str, body: Query, response: Response, user: User):
     return _call(reader.search, folder, body.text, body.year, body.offset)
 
 
+@router.get("/{revision}/reprint/{key}")
+def reprint(revision: str, key: Issue, response: Response, user: User):
+    response.headers.update(PRIVATE)
+    return _call(reader.reprint, _folder(user, revision), key)
+
+
 @router.get("/{revision}/{issue}/{n}")
 def read(revision: str, issue: Issue, n: Number, response: Response, user: User):
     response.headers.update(PRIVATE)

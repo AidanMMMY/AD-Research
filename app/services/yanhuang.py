@@ -44,10 +44,33 @@ def _connect(folder: Path):
     return closing(db)
 
 
+def _has_reprints(db):
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reprint'"
+    ).fetchone()
+
+
+def reprint(folder: Path, key: str):
+    with _connect(folder) as db:
+        if not _has_reprints(db):
+            raise LookupError
+        row = db.execute(
+            "SELECT id, title, posted, source, body FROM reprint WHERE id=?", (key,)
+        ).fetchone()
+        if not row:
+            raise LookupError
+        return dict(row)
+
+
 def catalog(folder: Path):
     with _connect(folder) as db:
         rows = [dict(r) for r in db.execute("SELECT * FROM issue ORDER BY id DESC")]
-    return {"revision": folder.name, "issues": rows}
+        reprints = (
+            [dict(r) for r in db.execute("SELECT id,title,posted,source FROM reprint ORDER BY id")]
+            if _has_reprints(db)
+            else []
+        )
+    return {"revision": folder.name, "issues": rows, "reprints": reprints}
 
 
 def search(folder: Path, query: str, year: int | None, offset: int):
@@ -84,7 +107,22 @@ def search(folder: Path, query: str, year: int | None, offset: int):
                     "after": flat[end : end + 62] + ("…" if len(flat) > end + 62 else ""),
                 }
             )
-    return {"total": len(results), "items": items, "limit": PAGE_SIZE}
+        extra = []
+        if not offset and _has_reprints(db):
+            for key, body in db.execute("SELECT id, flat FROM reprint ORDER BY id"):
+                pos = body.find(term)
+                if pos < 0 or (year and not key.startswith(f"{year}-")):
+                    continue
+                end = pos + len(term)
+                extra.append(
+                    {
+                        "id": key,
+                        "before": body[max(0, pos - 38) : pos],
+                        "match": term,
+                        "after": body[end : end + 62],
+                    }
+                )
+    return {"total": len(results), "items": items, "limit": PAGE_SIZE, "reprints": extra}
 
 
 def page(folder: Path, issue: str, n: int):

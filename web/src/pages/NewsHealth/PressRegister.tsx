@@ -26,7 +26,7 @@ const states: Record<string, string> = {
   title: '标题未能对应', visibility: '含隐藏节点待核', visual_review: '图文待核', cooldown: '原站冷却中',
   network: '连接失败', http_error: '响应异常', policy: '访问规则待核', no_stories: '未匹配稿件',
   robots_disallowed: '原站限制访问', redirect_shell: '跳转后待核',
-  date_conflict: '刊期与网页时间冲突', mixed_date: '图文混排及时间冲突',
+  origin: '署名来源待核', date_conflict: '刊期与网页时间冲突', mixed_date: '图文混排及时间冲突',
   mixed_content: '图文混排待核', duplicate: '名单重复列名 · 已合并', time_limited: '浏览时段受限',
   one_bounded_sample: '单篇样本可读', joined: '单篇跨版已接续',
 };

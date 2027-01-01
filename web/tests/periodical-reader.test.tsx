@@ -52,3 +52,23 @@ it('retains the public catalogue without a private library',async()=>{
   expect(screen.getByText('144 条')).toBeTruthy();
   expect(api.post).not.toHaveBeenCalled();
 });
+
+it('keeps institutional reprints out of the PDF count and opens text without a facsimile', async()=>{
+  const item={id:'2016-10',title:'专题上篇',posted:'2017-02-15',source:'https://example.org/'};
+  api.get.mockImplementation(async(url:string)=>({data:url.endsWith('/catalog')?
+    {revision:'20270102-1',issues:[{id:'2016-07',pages:100,readable:95,ocr:0}],reprints:[item]}:
+    {...item,body:'专题上篇\n\n正文待续'}}));
+  api.post.mockResolvedValue({data:{total:0,limit:12,items:[],reprints:[{id:item.id,before:'',match:'正文',after:'待续'}]}});
+  start();
+  const input=await screen.findByLabelText('原刊全文关键词');
+  fireEvent.change(input,{target:{value:'正文'}});
+  fireEvent.click(screen.getByText('搜全文'));
+  const button=(await screen.findByText('正文')).closest('button')!;
+  expect(screen.getByText('整期原刊没有命中。')).toBeTruthy();
+  fireEvent.click(button);
+  await screen.findByText('正文待续');
+  expect(screen.queryByText('读文字')).toBeNull();
+  expect(screen.getByText(/核对转载原文/).getAttribute('href')).toBe(item.source);
+  fireEvent.click(screen.getAllByText('返回检索')[0]);
+  await waitFor(()=>expect(document.activeElement).toBe(button));
+});

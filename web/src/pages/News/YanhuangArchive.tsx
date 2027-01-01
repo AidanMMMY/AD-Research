@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import client from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
-import { FullSearch, PeriodicalReader, type Shelf, type OpenPage } from './PeriodicalReader';
+import { FullSearch, PeriodicalReader, ReprintReader, type Shelf, type OpenPage } from './PeriodicalReader';
 import index2013 from './yanhuang2013.json';
 import index2015 from './yanhuang2015.json';
 import index2016 from './yanhuang2016.json';
 import { Link, useSearchParams } from 'react-router-dom';
+import series from './yanhuangReprints.json';
 import issues from './yanhuangIssues.json';
 
 const catalog = Object.entries(issues);
@@ -101,11 +102,20 @@ function Archive({signedIn}:{signedIn:boolean}) {
     return ()=>controller.abort();
   },[signedIn,attempt]);
   const [params, setParams] = useSearchParams();
+  const reprint=shelf?.reprints?.find(r=>r.id===params.get('reprint'));
   const issue=shelf?.issues.find(i=>i.id===params.get('issue'));
   const n=Number(params.get('leaf'));
-  const valid=issue && Number.isInteger(n) && n>0 && n<=issue.pages;
+  const valid=!!reprint || !!(issue && Number.isInteger(n) && n>0 && n<=issue.pages);
+  const read=(id:string, trigger:HTMLElement)=>{
+    origin.current=trigger;
+    const next=new URLSearchParams(params);
+    next.delete('issue');next.delete('leaf');
+    next.set('reprint',id);
+    setParams(next);
+  };
   const show=(id:string,page:number,replace:boolean)=>{
     const next=new URLSearchParams(params);
+    next.delete('reprint');
     next.set('issue',id);
     next.set('leaf',String(page));
     setParams(next,{replace});
@@ -117,7 +127,7 @@ function Archive({signedIn}:{signedIn:boolean}) {
   const back=()=>{
     if(origin.current) {navigate(-1);return;}
     const next=new URLSearchParams(params);
-    next.delete('issue');next.delete('leaf');
+    next.delete('issue');next.delete('leaf');next.delete('reprint');
     setParams(next,{replace:true});
   };
   useLayoutEffect(()=>{
@@ -139,13 +149,14 @@ function Archive({signedIn}:{signedIn:boolean}) {
     return next;
   };
   return <>
-    {valid && shelf && <PeriodicalReader shelf={shelf} issue={issue} n={n} source={pdf(issue.id)}
+    {reprint && shelf && <ReprintReader revision={shelf.revision} item={reprint} back={back}/>}
+    {valid && !reprint && issue && shelf && <PeriodicalReader shelf={shelf} issue={issue} n={n} source={pdf(issue.id)}
       go={page=>show(issue.id,page,true)} back={back}/>}
     <div hidden={!!valid}>
     <h1>炎黄春秋</h1>
     {failed && <p role="alert">站内阅览暂不可用。<button onClick={()=>{fail(false);retry(attempt+1);}}>重试</button></p>}
-    {shelf && params.has('issue') && !valid && <p role="alert">未找到此期或页码。<button onClick={back}>回到过刊</button></p>}
-    {shelf && <FullSearch shelf={shelf} open={open}/>}
+    {shelf && (params.has('issue') || params.has('reprint')) && !valid && <p role="alert">未找到此期、页码或转载文章。<button onClick={back}>回到过刊</button></p>}
+    {shelf && <FullSearch shelf={shelf} open={open} read={read}/>}
     <p>1991 年创刊至 2015 年共 285 期，另有 2016 年第 1–7 期。选择年份，点期号在新窗口查阅外部馆藏 PDF。</p>
     <div className="issue-picker">
       <label>刊年
@@ -159,6 +170,19 @@ function Archive({signedIn}:{signedIn:boolean}) {
     <p role="status">{year} 年 · {volumes.length} 期</p>
     {year === '2016' && <p>第 8–12 期暂未取得可核验的公开原刊。可查询
       <a href="https://ci.nii.ac.jp/ncid/AA11443927" target="_blank" rel="noopener noreferrer">图书馆馆藏记录</a>。</p>}
+    {year==='2016' && <section className="yh-search">
+      <h2>转载单篇</h2>
+      <p>按转载网页所注期号收录，保留转载版本，未与纸刊逐字比对。以下篇目不计入整期馆藏。</p>
+      <ol>{series.map(r=><li key={r.id}>
+        {shelf?.reprints?.some(v=>v.id===r.id) ?
+        <button className="yh-result" onClick={e=>read(r.id,e.currentTarget)}>
+          <span>第 {Number(r.id.slice(-2))} 期 · 中共中央党史和文献研究院网站 · {r.posted}</span>{r.title}
+        </button> :
+        <a className="yh-result" href={r.source} target="_blank" rel="noopener noreferrer">
+          <span>第 {Number(r.id.slice(-2))} 期 · 中共中央党史和文献研究院网站 · {r.posted}</span>{r.title} ↗
+        </a>}
+      </li>)}</ol>
+    </section>}
     {entries && <Contents key={year} year={year} entries={entries} shelf={shelf} open={open}/>}
     <h2>整期查阅</h2>
     <ul className="issue-shelf">

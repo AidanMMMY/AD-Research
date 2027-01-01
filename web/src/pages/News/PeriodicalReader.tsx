@@ -4,15 +4,17 @@ import client from '@/api/client';
 import './periodical.css';
 
 type Issue = { id: string; pages: number; readable: number; ocr: number };
-export type Shelf = { revision: string; issues: Issue[] };
+type Reprint = { id:string; title:string; source:string; posted:string };
+export type Shelf = { revision: string; issues: Issue[]; reprints?: Reprint[] };
 export type OpenPage = (id: string, page: number, origin: HTMLElement) => void;
 type Hit = { issue: string; n: number; heading: string; before: string; match: string; after: string };
-type Results = { total: number; items: Hit[]; limit: number };
+type ExtraHit = Pick<Hit, 'before'|'match'|'after'> & {id:string};
+type Results = { reprints?:ExtraHit[]; total: number; items: Hit[]; limit: number };
 type Query = { text: string; year: number | null; offset: number };
 const describe = (id: string) => id.slice(0, 4) + ' 年第 ' + Number(id.slice(-2)) + ' 期';
 const privateQuery = { gcTime: 0, retry: false, refetchOnWindowFocus: false } as const;
 
-export function FullSearch({shelf, open}: {shelf: Shelf; open: OpenPage}) {
+export function FullSearch({shelf, open, read}: {shelf: Shelf; open: OpenPage; read:(id:string, origin:HTMLElement)=>void}) {
   const [query, setQuery] = useState<Query>();
   const [message, warn] = useState('');
   const form = useRef<HTMLFormElement>(null);
@@ -29,7 +31,7 @@ export function FullSearch({shelf, open}: {shelf: Shelf; open: OpenPage}) {
   }
   return <section className="yh-search" aria-label="过刊全文检索">
     <h2>全文检索</h2>
-    <p>私藏 · {shelf.issues.length} 期 · {shelf.issues.reduce((sum,i) => sum+i.readable,0).toLocaleString('zh-CN')} 页有检索文字。结果按页列出，含目录。扫描识别可能漏字，引用请核原页。</p>
+    <p>私藏 · {shelf.issues.length} 期 · {shelf.issues.reduce((sum,i) => sum+i.readable,0).toLocaleString('zh-CN')} 页有检索文字。原刊按页列出，含目录。{!!shelf.reprints?.length && <>另收 {shelf.reprints.length} 篇机构转载，单独列出。</>}扫描识别可能漏字，引用请核原页。</p>
     <form ref={form} onChange={() => {warn('');setQuery(undefined);}} onSubmit={e => {
       e.preventDefault();
       const fields = new FormData(e.currentTarget);
@@ -49,7 +51,16 @@ export function FullSearch({shelf, open}: {shelf: Shelf; open: OpenPage}) {
     {isFetching && <p role="status">正在检索原刊…</p>}
     {isError && <p role="alert">检索未完成。<button onClick={()=>void refetch()}>重试</button></p>}
     {data && query && <>
-      <p role="status">{data.total ? '命中 '+data.total+' 页 · 当前 '+(query.offset+1)+'–'+(query.offset+data.items.length) : '未在已索引文字中找到。可缩短关键词或换个年份。'}</p>
+      {!!data.reprints?.length && <>
+        <p role="status">转载单篇 · 命中 {data.reprints.length} 篇</p>
+        <ol>{data.reprints.map(hit=><li key={hit.id}>
+          <button className="yh-result" onClick={e=>read(hit.id,e.currentTarget)}>
+            <span>{describe(hit.id)} · {shelf.reprints?.find(r=>r.id===hit.id)?.title}</span>
+            {hit.before}<mark>{hit.match}</mark>{hit.after}
+          </button>
+        </li>)}</ol>
+      </>}
+      <p role="status">{data.total ? '命中 '+data.total+' 页 · 当前 '+(query.offset+1)+'–'+(query.offset+data.items.length) : data.reprints?.length ? '整期原刊没有命中。' : '未在已索引文字中找到。可缩短关键词或换个年份。'}</p>
       <ol>{data.items.map(hit=><li key={hit.issue+':'+hit.n}>
         <button className="yh-result" onClick={e=>open(hit.issue,hit.n,e.currentTarget)}>
           <span>{describe(hit.issue)} · PDF 第 {hit.n} 页{hit.heading && ' · 本页起篇「'+hit.heading+'」'}</span>
@@ -119,5 +130,27 @@ export function PeriodicalReader({shelf,issue,n,go,back,source}: {
         !data ? '正在读取文字…' : data.body || '这一页没有可检索文字，请看原页。'}
     </div> : <Facsimile key={url} url={url} label={label}/>}
     <div className="yh-actions">{controls}<button onClick={back}>返回检索</button></div>
+  </article>;
+}
+
+
+export function ReprintReader({revision,item,back}: {revision:string;item:Reprint;back:()=>void}) {
+  const title=useRef<HTMLHeadingElement>(null);
+  const {data,isError,refetch}=useQuery({...privateQuery,queryKey:['periodical-reprint',revision,item.id],
+    queryFn:async({signal})=>(await client.get<Reprint & {body:string}>('/yanhuang/'+revision+'/reprint/'+item.id,{signal})).data});
+  useLayoutEffect(()=>{
+    title.current?.focus({preventScroll:true});
+    title.current?.scrollIntoView({block:'start'});
+  },[item.id]);
+  return <article className="yh-reader">
+    <h2 tabIndex={-1} ref={title}>{item.title}</h2>
+    <p>{describe(item.id)} · 单篇转载 · 中共中央党史和文献研究院网站标示日期 {item.posted}</p>
+    <div className="yh-actions"><button onClick={back}>返回检索</button>
+      <a target="_blank" rel="noopener noreferrer" href={item.source}>核对转载原文 ↗</a>
+    </div>
+    {isError ? <p role="alert">未能读取转载正文。<button onClick={()=>void refetch()}>重试</button></p> :
+      !data ? <p role="status">正在读取正文…</p> :
+      <div className="yh-transcript">{data.body.startsWith(item.title+'\n') ? data.body.slice(item.title.length).trimStart() : data.body}</div>}
+    <div className="yh-actions"><button onClick={back}>返回检索</button></div>
   </article>;
 }
