@@ -197,7 +197,17 @@ def page_signals(html, outcome, status):
     from bs4 import BeautifulSoup
 
     tree = BeautifulSoup(html[:400000], "html.parser")
-    result["scripts"] = min(len(tree.find_all("script")), 200)
+    result["sample_clipped"] = len(html) > 400000
+    scripts = tree.find_all("script", limit=200)
+    result["scripts"] = len(scripts)
+    # A JSON-LD key can refer to another story or a preview. Count the marker
+    # only, never parse, retain or promote script contents as article text.
+    result["ld_body_key"] = any(
+        str(node.get("type", "")).split(";")[0].strip().lower() == "application/ld+json"
+        and node.string is not None
+        and re.search(r'"articleBody"\s*:', str(node.string)) is not None
+        for node in scripts
+    )
     for el in tree(
         ["script", "style", "template", "noscript", "svg", "head", "nav", "aside", "footer"]
     ):
@@ -205,6 +215,8 @@ def page_signals(html, outcome, status):
     text = " ".join(tree.stripped_strings)
     result["visible_chars"] = len(text)
     result["paragraphs"] = min(len(tree.find_all("p")), 300)
+    result["article_nodes"] = len(tree.find_all("article", limit=2))
+    result["body_nodes"] = len(tree.find_all(attrs={"itemprop": "articleBody"}, limit=2))
     if re.search(
         r"单篇付费\s*[¥￥]?\s*\d{1,5}(?:\.\d+)?\s*元?\s*(?:可)?解锁全文|付费后(?:可)?阅读(?:全部|全文)",
         text,

@@ -413,6 +413,7 @@ def run_batch():
                 started,
                 provider.model,
                 _rejection,
+                protected=protected,
             )
         metrics["first_numeric_rejected"] = len(failures)
         saved = titles = bodies = padded_writes = partial_wrapper_writes = 0
@@ -472,6 +473,8 @@ def run_batch():
                     continue
                 if stage:
                     metrics[stage + "_saved"] += 1
+                    if stage == "spacing":
+                        metrics["format_saved"] += 1  # spacing_saved is a subset
                     metrics["recovery_" + ("titles" if key == "title" else "bodies")] += 1
                     metrics["verify_saved"] += int(field in approved)
                     changed = True

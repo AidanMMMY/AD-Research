@@ -707,7 +707,7 @@ def _html_to_text(html: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
-def _extract_with_trafilatura(html: str, url: str) -> str | None:
+def _extract_with_trafilatura(html: str, url: str, *, signals: dict | None = None) -> str | None:
     """Tier 1: extract the main article body locally via trafilatura.
 
     Returns Markdown-ish text, or ``None`` when trafilatura cannot find
@@ -716,6 +716,8 @@ def _extract_with_trafilatura(html: str, url: str) -> str | None:
     try:
         import trafilatura
     except ImportError:  # pragma: no cover - dependency is declared
+        if signals is not None:
+            signals["local"] = "dependency_missing"
         logger.warning("ContentFetcher: trafilatura not installed, skipping local tier")
         return None
     try:
@@ -730,8 +732,10 @@ def _extract_with_trafilatura(html: str, url: str) -> str | None:
             favor_precision=True,
             deduplicate=True,
         )
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("ContentFetcher: trafilatura failed for %s: %s", url, exc)
+    except Exception:
+        if signals is not None:
+            signals["local"] = "extractor_error"
+        logger.debug("ContentFetcher: trafilatura extraction failed")
         return None
 
 
@@ -1089,6 +1093,7 @@ class ContentFetcher:
         self.kept_lead = False
         self.body_probe = None
         self._probe_eligible = False
+        self._response_signals = {}
         article = self.db.get(NewsArticle, article_id)
         if article is None:
             return FetchResult(success=False, content=None, cached=False,
@@ -1139,6 +1144,7 @@ class ContentFetcher:
             signals = page_signals(html,self.origin_outcome,self.origin_http)
         except (ValueError, TypeError, RecursionError):
             signals = {"origin":"parse_failed"}
+        signals.update(self._response_signals)
         article._reading_signals = signals
         if signals.get("marker"):
             stamp(article,"fetch",signals["marker"],"")
@@ -1149,8 +1155,9 @@ class ContentFetcher:
             last_error = self.origin_outcome
         tier1_md: str | None = None
         if html:
-            tier1_md = _extract_with_trafilatura(html, article.url)
+            tier1_md = _extract_with_trafilatura(html, article.url, signals=signals)
             self.local_result = "local_empty"
+            signals.setdefault("local", "no_output")
             if tier1_md:
                 # 2026-07-29: validate the local extraction before
                 # accepting it. Trafilatura sometimes returns the
@@ -1163,14 +1170,22 @@ class ContentFetcher:
                 # body still reaches the flash check below when every
                 # other tier fails.
                 candidate = _clean_jina_body(tier1_md, article.title)
+                signals.update(raw_chars=len(tier1_md), clean_chars=len(candidate))
                 if not _extraction_is_junk(candidate):
                     lead = candidate.partition("\n")[0].strip()
                     self.kept_lead = _is_lead_sentence(lead) and bool(_METADATA_RE.match(lead))
                     md = tier1_md
                     method = "trafilatura"
                     self.local_result = "local_candidate"
+                    signals["local"] = "candidate"
                 else:
                     self.local_result = "local_short_or_junk"
+                    if not candidate.strip():
+                        signals["local"] = "cleaned_empty"
+                    elif len(candidate) < MIN_BODY_LENGTH:
+                        signals["local"] = "short"
+                    else:
+                        signals["local"] = "navigation"
                     logger.info(
                         "ContentFetcher: tier-1 extraction for article %s "
                         "looks like boilerplate, falling through to Jina",
@@ -1182,6 +1197,7 @@ class ContentFetcher:
                     self.body_probe = _articlebody_probe(html, article)
                 except Exception:  # Observability cannot affect extraction or retries.
                     self.body_probe = "body_probe_error"
+                signals["probe"] = self.body_probe
 
         if not md and not denied:
             try:
@@ -1214,6 +1230,7 @@ class ContentFetcher:
             md = tier1_md
             method = "trafilatura"
 
+        signals["selected_tier"] = method or "none"
         if not md:
             logger.warning(
                 "ContentFetcher: no body extracted for article %s url=%s: %s",
@@ -1353,6 +1370,7 @@ class ContentFetcher:
         # 5) Safety truncate.
         truncated = False
         if len(content) > MAX_CONTENT_CHARS:
+            signals.update(storage_clipped=True, original_chars=len(content))
             content = content[:MAX_CONTENT_CHARS]
             truncated = True
             logger.info(
@@ -1511,12 +1529,20 @@ class ContentFetcher:
             return None
         if getattr(self, "observe_body_markers", False) and response.status_code == 200:
             try:
-                self._probe_eligible = (
-                    str(response.url) == url
-                    and not getattr(response, "history", ())
-                    and response.headers.get("Content-Type", "").split(";")[0].strip().lower()
-                    == "text/html"
-                )
+                media = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                direct = str(response.url) == url and not getattr(response, "history", ())
+                self._probe_eligible = direct and media == "text/html"
+                # Store only a fixed category, no redirect URLs or raw headers.
+                self._response_signals = {
+                    "media": {
+                        "text/html": "html",
+                        "application/xhtml+xml": "xhtml",
+                        "application/json": "json",
+                        "text/plain": "plain",
+                        "": "missing",
+                    }.get(media, "other"),
+                    "direct": direct,
+                }
             except (AttributeError, RuntimeError):
                 self._probe_eligible = False
         self.origin_outcome = "origin_html" if response.text else "origin_empty"

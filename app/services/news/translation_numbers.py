@@ -8,6 +8,11 @@ _WIDE = str.maketrans("０１２３４５６７８９＋－％．−", "01234567
 _BRACKET = re.compile(
     r"⟦[ \u00a0\u3000]{0,2}([+−-]?[$€£¥]?[0-9]+(?:[.,:/-][0-9]+)*(?: ?[%‰])?)[ \u00a0\u3000]{0,2}⟧"
 )
+_GAP = r"[ \u00a0\u202f\u2009\u3000]{0,2}"
+_SPACED = re.compile(
+    rf"⟦{_GAP}(?:([+−-]){_GAP})?(?:([$€£¥]){_GAP})?"
+    rf"([0-9]+(?:[.,:/-][0-9]+)*)(?:{_GAP}([%‰]))?{_GAP}⟧"
+)
 _NUMBER = re.compile(r"[+\-]?[$€£¥]?[0-9]+(?:[.,:/-][0-9]+)*(?: ?[%‰])?")
 _GROUP = re.compile(r"([+\-]?[$€£¥]?)[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?[%‰]?")
 _QUARTER = re.compile(r"(?<![A-Za-z0-9])Q([1-4])(?![A-Za-z0-9])", re.I)
@@ -117,6 +122,33 @@ def strict_match(original, candidate, lang):
         and not re.search(r"[0-9]\s*[十百千万亿兆倍]", b)
         and not re.search(r"(?:百分之|千分之|百分点|基点)", b)
     )
+
+
+def exact_spacing(original, marked, value, lang, rejection):
+    """Remove horizontal gaps at literal edges only, never reconstruct a missing digit."""
+    if not marked or not isinstance(value, str) or len(value) > max(200, len(original) * 4):
+        return None
+    expected = [item.replace(" ", "") for item in _BRACKET.findall(marked)]
+    if not expected or value.count("⟦") != len(expected) or value.count("⟧") != len(expected):
+        return None
+    # Build the output from the translation. The source is only a comparator.
+    seen = []
+
+    def unwrap(match):
+        literal = "".join(match.groups(""))
+        seen.append(literal)
+        return literal
+
+    candidate = _SPACED.sub(unwrap, value).strip()
+    if (
+        seen != expected
+        or re.search(r"[%‰٪+\-]|上下|大概|将近", _SPACED.sub("", value).translate(_WIDE))
+        or _UNSAFE.search(original + " " + candidate)
+        or rejection(original, candidate)
+        or not strict_match(original, candidate, lang)
+    ):
+        return None
+    return candidate, "spacing"
 
 
 def equivalent(original, value, lang, rejection):
