@@ -30,6 +30,7 @@ from app.models.news_source_meta import (
 )
 from app.services.news._model_loader import NewsArticle
 from app.services.news.source_meta_seed import SOURCE_META_SEED, seed_source_meta
+from app.tests.news.evidence_sample import checked_story
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -80,7 +81,7 @@ def _add_article(
         published_at=published_at,
         importance=importance,
     )
-    db.add(row)
+    db.add(checked_story(row))
     return row
 
 

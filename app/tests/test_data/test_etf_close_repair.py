@@ -78,7 +78,7 @@ async def test_provider_cooldown_does_not_poison_article_cache():
     pipeline.cache.get_article.return_value = None
     pipeline.cache.is_article_failed.return_value = False
     result = await pipeline.process_article(
-        {"url": "https://example.invalid/story", "title": "test"}
+        {"url": "https://example.invalid/story", "title": "test", "body":"Detailed article for testing provider availability."}
     )
     assert result.error == "LLM provider unavailable"
     assert len(pipeline.cache.mock_calls) == 2

@@ -1,7 +1,7 @@
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { Link, useLocation } from 'react-router-dom';
 import type { NewsArticle } from '@/types/news';
-import { ArticleReading, originalUrl } from './ArticleReading';
+import { ArticleReading, EvidenceNote, originalUrl } from './ArticleReading';
 import { NewsSymbolChip } from './NewsCard';
 import './news-preview.css';
 
@@ -15,6 +15,7 @@ export default function NewsPreview({article, id, onClose, onReadFull, onPickSym
   return <section id={id} aria-label="资讯速读" className="news-preview"
     onKeyDownCapture={e => {if (e.key === 'Escape') {e.stopPropagation(); onClose();}}}>
     {article.title_zh && article.title_zh !== article.title && <div className="story-original">原文标题：{article.title}</div>}
+    <EvidenceNote item={article}/>
     {loading ? <p role="status">正在读取文章…</p> : failed ?
       <p role="alert">预览暂不可用，可在详情页重试。</p> :
       <ArticleReading key={article.id} item={article} preview={mobile ? 128 : 220} hideSummary={!showSummary} />}

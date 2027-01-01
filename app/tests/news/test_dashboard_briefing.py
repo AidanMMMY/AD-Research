@@ -2,12 +2,13 @@ from datetime import UTC, datetime, timedelta
 
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.briefing import dashboard_briefing
+from app.tests.news.evidence_sample import checked_story
 
 NOW = datetime(2026, 12, 25, 3, tzinfo=UTC)
 
 
 def story(idx, title, hours=0, **kwargs):
-    return NewsArticle(
+    return checked_story(NewsArticle(
         id=idx,
         title=title,
         source=kwargs.pop("source", "press"),
@@ -16,7 +17,7 @@ def story(idx, title, hours=0, **kwargs):
         url_hash=str(idx),
         published_at=NOW.replace(tzinfo=None) - timedelta(hours=hours),
         **kwargs,
-    )
+    ))
 
 
 def test_briefing_keeps_ratings_separate(db_session):

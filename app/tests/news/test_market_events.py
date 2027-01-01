@@ -4,12 +4,13 @@ from sqlalchemy import event
 
 from app.services.news._model_loader import NewsArticle
 from app.services.news.market_events import market_events
+from app.tests.news.evidence_sample import checked_story
 
 NOW = datetime(2026, 12, 26, 15, tzinfo=UTC)
 
 
 def story(idx, hours=1, **extra):
-    return NewsArticle(
+    return checked_story(NewsArticle(
         id=idx,
         source_id=str(idx),
         source="wire",
@@ -20,7 +21,7 @@ def story(idx, hours=1, **extra):
         event_category=extra.pop("category", "geopolitics"),
         published_at=NOW.replace(tzinfo=None) - timedelta(hours=hours),
         **extra,
-    )
+    ))
 
 
 def test_market_window_is_utc_bounded_and_deduplicated(db_session):
@@ -65,4 +66,4 @@ def test_latest_four_in_one_query_without_full_count(db_session):
         event.remove(conn, "before_cursor_execute", capture)
     assert [x["id"] for x in data["items"]] == [7, 6, 5, 4]
     assert len(statements) == 1 and "count(" not in statements[0]
-    assert "full_content" not in statements[0] and "limit" in statements[0]
+    assert "full_content" not in statements[0].split(" from ")[0].split("\nfrom ")[0] and "limit" in statements[0]

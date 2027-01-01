@@ -53,6 +53,7 @@ class ChinanewsFinanceCrawler(BaseCrawler):
             language=self.language,
             default_author="中国新闻网",
             max_items=50,
+            require_publication_time=True,
         )
 
     async def run(self, db: Any) -> int:

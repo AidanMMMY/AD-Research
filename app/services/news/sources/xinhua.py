@@ -111,7 +111,9 @@ class XinhuaCrawler(BaseCrawler):
             author = (item.findtext("author") or item.findtext("dc:creator") or "").strip()
             if not title or not link:
                 continue
-            published_at = _parse_pub_date(pub) or datetime.now(tz=UTC)
+            published_at = _parse_pub_date(pub)
+            if published_at is None or published_at > datetime.now(tz=UTC):
+                continue
             # Strip any HTML tags Xinhua sometimes leaves inside <description>.
             summary = _strip_html(description) if description else None
 
@@ -122,6 +124,7 @@ class XinhuaCrawler(BaseCrawler):
                 title=title,
                 published_at=published_at,
                 body=summary,
+                engagement={"feed_text_kind": "feed_summary"},
                 body_html=description or None,
                 author=author or None,
                 language=self.language,

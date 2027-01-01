@@ -262,19 +262,25 @@ def test_fresh_rating_writes_once_then_summary_and_translation(subscription, mon
     NewsArticle.__table__.create(db.get_bind(), checkfirst=True)
     monkeypatch.setattr(scheduler_sentiment, "SessionLocal", sessionmaker(bind=db.get_bind()))
     token = uuid4().hex
+    from app.services.news.acceptance import stamp
+
     for offset in (0, 2):
-        db.add(
-            NewsArticle(
-                source="local",
-                source_id=str(offset),
-                url="https://example.org/" + token + str(offset),
-                url_hash=token + str(offset),
-                title="Test news " + token,
-                body="Public article example for a local test. " * 8,
-                language="en",
-                published_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=offset),
-            )
+        when = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=offset)
+        row = NewsArticle(
+            source="local",
+            source_id=str(offset),
+            url="https://example.org/" + token + str(offset),
+            url_hash=token + str(offset),
+            title="Test news " + token,
+            body="Public article example for a local test. " * 8,
+            full_content="Public article example for a local test. " * 8,
+            full_content_fetched_at=when,
+            ai_cleanup_status="cleaned",
+            language="en",
+            published_at=when,
         )
+        stamp(row, "fetch")
+        db.add(row)
     db.commit()
 
     def create(**kw):

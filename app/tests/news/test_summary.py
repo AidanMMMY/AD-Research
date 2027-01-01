@@ -108,6 +108,12 @@ def _make_article(
         importance=importance,
         published_at=now,
     )
+    if body:
+        from app.services.news.acceptance import stamp
+
+        a.full_content = body
+        stamp(a, "ingest")
+        a.engagement["rating_input_sha256"] = a.engagement["reading_check"]["sha256"]
     news_db.add(a)
     news_db.commit()
     news_db.refresh(a)
@@ -207,6 +213,10 @@ class TestNewsSummaryService:
 
         article = _make_article(news_db)
         article.summary_zh = "已有摘要"
+        article.engagement = {
+            **article.engagement,
+            "summary_input_sha256": article.engagement["reading_check"]["sha256"],
+        }
         news_db.commit()
 
         ctx, fake_provider = _patch_provider("不应被调用")
@@ -367,6 +377,10 @@ class TestSummarySerialization:
     def test_list_includes_summary_zh(self, api_client, news_db):
         article = _make_article(news_db)
         article.summary_zh = "列表摘要"
+        article.engagement = {
+            **article.engagement,
+            "summary_input_sha256": article.engagement["reading_check"]["sha256"],
+        }
         news_db.commit()
 
         resp = api_client.get("/api/v1/news")
@@ -378,6 +392,10 @@ class TestSummarySerialization:
     def test_detail_includes_summary_zh(self, api_client, news_db):
         article = _make_article(news_db)
         article.summary_zh = "详情摘要"
+        article.engagement = {
+            **article.engagement,
+            "summary_input_sha256": article.engagement["reading_check"]["sha256"],
+        }
         news_db.commit()
 
         resp = api_client.get(f"/api/v1/news/{article.id}")
@@ -460,8 +478,9 @@ def test_summary_queue_skips_ineligible_rows_before_limit(news_db):
     from app.services.news.summary_service import NewsSummaryService
     from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
-    valid = _make_article(news_db, source_id="valid", body=None)
-    valid.summary = "Source excerpt"
+    valid = _make_article(news_db, source_id="valid")
+    excerpt = _make_article(news_db, source_id="excerpt", body=None, importance=5)
+    excerpt.summary = "Source excerpt"
     for key, body in [("none", None), ("blank", "   "), ("echo", valid.title)]:
         _make_article(news_db, source_id=key, body=body, importance=5)
     linked = _make_article(news_db, source_id="link", importance=5)
@@ -519,12 +538,11 @@ def test_summary_does_not_use_failed_cleanup(news_db):
     assert _pending_summary_ids(news_db, 1) == []
     row.summary = "reliable excerpt"
     news_db.commit()
-    assert _pending_summary_ids(news_db, 1) == [row.id]
+    assert _pending_summary_ids(news_db, 1) == []
     ctx, provider = _patch_provider()
     with ctx:
-        assert not NewsSummaryService(news_db).summarize(row.id)["skipped"]
-    prompt = provider.chat.call_args.kwargs["messages"][0]["content"]
-    assert row.summary in prompt and row.full_content not in prompt
+        assert NewsSummaryService(news_db).summarize(row.id, force=True)["skipped"]
+    provider.chat.assert_not_called()
 
 
 def test_summary_audit_counts_once_per_window_and_keeps_text_private(news_db):
@@ -549,6 +567,7 @@ def test_summary_audit_counts_once_per_window_and_keeps_text_private(news_db):
     rows["no_valid_rating"].sentiment_processed_at = None
     rows["below_threshold"].importance = 1
     rows["no_input"].body = None
+    rows["no_input"].full_content = None
     rows["cache_rejected"].summary_zh = "private text"
     rows["cache_usable"].summary_zh = "有效中文摘要。"
     rows["cache_usable"].published_at = now - timedelta(hours=24)
@@ -560,3 +579,52 @@ def test_summary_audit_counts_once_per_window_and_keeps_text_private(news_db):
     assert sum(result["hours"][5].values()) == len(STATES) - 1
     assert sum(result["hours"][1].values()) == len(STATES) - 2
     assert "private" not in str(result) and "有效中文摘要" not in str(result)
+
+
+def test_summary_cache_requires_matching_verified_text(news_db):
+    from app.services.news.summary_service import NewsSummaryService
+
+    article = _make_article(news_db)
+    ctx, provider = _patch_provider()
+    with ctx:
+        service = NewsSummaryService(news_db)
+        assert not service.summarize(article.id)["skipped"]
+        assert article.engagement["summary_input_sha256"] == article.engagement["reading_check"]["sha256"]
+        assert service.summarize(article.id)["summary"] == article.summary_zh
+        article.full_content = "Unreviewed replacement"
+        news_db.commit()
+        assert "summary" not in service.summarize(article.id)
+        assert service.summarize(article.id, force=True)["skipped"]
+        assert provider.chat.call_count == 1
+
+
+def test_summary_rejects_late_result_without_overwriting_source(news_db):
+    from app.services.news.summary_service import NewsSummaryService
+
+    row = _make_article(news_db)
+    ctx, provider = _patch_provider()
+
+    def replaced(**_kwargs):
+        row.full_content = "New version"
+        news_db.commit()
+        return "此前的计划已经取消。"
+
+    provider.chat.side_effect = replaced
+    with ctx:
+        result = NewsSummaryService(news_db).summarize(row.id)
+    assert result["reason"] == "source_changed"
+    assert row.full_content == "New version" and row.summary_zh is None
+    assert "summary_input_sha256" not in row.engagement
+
+
+def test_oversized_body_never_reduced_to_lede(news_db):
+    from app.services.news.scheduler_summarize_news import _pending_summary_ids
+    from app.services.news.summary_service import NewsSummaryService
+
+    row = _make_article(news_db, body="某行业的重大事件。" * 550 + "此消息已撤回。")
+    assert _pending_summary_ids(news_db, 1) == []
+    ctx, provider = _patch_provider()
+    with ctx:
+        result = NewsSummaryService(news_db).summarize(row.id, force=True)
+    assert result["reason"] == "over_budget"
+    provider.chat.assert_not_called()

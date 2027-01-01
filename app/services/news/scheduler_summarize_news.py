@@ -23,31 +23,23 @@ import logging
 import time
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select
 
 from app.services.llm import trial
-from app.services.news.world_feeds import LINK_ONLY_SOURCES
+from app.services.news.evidence import rated
 
 logger = logging.getLogger(__name__)
 
 
 def has_summary_input(article):
     """Share the input predicate between the drain and read-only coverage audit."""
-    title = func.trim(article.title)
+    from app.services.news.summary_service import _MAX_INPUT_CHARS
 
-    def distinct_text(column):
-        return and_(func.trim(column) != "", func.trim(column) != title)
-
+    # Before LIMIT, including on the single-slot subscription queue.
     return and_(
-        title != "",
-        or_(
-            distinct_text(article.summary),
-            distinct_text(article.body),
-            and_(
-                func.coalesce(article.ai_cleanup_status, "") != "failed",
-                distinct_text(article.full_content),
-            ),
-        ),
+        rated(article),
+        func.length(article.full_content).between(1, _MAX_INPUT_CHARS),
+        func.trim(article.title) != "",
     )
 
 
@@ -67,15 +59,12 @@ def _pending_summary_ids(db, limit: int) -> list[int]:
     """
     from app.config import get_settings
     from app.services.news._model_loader import NewsArticle
-    from app.services.news.acceptance import admitted
     from app.services.news.summary_service import _MAX_SUMMARY_ATTEMPTS
 
     stmt = (
         select(NewsArticle.id)
         .where(
-            NewsArticle.summary_zh.is_(None), admitted(NewsArticle),
-            NewsArticle.duplicate_of.is_(None),
-            NewsArticle.source.not_in(LINK_ONLY_SOURCES),
+            NewsArticle.summary_zh.is_(None),
             # A headline-only item must not take the subscription's single slot.
             has_summary_input(NewsArticle),
             NewsArticle.importance.isnot(None),

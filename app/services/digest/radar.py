@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.models.digest import OpportunityEdition
 from app.services.digest.radar_notes import annotation
 from app.services.news._model_loader import NewsArticle
-from app.services.news.acceptance import admitted
+from app.services.news.reading_evidence import eligible
 from app.services.news.trade import sea_trade
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
@@ -172,7 +172,7 @@ def _snapshot(db: Session, cutoff: date, period: str = "week") -> dict:
         query = (
             select(n.id, n.published_at, n.fetched_at, n.source, n.language, n.title)
             .where(
-                n.duplicate_of.is_(None), admitted(n),
+                n.duplicate_of.is_(None), eligible(n),
                 n.published_at >= low,
                 n.published_at < high,
                 n.fetched_at < end,

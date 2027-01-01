@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.models.fund_flow import SectorFundFlow
 from app.services.news._model_loader import NewsArticle
+from app.services.news.reading_evidence import eligible
 from app.services.news.sources.ai_cn_batch import AI_CN_FEEDS
 from app.services.news.sources.ai_us_batch import AI_US_FEEDS
 from app.services.news.sources.asia_en_batch import ASIA_EN_FEEDS
@@ -222,7 +223,7 @@ def _details(db: Session, ids: set[int]) -> dict:
     state = case(
         (a.source.in_(LINK_ONLY_SOURCES), "title"),
         (
-            a.ai_cleanup_status.is_distinct_from("failed") & (func.trim(a.full_content) != ""),
+            eligible(a) & (a.engagement["reading_check"]["result"].as_string() != "flash"),
             "full",
         ),
         ((func.trim(a.summary) != "") | (func.trim(a.body) != ""), "excerpt"),

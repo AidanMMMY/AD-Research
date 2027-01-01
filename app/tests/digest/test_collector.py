@@ -43,9 +43,10 @@ from app.services.digest.collector import (
     DigestDataCollector,
 )
 from app.services.digest.context import DigestContext
+from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 
 # NewsArticle 须走 _model_loader（app/models/news.py 被同名包遮蔽）
-from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.tests.news.evidence_sample import checked_story
 
 REPORT_DATE = date(2026, 8, 3)
 # 窗口 [2026-08-01 22:30 UTC, 2026-08-02 22:30 UTC)
@@ -99,7 +100,7 @@ def _add_article(
         importance=importance,
         event_category=event_category,
     )
-    db.add(row)
+    db.add(checked_story(row))
     return row
 
 

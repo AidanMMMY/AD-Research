@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 from app.models.digest import OpportunityEdition
 from app.services.digest import radar
 from app.services.news._model_loader import NewsArticle
+from app.tests.news.evidence_sample import checked_story
 
 NOW = datetime(2026, 12, 26, 16, 0, tzinfo=UTC)
 START = NOW.replace(tzinfo=None) - timedelta(days=7)
@@ -22,7 +23,7 @@ def _add(db, idx, title, *, published=START, fetched=None, source="zhm_thesun", 
         language="en",
         **kwargs,
     )
-    db.add(row)
+    db.add(checked_story(row))
     db.flush()
     return row
 

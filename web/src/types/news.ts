@@ -45,6 +45,8 @@ export interface NewsEngagement {
 /** A single news article surfaced by the news collector. */
 export interface NewsArticle {
   content_quality?: string | null;
+  evidence_status?: 'lead_only' | 'article' | 'flash';
+  evidence_reason?: string | null;
   duplicate_of?: number | null;
   link_only?: boolean;
   can_translate?: boolean;
@@ -308,7 +310,10 @@ export interface NewsWorkerStatus {
 
 /** Full response shape of /news/health. */
 export interface NewsHealthResponse {
-  reading_review?: {at:string; scanned:number; sample:number; counts:Record<string,number>;
+  reading_review?: {
+    backlog?: Array<{source:string; reason:string; count:number; sample_id:number | null; action:string;
+      first_seen:string; last_seen:string}>;
+    at:string; scanned:number; sample:number; counts:Record<string,number>;
     affected:number; held:number; last_suggestion?:{source:string; hint:string; at:string}|null} | null;
   as_of: string;
   scheduler_running: boolean;

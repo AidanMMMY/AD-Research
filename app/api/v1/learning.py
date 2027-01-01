@@ -33,7 +33,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -47,6 +47,7 @@ from app.models.news_source_meta import (
 from app.models.user_article_state import UserArticleState
 from app.schemas.auth import UserResponse
 from app.services.news._model_loader import NewsArticle
+from app.services.news.reading_evidence import rated
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,6 @@ def _learning_item(
     ``state`` 是当前用户的 user_article_state 行（无行为 None）。
     """
     item = _article_to_dict(article)
-    item["importance"] = article.importance
     item["content_type"] = meta.content_type if meta else None
     item["topic"] = meta.topic if meta else None
     item["difficulty_default"] = meta.difficulty_default if meta else None
@@ -170,7 +170,7 @@ def learning_feed(
     total = db.execute(count_stmt).scalar() or 0
     rows = db.execute(
         stmt.order_by(
-            NewsArticle.importance.desc().nulls_last(),
+            case((rated(NewsArticle), NewsArticle.importance)).desc().nulls_last(),
             NewsArticle.published_at.desc(),
         )
         .offset((page - 1) * page_size)

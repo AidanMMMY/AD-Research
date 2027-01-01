@@ -11,6 +11,7 @@ import {
 import Panel from './Panel';
 import EmptyState from './EmptyState';
 import NewsPreview from './NewsPreview';
+import { leadOnly, leadReason } from '@/utils/newsEvidence';
 import { useInlineNews } from './useInlineNews';
 
 const SENTIMENT_COLORS: Record<SentimentLabel, string> = {
@@ -68,6 +69,7 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
       rowKey="id" className="ad-list-compact"
       dataSource={data}
       renderItem={(a: NewsArticle) => {
+        const lead = leadOnly(a);
         const filled = a.importance ? Math.max(0, Math.min(5, a.importance)) : 0;
         return (
           <List.Item className="news-list-panel__item">
@@ -79,7 +81,7 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
                   <span className="news-list-panel__title-text">
                     {a.title_zh || a.title}
                   </span>
-                  {a.sentiment_label && (
+                  {!lead && a.sentiment_label && (
                     <Badge
                       color={SENTIMENT_COLORS[a.sentiment_label]}
                       text={
@@ -102,7 +104,7 @@ export default function NewsListPanel({ symbol, limit = 10, bare = false }: News
                       {formatRelative(a.published_at)}
                     </span>
                   </Tooltip>
-                  {a.importance && (
+                  {lead ? <span className="news-list-panel__meta-text">仅线索 · {leadReason(a)}</span> : a.importance && (
                     <span className="news-list-panel__importance">
                       {Array.from({ length: 5 }).map((_, i) => (
                         <StarFilled

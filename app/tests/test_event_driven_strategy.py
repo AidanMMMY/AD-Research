@@ -8,6 +8,7 @@ import pytest
 from app.models.research import SentimentData
 from app.services.event_data_service import EventDataService
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.acceptance import stamp
 from app.services.symbol_mapper import internal_code
 from app.strategies.event import EventDrivenStrategy
 
@@ -66,6 +67,12 @@ def _add_article(db, symbol, published_at, *, title="", summary="", score=None):
         published_at=published_at,
         sentiment_score=score,
     )
+    if score is not None:
+        art.full_content = f"{art.title}. The company disclosed its financial results. " * 6
+        art.full_content_fetched_at = art.sentiment_processed_at = published_at
+        art.ai_cleanup_status = "cleaned"
+        stamp(art, "fetch")
+        art.engagement["rating_input_sha256"] = art.engagement["reading_check"]["sha256"]
     db.add(art)
     db.flush()
     db.add(NewsArticleSymbol(article_id=art.id, symbol=symbol, match_type="title"))
@@ -96,15 +103,13 @@ class TestEventDataService:
         assert result["avg_sentiment"] == pytest.approx((0.9 + 0.8) / 2)
         assert result["positive"] == 2
 
-    def test_text_fallback(self, db_session):
+    def test_headline_keywords_cannot_generate_sentiment(self, db_session):
         today = date(2026, 7, 3)
         ts = datetime(2026, 7, 2, 10, 0, 0)
         _add_article(db_session, "600519.SH", ts, title="公司发布利好消息，业绩大涨")
         _add_article(db_session, "600519.SH", ts, title="重大利空，股价大跌")
         result = EventDataService(db_session).get_news_sentiment("600519", today)
-        assert result["count"] == 2
-        assert result["positive"] == 1
-        assert result["negative"] == 1
+        assert result["count"] == result["positive"] == result["negative"] == 0
 
     def test_lookback_window_excludes_old(self, db_session):
         today = date(2026, 7, 3)
@@ -118,10 +123,13 @@ class TestEventDataService:
     def test_sentiment_data_source(self, db_session):
         today = date(2026, 7, 3)
         ts = datetime(2026, 7, 2, 10, 0, 0)
+        article = _add_article(db_session, "AAPL.US", ts, title="results", score=-90)
         db_session.add(
             SentimentData(
                 instrument_code="AAPL.US",
                 source="llm_pipeline_us_v2",
+                url=article.url,
+                ingested_at=article.sentiment_processed_at,
                 sentiment_score=0.8,  # -1..1 -> 0.9
                 sentiment_label="positive",
                 published_at=ts,
@@ -200,9 +208,23 @@ def test_quarantine_old_llm_without_affecting_verified_or_provider_data(db_sessi
     from app.models.research import SentimentData
     from app.services.news.evidence import trusted_sentiment
 
+    when = datetime(2026, 7, 2, 10)
+    article = _add_article(db_session, "AAPL.US", when, title="report", score=75)
     for source in ("llm_pipeline", "llm_pipeline_us_v2", "finnhub_news"):
         db_session.add(SentimentData(instrument_code="NEAR.US", source=source))
+    for offset in (-1, 0):
+        db_session.add(SentimentData(
+            instrument_code="AAPL.US", source="llm_pipeline_us_v2", url=article.url,
+            published_at=when, ingested_at=when + timedelta(seconds=offset),
+        ))
     db_session.commit()
     q = db_session.query(SentimentData)
-    assert {r.source for r in q.filter(trusted_sentiment())} == {"llm_pipeline_us_v2", "finnhub_news"}
-    assert q.count() == 3
+    trusted = q.filter(trusted_sentiment())
+    assert {(r.source, r.ingested_at) for r in trusted if r.instrument_code == "AAPL.US"} == {
+        ("llm_pipeline_us_v2", when)
+    }
+    assert [r.source for r in trusted if r.instrument_code == "NEAR.US"] == ["finnhub_news"]
+    article.full_content += " Correction."
+    db_session.commit()
+    assert trusted.one().source == "finnhub_news"
+    assert q.count() == 5

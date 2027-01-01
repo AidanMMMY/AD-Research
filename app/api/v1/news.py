@@ -45,6 +45,7 @@ from app.services.news.briefing import dashboard_briefing
 from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
 from app.services.news.observations import SOURCE_TO_JOB as _SOURCE_TO_JOB
+from app.services.news.reading_evidence import BINDINGS, bound, eligible, rated, reason, receipt
 from app.services.news.summary_quality import usable_summary
 from app.services.news.translation_input import translation_restriction
 from app.services.news.translation_service import (
@@ -139,9 +140,9 @@ def _filter_language(stmt, language: LanguageFilter | None):
 
 
 def _event_filter(cats):
-    selected = NewsArticle.event_category.in_([c for c in cats if c!="unclassified"])
+    selected = rated(NewsArticle) & NewsArticle.event_category.in_([c for c in cats if c!="unclassified"])
     if "unclassified" in cats:
-        return or_(selected,NewsArticle.event_category.is_(None),NewsArticle.event_category=="")
+        return or_(selected, rated(NewsArticle).is_not(True), NewsArticle.event_category.is_(None), NewsArticle.event_category=="")
     return selected
 
 
@@ -171,7 +172,7 @@ def _filter_market(stmt, market: str | None):
         return stmt.where(or_(
             (NewsArticle.market == "macro") & NewsArticle.source.notin_(MIXED_DESKS),
             NewsArticle.source.in_(_WORLD_DESKS),
-            NewsArticle.event_category.in_(_WORLD_TOPICS),
+            rated(NewsArticle) & NewsArticle.event_category.in_(_WORLD_TOPICS),
         ))
     literal, in_list = _expand_market_filter(market)
     if literal is not None:
@@ -206,7 +207,7 @@ def _iso_utc(value: datetime | None) -> str | None:
 def _article_to_dict(
     article: NewsArticle,
     symbols: list[str] | list[dict[str, Any]] | None = None,
-    *, compact: bool = False,
+    *, compact: bool = False, checked: bool | None = None,
 ) -> dict:
     """Render a :class:`NewsArticle` row as a JSON-safe dict.
 
@@ -218,9 +219,36 @@ def _article_to_dict(
     """
     from app.services.news.acceptance import classify, usable
 
+    check = receipt(article)
+    meta = article.engagement if isinstance(article.engagement, dict) else {}
+    if checked is None:
+        why = reason(article)
+    else:
+        from app.services.news.source_backlog import ACTIONS, RESTRICTED
+        from app.services.news.translation_input import YONHAP_SOURCES
+
+        code = check.get("result")
+        why = None
+        if not checked:
+            signals = check.get("signals")
+            if article.source in YONHAP_SOURCES or check.get("ai_restricted"):
+                why = "ai_restricted"
+            elif isinstance(signals, dict) and signals.get("storage_clipped"):
+                why = "storage_clipped"
+            elif isinstance(code, str) and (code in ACTIONS or code in RESTRICTED):
+                why = code
+            else:
+                why = "unverified"
+    valid = why is None
+    digest = check.get("sha256")
+    has_rating = valid and digest and meta.get(BINDINGS[0]) == digest
+    has_summary = valid and digest and meta.get(BINDINGS[1]) == digest
+    if valid and ((article.importance is not None and not has_rating)
+                  or (article.summary_zh and not has_summary)):
+        why = "stale_analysis"
     quality = None if compact else classify(article)
     invalid = quality in HELD or quality in ("title_echo", "truncated")
-    engagement = article.engagement or {}
+    engagement = {k: v for k, v in meta.items() if k not in BINDINGS}
     if isinstance(engagement,dict) and "reading_check" in engagement:
         if not compact and not article.full_content:
             last = engagement["reading_check"]
@@ -252,7 +280,7 @@ def _article_to_dict(
         # ``news_summarize_10m`` drain job; ≥3-importance rows, all
         # languages). ``None`` until the job reaches the row. The feed
         # renders it as a single digest line under the title when present.
-        "summary_zh": None if invalid else usable_summary(
+        "summary_zh": None if invalid or not has_summary else usable_summary(
             article.summary_zh, source=article.source, title=article.title,
             title_zh=article.title_zh,
         ),
@@ -261,10 +289,10 @@ def _article_to_dict(
         # NewsCard / News/detail 按必填读取，导致重要性星级、事件分类、
         # 情绪置信度/驱动词区块静默不渲染。
         "body": None if compact else usable(article.body),
-        "importance": article.importance,
-        "event_category": article.event_category,
-        "sentiment_confidence": article.sentiment_confidence,
-        "sentiment_drivers": article.sentiment_drivers,
+        "importance": article.importance if has_rating else None,
+        "event_category": article.event_category if has_rating else None,
+        "sentiment_confidence": article.sentiment_confidence if has_rating else None,
+        "sentiment_drivers": article.sentiment_drivers if has_rating else None,
         "author": article.author,
         "language": article.language,
         "market": article.market,
@@ -274,8 +302,10 @@ def _article_to_dict(
         "duplicate_of":article.duplicate_of,
         "engagement": engagement,
         "content_quality": quality,
-        "sentiment_score": article.sentiment_score,
-        "sentiment_label": article.sentiment_label,
+        "evidence_status": "lead_only" if not valid else ("flash" if check["result"] == "flash" else "article"),
+        "evidence_reason": why,
+        "sentiment_score": article.sentiment_score if has_rating else None,
+        "sentiment_label": article.sentiment_label if has_rating else None,
         "symbols": normalized_symbols,
         # Cache slots for the Jina Reader lazy-load feature. Rows where
         # ``ai_cleanup_status == "failed"`` only contain the title +
@@ -347,7 +377,12 @@ def _page_items(db, rows, compact):
                 "symbol": link.symbol, "match_type": link.match_type,
                 "name": name or link.name, "name_zh": name_zh or link.name_zh,
             })
-    return [_article_to_dict(r, links.get(r.id, []), compact=compact) for r in rows]
+    # Check the bounded page in one query without loading deferred article bodies.
+    good = set(db.scalars(select(NewsArticle.id).where(
+        NewsArticle.id.in_([r.id for r in rows]), eligible(NewsArticle)
+    ))) if rows and compact else set()
+    return [_article_to_dict(r, links.get(r.id, []), compact=compact,
+                             checked=r.id in good if compact else None) for r in rows]
 
 
 @router.get("")
@@ -422,8 +457,8 @@ def list_news(
         stmt = stmt.where(NewsArticle.id.in_(select(sub.c.article_id)))
         count_stmt = count_stmt.where(NewsArticle.id.in_(select(sub.c.article_id)))
     if importance_min is not None:
-        stmt = stmt.where(NewsArticle.importance >= importance_min)
-        count_stmt = count_stmt.where(NewsArticle.importance >= importance_min)
+        stmt = stmt.where(NewsArticle.importance >= importance_min, rated(NewsArticle))
+        count_stmt = count_stmt.where(NewsArticle.importance >= importance_min, rated(NewsArticle))
     if event_category:
         # Allow free-form list to keep forward-compatible with new
         # categories added by the LLM prompt later (geopolitics,
@@ -627,7 +662,7 @@ def list_watchlist_news(
 
     additional = list(_search_clauses(q))
     if importance_min is not None:
-        additional.append(NewsArticle.importance >= importance_min)
+        additional.extend([NewsArticle.importance >= importance_min, rated(NewsArticle)])
     for condition in additional:
         stmt, count_stmt = stmt.where(condition), count_stmt.where(condition)
     total = db.execute(count_stmt).scalar() or 0
@@ -1274,6 +1309,18 @@ def _source_health_row(db: Session, source: str) -> dict[str, Any]:
     }
 
 
+@router.get("/health/press")
+def press_inventory(
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(get_current_user),
+) -> dict[str, Any]:
+    if getattr(current_user, "role", None) != "admin":
+        raise HTTPException(403, "仅管理员可查看采集覆盖核对")
+    from app.services.news.press_registry import snapshot
+
+    return snapshot(db)
+
+
 @router.get("/health")
 def news_health(
     db: Session = Depends(get_db),
@@ -1312,6 +1359,7 @@ def news_health(
 
         if recent := last(db):
             reading_review = {k:recent.get(k) for k in ("at","scanned","sample","counts","last_suggestion")}
+            reading_review["backlog"] = recent.get("backlog", []) + recent.get("feed_backlog", [])
             reading_review["held"] = len(recent.get("held",[]))
             reading_review["affected"] = len(recent.get("affected",[]))
     scheduler_running = is_scheduler_running()
@@ -1418,7 +1466,7 @@ def get_retail_sentiment(
             select(NewsArticle)
             .join(NewsArticleSymbol, NewsArticle.id == NewsArticleSymbol.article_id)
             .where(trusted_link(), NewsArticleSymbol.symbol == symbol)
-            .where(NewsArticle.published_at >= since)
+            .where(NewsArticle.published_at >= since, rated(NewsArticle))
         )
         if sources:
             q = q.where(NewsArticle.source.in_(sources))
@@ -1552,8 +1600,9 @@ def event_signals(
         article.sentiment_label,
         article.published_at,
         article.summary,
-        article.summary_zh,
+        case((bound(article, "summary_input_sha256"), article.summary_zh)).label("summary_zh"),
     ).where(
+        rated(article),
         article.event_category.isnot(None),
         article.event_category != "",
         article.importance.between(max(3, importance_min), 5),

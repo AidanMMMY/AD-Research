@@ -10,6 +10,9 @@ from sqlalchemy.sql.functions import FunctionElement
 from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
+from app.services.news.reading_evidence import eligible as eligible
+from app.services.news.reading_evidence import qualifies as qualifies
+from app.services.news.reading_evidence import rated as rated
 
 US_PIPELINE = "llm_pipeline_us_v2"
 PIPELINES = ("llm_pipeline", US_PIPELINE)
@@ -178,9 +181,18 @@ def trusted_sentiment():
             _evidence(data.instrument_code, listing, article),
         )
     ).correlate(data)
+    current = exists(
+        select(1).select_from(article).where(
+            _UrlIndex(article.url_hash, data.url),
+            article.url == data.url,
+            # A correction at the same URL must not revive old per-symbol scores.
+            article.sentiment_processed_at == data.ingested_at,
+            article.published_at == data.published_at,
+            rated(article),
+        )
+    ).correlate(data)
     return or_(
-        data.source != "llm_pipeline",
-        data.instrument_code.is_(None),
-        ~data.instrument_code.endswith(".US"),
-        verified,
+        data.source.notin_(PIPELINES),
+        and_(current, or_(data.source != "llm_pipeline", data.instrument_code.is_(None),
+                          ~data.instrument_code.endswith(".US"), verified)),
     )

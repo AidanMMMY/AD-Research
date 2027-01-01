@@ -1,4 +1,6 @@
+import PressRegister from './PressRegister';
 import { Link } from 'react-router-dom';
+import { evidenceReason } from '@/utils/newsEvidence';
 import { reasonLabels, translationSummary, workerOutcome } from './workerOutcome';
 import './styles.css';
 import { Alert, Badge, Button, Checkbox, Input, List, Spin, Statistic, Table, Tooltip } from 'antd';
@@ -109,6 +111,36 @@ function workerStatusProps(status: string): { variant: ThemeTagVariant; label: s
   if (s === 'failed') return { variant: 'error', label: '失败' };
   if (s === 'never_run') return { variant: 'neutral', label: '无同名记录' };
   return { variant: 'warning', label: status || '未知' };
+}
+
+type ReviewRows = NonNullable<NonNullable<NewsHealthResponse['reading_review']>['backlog']>;
+
+function ReadingBacklog({rows}: {rows: ReviewRows}) {
+  const [more, setMore] = useState(false);
+  const limit = 3;
+  return <section className="health-backlog" aria-label="正文待办">
+    <h3>正文待办 · 抽样发现，非全量</h3>
+    {!rows.length ? <p>本次抽样暂无待办。</p> : <>
+      <ul id="body-review-list">
+        {(more ? rows : rows.slice(0, limit)).map(row =>
+          <li key={(row.sample_id == null ? 'feed/' : 'story/') + row.source + '/' + row.reason}>
+            <div>
+              <strong>{row.source}</strong> · {row.sample_id ? `最近抽样 ${row.count} 条` : "渠道异常"}
+              <small>{evidenceReason(row.reason)} · {row.reason}</small>
+            </div>
+            <div>
+              {row.action}
+              <small>首次发现 {formatDateTime(row.first_seen)} · 最近 {formatDateTime(row.last_seen)}（北京时间）</small>
+            </div>
+            {row.sample_id != null && Number.isSafeInteger(row.sample_id) && row.sample_id > 0 &&
+              <Link to={'/news/' + row.sample_id} state={{fromList:'/news/health'}}
+                aria-label={'查看 ' + row.source + ' 样本 ' + row.sample_id}>查看样本 →</Link>}
+          </li>)}
+      </ul>
+      {rows.length > limit && <Button type="link" aria-expanded={more} aria-controls="body-review-list"
+        onClick={() => setMore(!more)}>{more ? '收起待办' : '展开其余 ' + (rows.length-limit) + ' 组'}</Button>}
+    </>}
+  </section>;
 }
 
 export default function NewsHealth() {
@@ -469,12 +501,14 @@ export default function NewsHealth() {
         )}
       </details>
 
+      {isAdmin && <PressRegister />}
       {review && <Panel title="正文验收与历史复核" padding="md" className="ad-mb-4">
         <p>最近抽查 {review.sample} 条 · 北京时间 {review.at?.slice(0,19).replace('T',' ')} · 历史首批进度 {review.scanned} / 5,000</p>
         <p>网页正文 {review.counts.page ?? 0} · 来源长文 {review.counts.source_text ?? 0} · 快讯 {review.counts.flash ?? 0} ·
           付费或会员预告 {(review.counts.paid_wall ?? 0)+(review.counts.vip_preview ?? 0)} ·
           声明或访问提示 {(review.counts.notice_only ?? 0)+(review.counts.access_notice ?? 0)}</p>
         <p>本轮新增隔离 {review.held} 条，涉及既有加工或论坛引用的待复核记录 {review.affected} 条。样本含近期、历史及公开讨论引用，各轮可能重叠。</p>
+        {review.backlog && <ReadingBacklog rows={review.backlog}/>}
         {review.last_suggestion && <p>最近模型建议 · {review.last_suggestion.at.slice(0,10)} · {review.last_suggestion.source} · {review.last_suggestion.hint}，待人工确认。</p>}
       </Panel>}
 

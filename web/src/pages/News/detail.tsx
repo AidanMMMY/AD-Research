@@ -1,3 +1,4 @@
+import { leadOnly } from '@/utils/newsEvidence';
 import ReviewDraft from '@/components/ReviewDraft';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -8,7 +9,7 @@ import { newsApi } from '@/api/news';
 import type { NewsArticle } from '@/types/news';
 import { formatDateTime } from '@/utils/datetime';
 import { formatSentimentScore } from '@/utils/sentiment';
-import { ArticleMeta, ArticleReading, ArticleSignals, articleText, originalUrl } from '@/components/ArticleReading';
+import { ArticleMeta, ArticleReading, ArticleSignals, EvidenceNote, articleText, originalUrl } from '@/components/ArticleReading';
 import { EventCategoryTag, SOURCE_LABELS } from '@/components/NewsCard';
 import PageShell from '@/components/PageShell';
 import Panel from '@/components/Panel';
@@ -182,9 +183,10 @@ function Story({item}: {item: NewsArticle}) {
       <h1>{item.title_zh || item.title}</h1>
       {item.title_zh && item.title !== item.title_zh && <p className="story-original">原文标题：{item.title}</p>}
       <ArticleMeta item={item}/>
-      {paidOnly && <p role="note">来源为付费或会员栏目，平台未取得可用正文。已停止自动补抓，并从圆桌证据中排除。</p>}
-      {noticeOnly && <p role="note">来源页面仅返回声明或访问提示，未取得可用正文。该片段已排除在圆桌证据之外，请从原文入口核对。</p>}
-      {item.content_quality === 'truncated' && <p role="note">原文栏疑似截断，当前仅供查看来源线索。</p>}
+      <EvidenceNote item={item}/>
+      {!leadOnly(item) && paidOnly && <p role="note">来源为付费或会员栏目，平台未取得可用正文。已停止自动补抓，并从圆桌证据中排除。</p>}
+      {!leadOnly(item) && noticeOnly && <p role="note">来源页面仅返回声明或访问提示，未取得可用正文。该片段已排除在圆桌证据之外，请从原文入口核对。</p>}
+      {!leadOnly(item) && item.content_quality === 'truncated' && <p role="note">原文栏疑似截断，当前仅供查看来源线索。</p>}
       <SourceCheck item={item} original={text.original} label={text.label} initial={initialCheck} onChange={setChecking}/>
       <ArticleReading item={item} hideSummary={checking}
         pending={translation.isPending} actions={<>
@@ -254,7 +256,7 @@ function Related({item,checking}: {item:NewsArticle;checking:boolean}) {
         !related.data?.length ? <p>暂无其他条目</p> :
         related.data.map(row => <Link key={row.id} className="press-related" to={'/news/' + row.id} state={{fromList:'/news/' + item.id}}>
           {row.title_zh || row.title}
-          <small>{SOURCE_LABELS[row.source]?.label || row.source} {formatDateTime(row.published_at,'MM-DD HH:mm','')}</small>
+          <small>{leadOnly(row) && '仅线索 · '}{SOURCE_LABELS[row.source]?.label || row.source} {formatDateTime(row.published_at,'MM-DD HH:mm','')}</small>
         </Link>)}
     </section>}
   </aside>;

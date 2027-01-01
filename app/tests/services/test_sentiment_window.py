@@ -10,7 +10,9 @@ from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.services.digest.collector import DigestDataCollector
 from app.services.digest.context import DigestContext
+from app.services.news._model_loader import NewsArticle
 from app.services.sentiment_service import SentimentService
+from app.tests.news.evidence_sample import checked_story
 
 END = datetime(2026, 12, 27, 6, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 UTC_END = END.astimezone(UTC).replace(tzinfo=None)
@@ -32,8 +34,14 @@ def seed(db_session):
         (3, 0, 2),
     ]:
         published = UTC_END - timedelta(hours=age)
+        url = f"https://example.org/{age}"
+        db_session.add(checked_story(NewsArticle(
+            source="wire", source_id=str(age), url_hash=str(age), url=url,
+            title=f"Sentiment sample {age}", published_at=published,
+            sentiment_processed_at=published + timedelta(hours=delay),
+        )))
         db_session.add(
-            SentimentData(
+            SentimentData(url=url,
                 source="llm_pipeline",
                 instrument_code=CODE,
                 published_at=published,

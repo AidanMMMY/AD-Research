@@ -402,22 +402,16 @@ def test_rich_preview_with_read_more_does_not_close_queue(db_session):
 
 
 @pytest.mark.parametrize(
-    ("full", "status", "expected"),
-    [
-        ("Orders rose. Correction: these are forecasts.", "cleaned",
-         "Orders rose. Correction: these are forecasts."),
-        ("Rejected", "failed", "Orders rose."),
-        ("Orders", "cleaned", "Orders rose."),
-        ("Headline", "cleaned", "Orders rose."),
-        ("  ", None, "Orders rose."),
-    ],
+    ("full", "status"),
+    [("Rejected", "failed"), ("Orders", "cleaned"), ("Headline", "cleaned"), ("  ", None)],
 )
-def test_rating_prefers_usable_content_only(full, status, expected):
+def test_rating_never_falls_back_to_excerpt(full, status):
+    from app.services.news._model_loader import NewsArticle
     from app.services.news.sentiment.scheduler_sentiment import _rating_text
 
-    row = SimpleNamespace(title="Headline", body="Orders rose.", summary="Short",
-                          full_content=full, ai_cleanup_status=status)
-    assert _rating_text(row) == expected
+    row = NewsArticle(title="Headline", body="Orders rose.", summary="Short",
+                      full_content=full, ai_cleanup_status=status)
+    assert not _rating_text(row)
 
 
 def test_unattempted_older_article_not_buried_below_retries(db_session, monkeypatch):
@@ -465,6 +459,7 @@ def test_local_preserves_dateline_prose_before_rating(db_session, monkeypatch, i
         stats = drain._fetch_batch(db_session, [article], source_counts={})
     assert stats["local_stored"] == stats["local_stored_with_dateline"] == 1
     db_session.refresh(article)
-    assert article.full_content == _rating_text(article) == body
+    assert article.full_content == body
+    assert not _rating_text(article)  # short web text is not a complete wire flash
     reader.assert_not_called()
     model.assert_not_called()

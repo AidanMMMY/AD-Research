@@ -10,6 +10,7 @@ from app.api.v1 import ai_chain as api
 from app.models.fund_flow import SectorFundFlow
 from app.services.news import ai_chain
 from app.services.news._model_loader import NewsArticle
+from app.tests.news.evidence_sample import checked_story
 
 END = datetime(2026, 12, 30, 12, tzinfo=UTC)
 CUT = END.replace(tzinfo=None)
@@ -73,7 +74,7 @@ def test_title_evidence(title, expected, event_name):
 def test_half_open_missing_and_overlap(db_session):
     db_session.add_all(
         [
-            _row(1, "HBM3E 需求增长", 24, full_content="stored"),
+            checked_story(_row(1, "HBM3E 需求增长", 24)),
             _row(
                 2,
                 "AI 服务器中标，光模块扩产",

@@ -15,7 +15,7 @@ from app.core.redis_client import redis_lock
 from app.models.agent_forum import ForumTopic as AgentForumTopic
 from app.models.etl import ETLLog
 from app.services.llm import trial
-from app.services.news import acceptance
+from app.services.news import acceptance, source_backlog
 from app.services.news._model_loader import NewsArticle as A
 
 JOB = "news_reading_review"
@@ -151,7 +151,9 @@ def inspect_rows(db, previous):
                 continue
             row.engagement = {**meta, "reading_hold": code, "reading_review": acceptance.VERSION}
             changed.append(row.id)
+    checked_at = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
     return {
+        **source_backlog.snapshot(records, previous, checked_at),
         "version": acceptance.VERSION,
         "scanned": scanned + len(archive),
         "before": archive[-1] if archive else before,
@@ -162,7 +164,7 @@ def inspect_rows(db, previous):
         "held": changed,
         "affected": affected,
         "refs": len(refs),
-        "at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),
+        "at": checked_at,
         "pending": dict(unresolved),
     }
 
@@ -223,6 +225,8 @@ def run():
             db.execute(text("SET LOCAL lock_timeout='1s'"))
             prev = last(db)
             result = inspect_rows(db, prev)
+            if result.get("at"):
+                source_backlog.feed_failures(db, prev, result)
             db.commit()
         review = suggest(result.pop("pending", {}))
         if review.get("state") == "suggested":

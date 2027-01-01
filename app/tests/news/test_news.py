@@ -30,6 +30,7 @@ from app.services.news.sources.cninfo import CninfoCrawler
 from app.services.news.sources.sina import SinaCrawler
 from app.services.news.sources.xinhua import XinhuaCrawler
 from app.services.news.symbol_extractor import SymbolExtractor
+from app.tests.news.evidence_sample import checked_story
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -330,7 +331,7 @@ def _seed_articles(news_db, n: int = 3):
             market="cn_a",
             published_at=now - timedelta(hours=i),
         )
-        news_db.add(a)
+        news_db.add(checked_story(a))
         rows.append(a)
     news_db.commit()
     for r in rows:
@@ -421,11 +422,11 @@ class TestNewsApi:
             ("domestic", "cn_a", "regulation"),
             ("stocks", "us", "earnings"),
         ):
-            news_db.add(NewsArticle(
+            news_db.add(checked_story(NewsArticle(
                 source=source, source_id=source, title=source, url_hash="world-" + source,
                 url="https://example.com/" + source, language="en", market=market,
                 published_at=datetime.now(tz=UTC), event_category=event,
-            ))
+            )))
         news_db.commit()
         page = api_client.get("/api/v1/news", params={"market": "world", "compact": True}).json()
         assert page["total"] == 3
@@ -547,7 +548,7 @@ class TestNewsApi:
             importance=4,
             event_category="earnings",
         )
-        news_db.add(article)
+        news_db.add(checked_story(article))
         news_db.commit()
         news_db.refresh(article)
         news_db.add(NewsArticleSymbol(article_id=article.id, symbol="510300.SH", match_type="code"))
@@ -1019,6 +1020,7 @@ def test_watchlist_search_and_coverage_remain_consistent(news_db, api_client):
     _make_etf(news_db, code="AAPL.US", name="Apple Inc.", market="US")
     news_db.add(UserFavorite(id="tester_AAPL", username="tester", etf_code="AAPL.US"))
     a = NewsNormalizer(news_db).normalize(_raw(title="$AAPL sales", body="New release"))
+    checked_story(a)
     a.importance = 4
     a.title_zh = "苹果 新品"
     news_db.commit()
@@ -1046,14 +1048,23 @@ def test_read_only_evidence_audit_distinguishes_missing_samples(news_db):
 
 def test_legacy_url_and_market_evidence(news_db):
     from app.models.research import SentimentData
+    from app.services.news.acceptance import stamp
     from app.services.news.evidence import trusted_sentiment
 
     _make_etf(news_db, code="NEAR.US", name="NEAR Protocol", market="CRYPTO")
     _make_etf(news_db, code="NVDA.US", name="Nvidia", market="US")
     a = NewsNormalizer(news_db).normalize(_raw(title="英伟达发布财报", body="NEAR the office."))
     assert [row.symbol for row in a.symbols] == ["NVDA.US"]
+    a.full_content = "Nvidia reported its full year results. " * 8
+    a.ai_cleanup_status = "cleaned"
+    a.full_content_fetched_at = a.sentiment_processed_at = datetime(2026, 7, 1, 1)
+    stamp(a, "fetch")
+    a.engagement["rating_input_sha256"] = a.engagement["reading_check"]["sha256"]
     for code in ("NEAR.US", "NVDA.US"):
-        news_db.add(SentimentData(instrument_code=code, url=a.url, source="llm_pipeline"))
+        news_db.add(SentimentData(
+            instrument_code=code, url=a.url, source="llm_pipeline",
+            ingested_at=a.sentiment_processed_at, published_at=a.published_at,
+        ))
     news_db.add(SentimentData(instrument_code="NVDA.US", url="https://example.org/other", source="llm_pipeline"))
     news_db.commit()
     assert news_db.query(SentimentData).filter(trusted_sentiment()).one().instrument_code == "NVDA.US"
@@ -1148,8 +1159,9 @@ class TestNewsEventSignals:
         row.summary_zh = "not for display"
         news_db.commit()
         result = api_client.get(self.path, params={"importance_min": 1}).json()
-        (item,) = result["items"]
-        assert item["link_only"] and item["summary"] is None and item["summary_zh"] is None
+        assert result["items"] == []
+        item = api_client.get(f"/api/v1/news/{row.id}").json()
+        assert item["link_only"] and item["summary_zh"] is None and item["importance"] is None
         assert item["source"] == row.source and item["url"] == row.url
         assert item["published_at"].endswith("+00:00")
         assert result["as_of"].endswith("+00:00")

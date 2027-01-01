@@ -195,11 +195,24 @@ def _patch_provider(text: str | None = "一句话中文摘要"):
     return patch("app.services.llm.get_llm_provider", return_value=provider), provider
 
 
+def _rated_article(db, **kwargs):
+    from app.services.news.acceptance import stamp
+
+    article = _make_article(db, **kwargs)
+    article.full_content = article.body * 6
+    article.full_content_fetched_at = article.published_at
+    article.ai_cleanup_status = "cleaned"
+    stamp(article, "fetch")
+    article.engagement["rating_input_sha256"] = article.engagement["reading_check"]["sha256"]
+    db.commit()
+    return article
+
+
 class TestSummaryAttempts:
     def test_llm_failure_increments_attempts(self, db_session) -> None:
         from app.services.news.summary_service import NewsSummaryService
 
-        article = _make_article(db_session)
+        article = _rated_article(db_session)
         ctx, provider = _patch_provider()
         provider.chat.side_effect = RuntimeError("boom")
         with ctx:
@@ -210,7 +223,7 @@ class TestSummaryAttempts:
         assert article.summary_attempts == 1
         assert article.summary_zh is None
 
-    def test_no_body_counts_as_failed_attempt(self, db_session) -> None:
+    def test_no_body_does_not_consume_attempt(self, db_session) -> None:
         from app.services.news.summary_service import NewsSummaryService
 
         article = _make_article(db_session, body=None)
@@ -225,12 +238,12 @@ class TestSummaryAttempts:
         assert result["reason"] == "no_body"
         assert provider.chat.call_count == 0
         db_session.refresh(article)
-        assert article.summary_attempts == 1
+        assert article.summary_attempts == 0
 
     def test_provider_unavailable_does_not_count(self, db_session) -> None:
         from app.services.news.summary_service import NewsSummaryService
 
-        article = _make_article(db_session)
+        article = _rated_article(db_session)
         provider = MagicMock()
         provider.is_available = False
         with patch("app.services.llm.get_llm_provider", return_value=provider):
@@ -243,7 +256,7 @@ class TestSummaryAttempts:
     def test_success_resets_attempts(self, db_session) -> None:
         from app.services.news.summary_service import NewsSummaryService
 
-        article = _make_article(db_session)
+        article = _rated_article(db_session)
         article.summary_attempts = 2
         db_session.commit()
 
@@ -259,9 +272,9 @@ class TestSummaryAttempts:
     def test_pending_selection_excludes_rows_at_cap(self, db_session) -> None:
         from app.services.news.scheduler_summarize_news import _pending_summary_ids
 
-        poison = _make_article(db_session, source_id="sum-poison")
+        poison = _rated_article(db_session, source_id="sum-poison")
         poison.summary_attempts = _MAX_SUMMARY_ATTEMPTS
-        fresh = _make_article(db_session, source_id="sum-fresh")
+        fresh = _rated_article(db_session, source_id="sum-fresh")
         db_session.commit()
 
         ids = _pending_summary_ids(db_session, 10)
@@ -322,7 +335,7 @@ class TestDailyAttemptsReset:
         from app.services.news.scheduler_jobs import run_news_attempts_reset_job
         from app.services.news.scheduler_summarize_news import _pending_summary_ids
 
-        article = _make_article(db_session, source_id="revive")
+        article = _rated_article(db_session, source_id="revive")
         article.summary_attempts = _MAX_SUMMARY_ATTEMPTS
         db_session.commit()
         assert article.id not in _pending_summary_ids(db_session, 10)

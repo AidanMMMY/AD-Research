@@ -16,7 +16,7 @@ from app.services.news.sentiment import (
     SentimentPipeline,
     prompts,
 )
-from app.services.news.sentiment.sentiment_pipeline import PipelineResult
+from app.services.news.sentiment.sentiment_pipeline import PipelineResult, _rating_key
 
 # ---------------------------------------------------------------------------
 # Stub LLM service
@@ -290,7 +290,7 @@ def test_process_article_happy_path_writes_db_and_cache(db_session, fake_redis):
     assert rows[0].sentiment_label == "positive"
 
     # Cache populated
-    cached = pipe.cache.get_article("https://example.com/a")
+    cached = pipe.cache.get_article(_rating_key(_article()))
     assert cached is not None
     assert cached["importance"] == 5
 
@@ -463,18 +463,22 @@ def test_process_unprocessed_counts_legacy_rows(db_session, fake_redis):
 def _news_article(db_session, *, url: str, key: str):
     """Seed a minimal ``news_article`` row for the writeback path."""
     from app.services.news._model_loader import NewsArticle
+    from app.services.news.acceptance import stamp
 
+    data = _article(url)
     a = NewsArticle(
-        source="cnbc",
+        source="cls",
         source_id=f"t-{key}",
         url=url,
         url_hash=f"hash-{key}",
-        title="Fed officials signal patience on rates",
-        body="Federal Reserve officials signaled patience ...",
+        title=data["title"],
+        body=data["body"],
+        full_content=data["body"],
         language="en",
         market="us",
         published_at=datetime(2026, 10, 1, 10, 0),
     )
+    stamp(a, "ingest")
     db_session.add(a)
     db_session.commit()
     db_session.refresh(a)
@@ -571,9 +575,8 @@ def test_cache_hit_heals_unstamped_row(db_session, fake_redis):
     assert row.sentiment_processed_at is not None
 
 
-def test_prompt_body_truncated_to_lede(db_session, fake_redis):
-    """Long full_content bodies must not reach the LLM prompts whole —
-    only the first ``_PROMPT_BODY_MAX_CHARS`` chars (the lede) do."""
+def test_oversize_body_is_deferred_without_rating_its_lede(db_session, fake_redis):
+    """A risk disclosure at the end must never silently disappear."""
     from app.services.news.sentiment.sentiment_pipeline import (
         _PROMPT_BODY_MAX_CHARS,
     )
@@ -593,9 +596,8 @@ def test_prompt_body_truncated_to_lede(db_session, fake_redis):
             }
         )
     )
-    assert res.success is True
-    for call in pipe.llm.provider.calls:
-        assert tail_marker not in call["prompt"]
+    assert not res.success
+    assert not pipe.llm.provider.calls
 
 
 def test_invalid_symbol_scores_keep_triage_without_fabricating_neutral(db_session, fake_redis):
@@ -617,9 +619,9 @@ def test_invalid_symbol_scores_keep_triage_without_fabricating_neutral(db_sessio
     assert row.importance == 5 and row.sentiment_processed_at is not None
     assert row.sentiment_score is None and row.sentiment_label is None
     assert db_session.query(SentimentData).count() == 0
-    cached = pipe.cache.get_article(article["url"])
+    cached = pipe.cache.get_article(_rating_key(article))
     cached["sentiment"] = payloads
-    pipe.cache.set_article(article["url"], cached)
+    pipe.cache.set_article(_rating_key(article), cached)
     replay = asyncio.run(pipe.process_article(article))
     assert replay.cache_hit and replay.sentiment == []
     db_session.refresh(row)
@@ -643,6 +645,7 @@ def test_real_zero_is_valid_and_bad_siblings_do_not_dilute_scores(db_session, fa
         db_session.refresh(row)
         assert row.sentiment_score == round(float(score) * 100) and row.sentiment_label == label
         stored = db_session.query(SentimentData).filter_by(url=article["url"]).one()
+        assert stored.ingested_at == row.sentiment_processed_at
         assert float(stored.sentiment_score) == float(score)
         assert stored.confidence is None
 
@@ -662,3 +665,69 @@ def test_rating_error_identifies_phase_without_payload(db_session, fake_redis, m
     assert not result.success
     assert "stage=entity failed cap=600 cause=TrialPaused" in caplog.text
     assert "private_fixture_marker" not in caplog.text
+
+
+def test_changed_news_receipt_blocks_old_rating_and_cache(db_session, fake_redis):
+    from app.services.news.acceptance import stamp
+
+    item = _article()
+    row = _news_article(db_session, url=item["url"], key="revised")
+    item["id"] = row.id
+    pipe = _make_pipeline(db_session, fake_redis, responses={"entity": _NO_SYMBOL_ENTITY})
+    fake_old = {"importance": 5, "entity": {"event_category": "old"}}
+    pipe.cache.set_article(item["url"], fake_old)
+    result = asyncio.run(pipe.process_article(item))
+    assert result.success and not result.cache_hit and result.importance == 3
+    assert row.engagement["rating_input_sha256"] == row.engagement["reading_check"]["sha256"]
+    row.sentiment_score, row.sentiment_label, row.sentiment_drivers = 80, "positive", ["old"]
+    row.full_content = row.body = row.body + " The guidance was withdrawn."
+    stamp(row, "ingest")
+    db_session.commit()
+    calls = len(pipe.llm.provider.calls)
+    assert not asyncio.run(pipe.process_article(item)).success
+    assert len(pipe.llm.provider.calls) == calls
+    item["body"] = row.body
+    updated = asyncio.run(pipe.process_article(item))
+    assert updated.success and not updated.cache_hit
+    assert len(pipe.llm.provider.calls) == calls + 1
+    assert row.sentiment_score is None and row.sentiment_label is None
+    assert row.sentiment_drivers is None
+
+
+def test_rating_rechecks_news_before_writing_scores(db_session, fake_redis, monkeypatch):
+    from app.models.etf import ETFInfo
+    from app.models.research import SentimentData
+
+    db_session.add(ETFInfo(code="AAPL.US", name="Apple Inc"))
+    item = _article()
+    row = _news_article(db_session, url=item["url"], key="race")
+    item["id"] = row.id
+    pipe = _make_pipeline(db_session, fake_redis)
+    persist = pipe._persist
+
+    def replace_source(article, result):
+        row.full_content = "New version"
+        db_session.commit()
+        persist(article, result)
+
+    monkeypatch.setattr(pipe, "_persist", replace_source)
+    assert not asyncio.run(pipe.process_article(item)).success
+    assert not row.importance and "rating_input_sha256" not in row.engagement
+    assert not db_session.query(SentimentData).count()
+    assert not pipe.cache.get_article(_rating_key(item))
+
+
+def test_subscription_reads_final_caveat_or_defers(db_session, fake_redis, monkeypatch):
+    from app.services.llm import trial
+
+    monkeypatch.setattr(trial, "workflows", lambda: True)
+    item = _article()
+    marker = "THE FORECAST WAS CANCELLED."
+    item["body"] = "Market commentary. " * 150 + marker
+    pipe = _make_pipeline(db_session, fake_redis)
+    assert asyncio.run(pipe.process_article(item)).success
+    assert all(marker in call["prompt"] for call in pipe.llm.provider.calls)
+    calls = len(pipe.llm.provider.calls)
+    item["body"] *= 2
+    assert not asyncio.run(pipe.process_article(item)).success
+    assert len(pipe.llm.provider.calls) == calls

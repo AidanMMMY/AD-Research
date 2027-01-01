@@ -17,3 +17,18 @@
 .story-signals { border-top: 1px solid var(--border-default); padding-block: 16px; margin-top: 20px; }
 .story-signals strong { color: var(--text-primary); }
 .story-instruments { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+.story-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 8px 12px;
+  margin-block: 12px;
+  border-inline-start: 2px solid var(--color-warning-bright);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.story-evidence strong { color: var(--text-primary); font-weight: 600; }

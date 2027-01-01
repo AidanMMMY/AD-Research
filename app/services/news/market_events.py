@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.services.news._model_loader import NewsArticle
+from app.services.news.reading_evidence import rated
 
 CATEGORIES = ("geopolitics", "central_bank", "election", "trade_war", "sanction")
 
@@ -30,7 +31,7 @@ def market_events(db: Session, now: datetime | None = None) -> dict:
         )
         .where(
             a.published_at.between(start.replace(tzinfo=None), end.replace(tzinfo=None)),
-            a.importance.between(4, 5),
+            rated(a), a.importance.between(4, 5),
             a.event_category.in_(CATEGORIES),
             a.duplicate_of.is_(None),
             func.trim(a.title) != "",

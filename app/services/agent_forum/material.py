@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from app.services.news import acceptance
 from app.services.news._model_loader import NewsArticle
 from app.services.news.content_fetcher import _extraction_is_junk
+from app.services.news.reading_evidence import reason
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 MAX_CHARS = 12000
@@ -87,9 +88,7 @@ def documents(db, sources, *, reasons=None):
     )
     result = {}
     for r in rows:
-        code = acceptance.classify(r)
-        if r.duplicate_of is not None:
-            code = "duplicate"
+        code = reason(r) or acceptance.classify(r)
         if code in ("page", "source_text"):
             if _matches(r, refs[r.id]):
                 result[r.id] = r.full_content.strip()

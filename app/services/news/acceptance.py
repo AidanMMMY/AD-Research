@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
+from app.services.news.translation_input import translation_restriction
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 VERSION = 1
@@ -27,6 +28,7 @@ _WALL = re.compile(
     re.I,
 )
 _CLS = re.compile(r"财联社VIP各?专栏产品|本产品为内容资讯产品")
+CONTINUATION = r"(下转|转至|上接|接上)[ 　]*第?[ 　]*[A-Za-z]?[0-9０-９一二三四五六七八九十百]+[ 　]*[版页]"
 _TRAILER = re.compile(r"(?:\.\.\.|…|展开剩余|继续阅读|阅读全文|read more)[。\s]*$", re.I)
 
 
@@ -106,7 +108,7 @@ def classify(row):
         return "fetch_failed"
     if text == (row.title or "").strip():
         return "title_echo"
-    if _TRAILER.search(text) or (
+    if re.search(CONTINUATION, text) or _TRAILER.search(text) or (
         len((row.body or "").strip()) > len(text) and row.body.strip().startswith(text)
     ):
         return "truncated"
@@ -135,6 +137,8 @@ def stamp(row, stage, reason=None, candidate=None):
         "chars": len(text),
         "initial": prev.get("initial", code),
     }
+    if translation_restriction(row):
+        result["ai_restricted"] = True
     if text:
         result["sha256"] = hashlib.sha256(text.encode()).hexdigest()
     if code not in ("page", "source_text", "flash"):

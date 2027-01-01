@@ -4,7 +4,7 @@ import html
 import re
 import unicodedata
 
-_YONHAP = frozenset({"zhm_yna", "zhm_yna_en", "global_yna_kr_biz"})
+YONHAP_SOURCES = frozenset({"zhm_yna", "zhm_yna_en", "global_yna_kr_biz"})
 _AI_USE = re.compile(r"(?:ai|인공지능)학습(?:및|과|·|\u119e|・|/|,)활용금지")
 _FOOTER_END = re.compile(r"[>.。)\]】》]*$")
 _SPACE = re.compile(r"[\s\u200b-\u200d\u2060\ufeff]+")
@@ -43,7 +43,7 @@ def translation_restriction(row) -> str | None:
     Accept both a crawler item and a loaded article. A literal angle-bracketed
     copyright notice may survive only in body_html. Never use it as reading text.
     """
-    yonhap = getattr(row, "source", None) in _YONHAP
+    yonhap = getattr(row, "source", None) in YONHAP_SOURCES
     for key in ("body", "full_content", "summary", "title", "body_html"):
         value = getattr(row, key, None)
         if isinstance(value, str) and _notice(value, yonhap=yonhap):

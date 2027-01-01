@@ -120,6 +120,8 @@ def test_space_refs_replay(db_session, monkeypatch):
     assert acceptance.invalid_text("付费用户专享") == "access_notice"
     rows[0].full_content_fetched_at = STAMP
     rows[0].ai_cleanup_status = "cleaned"
+    for row in rows:
+        acceptance.stamp(row, "ingest")
     db_session.add_all(rows)
     db_session.commit()
     refs = [

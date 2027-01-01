@@ -5,11 +5,12 @@ import unicodedata
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.evidence import trusted_link
+from app.services.news.reading_evidence import rated as verified_rating
 
 _TITLE_RULES = (
     (
@@ -61,7 +62,7 @@ def dashboard_briefing(db: Session, now: datetime | None = None, *, limit: int =
             article.title_zh,
             article.source,
             article.published_at,
-            article.importance,
+            case((verified_rating(article), article.importance)).label("importance"),
         )
         .where(
             article.duplicate_of.is_(None),
@@ -69,7 +70,7 @@ def dashboard_briefing(db: Session, now: datetime | None = None, *, limit: int =
         )
         .order_by(article.published_at.desc(), article.id.desc())
     )
-    rated = db.execute(query.where(article.importance >= 3).limit(max(48, limit))).all()
+    rated = db.execute(query.where(article.importance >= 3, verified_rating(article)).limit(max(48, limit))).all()
     recent = db.execute(query.limit(max(512, limit * 10))).all()
     seen = set()
     groups: dict[str, list[dict]] = {"rated": [], "hint": [], "latest": []}

@@ -25,16 +25,14 @@ JSON robustness
 LLMs are not deterministic.  ``_parse_json`` extracts the first
 JSON object / array from the response, falling back to empty.
 
-This module does not depend on a ``NewsArticle`` ORM model — it
-operates on plain article dicts produced by upstream crawlers.  When
-the news module's ORM ships we will add a thin adapter to write into
-it; the LLM stages already cache their outputs in Redis, so a
-schema upgrade is a write-path-only change.
+News articles use a reading receipt checked before inference and again
+inside the write transaction. Legacy sentiment records have no news ID.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -50,7 +48,13 @@ from app.core.exceptions import DataProviderError
 from app.models.etf import ETFInfo
 from app.models.research import SentimentData
 from app.services.llm import LLMService, get_llm_provider, trial
-from app.services.news.evidence import PIPELINES, US_PIPELINE, marked_us_codes, us_evidence
+from app.services.news.evidence import (
+    PIPELINES,
+    US_PIPELINE,
+    marked_us_codes,
+    qualifies,
+    us_evidence,
+)
 from app.services.news.sentiment import prompts
 from app.services.news.sentiment.cache import SentimentCache
 from app.services.news.sentiment.monitor import LLMPipelineMonitor
@@ -58,14 +62,18 @@ from app.services.symbol_mapper import internal_code
 
 logger = logging.getLogger(__name__)
 
-# Cap on the article body handed to the entity/sentiment prompts
-# (2026-10-12 token governance). ``full_content`` can run to 10k+ chars
-# (2-4k tokens), but classification only needs the lede: title + the
-# first ~2k chars carries the symbols, the event category and the
-# importance signal. Truncating here — the single choke point all
-# scheduler jobs feed — cuts stage-1/2 prompt tokens by 50-80% with no
-# accuracy loss on triage tasks.
+# Never rate the beginning of a long article in isolation. The subscription
+# workflow shares the summary input bound without adding another model call.
 _PROMPT_BODY_MAX_CHARS = 2_000
+
+
+def rating_limit() -> int:
+    return 4_000 if trial.workflows() else _PROMPT_BODY_MAX_CHARS
+
+
+def _rating_key(article: dict) -> str:
+    payload = [article.get("id"), article["url"], article.get("title"), article["body"]]
+    return "complete:v1:" + hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +200,6 @@ class SentimentPipeline:
     # ------------------------------------------------------------------
     def _public_completion(self, **kwargs):
         # Only public article analysis enters this namespace. Never store a prompt.
-        import hashlib
-
         from app.core.cache import cache_get, cache_set
         from app.services.llm.fallback_provider import FallbackProvider
 
@@ -302,19 +308,32 @@ class SentimentPipeline:
 
         url = article.get("url", "") or ""
         title = article.get("title") or article.get("headline", "")
-        body = article.get("body") or article.get("content") or article.get("summary") or ""
-        # Token governance: never feed more than the lede to the LLM.
-        if len(body) > _PROMPT_BODY_MAX_CHARS:
-            body = body[:_PROMPT_BODY_MAX_CHARS]
+        body = article.get("body") or article.get("content") or ""
         result = PipelineResult(url=url, success=False)
 
         if not url:
             result.error = "missing url"
             return result
 
+        if not body.strip() or body.strip() == title.strip() or len(body) > rating_limit():
+            result.error = "empty, repeated or oversize article"
+            return result
+        article = {**article, "title": title, "body": body}
+        if article.get("id"):
+            owned = not self.db.in_transaction()
+            try:
+                if self._verified_row(article, lock=False) is None:
+                    result.error = "unverified article"
+                    return result
+            finally:
+                if owned:
+                    self.db.rollback()
         start = time.time()
 
-        cached = self.cache.get_article(url)
+        # A URL may have a cached result produced from only a headline or a
+        # different revision. Never let that entry stamp a new reading receipt.
+        key = _rating_key(article)
+        cached = self.cache.get_article(key)
         if cached is not None and trial.workflows() and cached.get("importance") not in range(1, 6):
             cached = None
         if cached is not None:
@@ -332,12 +351,14 @@ class SentimentPipeline:
             # bailed out when no symbols were extracted), which stranded them
             # in the schedulers' selection sets forever. Re-stamp on cache
             # hit so the backlog drains without re-burning LLM tokens.
-            self._backfill_article_sentiment(article, result)
             try:
+                self._backfill_article_sentiment(article, result)
                 self.db.commit()
             except Exception as exc:
-                logger.warning("cache-hit sentiment backfill commit failed: %s", exc)
                 self.db.rollback()
+                result.success = False
+                result.error = "cache writeback rejected"
+                logger.warning("cache writeback rejected (%s)", type(exc).__name__)
             return result
 
         # 失败防抖：最近 10 分钟失败过的行直接跳过，避免 30s 周期反复调 LLM
@@ -412,6 +433,7 @@ class SentimentPipeline:
                         event=json.dumps(
                             {
                                 "title": title,
+                                "body": body,
                                 "category": (entity or {}).get("event_category"),
                                 "importance": result.importance,
                             },
@@ -436,7 +458,7 @@ class SentimentPipeline:
             self._persist(article, result)
             # Cache
             self.cache.set_article(
-                url,
+                key,
                 {
                     "entity": result.entity,
                     "sentiment": result.sentiment,
@@ -648,33 +670,38 @@ class SentimentPipeline:
                 )
             )
 
-        # Backfill the article-level sentiment onto ``news_article`` when the
-        # article dict carries its DB id (crawler path). This gives the
-        # event-driven strategy a single-source-of-truth score without a
-        # separate join. Best-effort: skipped for the legacy int-id path.
-        # Commit this first so event_category/importance are persisted even
-        # if the per-symbol sentiment_data rows fail FK constraints for
-        # symbols not present in etf_info.
-        self._backfill_article_sentiment(article, result)
+        # Pin the receipt until both per-symbol and article results are durable.
+        # Never publish a score if the original article has changed.
         try:
+            processed = self._backfill_article_sentiment(article, result)
+            for rec in records:
+                if processed is not None:
+                    rec.ingested_at = processed
+                self.db.add(rec)
             self.db.commit()
-        except Exception as exc:
-            logger.warning("news_article sentiment backfill commit failed: %s", exc)
+        except Exception:
             self.db.rollback()
-            return
+            raise
 
-        # Then commit the per-symbol sentiment_data rows separately. These
-        # may fail when the LLM extracts a symbol not yet in etf_info; the
-        # failure is logged but does not roll back the news_article update.
-        for rec in records:
-            self.db.add(rec)
-        try:
-            self.db.commit()
-        except Exception as exc:
-            logger.warning("sentiment_data persist commit failed (likely FK): %s", exc)
-            self.db.rollback()
+    def _verified_row(self, article, *, lock):
+        from app.services.news._model_loader import NewsArticle
 
-    def _backfill_article_sentiment(self, article: dict, result: PipelineResult) -> None:
+        row = self.db.get(
+            NewsArticle, article["id"], populate_existing=True, with_for_update=lock
+        )
+        if (
+            row is None
+            or not qualifies(row)
+            or (row.url or f"news:{row.id}") != article["url"]
+            or (row.title or "") != article["title"]
+            or row.full_content != article["body"]
+        ):
+            return None
+        return row
+
+    def _backfill_article_sentiment(
+        self, article: dict, result: PipelineResult
+    ) -> datetime | None:
         """Write the LLM triage outcome back onto ``news_article``.
 
         Averages the per-symbol scores (range ``-1..1``) into a single
@@ -708,6 +735,11 @@ class SentimentPipeline:
             "event_category": (result.entity or {}).get("event_category"),
             "importance": result.importance or None,
             "sentiment_processed_at": datetime.utcnow(),
+            # An unrated correction cannot inherit the previous version's
+            # direction or turn a missing score into a neutral zero.
+            "sentiment_score": None,
+            "sentiment_label": None,
+            "sentiment_drivers": None,
         }
         if scores:
             avg = sum(scores) / len(scores)
@@ -718,15 +750,21 @@ class SentimentPipeline:
             label = "positive" if avg > 0.15 else "negative" if avg < -0.15 else "neutral"
             updates["sentiment_score"] = int(round(max(-1.0, min(1.0, avg)) * 100))
             updates["sentiment_label"] = label
-        try:
-            from app.services.news._model_loader import NewsArticle
-
-            self.db.query(NewsArticle).filter(NewsArticle.id == article_id).update(
-                updates,
-                synchronize_session=False,
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.debug("news_article sentiment backfill skipped: %s", exc)
+        row = self._verified_row(article, lock=True)
+        if row is None:
+            raise DataProviderError("Article changed during rating")
+        digest = row.engagement["reading_check"]["sha256"]
+        # Preserve an existing write pair on a replay of the identical cached result.
+        if (
+            result.cache_hit
+            and row.engagement.get("rating_input_sha256") == digest
+            and row.sentiment_processed_at
+        ):
+            updates["sentiment_processed_at"] = row.sentiment_processed_at
+        row.engagement = {**row.engagement, "rating_input_sha256": digest}
+        for field_name, value in updates.items():
+            setattr(row, field_name, value)
+        return row.sentiment_processed_at
 
     # ------------------------------------------------------------------
     # Scheduling-friendly entrypoint

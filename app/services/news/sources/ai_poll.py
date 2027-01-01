@@ -56,6 +56,8 @@ async def poll_feeds(crawler, client, decode):
             dated = [row for row in rows if row.published_at <= limit]
             if len(dated) != len(rows):
                 counts["future"] += len(rows) - len(dated)
+            if source in {"cn_people_it", "cn_people_energy", "cn_people_scitech"}:
+                dated = _current_people_items(dated, limit - _FUTURE_TOLERANCE, counts)
             rows = dated
             for row in rows:
                 # Keep the source-native ID (including //) for idempotent replay.
@@ -97,3 +99,17 @@ async def poll_feeds(crawler, client, decode):
         if crawler._delay > 0:
             await asyncio.sleep(crawler._delay)
     return articles
+
+
+def _current_people_items(rows, now, counts):
+    """Legacy endpoints may reissue a 2014 URL with a 2024 timestamp."""
+    accepted = []
+    for row in rows:
+        day = re.search(r"/(?:n|n1|n2)/([0-9]{4})/([0-9]{4})/", row.url)
+        if day and "".join(day.groups()) != row.published_at.astimezone(timezone(timedelta(hours=8))).strftime("%Y%m%d"):
+            counts["date_conflict"] += 1
+        elif not now - timedelta(days=7) <= row.published_at <= now:
+            counts["outside_week"] += 1
+        else:
+            accepted.append(row)
+    return accepted

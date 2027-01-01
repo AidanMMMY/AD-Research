@@ -1,3 +1,4 @@
+import { leadOnly, leadReason } from '@/utils/newsEvidence';
 import { EVENT_CATEGORY_LABELS } from '@/components/NewsCard';
 import Discovery from './Discovery';
 import { Replay, RelatedHeadlines, groupHeadlines } from './replay';
@@ -384,7 +385,7 @@ export default function NewsFeed() {
       if (!article.source) continue;
       const stats = counters.get(article.source) ?? { count: 0, rated: 0 };
       stats.count++;
-      if (article.importance != null) stats.rated++;
+      if (!leadOnly(article) && article.importance != null) stats.rated++;
       counters.set(article.source, stats);
     }
     return Array.from(counters).sort((a, b) => b[1].count - a[1].count).slice(0, 8);
@@ -406,6 +407,7 @@ export default function NewsFeed() {
       }
     >();
     for (const a of articles) {
+      if (leadOnly(a)) continue;
       const symbols = a.symbols ?? [];
       for (const s of symbols) {
         if (!s) continue;
@@ -632,7 +634,7 @@ export default function NewsFeed() {
         <div className="wire-state">
           {since && <span>近 7 天 · 可自选日期</span>}
           <span>{totalLabel}</span>
-          {!!articles.length && <span>最新 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 已评级 {articles.filter(a=>a.importance!=null).length} 条</span>}
+          {!!articles.length && <span>最新 {formatDateTimeCompact(articles[0].published_at)} · 已加载 {articles.length} 条 · 已评级 {articles.filter(a=>!leadOnly(a) && a.importance!=null).length} 条</span>}
           {market === 'world' && <span>国际新闻栏目 · 宏观来源 · 政策事件{!eventCategories.length && !importantOnly && ' · 含未评级稿'}</span>}
           {language && <Tag closable onClose={() => setLanguage(undefined)}>
             原文 · {sourceLanguage(language)}（按来源标注）
@@ -674,12 +676,13 @@ export default function NewsFeed() {
                 const date = formatDateTime(a.published_at, 'YYYY-MM-DD','时间未知');
                 const first = index === 0 || date !== formatDateTime(articles[index-1].published_at, 'YYYY-MM-DD', '时间未知');
                 const open = reader.selected === a.id;
+                const lead = leadOnly(a);
                 return <div key={a.id}>
                   {first && <h2 className="wire-date">{date} 北京时间</h2>}
                   <article className="wire-item" data-expanded={open} id={'headline-' + a.id}>
                     <div className="wire-time">
                       <time dateTime={a.published_at}>{formatDateTime(a.published_at,'HH:mm','—')}</time>
-                      <span data-important={(a.importance ?? 0) >= 4}>{a.link_only ? '线索' : a.importance ? '重要度 '+a.importance : '未评级'}</span>
+                      <span data-important={!lead && (a.importance ?? 0) >= 4}>{lead ? '仅线索' : a.importance ? '重要度 '+a.importance : a.evidence_reason === 'stale_analysis' ? '待复核' : '未评级'}</span>
                     </div>
                     <div>
                       <button type="button" className="wire-head" {...reader.trigger(a.id)}
@@ -689,13 +692,14 @@ export default function NewsFeed() {
                       </button>
                       {market === 'sea_trade' && a.title_zh && a.title_zh !== a.title && <p><small>原题</small> {a.title}</p>}
                       <RelatedHeadlines item={a} others={groups.get(a.id)} />
-                      {a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
+                      {!lead && a.summary_zh && a.summary_zh !== (a.title_zh || a.title) && <p><small>AI 摘要</small> {a.summary_zh}</p>}
                       <div className="wire-meta">
+                        {lead && !a.link_only && !open && <span>{leadReason(a)}</span>}
                         <button type="button" onClick={() => setSource(a.source)}>{SOURCE_LABELS[a.source]?.label || a.source}</button>
                         {a.source.startsWith('global_medium_') ? <span>作者观点 · {a.author || '未署名'}</span> : a.link_only ? '行业与媒体原文索引' : !isWorldView(market) && MARKET_BADGE[a.market]?.label}
                         <span title="原文语言，按来源标注">{sourceLanguage(a.language)}</span>
                         {a.event_category && <button type="button" onClick={() => setEventCategories([a.event_category!])}><EventCategoryTag value={a.event_category}/></button>}
-                        {a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}
+                        {!lead && a.sentiment_label && <span style={{color:SENTIMENT_COLORS[a.sentiment_label]}}>{SENTIMENT_LABELS[a.sentiment_label]}</span>}
                         {a.symbols?.slice(0,3).map(s=><button key={s.symbol} onClick={() => handlePickSymbol(s.symbol)}>{s.name_zh || s.symbol}</button>)}
                         {!open && <Link to={'/news/'+a.id} state={{fromList:'/news'}} onClick={()=>reader.remember(a.id)}>{a.link_only ? '出处与原文' : '站内详情'} →</Link>}
                       </div>

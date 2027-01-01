@@ -7,6 +7,7 @@ import {
   BookFilled,
   BookOutlined,
 } from '@ant-design/icons';
+import { leadOnly, leadReason } from '@/utils/newsEvidence';
 import { SENTIMENT_COLORS, SENTIMENT_LABELS, formatSentimentScore } from '@/utils/sentiment';
 import type {
   NewsArticle,
@@ -466,7 +467,8 @@ export default function NewsCard({
     label: article.source,
   };
   const market = MARKET_BADGE[article.market];
-  const sentiment = article.sentiment_label;
+  const lead = leadOnly(article);
+  const sentiment = !lead && article.sentiment_label;
   // 收藏/已读布尔只在 /learning 端点里返回（/news 没有这两个字段），
   // 缺省视为 false。
   const bookmarked = article.bookmarked ?? false;
@@ -526,7 +528,7 @@ export default function NewsCard({
         <Tooltip title={formatDateTimeSeconds(article.published_at)}>
           <span>{formatRelative(article.published_at)}</span>
         </Tooltip>
-        <ImportanceStars level={article.importance} />
+        {lead ? <span>仅线索 · {leadReason(article)}</span> : <ImportanceStars level={article.importance} />}
         {/* 收藏（稍后读）按钮——只在知识库语境渲染（showBookmark）。
             已收藏用实心高亮；点击 stopPropagation 避免触发卡片打开。 */}
         {showBookmark && (
@@ -568,7 +570,7 @@ export default function NewsCard({
           AND desktop (the body preview drops out on mobile, but this
           line stays: it is the feed's main scanning aid). Renders
           nothing when the drain job hasn't summarized the row yet. */}
-      {article.summary_zh && (
+      {!lead && article.summary_zh && (
         <div className="ad-news-card__ai-summary">{article.summary_zh}</div>
       )}
 

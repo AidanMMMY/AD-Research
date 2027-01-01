@@ -33,7 +33,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.us_calendar import valid_bar
@@ -46,6 +46,7 @@ from app.services.digest.context import DigestContext
 # NewsArticle 必须经 _model_loader 导入（见该模块 docstring）。
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.evidence import trusted_link
+from app.services.news.reading_evidence import bound, rated
 from app.services.news.summary_quality import usable_summary
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
@@ -99,7 +100,7 @@ def _news_window(ctx: DigestContext):
     return (
         NewsArticle.published_at >= ctx.window_start.astimezone(UTC).replace(tzinfo=None),
         NewsArticle.published_at < ctx.window_end.astimezone(UTC).replace(tzinfo=None),
-        NewsArticle.duplicate_of.is_(None),
+        rated(NewsArticle),
         NewsArticle.source.not_in(LINK_ONLY_SOURCES),
     )
 
@@ -332,7 +333,7 @@ class DigestDataCollector:
             NewsArticle.id,
             NewsArticle.title,
             NewsArticle.title_zh,
-            NewsArticle.summary_zh,
+            case((bound(NewsArticle, "summary_input_sha256"), NewsArticle.summary_zh)).label("summary_zh"),
             NewsArticle.sentiment_label,
             NewsArticle.sentiment_score,
             NewsArticle.market,

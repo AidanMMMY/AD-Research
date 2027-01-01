@@ -9,8 +9,8 @@ Sentiment sources, in priority order:
 1. ``sentiment_data`` (LLM pipeline output, ``instrument_code`` keyed,
    score range ``-1.0 .. 1.0``). This is the richest signal when present.
 2. ``news_article`` joined to ``news_article_symbol`` (``symbol`` keyed).
-   Uses ``news_article.sentiment_score`` (``-100 .. 100``) when populated,
-   otherwise falls back to a lightweight Chinese/English keyword count.
+   Uses only a bound numeric article score when no per-symbol score for
+   the same publication is available. A headline alone cannot drive a trade.
 
 All per-article scores are normalised to ``0.0 .. 1.0`` (0 = maximally
 bearish, 0.5 = neutral, 1 = maximally bullish) before aggregation so the
@@ -25,19 +25,8 @@ from sqlalchemy.orm import Session
 
 from app.models.research import SentimentData
 from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
-from app.services.news.evidence import trusted_link, trusted_sentiment
+from app.services.news.evidence import rated, trusted_link, trusted_sentiment
 from app.services.symbol_mapper import internal_code
-
-# Keyword lexicon for the no-LLM text fallback. Deliberately small and
-# high-precision; this only runs when no numeric sentiment is available.
-_POSITIVE_WORDS = (
-    "利好", "增长", "上涨", "大涨", "涨停", "盈利", "超预期", "回购", "增持",
-    "beat", "surge", "soar", "record", "upgrade", "bullish", "rally", "gain",
-)
-_NEGATIVE_WORDS = (
-    "利空", "下跌", "大跌", "跌停", "亏损", "不及预期", "减持", "退市", "违规",
-    "miss", "plunge", "slump", "downgrade", "bearish", "lawsuit", "fraud", "loss",
-)
 
 # Neutral band around 0.5 used to bucket a normalised score.
 _NEUTRAL_LOW = 0.45
@@ -51,19 +40,6 @@ def _bucket(score: float) -> str:
     if score < _NEUTRAL_LOW:
         return "negative"
     return "neutral"
-
-
-def _text_sentiment(*parts: str | None) -> float | None:
-    """Keyword-count fallback. Returns a 0..1 score or ``None`` if no hits."""
-    haystack = " ".join(p for p in parts if p).lower()
-    if not haystack:
-        return None
-    pos = sum(1 for w in _POSITIVE_WORDS if w.lower() in haystack)
-    neg = sum(1 for w in _NEGATIVE_WORDS if w.lower() in haystack)
-    if pos == 0 and neg == 0:
-        return None
-    # Map the pos/neg balance onto 0..1.
-    return (pos) / (pos + neg)
 
 
 class EventDataService:
@@ -99,6 +75,7 @@ class EventDataService:
         end = datetime.combine(trade_date, time.max)
 
         scores: list[float] = []
+        publications: set[tuple[str, date]] = set()
 
         # --- Source 1: sentiment_data (LLM pipeline, -1..1) --------------
         rows = (
@@ -108,6 +85,7 @@ class EventDataService:
             .filter(SentimentData.sentiment_score.isnot(None))
             .filter(SentimentData.published_at >= start)
             .filter(SentimentData.published_at <= end)
+            .order_by(SentimentData.ingested_at.desc(), SentimentData.id.desc())
             .all()
         )
         for row in rows:
@@ -115,6 +93,11 @@ class EventDataService:
                 raw = float(row.sentiment_score)
             except (TypeError, ValueError):
                 continue
+            if row.url:
+                key = (row.url, row.published_at.date())
+                if key in publications:
+                    continue
+                publications.add(key)
             # -1..1 -> 0..1
             scores.append(max(0.0, min(1.0, (raw + 1.0) / 2.0)))
 
@@ -122,19 +105,21 @@ class EventDataService:
         articles = (
             self.db.query(NewsArticle)
             .join(NewsArticleSymbol, NewsArticleSymbol.article_id == NewsArticle.id)
-            .filter(trusted_link(), NewsArticleSymbol.symbol == symbol)
+            .filter(trusted_link(), rated(NewsArticle), NewsArticleSymbol.symbol == symbol)
             .filter(NewsArticle.published_at >= start)
             .filter(NewsArticle.published_at <= end)
+            .filter(NewsArticle.sentiment_score.isnot(None))
+            .order_by(NewsArticle.sentiment_processed_at.desc(), NewsArticle.id.desc())
             .all()
         )
         for art in articles:
-            if art.sentiment_score is not None:
-                # -100..100 -> 0..1
-                scores.append(max(0.0, min(1.0, (float(art.sentiment_score) + 100.0) / 200.0)))
-            else:
-                fallback = _text_sentiment(art.title, art.summary)
-                if fallback is not None:
-                    scores.append(fallback)
+            if art.url:
+                key = (art.url, art.published_at.date())
+                if key in publications:
+                    continue
+                publications.add(key)
+            # -100..100 -> 0..1
+            scores.append(max(0.0, min(1.0, (float(art.sentiment_score) + 100.0) / 200.0)))
 
         count = len(scores)
         if count == 0:

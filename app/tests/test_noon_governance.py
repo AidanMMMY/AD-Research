@@ -86,23 +86,28 @@ def test_shared_rating_queue_avoids_live_rows_and_repeat_claims(db_session, monk
 
     claims = Claims()
     monkeypatch.setattr(jobs, "get_redis_client", lambda: claims)
+    from app.services.news.acceptance import stamp
+
+    content = "Complete news. " * 20
     for i in range(65):
-        db_session.add(
-            NewsArticle(
-                id=i + 1,
-                source="test",
-                source_id=str(i),
-                url=str(i),
-                url_hash=str(i),
-                title="news",
-                full_content="source",
-                published_at=datetime(2026, 1, 1),
-            )
+        row = NewsArticle(
+            id=i + 1,
+            source="test",
+            source_id=str(i),
+            url=str(i),
+            url_hash=str(i),
+            title="news",
+            full_content=content,
+            ai_cleanup_status="cleaned",
+            full_content_fetched_at=datetime(2026, 1, 1),
+            published_at=datetime(2026, 1, 1),
         )
+        stamp(row, "fetch")
+        db_session.add(row)
     db_session.commit()
     live = jobs._claim_articles(db_session, 60, None)
     old = jobs._claim_articles(db_session, 5, ["test"])
     assert len(live) == 60 and len(old) == 5
-    assert old[0]["body"] == "source" and old[0]["id"] == 5
+    assert old[0]["body"] == content and old[0]["id"] == 5
     assert jobs._claim_articles(db_session, 60, None) == []
     assert jobs._claim_articles(db_session, 5, ["test"]) == []

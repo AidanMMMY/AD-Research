@@ -1274,6 +1274,9 @@ def test_forum_body_is_frozen_and_auditable_without_copying_article(setup_forum,
         url_hash="test-5", published_at=datetime(2025, 1, 1, 13), full_content=text,
         full_content_fetched_at=datetime(2025, 1, 1, 14), ai_cleanup_status="cleaned",
     )
+    from app.services.news.acceptance import stamp
+
+    stamp(row, 'fetch')
     db.add(row)
     db.commit()
     key, seq = start(db)

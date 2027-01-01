@@ -11,7 +11,7 @@ from app.models.digest import OpportunityEdition
 from app.services.digest import review
 from app.services.digest.radar import SCAN_LIMIT, SHANGHAI, WEEK, latest_cutoff
 from app.services.news._model_loader import NewsArticle
-from app.services.news.acceptance import admitted
+from app.services.news.reading_evidence import eligible
 from app.services.news.world_feeds import FIELD_SOURCES, LINK_ONLY_SOURCES
 
 # A domain is a question, never a person or an authority.
@@ -192,7 +192,9 @@ def collect(db, cutoff):
     query = (
         select(n.id, n.title, n.source, n.published_at)
         .where(
-            n.duplicate_of.is_(None), admitted(n),
+            n.duplicate_of.is_(None),
+            # Link-only desks count toward source coverage but never enter the sample.
+            n.source.in_(FIELD_SOURCES & LINK_ONLY_SOURCES) | eligible(n),
             n.published_at >= end - WEEK,
             n.published_at < end,
             n.fetched_at < end,

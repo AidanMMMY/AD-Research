@@ -4,6 +4,7 @@ from app.api.v1.digest import research_notebooks
 from app.models.digest import OpportunityEdition
 from app.services.digest import review, revisions, specialists
 from app.services.news._model_loader import NewsArticle
+from app.tests.news.evidence_sample import checked_story
 
 
 def test_notebooks_safe_and_frozen(db_session, monkeypatch):
@@ -13,7 +14,7 @@ def test_notebooks_safe_and_frozen(db_session, monkeypatch):
 
     def add(i, source, title):
         db_session.add(
-            NewsArticle(
+            checked_story(NewsArticle(
                 id=i,
                 source=source,
                 source_id=str(i),
@@ -22,7 +23,7 @@ def test_notebooks_safe_and_frozen(db_session, monkeypatch):
                 title=title,
                 published_at=end - timedelta(hours=1),
                 fetched_at=end - timedelta(minutes=10),
-            )
+            ))
         )
 
     add(1, "one", "宠物保险新增产品")
@@ -93,11 +94,11 @@ def test_notebook_records_interruption_without_model_payload(db_session, monkeyp
     monkeypatch.setenv("RESEARCH_NOTEBOOKS", "1")
     for index, title in enumerate(["比亚迪销量", "芯片出口变化", "医美机构监管", "宠物保险覆盖", "养老机构改革"]):
         db_session.add(
-            NewsArticle(
+            checked_story(NewsArticle(
                 id=index + 1, source="one", source_id=str(index), url_hash=str(index),
                 url="https://example.org", title=title,
                 published_at=datetime(2026, 12, 26, 12), fetched_at=datetime(2026, 12, 26, 13),
-            )
+            ))
         )
     db_session.commit()
     calls = []

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.services.news._model_loader import NewsArticle
-from app.services.news.acceptance import admitted
+from app.services.news.reading_evidence import bound, summarized
 from app.services.news.summary_quality import usable_summary
 
 
@@ -29,7 +29,7 @@ def reading_desk(db: Session, now: datetime | None = None) -> dict:
         )
         .where(
             a.published_at.between(start.replace(tzinfo=None), end.replace(tzinfo=None)),
-            a.duplicate_of.is_(None), admitted(a),
+            summarized(a), bound(a, "rating_input_sha256"),
             a.summary_zh.is_not(None),
         )
         .order_by(a.published_at.desc(), a.id.desc())

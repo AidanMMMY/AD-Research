@@ -24,18 +24,17 @@ from datetime import UTC, date, datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import aliased
 
 from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client, redis_lock
 from app.models.research import SentimentData
 from app.services.llm import trial
-from app.services.news.acceptance import admitted
-from app.services.news.evidence import PIPELINES, trusted_sentiment
+from app.services.news.evidence import PIPELINES, eligible, qualifies, trusted_sentiment
 from app.services.news.sentiment import LLMPipelineMonitor, SentimentPipeline
 from app.services.news.sentiment.cache import SentimentCache
-from app.services.news.world_feeds import LINK_ONLY_SOURCES
+from app.services.news.sentiment.sentiment_pipeline import rating_limit
 
 logger = logging.getLogger(__name__)
 
@@ -181,18 +180,8 @@ def run_sentiment_low_latency(window_minutes: int = 5) -> int:
 
 
 def _rating_text(row):
-    """Use the best available lead at claim time; never revive rejected content."""
-    title = (row.title or "").strip()
-    from app.services.news.acceptance import usable
-
-    full = (usable(row.full_content) or "").strip() if row.ai_cleanup_status != "failed" else ""
-    excerpt = next(
-        (t.strip() for t in map(usable, (row.body, row.summary)) if t and t.strip() not in ("", title)), ""
-    )
-    # Reject a title echo or a parser that only retained a prefix of the feed.
-    if full and full != title and not (len(full) < len(excerpt) and excerpt.startswith(full)):
-        return full
-    return excerpt
+    """A verified complete text or nothing, never a feed preview."""
+    return row.full_content if qualifies(row) and len(row.full_content) <= rating_limit() else ""
 
 
 def _claim_articles(db, limit: int, sources: list[str] | None):
@@ -201,7 +190,9 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
 
     pending = db.query(NewsArticle).filter(
         NewsArticle.sentiment_processed_at.is_(None),
-        NewsArticle.source.notin_(LINK_ONLY_SOURCES), admitted(NewsArticle),
+        eligible(NewsArticle),
+        func.length(NewsArticle.full_content).between(1, rating_limit()),
+        func.trim(NewsArticle.title) != "",
     )
     if trial.workflows():
         pending = pending.filter(*trial.fresh_news(NewsArticle))
@@ -217,10 +208,11 @@ def _claim_articles(db, limit: int, sources: list[str] | None):
             "id": row.id,
             "url": row.url or f"news:{row.id}",
             "title": row.title or "",
-            "body": _rating_text(row),
+            "body": body,
             "published_at": row.published_at,
         }
         for row in rows
+        if (body := _rating_text(row))
     ]
     db.rollback()  # Never hold the connection over Redis or provider I/O.
     if not articles:

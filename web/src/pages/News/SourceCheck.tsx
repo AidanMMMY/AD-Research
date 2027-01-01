@@ -1,3 +1,4 @@
+import { leadOnly } from '@/utils/newsEvidence';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { originalUrl } from '@/components/ArticleReading';
@@ -13,7 +14,7 @@ export default function SourceCheck({item,original,label,initial,onChange}:Props
   const [query,setText]=useState('');
   const [cursor,move]=useState(0);
   const setQuery=(value:string)=>{setText(value);move(0);};
-  const summary= !item.link_only && item.summary_zh?.trim();
+  const summary = !leadOnly(item) && item.summary_zh?.trim();
   const claims=(summary || item.title).split(/(?<=[。！？])|\n+/u).map(s=>s.trim()).filter(Boolean);
   const claim=claims[index] ?? claims[0] ?? '';
   const source=item.link_only ? '' : original;

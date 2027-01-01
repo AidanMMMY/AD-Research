@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -199,6 +200,9 @@ GLOBAL_RSS_BATCHES: dict[str, list[tuple[str, str, str, str, str]]] = {
     for i in range((len(GLOBAL_RSS_FEEDS) + _BATCH_SIZE - 1) // _BATCH_SIZE)
 }
 
+# Full encoded articles, separately from the link-only discovery catalogue.
+DIFF = ("diff_wikimedia", "Wikimedia Diff", "https://diff.wikimedia.org/feed/", "en", "macro")
+GLOBAL_RSS_BATCHES["h"].append(DIFF)
 for _key, _feed in DESK_FEEDS.items():
     GLOBAL_RSS_BATCHES[_key].append(_feed)
 GLOBAL_RSS_FEEDS = [feed for batch in GLOBAL_RSS_BATCHES.values() for feed in batch]
@@ -254,7 +258,7 @@ async def _world_links(
     now = datetime.now(UTC)
     host = ARTICLE_HOSTS.get(feed.slug, urlsplit(feed.url).netloc)
     # The French public-service feed can carry a Paris-midnight publication stamp.
-    window = timedelta(hours=24) if feed.slug == "service_public_fr" else timedelta(minutes=90)
+    window = timedelta(hours=24) if feed.slug in ("service_public_fr", DIFF[0]) else timedelta(minutes=90)
     links: dict[str, RawArticle] = {}
     for position, article in enumerate(sorted(articles, key=lambda a: a.published_at, reverse=True)):
         if len(links) >= min(3, limit):
@@ -283,9 +287,28 @@ async def _world_links(
         if len(article.source_id or "") > 500 or len(article.title) > 1000:
             counts["too_long"] += 1
             continue
-        article.body = article.body_html = None
-        article.author = article.author[:200] if article.author else None
-        article.extra.update(publisher=feed.display_name, feed_url=feed.url, link_only=True)
+        if feed.slug == DIFF[0]:
+            from types import SimpleNamespace
+
+            from app.services.news.acceptance import classify
+
+            # No teaser fallback. Keep publication time, attribution and the canonical link.
+            candidate = SimpleNamespace(
+                source=article.source, url=article.url, title=article.title, engagement=article.engagement,
+                body=article.body, full_content=article.body, full_content_fetched_at=None,
+                ai_cleanup_status=None,
+            )
+            if (not article.author or len(article.author)>200
+                or (article.engagement or {}).get("feed_text_kind") != "rss_encoded"
+                or classify(candidate) != "source_text"):
+                counts["unverified_body"] += 1
+                continue
+            article.extra.update(publisher=feed.display_name, feed_url=feed.url,
+                                 license_url="https://creativecommons.org/licenses/by-sa/4.0/")
+        else:
+            article.body = article.body_html = None
+            article.author = article.author[:200] if article.author else None
+            article.extra.update(publisher=feed.display_name, feed_url=feed.url, link_only=True)
         if article.url in links:
             counts["duplicate_url"] += 1
         else:
@@ -331,7 +354,7 @@ class GlobalRssBatchCrawler:
         return [
             _Feed(slug=s, display_name=n, url=u, language=row, market=m)
             for s, n, u, row, m in rows
-            if feed_enabled(s)
+            if feed_enabled(s) and (s != DIFF[0] or os.getenv("NEWS_DIFF_RSS", "1") == "1")
         ]
 
     async def fetch_recent(self) -> list[RawArticle]:
@@ -360,7 +383,7 @@ class GlobalRssBatchCrawler:
                     if self._state is not None and self._state.exists(host_key, feed_key):
                         result["status"] = "cooldown"
                         continue
-                    if source in LINK_ONLY_SOURCES:
+                    if source in LINK_ONLY_SOURCES or feed.slug == DIFF[0]:
                         async with asyncio.timeout(12):
                             rows = await _world_links(
                                 client, feed, self._max_items, diagnostics=counts

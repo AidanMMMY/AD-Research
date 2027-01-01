@@ -11,10 +11,8 @@ Design notes
 ------------
 * **Language**: every input language is eligible. Outputs must pass
   Chinese script, format and title-echo checks before storage or reuse.
-* **Source of truth**: prefers ``full_content`` over ``body`` (same
-  rationale as ``translation_service._pick_source``), truncated to a
-  small input cap — a one-line summary does not need the full 30k-char
-  body, and smaller inputs keep the per-call token cost low.
+* **Source of truth**: a verified, complete input within the prompt budget.
+  Never substitute an excerpt, or truncate an oversize article to its lead.
 * **Caching**: ``summary_zh`` doubles as the "did we already summarize
   this" sentinel; the drain job only selects rows where it is NULL.
 * **Failures**: local slot deferrals do not consume article attempts.
@@ -30,6 +28,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.services.news._model_loader import NewsArticle
+from app.services.news.evidence import qualifies
 from app.services.news.summary_quality import MAX_SUMMARY_CHARS as MAX_SUMMARY_CHARS
 from app.services.news.summary_quality import shorten_summary, usable_summary
 from app.services.news.translation_service import (
@@ -56,9 +55,7 @@ _SUMMARY_SYSTEM = (
     "6. 如果正文为空或与标题完全相同，直接返回空字符串。"
 )
 
-# Input cap: 4,000 chars ≈ 1.5-2k tokens. A one-sentence summary needs
-# the lead, not the whole essay — and 65+ sources × ~1,000 articles/day
-# makes the input-token side the dominant cost, so we keep it tight.
+# Defer longer sources until they have a full-context path.
 _MAX_INPUT_CHARS = 4_000
 
 # Retry budget for the summary drain (2026-08-17), mirroring
@@ -72,22 +69,8 @@ _MAX_INPUT_CHARS = 4_000
 _MAX_SUMMARY_ATTEMPTS = 5
 
 
-def _truncate_input(text: str) -> str:
-    """Cap the source text fed to the LLM (cost control)."""
-    if len(text) <= _MAX_INPUT_CHARS:
-        return text
-    return text[: _MAX_INPUT_CHARS - 20].rstrip() + " …"
-
-
 def _pick_source(article: NewsArticle) -> str | None:
-    """Pick the best source text: ``full_content`` → ``body`` → ``summary``."""
-    full = article.full_content if article.ai_cleanup_status != "failed" else None
-    from app.services.news.acceptance import usable
-
-    for text in map(usable, (full, article.body, article.summary)):
-        if text and text.strip() and text.strip() != (article.title or "").strip():
-            return text
-    return None
+    return article.full_content if qualifies(article) else None
 
 
 def _enforce_shape(text: str) -> str:
@@ -139,14 +122,26 @@ class NewsSummaryService:
         unavailable / failing provider. Local slot deferrals propagate so the drain
         can distinguish contention from a failed article.
         """
-        article = self.db.get(NewsArticle, article_id)
+        article = self.db.get(NewsArticle, article_id, populate_existing=True)
         if article is None:
             return {"article_id": article_id, "skipped": True, "reason": "not_found"}
 
         if article.source in LINK_ONLY_SOURCES:
             return {"article_id": article_id, "skipped": True, "reason": "link_only"}
 
+        if not article.title or not article.title.strip():
+            return {"article_id": article_id, "skipped": True, "reason": "no_title"}
+
+        source = _pick_source(article)
+        if not source:
+            return {"article_id": article_id, "skipped": True, "reason": "no_body"}
+        if len(source) > _MAX_INPUT_CHARS:
+            return {"article_id": article_id, "skipped": True, "reason": "over_budget"}
+
+        digest = article.engagement["reading_check"]["sha256"]
         if article.summary_zh and not force:
+            if article.engagement.get("summary_input_sha256") != digest:
+                return {"article_id": article_id, "skipped": True, "reason": "unverified_cache"}
             return {
                 "article_id": article_id,
                 "skipped": True,
@@ -158,19 +153,6 @@ class NewsSummaryService:
                     title_zh=article.title_zh,
                 ),
             }
-
-        if not article.title or not article.title.strip():
-            return {"article_id": article_id, "skipped": True, "reason": "no_title"}
-
-        source = _pick_source(article)
-        if not source:
-            # Title-only articles can't yield a summary with any
-            # information increment over the headline — skip rather than
-            # burn tokens on a title paraphrase. Still counts as a failed
-            # attempt: the body may arrive later (full-content drain),
-            # and the daily reset gives the row a fresh budget.
-            self._record_attempt_outcome(article, succeeded=False)
-            return {"article_id": article_id, "skipped": True, "reason": "no_body"}
 
         from app.services.llm import get_llm_provider
 
@@ -184,8 +166,20 @@ class NewsSummaryService:
                 "reason": "provider_unavailable",
             }
 
-        user = f"标题：{article.title.strip()}\n\n正文：{_truncate_input(source)}"
+        title = article.title
+        user = f"标题：{title.strip()}\n\n正文：{source}"
         content, _tokens = self._call_llm_with_retry(provider, _SUMMARY_SYSTEM, user)
+        # A fetch or correction may have replaced this text while the model ran.
+        article = self.db.get(NewsArticle, article_id, populate_existing=True, with_for_update=True)
+        if (
+            article is None
+            or article.title != title
+            or _pick_source(article) != source
+            or article.engagement["reading_check"]["sha256"] != digest
+            or (article.summary_zh and not force)
+        ):
+            self.db.rollback()
+            return {"article_id": article_id, "skipped": True, "reason": "source_changed"}
         if not content:
             self._record_attempt_outcome(article, succeeded=False)
             return {"article_id": article_id, "skipped": True, "reason": "llm_failed"}
@@ -200,6 +194,7 @@ class NewsSummaryService:
             self._record_attempt_outcome(article, succeeded=False)
             return {"article_id": article_id, "skipped": True, "reason": "invalid_summary"}
 
+        article.engagement = {**article.engagement, "summary_input_sha256": digest}
         article.summary_zh = summary
         self._record_attempt_outcome(article, succeeded=True)
         self.db.commit()

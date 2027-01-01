@@ -255,7 +255,7 @@ class NewsNormalizer:
         if isinstance(article.engagement, dict):
             article.engagement = {
                 k: v for k, v in article.engagement.items()
-                if k not in {"reading_check", "reading_hold", "reading_review"}
+                if k not in {"reading_check", "reading_hold", "reading_review", "rating_input_sha256", "summary_input_sha256"}
             }
         failure = invalid_text(article.full_content or article.body)
         stamp(article, "ingest", failure, article.full_content or article.body)

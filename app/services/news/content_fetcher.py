@@ -51,6 +51,7 @@ from app.config import get_settings
 from app.services.news import origin_pause
 from app.services.news._model_loader import NewsArticle
 from app.services.news.acceptance import invalid_text, page_signals, preview, stamp
+from app.services.news.public_paragraphs import explicit_access_limit, visible_paragraphs
 from app.services.news.source_reading import rejected_page
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
@@ -341,7 +342,18 @@ def _extract_markdown_section(raw: str) -> str:
 
 
 def _is_lead_sentence(line: str) -> bool:
-    return len(line) >= _FLASH_MIN_CHARS and bool(re.search(r"[。！？]", line))
+    # Korean and English reporting often has a sentence-final ASCII period
+    # after an ISO date. Do not rescue bare dates, abbreviated bylines or URLs.
+    if len(line) < _FLASH_MIN_CHARS:
+        return False
+    if re.search(r"[。！？]", line):
+        return True
+    return (
+        len(line) >= MIN_BODY_LENGTH
+        and bool(re.search(r"""[.!?]["'’”)]?$""", line))
+        and not re.search(r"https?://|@|^#+|^(?:updated|published|author)\s*:", line, re.I)
+        and sum(c.isalpha() for c in line) >= 40
+    )
 
 
 def _strip_leading_title_and_metadata(text: str, title: str) -> str:
@@ -544,7 +556,11 @@ def _strip_section_tail(lines: list[str]) -> list[str]:
         s = ln.strip()
         if not s:
             continue
-        if _SECTION_CUT_RE.match(s) or s.startswith("|") or _QUOTE_NUM_RE.match(s):
+        if (
+            (_SECTION_CUT_RE.match(s) and not _is_lead_sentence(s))
+            or s.startswith("|")
+            or _QUOTE_NUM_RE.match(s)
+        ):
             return lines[:i]
     return lines
 
@@ -1146,6 +1162,13 @@ class ContentFetcher:
             signals = {"origin":"parse_failed"}
         signals.update(self._response_signals)
         article._reading_signals = signals
+        if html and not signals.get("marker") and explicit_access_limit(html):
+            # A restriction can belong to a related story. Stop all tiers for
+            # this attempt without permanently blacklisting the article.
+            self._record_attempt_outcome(article, succeeded=False)
+            stamp(article, "fetch", "access_uncertain", "")
+            self.db.commit()
+            return FetchResult(False, None, False, error="页面标注了访问限制，未尝试其他提取方式")
         if signals.get("marker"):
             stamp(article,"fetch",signals["marker"],"")
             self.db.commit()
@@ -1153,6 +1176,12 @@ class ContentFetcher:
         denied = self.origin_outcome in {"origin_denied", "origin_limited", "origin_challenge"}
         if denied:
             last_error = self.origin_outcome
+        if self.origin_http == 206:
+            # A range is incomplete even if it contains several paragraphs.
+            # Never pass this partial response to either local or LLM extraction.
+            signals["partial_response"] = True
+            self.local_result = "local_empty"
+            html = None
         tier1_md: str | None = None
         if html:
             tier1_md = _extract_with_trafilatura(html, article.url, signals=signals)
@@ -1198,6 +1227,21 @@ class ContentFetcher:
                 except Exception:  # Observability cannot affect extraction or retries.
                     self.body_probe = "body_probe_error"
                 signals["probe"] = self.body_probe
+                if os.getenv("NEWS_VISIBLE_PARAGRAPHS", "1") == "1":
+                    # Independent of the shadow articleBody probe. No requests
+                    # or script payloads; the original feed lead must agree.
+                    try:
+                        state, text = visible_paragraphs(html, article, MAX_CONTENT_CHARS)
+                        if text and (
+                            _clean_jina_body(text, article.title) != text
+                            or _extraction_is_junk(text)
+                        ):
+                            state, text = "cleanup_mismatch", None
+                    except (TypeError, ValueError, OverflowError, SyntaxError):
+                        state, text = "parse_error", None
+                    signals["paragraphs_check"] = state
+                    if text:
+                        md, method = text, "visible_paragraphs"
 
         if not md and not denied:
             try:
@@ -1482,6 +1526,10 @@ class ContentFetcher:
             )
             return None
         page_text = _preprocess_html_for_llm(html)
+        if len(page_text) >= _LLM_MAX_INPUT_CHARS:
+            # An extraction of a capped prefix cannot establish completeness.
+            article._reading_signals["llm_input_at_limit"] = True
+            return None
         return _extract_with_llm(page_text, article.title, article_id=article.id)
 
     def _is_cache_fresh(self, article: NewsArticle) -> bool:
@@ -1601,6 +1649,8 @@ class ContentFetcher:
                 f"jina returned http {response.status_code}"
             )
 
+        if response.status_code != 200:
+            raise _JinaError("incomplete reader response")
         return response.text or ""
 
 
