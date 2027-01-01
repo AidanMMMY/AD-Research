@@ -17,17 +17,17 @@ def clean(value: str) -> str:
     return re.sub(r"\W", "", value)
 
 
-def verify(folder: Path) -> list[dict]:
+def verify(folder: Path, year: int = 2015) -> list[dict]:
     with (ROOT / "docs/product/20270102-yanhuang.csv").open() as manifest:
         hashes = {
             int(r["issue"]): r["archive_sha1"]
             for r in csv.DictReader(manifest)
-            if r["year"] == "2015"
+            if r["year"] == str(year)
         }
-    entries = json.loads((ROOT / "web/src/pages/News/yanhuang2015.json").read_text())
+    entries = json.loads((ROOT / f"web/src/pages/News/yanhuang{year}.json").read_text())
     result = []
     for issue in sorted(hashes):
-        name = f"2015-{issue:02}"
+        name = f"{year}-{issue:02}"
         source = folder / (name + ".pdf")
         state = "missing"
         folios = defaultdict(list)
@@ -40,7 +40,7 @@ def verify(folder: Path) -> list[dict]:
                         raw = page.get_text()
                         folio = re.search(r"(?<!\d)(\d{1,2})\s*$", raw)
                         normal = clean(raw)
-                        if folio and f"炎黄春秋2015年第{issue}期" in normal[:30]:
+                        if folio and f"炎黄春秋{year}年第{issue}期" in normal[:30]:
                             folios[int(folio[1])].append((n, normal))
         for row in entries:
             if row["issue"] != issue:
@@ -62,4 +62,6 @@ def verify(folder: Path) -> list[dict]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="Local YYYY-NN.pdf directory")
-    print(json.dumps(verify(parser.parse_args().folder), ensure_ascii=False, indent=2))
+    parser.add_argument("--year", type=int, choices=(2013, 2015, 2016), default=2015)
+    args = parser.parse_args()
+    print(json.dumps(verify(args.folder, args.year), ensure_ascii=False, indent=2))
