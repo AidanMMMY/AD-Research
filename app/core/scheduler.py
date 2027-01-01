@@ -2951,7 +2951,14 @@ def init_scheduler():
             max_instances=1,
             coalesce=True,
         )
-        from app.services.news.press_jobs import ISD_JOB, NEA_JOB, PRESS_JOB, poll_isd, poll_nea, poll_papers
+        from app.services.news.press_jobs import (
+            ISD_JOB,
+            NEA_JOB,
+            PRESS_JOB,
+            poll_isd,
+            poll_nea,
+            poll_papers,
+        )
 
         scheduler.add_job(
             poll_nea, trigger=CronTrigger(hour="*/2", minute=48, second=18, timezone="Asia/Shanghai"),
