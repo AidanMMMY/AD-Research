@@ -215,6 +215,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
+      - /data/alloy-research/periodicals/yanhuang:/srv/periodicals/yanhuang:ro
       # Only the primary scheduler can access the isolated paid reviewer.
       - /data/alloy-research/kimi-review/credential:/run/secrets/report-kimi:ro
       - /data/alloy-research/kimi-review/state:/var/lib/alloy-review
@@ -274,6 +275,7 @@ services:
     networks:
       - alloyresearch-network
     volumes:
+      - /data/alloy-research/periodicals/yanhuang:/srv/periodicals/yanhuang:ro
       - cninfo_pdfs:/data/alloy-research/cninfo_pdfs
       - reports_data:/app/reports
     mem_limit: 1280M

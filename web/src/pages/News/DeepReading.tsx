@@ -13,6 +13,8 @@ export default function DeepReading() {
   const destination = (saved: boolean) => {
     const next = new URLSearchParams(params);
     next.delete('year');
+    next.delete('issue');
+    next.delete('leaf');
     if (saved) next.set('view','bookmarks');
     else next.delete('view');
     return {pathname:'/deep-reading', search:next.toString()};

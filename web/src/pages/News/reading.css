@@ -97,7 +97,7 @@
 
 @container wire-reading (width < 760px) {
   .issue-record { grid-template-columns: 1fr auto; font-size: 13px; }
-  .issue-record a:first-of-type { grid-row: 2; grid-column: 1 / -1; font-size: 15px; }
+  .issue-record > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; font-size: 15px; }
   .issue-record span:nth-of-type(2) { grid-row: 3; grid-column: 1 / -1; }
 }
 

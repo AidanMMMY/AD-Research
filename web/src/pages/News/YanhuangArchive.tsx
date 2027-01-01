@@ -1,4 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import client from '@/api/client';
+import { useAuthStore } from '@/stores/auth';
+import { FullSearch, PeriodicalReader, type Shelf, type OpenPage } from './PeriodicalReader';
 import index2013 from './yanhuang2013.json';
 import index2015 from './yanhuang2015.json';
 import index2016 from './yanhuang2016.json';
@@ -28,7 +32,7 @@ const indexes: Partial<Record<string, Entry[]>> = {
   '2013': index2013, '2015': index2015, '2016': index2016,
 };
 
-function Contents({year, entries}: {year: string; entries: Entry[]}) {
+function Contents({year, entries, shelf, open}: {year: string; entries: Entry[]; shelf?: Shelf; open: OpenPage}) {
   const eachIssue = year === '2016';
   const issuePdf = (issue: number) => pdf(year + '-' + String(issue).padStart(2, '0'));
   const numbers = [...new Set(entries.map(row => row.issue))].sort((a, b) => a - b);
@@ -54,6 +58,13 @@ function Contents({year, entries}: {year: string; entries: Entry[]}) {
     <div className="issue-results" role="region" aria-label="篇目搜索结果" tabIndex={0}>
     {matches.map(row => <div className="issue-record" key={row.issue + '-' + row.printed + row.title}>
       <span>第 {row.issue} 期 · {row.pdfPage ? '第 ' + row.printed + ' 页' : '页码待核'}</span>
+      {row.pdfPage && shelf?.issues.some(i=>i.id===year+'-'+String(row.issue).padStart(2,'0')) ?
+      <button className="yh-title" onClick={e=>open(year+'-'+String(row.issue).padStart(2,'0'),row.pdfPage!,e.currentTarget)}>
+        {row.title} · 站内阅读
+        {row.tocTitle && <span className="issue-variant">目录题名「{row.tocTitle}」</span>}
+        {row.annualIssue && <span className="issue-variant">年度索引原标第 {row.annualIssue} 期</span>}
+        {row.annualPrinted && <span className="issue-variant">年度索引原标第 {row.annualPrinted} 页</span>}
+      </button> :
       <a target="_blank" rel="noopener noreferrer"
         href={issuePdf(row.issue) + (row.pdfPage ? '#page=' + row.pdfPage : '')}>
         {row.title} · {row.pdfPage ? '看原页' : '打开整期'}
@@ -61,7 +72,7 @@ function Contents({year, entries}: {year: string; entries: Entry[]}) {
         {row.annualIssue && <span className="issue-variant">年度索引原标第 {row.annualIssue} 期</span>}
         {row.annualPrinted && <span className="issue-variant">年度索引原标第 {row.annualPrinted} 页</span>}
         {row.note && <span className="issue-variant">{row.note}</span>}
-      </a>
+      </a>}
       <span>{row.credit || '署名待核'}</span>
       <a target="_blank" rel="noopener noreferrer" href={issuePdf(eachIssue ? row.issue : 12) + '#page=' + row.toc}>{eachIssue ? '核对目录' : '核对总目'}</a>
     </div>)}
@@ -70,7 +81,53 @@ function Contents({year, entries}: {year: string; entries: Entry[]}) {
 }
 
 export default function YanhuangArchive() {
+  const id = useAuthStore(s=>s.user?.id);
+  const session = useAuthStore(s=>s.session);
+  return <Archive key={String(id)+'-'+session} signedIn={!!id}/>;
+}
+
+function Archive({signedIn}:{signedIn:boolean}) {
+  const [shelf,setShelf]=useState<Shelf>();
+  const [failed,fail]=useState(false);
+  const [attempt,retry]=useState(0);
+  const origin=useRef<HTMLElement|null>(null);
+  const navigate=useNavigate();
+  useEffect(()=>{
+    if(!signedIn) return;
+    const controller=new AbortController();
+    client.get<Shelf>('/yanhuang/catalog',{signal:controller.signal}).then(({data})=>{
+      if (!controller.signal.aborted && data.revision && data.issues.length) setShelf(data);
+    }).catch(()=>{if(!controller.signal.aborted) fail(true);});
+    return ()=>controller.abort();
+  },[signedIn,attempt]);
   const [params, setParams] = useSearchParams();
+  const issue=shelf?.issues.find(i=>i.id===params.get('issue'));
+  const n=Number(params.get('leaf'));
+  const valid=issue && Number.isInteger(n) && n>0 && n<=issue.pages;
+  const show=(id:string,page:number,replace:boolean)=>{
+    const next=new URLSearchParams(params);
+    next.set('issue',id);
+    next.set('leaf',String(page));
+    setParams(next,{replace});
+  };
+  const open:OpenPage=(id,page,trigger)=>{
+    origin.current=trigger;
+    show(id,page,false);
+  };
+  const back=()=>{
+    if(origin.current) {navigate(-1);return;}
+    const next=new URLSearchParams(params);
+    next.delete('issue');next.delete('leaf');
+    setParams(next,{replace:true});
+  };
+  useLayoutEffect(()=>{
+    if(!valid && origin.current) {
+      const element=origin.current;
+      origin.current=null;
+      element.focus({preventScroll:true});
+      element.scrollIntoView({block:'center'});
+    }
+  },[valid]);
   const selected = params.get('year') || '2015';
   const year = years.includes(selected) ? selected : years[0];
   const index = years.indexOf(year);
@@ -82,7 +139,13 @@ export default function YanhuangArchive() {
     return next;
   };
   return <>
+    {valid && shelf && <PeriodicalReader shelf={shelf} issue={issue} n={n} source={pdf(issue.id)}
+      go={page=>show(issue.id,page,true)} back={back}/>}
+    <div hidden={!!valid}>
     <h1>炎黄春秋</h1>
+    {failed && <p role="alert">站内阅览暂不可用。<button onClick={()=>{fail(false);retry(attempt+1);}}>重试</button></p>}
+    {shelf && params.has('issue') && !valid && <p role="alert">未找到此期或页码。<button onClick={back}>回到过刊</button></p>}
+    {shelf && <FullSearch shelf={shelf} open={open}/>}
     <p>1991 年创刊至 2015 年共 285 期，另有 2016 年第 1–7 期。选择年份，点期号在新窗口查阅外部馆藏 PDF。</p>
     <div className="issue-picker">
       <label>刊年
@@ -96,10 +159,11 @@ export default function YanhuangArchive() {
     <p role="status">{year} 年 · {volumes.length} 期</p>
     {year === '2016' && <p>第 8–12 期暂未取得可核验的公开原刊。可查询
       <a href="https://ci.nii.ac.jp/ncid/AA11443927" target="_blank" rel="noopener noreferrer">图书馆馆藏记录</a>。</p>}
-    {entries && <Contents key={year} year={year} entries={entries}/>}
+    {entries && <Contents key={year} year={year} entries={entries} shelf={shelf} open={open}/>}
     <h2>整期查阅</h2>
     <ul className="issue-shelf">
       {volumes.map(([id, bytes]) => <li key={id}>
+        {shelf?.issues.some(i=>i.id===id) && <button className="yh-read" onClick={e=>open(id,1,e.currentTarget)}>站内读第 {Number(id.slice(-2))} 期</button>}
         <a href={pdf(id)}
           target="_blank" rel="noopener noreferrer">
           <span>{year} 年{ id === '1991-01' && ' · 创刊号' }</span>
@@ -111,5 +175,6 @@ export default function YanhuangArchive() {
     <p>2013、2015、2016 年提供篇目检索。全文请以原刊为准。若文件无法打开，可查
       <a href="https://archive.org/details/yanhuang-chunqiu-1991-2016" target="_blank" rel="noopener noreferrer">馆藏总目</a>。
     </p>
+    </div>
   </>;
 }
