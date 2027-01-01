@@ -21,6 +21,8 @@
 
 ## 港股独立只读结论
 
+后续见[1 月 1 日三只港股对照](20270101-hk-sample.md)。腾讯实物分派日已实测昨收口径，汇丰和小米的 Tushare 字段仍未核实。入口没有写入样本。
+
 同一生产账号，以腾讯控股 00700.HK、2024-12-24 为例。[名单](https://tushare.pro/document/2?doc_id=191)及[未复权日线](https://tushare.pro/document/2?doc_id=192)各返回一行。[动态前复权行情](https://tushare.pro/document/2?doc_id=339)和[累计因子](https://tushare.pro/document/2?doc_id=401)均 HTTP 200 但业务码 40203 拒绝。不能据此推断完整权限或账户付费周期。[权限表](https://tushare.pro/document/1?doc_id=108)价格不能视为购买凭据。只读候选包括港交所[历史数据服务](https://www.hkex.com.hk/Services/Market-Data-Services/Historical-Data-Services/HKEX-Data-Marketplace?sc_lang=en)，先核授权、币种、交易日历、手数、公司行动、代码复用及上市期间。不对港股写入或启动采集。
 
 ## 生产回执与精度处理
