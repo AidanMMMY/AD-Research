@@ -5,7 +5,7 @@ import os
 import re
 
 from app.services.digest import evidence_spans, kimi_review
-from app.services.digest.review_recovery import DailyRecovery
+from app.services.digest.review_recovery import DailyRecovery, RadarRecovery, syntax_issue
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
@@ -22,7 +22,8 @@ _CHECK = (
     "单位、汇率、因果、重复、标题夸大、合计与增量。题材分类、问题、条件假设不等于事实断言。"
     "不得把缺数据当零，合理舍入和明确的不确定性可通过。有重要矛盾用 conflict，"
     "关键事实没证据用 unknown，其余用 pass。"
-    '格式 {"编号":{"status":"pass或conflict或unknown","reason":"60字以内，说明核对依据"}}。覆盖全部编号。'
+    "每个编号的值仅含 status、reason。status 只选 pass、conflict、unknown 之一。"
+    "reason 用60字内简短中文说明具体依据，避免复制整段引文、英文引号及反斜杠。"
 )
 
 
@@ -40,6 +41,11 @@ def _unique_object(pairs):
     if len(values) != len(pairs):
         raise DuplicateReviewKey("duplicate key in review response")
     return values
+
+
+def _invalid_constant(_):
+    # json.loads accepts NaN and Infinity by default. These are not valid JSON.
+    raise ValueError("invalid numeric constant")
 
 
 def _call(kind, system, data, models):
@@ -71,7 +77,7 @@ def _call(kind, system, data, models):
         fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.I | re.S)
         if fenced:
             raw = fenced[1]
-        return json.loads(raw, object_pairs_hook=_unique_object)
+        return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
 
 
 def _batch_call(kind, instruction, data, models, shared_news):
@@ -99,11 +105,11 @@ def _batch_call(kind, instruction, data, models, shared_news):
 
 
 def _indexed_call(kind, instruction, data, models, shared_news):
-    return evidence_spans.select_evidence(_call, kind, data, models, shared_news)
+    return evidence_spans.select_evidence(_call, kind, data, models, shared_news, instruction)
 
 
 def verify(rows, *, specialist=False, shared_news=None, recovery=None, indexed=False):
-    extract, check = _EXTRACT, _CHECK
+    extract, check = ("" if indexed else _EXTRACT), _CHECK
     if specialist:
         extract += (
             "每项是独立研究札记。只引用本期一条原题的连续片段，不含时间、来源或上期文字。"
@@ -183,6 +189,8 @@ def verify(rows, *, specialist=False, shared_news=None, recovery=None, indexed=F
                 raise ValueError("incomplete review")
             reason = "verdict"
             for key in raw:
+                if not isinstance(second[key], dict) or set(second[key]) != {"status", "reason"}:
+                    raise ValueError("invalid review fields")
                 status = second[key]["status"]
                 explanation = second[key]["reason"]
                 if (
@@ -216,7 +224,7 @@ def verify(rows, *, specialist=False, shared_news=None, recovery=None, indexed=F
         if isinstance(exc, DuplicateReviewKey):
             diagnostic = {"response_issue": "duplicate_key"}
         elif isinstance(exc, json.JSONDecodeError):
-            diagnostic = {"response_issue": "invalid_json"}
+            diagnostic = {"response_issue": "invalid_json", "json_issue": syntax_issue(exc)}
         return {
             **diagnostic,
             **({"failed_batch": number} if number else {}),
@@ -304,11 +312,20 @@ def review_radar(payload, *, existing=None):
                 payload["headline"] + " " + payload["summary"],
             )
         )
+    recovery = None
     if existing is None:
         # Apply the daily source-span contract to fresh radar issues only.
         # Keep original facts for the independent reviewer and Kimi.
         indexed = os.getenv("RADAR_INDEXED_EVIDENCE", "1") == "1"
-        review = verify(rows, indexed=indexed)
+        if indexed and enabled() and rows:
+            recovery = RadarRecovery.capture(payload, rows)
+        review = (
+            verify(rows, indexed=True, recovery=recovery)
+            if recovery
+            else verify(rows, indexed=indexed)
+        )
+        if recovery and recovery.receipt:
+            review["recovery"] = recovery.receipt
         if indexed:
             review["evidence_format"] = "source_span_v1"
     else:
@@ -316,6 +333,11 @@ def review_radar(payload, *, existing=None):
     if not payload.get("archive") and kimi_review.enabled():
         issue = f"{payload['period']} · 北京时间 {payload['cutoff']} 00:00 前"
         review = kimi_review.apply(review, rows, issue)
+    if recovery and recovery.receipt and review.get("status") in ("held", "passed"):
+        try:
+            recovery.ensure_current()
+        except trial.TrialPaused:
+            review.update(status="pending", stage="review", reason="deferred")
     if payload["truncated"] or payload["days"] < payload["calendar_days"]:
         review["coverage_gap"] = True
     return review

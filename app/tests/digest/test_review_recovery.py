@@ -87,6 +87,7 @@ def test_resume_four_of_seven_only_failed_review_and_keep_kimi_pending(morning):
         "stage": "review",
         "status": "validated",
         "cause": "invalid_json",
+        "json_issue": "other",
     }
     assert len(verdict["checks"]) == 7 and verdict["dual_status"] == "passed"
     assert verdict["status"] == "pending" and not kimi_review.approved(verdict)

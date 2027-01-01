@@ -265,3 +265,57 @@ def test_extractive_declines_ambiguous_unsafe_or_large_cuts(fragment):
     assert edit.omissions.omit({"a": {
         "异议": [{"reason": "消息时间为11:26"}], "原段落": {"1": fragment + tail}
     }}) is None
+
+
+@pytest.mark.parametrize("outcome", ["passed", "held", "ambiguous", "disabled", "lease_lost"])
+def test_market_recap_numeric_rejection_never_uses_model_text(daily, monkeypatch, outcome):
+    ctx, original, meta = daily
+    key = "market_recap"
+    title = next(s.title for s in SECTIONS if s.key == key)
+    retained = "资料仅覆盖部分交易市场，收盘数据和公司经营情况仍须结合对应市场和日期单独核实。"
+    disputed = "指数104.09，环比下降。"
+    pieces = [retained] * 7 + [retained + disputed]
+    if outcome == "ambiguous":
+        pieces[0] += disputed
+    original.content_md = original.content_md.replace(
+        f"## {title}\n\n" + "公开材料。" * 100,
+        f"## {title}\n\n" + "\n\n".join(pieces),
+    )
+    checks = meta["review"]["third"]["checks"]
+    checks[-1]["status"] = "pass"
+    next(c for c in checks if c["key"] == key).update(
+        status="unknown", reason="104.09没有环比依据"
+    )
+    calls = []
+
+    def bad_edit(kind, system, data, models):
+        assert "8" in data["项目"][key]["原段落"]
+        calls.append(kind)
+        models[kind] = "MiniMax-M4"
+        models.usage.update(model=models[kind], finish="stop")
+        return {key: {"8":"另一版本的新数字105.21。"}}
+
+    def guard(*args):
+        if outcome == "lease_lost" and calls:
+            raise edit.PatchError("lease_or_input_changed")
+
+    def resubmit(context, candidate):
+        calls.append("full_review")
+        assert context is ctx and candidate.content_md == original.content_md.replace(disputed, "")
+        return decision(outcome == "held")
+
+    monkeypatch.setenv("DIGEST_NUMERIC_OMISSION", "0" if outcome == "disabled" else "1")
+    monkeypatch.setattr(edit, "_guard", lambda *_: guard)
+    monkeypatch.setattr(edit.review, "_call", bad_edit)
+    monkeypatch.setattr(edit.review, "review_daily", resubmit)
+    result = edit.revise_daily(*daily)
+    record = meta["correction"]
+    assert (result is not original) == (outcome == "passed")
+    assert "105.21" not in str(meta) + result.content_md
+    if outcome in ("passed", "held"):
+        assert calls == ["report_edit", "full_review"]
+        assert record["method"] == "sentence_omission"
+        assert record["rejection"] == {"section":key,"paragraph":"8","reason":"numbers"}
+        assert record["status"] == ("adopted" if outcome == "passed" else "held")
+    else:
+        assert calls == ["report_edit"] and record["status"] == "rejected"

@@ -206,18 +206,32 @@ def propose(result, verdict, record, check):
     check()
     try:
         return _edit_once(result, bodies, tasks, focused, hints, record)
-    except trial.OutputTruncated:
+    except (trial.OutputTruncated, PatchError) as exc:
         usage = record.get("usage") or {}
-        if usage.get("model") != "MiniMax-M4" or usage.get("finish") != "length":
+        if usage.get("model") != "MiniMax-M4":
+            raise
+        numeric = isinstance(exc, PatchError)
+        if numeric:
+            if (
+                exc.detail["reason"] != "numbers"
+                or usage.get("finish") != "stop"
+                or os.getenv("DIGEST_NUMERIC_OMISSION", "1") != "1"
+            ):
+                raise
+            record["rejection"] = exc.detail
+        elif usage.get("finish") != "length":
             raise
         check()
-        # Never parse a truncated completion or spend a second call on this draft.
-        # Search ALL original paragraphs so an ambiguous match outside the packet
-        # cannot appear unique. Only omit within the previously selected scope.
+        # Discard the ENTIRE completion. Only the frozen original, exact coordinates
+        # and original objections can participate in this no-call fallback.
         patch = omissions.omit(tasks)
         if not patch:
             raise
         changes, offsets = patch
+        if numeric:
+            location = offsets.get(exc.detail["section"], {}).get(exc.detail["paragraph"], [])
+            if len(location) != 1:
+                raise
         for key, replacements in changes.items():
             if not replacements.keys() <= focused[key]["原段落"].keys():
                 raise
@@ -227,7 +241,11 @@ def propose(result, verdict, record, check):
                 raise
             bodies[key] = text
         revised = _assemble(result, bodies)
-        record.update(method="sentence_omission", omissions=offsets, failure="output_length")
+        record.update(
+            method="sentence_omission",
+            omissions=offsets,
+            failure="numbers" if numeric else "output_length",
+        )
         return revised
 
 
