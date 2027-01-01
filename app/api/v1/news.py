@@ -46,6 +46,7 @@ from app.services.news.content_fetcher import ContentFetcher
 from app.services.news.evidence import trusted_link
 from app.services.news.observations import SOURCE_TO_JOB as _SOURCE_TO_JOB
 from app.services.news.summary_quality import usable_summary
+from app.services.news.translation_input import translation_restriction
 from app.services.news.translation_service import (
     NewsTranslationService,
     TranslationChangedError,
@@ -1628,7 +1629,11 @@ def get_article(article_id: int, db: Session = Depends(get_db), current_user=Dep
         raise HTTPException(status_code=404, detail=f"article {article_id} not found")
 
     result = _page_items(db, [article], compact=False)[0]
-    result["can_translate"] = not result["link_only"] and (not trial.enabled() or trial.owner(current_user))
+    restricted = bool(translation_restriction(article))
+    result["translation_restricted"] = restricted
+    result["can_translate"] = not (restricted or result["link_only"]) and (
+        not trial.enabled() or trial.owner(current_user)
+    )
     return result
 
 
@@ -1743,6 +1748,8 @@ def translate_article(
         cached = cached_translation(article, target_language)
         if cached is not None:
             return cached
+        if translation_restriction(article):
+            raise HTTPException(status_code=409, detail="来源声明限制 AI 使用，无法生成译文。")
         daily_limit = get_settings().news_translate_daily_limit
         today = date.today().isoformat()
         counter_key = f"news_translate_user:{current_user.id}:{today}"

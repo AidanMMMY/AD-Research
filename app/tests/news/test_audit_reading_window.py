@@ -230,3 +230,20 @@ def test_window_counts_skip_legacy_unpaced_unfinished_and_conflicting_runs():
         "selected_beyond_first": 60,
         "stored_beyond_first": 6,
     }
+
+
+def test_body_window_keeps_historical_missing_denominators_out():
+    old = {"bodies": 5, "bodies_requested": 10, "full_field_written": 5}
+    valid = {
+        "bodies_requested": 4, "bodies": 2, "body_number_errors": 1,
+        "full_field_requested": 2, "full_field_written": 1, "full_field_number_errors": 1,
+        "source_body_requested": 1, "source_body_written": 1, "source_body_number_errors": 0,
+        "excerpt_requested": 1, "excerpt_written": 0, "excerpt_number_errors": 0,
+        "restricted_bodies": 6,
+    }
+    rows = [("news_translate_multilingual_1m", A, d)
+            for d in (old, valid, dict(valid, full_field_number_errors=2))]
+    out = jobs(rows, B)["translation_body_windows"]
+    assert out["batches"] == out["full_field_written"] == 1
+    assert out["full_field_requested"] == 2
+    assert out["excerpt_written"] == 0

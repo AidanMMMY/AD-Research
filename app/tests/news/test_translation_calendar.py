@@ -88,7 +88,7 @@ def test_actual_batch_writes_only_validated_fields(db_session, monkeypatch, _iso
         ("On Jan 1 sales +3%", "1月⟦1⟧日销售额⟦+3%⟧"),
         ("Oil +5%\n\nSales -3%", "油价⟦+5%⟧\n销售额⟦30%⟧"),
         ("Jan 1\nJan 2", "1月2日"),
-        ("Oil +5%\nSales -3%", "油价50%\n销售额30%"),
+        ("\n".join(["Oil +5%", "Sales -3%"] * 3), "\n".join(["油价50%", "销售额30%"] * 3)),
         ("a" * 1500 + " -3%", "价格300%"),
     ]
     for i, (raw, _) in enumerate(stories, 1):

@@ -48,6 +48,7 @@ export interface NewsArticle {
   duplicate_of?: number | null;
   link_only?: boolean;
   can_translate?: boolean;
+  translation_restricted?: boolean;
   id: number;
   /** Source identifier, e.g. ``xinhua``, ``xueqiu``, ``reddit``… */
   source: string;

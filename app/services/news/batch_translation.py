@@ -20,9 +20,11 @@ from app.core.redis_client import get_redis_client, redis_lock
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
 from app.services.news import translation_recovery as recovery
+from app.services.news import translation_retry as retry
 from app.services.news._model_loader import NewsArticle as N
 from app.services.news.newsroom import desk
 from app.services.news.translation_calendar import calendar_conflict
+from app.services.news.translation_input import normalize_translation_text, translation_restriction
 from app.services.news.translation_numbers import literal_conflict
 from app.services.news.translation_service import (
     _CHINESE_LANGUAGE_CODES,
@@ -143,6 +145,7 @@ def source(row):
 
 def pending(db, now):
     from app.services.news.acceptance import admitted
+
     # Rank does not depend on the rating queue. Never materialize the historical backlog.
     body_missing = (
         N.source.notin_(LINK_ONLY_SOURCES)
@@ -152,7 +155,8 @@ def pending(db, now):
     query = select(N.id, N.language, N.title_zh).where(
         N.published_at.between(now - timedelta(days=1), now),
         func.lower(func.coalesce(N.language, "und")).notin_(_CHINESE_LANGUAGE_CODES),
-        N.translation_attempts < 5, admitted(N),
+        N.translation_attempts < 5,
+        admitted(N),
         N.duplicate_of.is_(None),
         or_(N.title_zh.is_(None), body_missing),
     )
@@ -220,6 +224,14 @@ def _priority_order(ids, rows):
     return sorted((i for i in ids if i in rows), key=rank)
 
 
+def _decode(raw):
+    try:
+        return html.unescape(raw).strip()
+    except ValueError:
+        # Invalid, oversized decimal entities must not poison the rest of this batch.
+        return ""
+
+
 def _body_order(ids, rows, used, *, priority_taken=False):
     # Give the rotating queue's first eligible story the same place as before.
     # Only fill the remaining space shortest-first. No additional provider calls.
@@ -229,7 +241,7 @@ def _body_order(ids, rows, used, *, priority_taken=False):
         row = rows.get(i)
         if row is None or (row.translated_zh and not translation_is_stale(row)):
             continue
-        length = len(html.unescape(source(row)).strip())
+        length = len(_decode(source(row)))
         if not length or length > 16000 or (used and used + length > 5800):
             continue
         if not first and not priority_taken:
@@ -259,32 +271,57 @@ def run_batch():
         ready.sort(key=lambda r: korean(r) != prefer_ko)
         if not ready:
             return {"written": 0, "fetched": 0}
-        lane = korean(ready[0])
-        ids = _candidate_ids([r for r in ready if korean(r) == lane])
-        rows = {
-            r.id: r
-            for r in db.scalars(
-                select(N)
-                .where(N.id.in_(ids), N.duplicate_of.is_(None))
-                .options(
-                    load_only(
-                        N.id,
-                        N.title,
-                        N.title_zh,
-                        N.source,
-                        N.language,
-                        N.importance,
-                        N.full_content,
-                        N.body,
-                        N.summary,
-                        N.translated_zh,
-                        N.full_content_fetched_at,
-                        N.translation_generated_at,
-                        N.ai_cleanup_status,
+        admission = Counter()
+        # Try the other language only if every candidate in this lane is restricted.
+        for lane in (korean(ready[0]), not korean(ready[0])):
+            ids = _candidate_ids([r for r in ready if korean(r) == lane])
+            rows = {
+                r.id: r
+                for r in db.scalars(
+                    select(N)
+                    .where(N.id.in_(ids), N.duplicate_of.is_(None))
+                    .options(
+                        load_only(
+                            N.id,
+                            N.title,
+                            N.title_zh,
+                            N.source,
+                            N.language,
+                            N.importance,
+                            N.full_content,
+                            N.body,
+                            N.body_html,
+                            N.summary,
+                            N.translated_zh,
+                            N.full_content_fetched_at,
+                            N.translation_generated_at,
+                            N.ai_cleanup_status,
+                        )
                     )
                 )
-            )
-        }
+            }
+            restricted = [i for i in ids if i in rows and translation_restriction(rows[i])]
+            if restricted:
+                admission["restricted_rows"] += len(restricted)
+                pipe = state.pipeline()
+                for i in restricted:
+                    row = rows.pop(i)
+                    admission["restricted_bodies"] += int(
+                        bool(source(row)) and (not row.translated_zh or translation_is_stale(row))
+                    )
+                    pipe.set(PREFIX + str(i), "source_restricted", ex=21600, nx=True)
+                pipe.execute()
+            if rows:
+                break
+        if not rows:
+            return {
+                **admission,
+                "fetched": 0,
+                "written": 0,
+                "skipped": True,
+                "skip_reason": "no_eligible_input",
+            }
+        tiers = {}
         material = {}
         targets = {}
         size = 0
@@ -318,7 +355,7 @@ def run_batch():
                     )
                 if not raw:
                     continue
-                val = html.unescape(raw).strip()
+                val = _decode(raw)
                 if not val or len(val) > 16000:
                     continue
                 # The 16k single-body allowance is only for a body-only batch.
@@ -330,6 +367,12 @@ def run_batch():
                     redis_lock(f"news_translate:{i}", expire_seconds=150)
                 ):
                     continue
+                if key == "body":
+                    formatted = normalize_translation_text(val)
+                    admission["format_input"] += int(formatted != val)
+                    tiers[i] = _source_tier(row)
+                    admission[tiers[i] + "_requested"] += 1
+                    val = formatted
                 targets.setdefault(i, {})[key] = raw
                 material[key[0] + str(i)] = val
                 size += len(val)
@@ -357,14 +400,17 @@ def run_batch():
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
         protected = _protect(material)
+        wire, plans = retry.prepare(material, protected, state, admission)
         instruction = SYSTEM
+        if plans:
+            instruction += "同一正文拆出的各段也要分别按键完整翻译，不能合并、漏段或互换数字。"
         if protected:
             instruction += "原文中⟦⟧框内是受保护的数字。请在对应位置逐个原样保留整个框和内容，勿舍入、转写或合并。"
         invalid_response = duplicate_keys = 0
         try:
             with desk.working("translating", targets):
                 answer = provider.complete(
-                    json.dumps({**material, **protected}, ensure_ascii=False),
+                    json.dumps(wire, ensure_ascii=False),
                     system=instruction,
                     max_tokens=min(4096, 1600 + size),
                     temperature=0.1,
@@ -373,7 +419,7 @@ def run_batch():
                 re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer, flags=re.I),
                 object_pairs_hook=_unique_fields,
             )
-            if not isinstance(decoded, dict) or not decoded.keys() <= material.keys():
+            if not isinstance(decoded, dict) or not decoded.keys() <= wire.keys():
                 invalid_response = 1
                 decoded = {}
         except trial.BatchRejected:
@@ -392,12 +438,19 @@ def run_batch():
             # The envelope is unusable. Keep the six-hour hold on this
             # exact request, not on every article in an unrelated grouping.
             _defer_rejected(state, targets, signature, reason="invalid_batch")
+        split_conflicts = set()
+        if not invalid_response:
+            split_conflicts = retry.assemble(
+                decoded, plans, material, metadata, protected, _unprotect, _rejection, admission
+            )
         checks = {}
         causes = Counter()
         failures = []
         for field, value in decoded.items():
             text = _unprotect(protected.get(field), value)
             reason = _rejection(material[field], text)
+            if not reason and field in split_conflicts:
+                reason = "numbers"
             if not reason and calendar_conflict(material[field], text, metadata[field][0]):
                 reason = "numbers"
                 causes["calendar_conflicts"] += 1
@@ -411,10 +464,13 @@ def run_batch():
                 else:
                     left, right = _numbers(material[field]), _numbers(text)
                     if len(right) != len(left):
-                        causes["numeric_added" if len(right) > len(left) else "numeric_missing"] += 1
+                        causes[
+                            "numeric_added" if len(right) > len(left) else "numeric_missing"
+                        ] += 1
                     else:
                         causes["numeric_literal" if left == right else "numeric_changed"] += 1
         recovered, approved, metrics = {}, set(), Counter()
+        multi_keys = set()
         if failures and recovery.active():
             recovered, approved, metrics = recovery.recover(
                 material,
@@ -427,8 +483,11 @@ def run_batch():
                 provider.model,
                 _rejection,
                 protected=protected,
+                multi_keys=multi_keys,
             )
+        metrics.update(admission)
         metrics.update(causes)
+        split_later = []
         metrics["first_numeric_rejected"] = len(failures)
         saved = titles = bodies = padded_writes = partial_wrapper_writes = 0
         origins = Counter()
@@ -441,6 +500,8 @@ def run_batch():
             .with_for_update()
             .execution_options(populate_existing=True)
         ):
+            if translation_restriction(row):
+                continue
             changed = False
             for key, raw in targets[row.id].items():
                 field = key[0] + str(row.id)
@@ -457,7 +518,13 @@ def run_batch():
                         reason = None
                 if reason:
                     rejections[reason] += 1
+                    if key == "body" and reason == "markup":
+                        metrics["body_markup_errors"] += 1
                     if reason == "numbers":
+                        if key == "body" and raw == source(row):
+                            metrics[tiers[row.id] + "_number_errors"] += 1
+                            if "\n" in material[field]:
+                                split_later.append(retry.fingerprint(field, material[field]))
                         number_errors[key] += 1
                         number_errors["wrapper" if text is None else "tokens"] += 1
                     continue
@@ -470,7 +537,7 @@ def run_batch():
                     and raw == source(row)
                     and (not row.translated_zh or translation_is_stale(row))
                 ):
-                    tier = _source_tier(row)
+                    tier = tiers[row.id]
                     origins[tier] += 1
                     if (
                         tier == "source_body"
@@ -479,6 +546,8 @@ def run_batch():
                     ):
                         origins["longer_feed"] += 1
                     origins["stale"] += int(translation_is_stale(row))
+                    metrics["split_saved"] += int(field in plans)
+                    metrics["multi_repair_saved"] += int(field in multi_keys)
                     row.translated_zh = text.strip()
                     row.translation_generated_at = datetime.now(UTC).replace(tzinfo=None)
                     bodies += 1
@@ -492,8 +561,8 @@ def run_batch():
                             metrics["repair_saved"] += 1
                         if len(raw.strip().splitlines()) > 1:
                             metrics["paragraph_saved"] += 1
-                    if stage == "spacing":
-                        metrics["format_saved"] += 1  # spacing_saved is a subset
+                    if stage in ("spacing", "layout"):
+                        metrics["format_saved"] += 1  # Both are subsets.
                     metrics["recovery_" + ("titles" if key == "title" else "bodies")] += 1
                     metrics["verify_saved"] += int(field in approved)
                     changed = True
@@ -518,6 +587,13 @@ def run_batch():
                 # A valid sibling field must not immediately requeue a failed one.
                 state.set(PREFIX + str(row.id), "partial", ex=900, nx=True)
         db.commit()
+        if split_later:
+            # The normal row backoff still applies. Store only a field fingerprint.
+            with suppress(RedisError):
+                pipe = state.pipeline()
+                for key in split_later:
+                    pipe.set(key, "retry", ex=86400, nx=True)
+                pipe.execute()
         desk.committed("title", title_ids)
         desk.committed("body", body_ids)
         trial.record_output("news_translate", len(targets), saved)

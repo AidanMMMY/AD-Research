@@ -190,7 +190,7 @@ function Story({item}: {item: NewsArticle}) {
         pending={translation.isPending} actions={<>
           {!noticeOnly && !paidOnly && !text.stored && originalUrl(item.url) && <Button size="small" disabled={disabled} loading={fetchBody.isPending}
             onClick={() => fetchBody.mutate()}>尝试读取正文</Button>}
-          {canTranslate && (item.can_translate === false ? <span>当前账号未开放翻译</span> :
+          {canTranslate && (item.can_translate === false ? <span>{item.translation_restricted ? '来源声明限制 AI 使用，未生成新译文' : '当前账号未开放翻译'}</span> :
             <Button size="small" disabled={disabled} loading={translation.isPending} onClick={() => translation.mutate()}>
               {translation.isPending ? '正在翻译' : text.stale ? '更新译文' : text.stored ? '翻译已收录文本' : '翻译摘录'}
             </Button>)}

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.services.llm import trial
 from app.services.news._model_loader import NewsArticle
+from app.services.news.translation_input import translation_restriction
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 
 logger = logging.getLogger(__name__)
@@ -329,6 +330,8 @@ class NewsTranslationService:
             if cached is not None:
                 return cached
 
+        if translation_restriction(article):
+            raise ValueError("来源声明限制 AI 使用，无法生成译文。")
         source = translation_source(article, allow_summary=allow_summary)
         if not source:
             raise ValueError(f"Article {article_id} has no body / full_content to translate")
@@ -374,7 +377,7 @@ class NewsTranslationService:
         # No row locks during the model call. Coordinate with the background
         # writer, refresh the identity map and refuse stale results.
         article = self.db.get(NewsArticle, article_id, populate_existing=True, with_for_update=True)
-        if article is None or _version(article, allow_summary) != version:
+        if article is None or translation_restriction(article) or _version(article, allow_summary) != version:
             self.db.rollback()
             raise TranslationChangedError("来源或译文已更新，请刷新后核对。")
         if len(source) > _MAX_INPUT_CHARS:
@@ -412,7 +415,7 @@ class NewsTranslationService:
             return article.title_zh
         if is_chinese_language(article.language):
             return None
-        if not article.title or not article.title.strip():
+        if not article.title or not article.title.strip() or translation_restriction(article):
             return None
 
         from app.services.llm import get_llm_provider
@@ -474,6 +477,8 @@ class NewsTranslationService:
         if is_chinese_language(article.language):
             return {"article_id": article_id, "skipped": True, "reason": "chinese"}
 
+        if translation_restriction(article):
+            return {"article_id": article_id, "skipped": True, "reason": "source_restricted"}
         had_title = bool(article.title_zh)
         stale = translation_is_stale(article)
         has_text = translation_source(article) is not None

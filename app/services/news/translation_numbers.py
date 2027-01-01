@@ -1,13 +1,14 @@
 """Prove narrow numeric equivalences. Never replace a translated number with source data."""
 
 import re
+import unicodedata
 from collections import Counter
+from datetime import date
 from decimal import Decimal
 
 _WIDE = str.maketrans("０１２３４５６７８９＋－％．−", "0123456789+-%.-")
-_BRACKET = re.compile(
-    r"⟦[ \u00a0\u3000]{0,2}([+−-]?[$€£¥]?[0-9]+(?:[.,:/-][0-9]+)*(?: ?[%‰])?)[ \u00a0\u3000]{0,2}⟧"
-)
+_SUBMITTED = re.compile(r"[+−-]?[$€£¥]?[0-9]+(?:[.,:/-][0-9]+)*(?: ?[%‰])?")
+_BRACKET = re.compile(rf"⟦[ \u00a0\u3000]{{0,2}}({_SUBMITTED.pattern})[ \u00a0\u3000]{{0,2}}⟧")
 _GAP = r"[ \u00a0\u202f\u2009\u3000]{0,2}"
 _SPACED = re.compile(
     rf"⟦{_GAP}(?:([+−-]){_GAP})?(?:([$€£¥]){_GAP})?"
@@ -149,6 +150,92 @@ def exact_spacing(original, marked, value, lang, rejection):
     ):
         return None
     return candidate, "spacing"
+
+
+# Additional layouts allowed *inside* a submitted numeric field. A wrapper must
+# contain a complete numeric part, a currency prefix, or a single compound
+# expression. In particular, it cannot absorb arbitrary prose or two counts.
+_CURRENCY = r"(?:US\$|HK\$|USD|EUR|GBP|CNY|JPY|[$€£¥])"
+_QUANTITY = rf"[+−-]?(?:{_CURRENCY} ?)?[0-9]+(?:[.,:：/-][0-9]+)*(?: ?[%‰])?"
+_STAMP = r"(?:19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
+_EXPRESSION = re.compile(rf"{_STAMP}|{_QUANTITY}(?: ?[–—-] ?{_QUANTITY})?")
+_ISO_DATE = re.compile(
+    r"(?<![0-9$€£¥.,:/+−-])((?:19|20)[0-9]{2})年([0-9]{2})月([0-9]{2})日(?![0-9%‰/-])"
+)
+_LAYOUT_FRAME = re.compile(
+    rf"⟦(?=[^⟦⟧\r\n]{{1,96}}⟧){_GAP}(?:{_EXPRESSION.pattern}|{_CURRENCY}|{_ISO_DATE.pattern}){_GAP}⟧"
+)
+_UNBOUND = re.compile(
+    r"[+−–—%‰٪±-]|上下|大概|将近|负|千分之|百分之|港币|[上中下]午|晚上|凌晨|"
+    r"[一二三四五六七八九十百千万亿兆两]|[.,a-z(（]#|#[a-z)）]|#\s*[元倍年月日时分秒]|"
+    r"(?<![a-z])(?:percent|bn|mn|bps|k|m|b|am|pm|million|billion|trillion|thousand)(?![a-z])",
+    re.I,
+)
+
+
+def _layout_signature(text):
+    """Include currency prefixes, compound separators and exact decimal spelling."""
+    residue = _EXPRESSION.sub("#", text.translate(_WIDE))
+    if (
+        _MONEY.search(residue)
+        or _UNBOUND.search(residue)
+        or any(unicodedata.category(c) in {"Sc", "Cf", "Nl", "No"} for c in residue)
+    ):
+        return None
+    return _EXPRESSION.findall(text)
+
+
+def literal_layout(original, marked, value, lang, rejection):
+    """Prove submitted numeric groups even if their wrapper boundaries moved."""
+    if (
+        not isinstance(marked, str)
+        or not isinstance(value, str)
+        or len(value) > max(200, len(original) * 4)
+        or "⟦" not in value
+        or re.search("[⟦⟧]", original)
+        or "⟦" not in marked
+        or _SUBMITTED.sub(r"⟦\g<0>⟧", original) != marked
+    ):
+        return None
+
+    residue = _LAYOUT_FRAME.sub("#", value)
+    if re.search(r"[⟦⟧\d]", residue) or re.search(r"[0-9]⟧[.,]?⟦[0-9]", value):
+        return None
+    # Preserve every translated character except the wrapper itself. The source
+    # and the canonical comparison key are never used to synthesize the output.
+    clean = value.replace("⟦", "").replace("⟧", "").strip()
+
+    # Compare a literal ISO date only with a fully specified, valid Chinese
+    # rendering of that date. No inferred year, reordered slash dates or padding.
+    def iso(match):
+        stamp = "-".join(match.groups())
+        date.fromisoformat(stamp)
+        return stamp
+
+    try:
+        normalized = _ISO_DATE.sub(iso, clean)
+    except ValueError:
+        return None
+    key = re.sub(r"(?<=[0-9])：(?=[0-9])", ":", normalized)
+    if (
+        rejection(original, clean)
+        or _UNSAFE.search(original + " " + clean)
+        or not strict_match(original, key, lang)
+        or (len(original) >= 100 and len(clean) * 8 < len(original))
+    ):
+        return None
+    left = [s for s in original.splitlines() if s.strip()]
+    right = [s for s in key.splitlines() if s.strip()]
+    if len(left) != len(right):
+        return None
+    for src, dst in zip(left, right, strict=True):
+        # A date's 年/月/日 alone must not make a missing paragraph look translated.
+        if re.search(r"[a-zA-ZÀ-ÿ]{2}", src) and not re.search(r"[\u3400-\u9fff]", dst):
+            return None
+        signature = _layout_signature(src)
+        if signature is None or signature != _layout_signature(dst):
+            return None
+    return clean, "layout"
 
 
 def equivalent(original, value, lang, rejection):

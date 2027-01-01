@@ -40,8 +40,27 @@ FROM recent
 """
 
 _TRANSLATION = (
-    "first_numeric_rejected", "first_titles", "first_bodies",
+    "first_numeric_rejected",
+    "first_titles",
+    "first_bodies",
+    "format_saved",
     "spacing_saved",
+    "layout_saved",
+    "split_requested",
+    "split_saved",
+    "split_incomplete",
+    "split_overflow",
+    "format_input",
+    "restricted_rows",
+    "restricted_bodies",
+    "multi_repair_saved",
+    "full_field_requested",
+    "source_body_requested",
+    "excerpt_requested",
+    "full_field_number_errors",
+    "source_body_number_errors",
+    "excerpt_number_errors",
+    "body_markup_errors",
     "calendar_saved",
     "calendar_candidates",
     "calendar_conflicts",
@@ -65,10 +84,25 @@ _TRANSLATION = (
     "numeric_changed",
     "numeric_literal",
     "numeric_malformed",
-    "format_saved", "semantic_saved", "repair_requested", "repair_calls", "repair_saved",
-    "repair_failed", "verify_requested", "verify_calls", "verify_failed", "verify_pass",
-    "verify_veto", "verify_saved", "recovery_deferred", "recovery_guarded",
-    "recovery_titles", "recovery_bodies",
+    "semantic_saved",
+    "repair_requested",
+    "repair_segments",
+    "multi_repair_requested",
+    "multi_repair_validated",
+    "calendar_segments_kept",
+    "repair_calls",
+    "repair_saved",
+    "repair_failed",
+    "verify_requested",
+    "verify_calls",
+    "verify_failed",
+    "verify_pass",
+    "verify_veto",
+    "verify_saved",
+    "recovery_deferred",
+    "recovery_guarded",
+    "recovery_titles",
+    "recovery_bodies",
     "titles_requested",
     "bodies_requested",
     "titles",
@@ -209,6 +243,28 @@ def _counts(data, keys):
     return selected
 
 
+def _body_window(batch):
+    """Keep old written-only counters out of per-tier write rates."""
+    tiers = ("full_field", "source_body", "excerpt")
+    try:
+        rows = {
+            t: tuple(batch[t + "_" + metric] for metric in ("requested", "written", "number_errors"))
+            for t in tiers
+        }
+        if any(written + failed > requested for requested, written, failed in rows.values()):
+            return {}
+        expected = (batch["bodies_requested"], batch["bodies"], batch["body_number_errors"])
+        if tuple(map(sum, zip(*rows.values(), strict=True))) != expected:
+            return {}
+    except KeyError:
+        return {}
+    return {
+        "batches": 1,
+        **{t + "_" + metric: batch[t + "_" + metric] for t in tiers
+           for metric in ("requested", "written", "number_errors")},
+    }
+
+
 def _numeric_overlap(batch):
     """Bound the intersection per batch. Never infer the reason from the bound."""
     try:
@@ -268,6 +324,8 @@ def jobs(rows, end):
         else:
             selected = _counts(data, _TRANSLATION)
             results[tag].update(_numeric_overlap(selected))
+            if window := _body_window(selected):
+                results["translation_body_windows"].update(window)
         results[tag]["with_metrics" if selected else "no_metrics"] += 1
         results[tag].update(selected)
     return dict(results)

@@ -34,6 +34,7 @@ from app.services.news._model_loader import NewsArticle, NewsArticleSymbol
 from app.services.news.crawler.types import RawArticle
 from app.services.news.evidence import issuer_candidates, marked_us_codes, us_evidence
 from app.services.news.symbol_extractor import SymbolExtractor
+from app.services.news.translation_input import translation_restriction
 from app.services.news.world_feeds import LINK_ONLY_SOURCES
 from app.services.news.zh_convert import convert_article_text_fields
 
@@ -224,6 +225,9 @@ class NewsNormalizer:
             # clicks "load full text" sees an instant render rather
             # than waiting for the lazy Jina Reader fetch.
             body=full_body,
+            # Some RSS parsers mistake an angle-bracketed use restriction for HTML.
+            # Preserve its evidence without making it a translation or display field.
+            body_html=raw.body_html if not link_only and raw.body_html and translation_restriction(raw) else None,
             full_content=(
                 full_body
                 if not (raw.engagement or {}).get("feed_only_reason")

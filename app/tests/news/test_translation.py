@@ -1165,3 +1165,20 @@ def test_manual_update_only_in_authorized_personal_workflow(api_client, news_db,
         provider.return_value.chat.assert_called_once()
         monkeypatch.setenv("M3_TRIAL_USER_ID", "2")
         assert api_client.post(path).status_code == 503
+
+
+def test_restricted_input_hidden_on_detail_and_held_before_charging(
+    api_client, news_db, fake_redis, monkeypatch
+):
+    from app.services.llm import trial
+    monkeypatch.setattr(trial, "enabled", lambda: False)
+    article = _make_english_article(news_db)
+    article.body_html = "<저작권자(c) 연합뉴스, 무단 전재-재배포, AI 학습 및 활용 금지>"
+    news_db.commit()
+    url = f"/api/v1/news/{article.id}"
+    detail = api_client.get(url).json()
+    assert detail["translation_restricted"] and not detail["can_translate"]
+    assert "body_html" not in detail
+    response = api_client.post(url + "/translate")
+    assert response.status_code == 409 and "来源声明" in response.json()["detail"]
+    assert not list(fake_redis.scan_iter(match="news_translate_user:*"))
