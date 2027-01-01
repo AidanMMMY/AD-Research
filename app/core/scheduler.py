@@ -1451,7 +1451,7 @@ def run_etf_holdings():
             print("⚠️ [SCHEDULER_WARN] ETF holdings skipped: lock in use")
             return
         with SessionLocal() as db:
-            pipeline = ETFHoldingsPipeline(db)
+            pipeline = ETFHoldingsPipeline(db, bounded_fetch=True)
             result = pipeline.run_with_retry(max_attempts=2)
             print(
                 f"[Scheduler] ETF holdings: " f"success={result.success}, records={result.records}"
@@ -1547,7 +1547,7 @@ def run_futures_contract_refresh():
             print("⚠️ [SCHEDULER_WARN] Futures contract refresh skipped: lock in use")
             return
         with SessionLocal() as db:
-            pipeline = FuturesContractDiscoveryPipeline(db)
+            pipeline = FuturesContractDiscoveryPipeline(db, bounded_fetch=True)
             result = pipeline.run_with_retry(max_attempts=2)
             print(
                 f"[Scheduler] Futures contract refresh: success={result.success}, "

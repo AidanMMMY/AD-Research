@@ -710,7 +710,9 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
     # How many trailing calendar days to scan for the "current main" pick.
     _LOOKBACK_DAYS = 5
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, *, bounded_fetch: bool = False) -> None:
+        self.bounded_fetch = bounded_fetch
+        self.fetch_info = {}
         super().__init__(provider=_AkshareFuturesProvider(), db=db)
 
     def run(self) -> ETLResult:
@@ -725,16 +727,28 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
         try:
             data = self.extract()
             if data.empty:
-                result.warnings.append("Extract returned empty DataFrame")
+                raise ValueError("No validated main contracts")
 
             loaded = self.load(data)
             result.records = loaded
-            result.success = True
-            self._update_log(status="success", records=loaded)
+            result.success = bool(loaded)
+            incomplete = self.fetch_info and (
+                self.fetch_info["fetch"] != "finished"
+                or not all(self.fetch_info["market_rows"].values())
+                or self.fetch_info.get("unresolved_continuous")
+                or self.fetch_info.get("missing_latest_markets")
+            )
+            self._log.extra_data = self.fetch_info
+            result.quality = "partial" if incomplete else "success"
+            self._update_log(status=result.quality, records=loaded)
             logger.info(
                 "FuturesContractDiscoveryPipeline: loaded %d contracts", loaded
             )
         except Exception as exc:
+            self.db.rollback()
+            self._log.extra_data = self.fetch_info
+            if self.bounded_fetch:
+                result.defer_retry = "next_scheduled_window"
             error_msg = str(exc)
             result.success = False
             result.error = error_msg
@@ -744,11 +758,19 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
         return result
 
     def extract(self) -> pd.DataFrame:
-        end_day = date.today()
+        from zoneinfo import ZoneInfo
+
+        end_day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         start_day = end_day - timedelta(days=self._LOOKBACK_DAYS - 1)
 
         try:
-            per_market = fetch_all_markets(start_day, end_day)
+            if self.bounded_fetch:
+                from app.data.pipelines.futures_fetch import fetch
+
+                self.db.rollback()  # Release the ETL log refresh before network I/O.
+                per_market, self.fetch_info = fetch(start_day, end_day)
+            else:
+                per_market = fetch_all_markets(start_day, end_day)
         except Exception as exc:
             logger.exception("FuturesContractDiscovery: fetch_all_markets crashed: %s", exc)
             return pd.DataFrame()
@@ -772,6 +794,10 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
 
         # Use the latest available trade date across all picks.
         picks["date"] = pd.to_datetime(picks["date"], errors="coerce")
+        if self.bounded_fetch:
+            picks = picks[picks["date"].dt.date.between(start_day, end_day)]
+            if picks.empty:
+                return pd.DataFrame()
         latest_date = picks["date"].max()
         latest = picks[picks["date"] == latest_date].copy()
         if latest.empty:
@@ -786,7 +812,19 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
             str(r).strip()
             for r in latest.loc[latest["exchange"].str.upper() == "DCE", "variety"].unique()
         ]
-        dce_specific: dict[str, str] = _dce_specific_lookup(dce_roots) if dce_roots else {}
+        if self.bounded_fetch:
+            # The DCE continuous feed cannot prove a delivery month. Do not
+            # fan out into speculative month probes or overwrite an older mapping.
+            self.fetch_info["latest_date"] = latest_date.date().isoformat()
+            self.fetch_info["missing_latest_markets"] = sorted(
+                set(self.fetch_info["market_rows"]) - set(latest["exchange"])
+            )
+            continuous = latest["exchange"].eq("DCE") & latest["symbol"].eq(latest["variety"] + "0")
+            self.fetch_info["unresolved_continuous"] = int(continuous.sum())
+            latest = latest[~continuous]
+            if latest.empty:
+                return pd.DataFrame()
+        dce_specific = _dce_specific_lookup(dce_roots) if dce_roots and not self.bounded_fetch else {}
 
         rows: list[dict] = []
         for _, row in latest.iterrows():
@@ -800,7 +838,7 @@ class FuturesContractDiscoveryPipeline(ETLPipeline):
             code = f"{symbol_root}0"
             # Default: use the symbol the source gave us (works for non-DCE).
             underlying = symbol
-            if exchange == "DCE":
+            if exchange == "DCE" and not self.bounded_fetch:
                 # DCE only returns continuous codes from this ECS IP; use
                 # the separately-probed specific contract instead.
                 underlying = dce_specific.get(symbol_root)
@@ -947,6 +985,7 @@ class FuturesDailyPipeline(ETLPipeline):
                 from app.data.pipelines.futures_fetch import fetch
 
                 self.fetch_info = {}
+                self.db.rollback()  # Release the log refresh during bounded I/O.
                 per_market, self.fetch_info = fetch(start_day, end_day)
                 if self._log is not None:
                     self._log.extra_data = self.fetch_info

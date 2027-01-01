@@ -27,6 +27,8 @@ while True:
     busy = handoff and redis.exists("lock:m3_scheduled_news", "lock:daily_digest", PREFIX + "inflight",
                                     "lock:ashare_archive", "lock:a_stock_daily_pipeline",
                                     "lock:a_stock_fundamental_pipeline", "lock:futures_daily",
+                                    "lock:etf_holdings", "lock:etf_holdings_quarterly",
+                                    "lock:futures_contracts_refresh",
                                     "lock:shfe_supplement", "lock:daily_pipeline")
     if busy:
         print("[INFO] Waiting for active generation leases", flush=True)

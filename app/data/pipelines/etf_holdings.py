@@ -86,7 +86,9 @@ class ETFHoldingsPipeline(ETLPipeline):
     job_name = "etf_holdings"
     _rejected_snapshots = 0
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, *, bounded_fetch: bool = False):
+        self.bounded_fetch = bounded_fetch
+        self.fetch_info = {}
         super().__init__(provider=AkshareProvider(), db=db)
 
     def run(self) -> ETLResult:
@@ -127,6 +129,14 @@ class ETFHoldingsPipeline(ETLPipeline):
                 status = "failed" if rejected else "skipped"
                 if status == "failed":
                     result.error = "No valid snapshots after quality checks"
+            if self.fetch_info and (
+                self.fetch_info["fetch"] != "finished" or self.fetch_info.get("bulk_error")
+            ):
+                status = "partial" if records else "failed"
+                result.defer_retry = "next_scheduled_window"
+                result.warnings.append("Holdings fetch incomplete")
+                if not records:
+                    result.error = "No valid holdings after incomplete fetch"
             if status != "success":
                 result.quality = status
                 self._log.extra_data = {
@@ -141,11 +151,18 @@ class ETFHoldingsPipeline(ETLPipeline):
                         else "invalid_weight" if self._rejected_snapshots
                         else "basket_conflict" if self._basket_conflicts
                         else "missing_weights" if self._missing_weights
+                        else "incomplete_fetch" if self.fetch_info and status != "skipped"
                         else "no_holdings_rows"
                     ),
                 }
+            if self.fetch_info:
+                self._log.extra_data = {**(self._log.extra_data or {}), **self.fetch_info}
             self._update_log(status=status, records=records, error=result.error)
         except Exception as exc:
+            self.db.rollback()
+            if self.bounded_fetch:
+                result.defer_retry = "next_scheduled_window"
+                self._log.extra_data = self.fetch_info
             error_msg = str(exc)
             result.success = False
             result.error = error_msg
@@ -205,7 +222,35 @@ class ETFHoldingsPipeline(ETLPipeline):
                 len(blacklisted_codes),
             )
 
+        if self.bounded_fetch:
+            from app.data.pipelines.holdings_fetch import fetch
+
+            # Release the log refresh and catalogue read transaction before any I/O.
+            self.db.rollback()
+            frame, self.fetch_info = fetch(etf_codes)
+            if self.fetch_info["fetch"] != "finished":
+                # Unvisited funds must not accumulate missing-disclosure penalties.
+                return frame
+            bulk_error = "bulk_fetch_error" if self.fetch_info.get("bulk_error") else None
+        else:
+            frame, bulk_error = self.collect(etf_codes)
+        covered = set(frame["etf_code"]) if not frame.empty else set()
+        failed_codes = [c for c in etf_codes if c not in covered]
+        if failed_codes:
+            self._record_holding_failures(failed_codes, note=bulk_error)
+        return frame
+
+    def collect(self, etf_codes, checkpoint=None):
+        """Fetch only. No database calls, including failure bookkeeping."""
         all_frames: list[pd.DataFrame] = []
+        cursor = 0
+
+        def publish(stage):
+            nonlocal cursor
+            if checkpoint:
+                checkpoint(stage, all_frames[cursor:])
+            cursor = len(all_frames)
+
         akshare_provider = self.provider
         tushare_provider: TushareProvider | None = None
 
@@ -227,6 +272,7 @@ class ETFHoldingsPipeline(ETLPipeline):
             all_frames.append(snapshot)
             dates = set(snapshot["snapshot_date"].map(_report_date))
             primary_dates[fund] = dates.pop() if len(dates) == 1 else None
+        publish("eastmoney_f10")
         eastmoney_covered = set(primary_dates)
         pending_codes = [c for c in etf_codes if c not in eastmoney_covered]
         logger.info(
@@ -271,6 +317,7 @@ class ETFHoldingsPipeline(ETLPipeline):
                 )
 
         all_frames.extend(bulk_mapping.values())
+        publish("tushare")
         fallback_targets = [c for c in pending_codes if c not in bulk_mapping]
         logger.info(
             "[ETFHoldingsPipeline] Bulk pull filled %d missing funds, %d newer periods, "
@@ -291,37 +338,30 @@ class ETFHoldingsPipeline(ETLPipeline):
         if fallback_targets:
             cninfo_provider = CninfoETFHoldingsProvider()
             cninfo_frames = self._fetch_cninfo_pdf(cninfo_provider, fallback_targets)
-            for _etf_code, df in cninfo_frames.items():
-                if df is None or df.empty:
+            cninfo_covered = set()
+            for fund in fallback_targets:
+                df = cninfo_frames.get(fund)
+                if df is None or df.empty or "etf_code" not in df or not df["etf_code"].eq(fund).all():
                     continue
                 all_frames.append(_stamp(df, "cninfo"))
-            # Recompute the still-missing set after the cninfo pass.
-            cninfo_covered = set(cninfo_frames.keys())
-            fallback_targets = [
-                c for c in fallback_targets if c not in cninfo_covered
-            ]
+                cninfo_covered.add(fund)
+            fallback_targets = [c for c in fallback_targets if c not in cninfo_covered]
 
+        publish("cninfo")
         # --- Phase 4: parallel Akshare fallback for the missing set ---
         if fallback_targets:
             fallback_frames = self._fetch_akshare_fallback(
                 akshare_provider, fallback_targets,
             )
-            for _etf_code, df in fallback_frames.items():
-                if df is None or df.empty:
+            for fund in fallback_targets:
+                df = fallback_frames.get(fund)
+                if df is None or df.empty or "etf_code" not in df or not df["etf_code"].eq(fund).all():
                     continue
                 all_frames.append(_stamp(df, "akshare"))
 
-
-        # --- Phase 5: log ETFs that still have no data ---
-        covered = {f["etf_code"].iloc[0] for f in all_frames if not f.empty}
-        failed_codes = [c for c in etf_codes if c not in covered]
-        if failed_codes:
-            self._record_holding_failures(failed_codes, note=bulk_error)
-
-        if not all_frames:
-            return pd.DataFrame()
-
-        return pd.concat(all_frames, ignore_index=True)
+        publish("akshare")
+        frame = pd.concat(all_frames, ignore_index=True) if all_frames else pd.DataFrame()
+        return frame, bulk_error
 
     def _fetch_eastmoney(
         self, etf_codes: list[str],

@@ -153,7 +153,7 @@ def _run_pipeline(acquired: bool, forced: bool) -> dict[str, Any]:
     """Execute the pipeline; shared body of forced and scheduled paths."""
     db = SessionLocal()
     try:
-        pipeline = ETFHoldingsPipeline(db)
+        pipeline = ETFHoldingsPipeline(db, bounded_fetch=True)
         result = pipeline.run_with_retry(max_attempts=2)
         payload: dict[str, Any] = {
             "status": "ok" if result.success else "failed",
