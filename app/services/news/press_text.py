@@ -12,6 +12,8 @@ from app.services.news.press_sampling import Hold, compact, require
 # unrelated .ykjj_txt summaries on the same page.
 LAYOUTS = {
     "www.cas.cn": ("h2.xl_title", "div.xl_content"),
+    "www.tj.gov.cn": ("div.qt-title_block > div.qt-title", "div#zoom.xw-txt"),
+    "www.spb.gov.cn": ("h2", "div.detail-news"),
     "www.zyshgzb.gov.cn": ("h1.title", ".content-article .article-context"),
     "cn.chinadaily.com.cn": ("h1", "div.Artical_Content > div#Content"),
     "www.workercn.cn": ("h1.ctitle", "div.left div.ccontent"),
@@ -21,6 +23,7 @@ LAYOUTS = {
     "www.rmlt.com.cn": ("h1.article-title", "div.inner .article-content"),
     "www.idcpc.org.cn": ("h3.xl_h3", "div.content_wx_pic .TRS_Editor"),
 }
+POSTAL_PATH = re.compile(r"/gjyzj/c100015/c100016/(20\d{2})(\d{2})/[a-f0-9]{32}\.shtml")
 DEFAULT = (
     "h1",
     "founder-content, #ozoom, .TRS_Editor, #contentText, #articleContent, .article-content, .article_content, .articleText, .article-body, #ContentBody, #zoom, #detailContent, article",
@@ -152,6 +155,43 @@ def _regional_titles(doc, url, titles):
     return {region + subject}
 
 
+def _postal_identity(doc, day, titles, url):
+    """Sampling only. A bureau portal may host another publisher's work."""
+    match = POSTAL_PATH.fullmatch(urlsplit(url).path)
+    require(
+        match
+        and match[1] + match[2] == day.strftime("%Y%m")
+        and meta(doc, "SiteIDCode") == "bm71000001"
+        and meta(doc, "SiteName") == "中华人民共和国国家邮政局"
+        and meta(doc, "SiteDomain") == "https://www.spb.gov.cn"
+        and meta(doc, "ColumnName") == "行业要闻",
+        "identity",
+    )
+    headline = one(doc, "h2")
+    label = one(doc, "div.info p.laiyuan")
+    for node in (headline, label):
+        visible_label(node)
+    require(titles == {compact(headline.text)} == {compact(meta(doc, "ArticleTitle"))}, "title")
+    origin = compact(meta(doc, "ContentSource"))
+    require(
+        origin not in {"", "未知", "暂无", "不详", "无", "—"}
+        and compact(label.text) == "来源：" + origin,
+        "origin",
+    )
+    dates = [p for p in doc.select("div.info p") if compact(p.text).startswith("日期：")]
+    try:
+        issued = datetime.strptime(meta(doc, "PubDate"), "%Y-%m-%d %H:%M:%S")
+    except ValueError as exc:
+        raise Hold("date_conflict") from exc
+    require(
+        len(dates) == 1
+        and compact(dates[0].text) == "日期：" + day.isoformat()
+        and issued.date() == day,
+        "date_conflict",
+    )
+    visible_label(dates[0])
+
+
 def extract(doc, day, titles, result):
     host = urlsplit(result.get("url", "")).hostname
     head, selector = LAYOUTS.get(host, DEFAULT)
@@ -159,6 +199,8 @@ def extract(doc, day, titles, result):
         raise Hold("video")
     if host == "www.zyshgzb.gov.cn":
         titles = _regional_titles(doc, result["url"], titles)
+    if host == "www.spb.gov.cn":
+        _postal_identity(doc, day, titles, result["url"])
     heads = {compact(h.text): h for h in doc.select(head) if compact(h.text) in titles}
     require(len(heads) == 1 and next(iter(heads)) in compact(doc.title.text), "title")
     heading = next(iter(heads.values()))

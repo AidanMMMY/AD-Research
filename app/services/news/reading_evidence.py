@@ -60,6 +60,7 @@ def reason(row):
     if code not in (*ARTICLES, "flash"):
         failure = check.get("result")
         if not row.full_content and failure in (
+            "access_uncertain",
             "origin_denied",
             "origin_empty",
             "origin_http_error",
@@ -80,9 +81,20 @@ def reason(row):
         return "storage_clipped"
     if signals.get("selected_tier") == "llm" or signals.get("http") == 206:
         return "unverified"
-    if code == "flash" and (row.source not in WIRE or row.body != row.full_content):
-        return "unverified"
     if check.get("sha256") != fingerprint(row.full_content):
+        return "unverified"
+    if code == "flash" and (row.source not in WIRE or row.body != row.full_content):
+        # Readable standalone dispatch. Never grant admission to research or ranking.
+        if (
+            row.source == "jiemian"
+            and check.get("stage") == "fetch"
+            and signals.get("http") == 200
+            and signals.get("media") == "html"
+            and signals.get("direct") is True
+            and signals.get("selected_tier") == "publisher_flash"
+            and signals.get("section_check") == "matched"
+        ):
+            return "publisher_flash"
         return "unverified"
     return None
 

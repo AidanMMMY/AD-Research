@@ -5,6 +5,7 @@ from collections import defaultdict
 from app.services.news.reading_evidence import reason
 
 ACTIONS = {
+    "access_uncertain": "核对页面访问提示范围，冷却期间暂停重试",
     "ai_restricted": "来源限制分析使用，保留原文入口",
     "link_only": "核对原发入口和全文使用范围，维持仅链接",
     "origin_denied": "检查访问权限及退避回执，勿重复请求",
@@ -32,13 +33,16 @@ def snapshot(rows, previous, at):
         if row.duplicate_of is not None:
             continue
         why = reason(row)
-        if why:
+        if why and why not in ("wire_line", "publisher_flash"):
             groups[(row.source, why)].add(row.id)
         else:
             valid.add(row.id)
     records = {}
     for item in previous.get("backlog", []):
-        if item["sample_id"] not in valid:
+        if item["sample_id"] not in valid and item["reason"] not in (
+            "wire_line",
+            "publisher_flash",
+        ):
             records[(item["source"], item["reason"])] = item
     for key, ids in groups.items():
         source, code = key

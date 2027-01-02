@@ -19,11 +19,12 @@ from app.core.database import SessionLocal
 from app.core.redis_client import get_redis_client, redis_lock
 from app.services.llm import trial
 from app.services.llm.minimax_provider import MiniMaxProvider
+from app.services.news import translation_long as long_form
 from app.services.news import translation_recovery as recovery
 from app.services.news import translation_retry as retry
 from app.services.news._model_loader import NewsArticle as N
 from app.services.news.newsroom import desk
-from app.services.news.translation_calendar import calendar_conflict
+from app.services.news.translation_calendar import calendar_conflict, calendar_proof
 from app.services.news.translation_input import normalize_translation_text, translation_restriction
 from app.services.news.translation_numbers import literal_conflict
 from app.services.news.translation_service import (
@@ -259,22 +260,37 @@ def run_batch():
     now = datetime.now(UTC).replace(tzinfo=None)
     with SessionLocal() as db, ExitStack() as locks:
         items = {r.id: r for r in pending(db, now)}
+        resume = long_form.active(state, now) if long_form.enabled() else []
+        long_ids = (
+            long_form.candidates(db, now, resume)
+            if long_form.enabled() and long_form.slot(now)
+            else {}
+        )
+        ordinary_ids = set(items)
+        items.update(long_ids)
         if not items:
             return {"written": 0, "fetched": 0}
         paused = state.mget([PREFIX + str(i) for i in items])
-        ready = [r for r, flag in zip(items.values(), paused, strict=True) if not flag]
+        ready = [
+            r
+            for r, flag in zip(items.values(), paused, strict=True)
+            if not flag and (r.title_zh is None or r.id not in resume or r.id in long_ids)
+        ]
 
         def korean(r):
             return (r.language or "").lower().split("-")[0] == "ko"
 
         prefer_ko = now.minute % 4 == 1
-        ready.sort(key=lambda r: korean(r) != prefer_ko)
+        ready.sort(key=lambda r: (r.id not in ordinary_ids, korean(r) != prefer_ko))
         if not ready:
             return {"written": 0, "fetched": 0}
         admission = Counter()
         # Try the other language only if every candidate in this lane is restricted.
         for lane in (korean(ready[0]), not korean(ready[0])):
-            ids = _candidate_ids([r for r in ready if korean(r) == lane])
+            lane_rows = [r for r in ready if korean(r) == lane]
+            ids = _candidate_ids([r for r in lane_rows if r.id in ordinary_ids]) or _candidate_ids(
+                lane_rows
+            )
             rows = {
                 r.id: r
                 for r in db.scalars(
@@ -331,10 +347,37 @@ def run_batch():
         body_first = mixed and now.minute % 3 == 0
         priority_taken = False
         phases = ("priority", "title", "body") if body_first else ("title", "body")
+        plan = None
         for phase in phases:
             if len(material) >= 24:
                 break
             key = "body" if phase == "priority" else phase
+            if phase == "body" and long_ids:
+                # One logical body, after the usual titles, within the same
+                # input/key/token caps. Never schedule a second generation.
+                ready_in_lane = {r.id for r in lane_rows}
+                plan = long_form.pick(
+                    db,
+                    state,
+                    [i for i in long_ids if i in ready_in_lane],
+                    locks,
+                    redis_lock,
+                    _decode,
+                    _rejection,
+                    size,
+                    24 - len(material),
+                    recovery.active(),
+                )
+                if plan:
+                    targets[plan.row_id] = {"body": plan.raw}
+                    tiers[plan.row_id] = "full_field"
+                    admission["full_field_requested"] += 1
+                    admission["long_requested"] += 1
+                    admission["long_parts_requested"] = len(plan.sent)
+                    admission["long_resumed"] = int(bool(plan.good))
+                    material[plan.key] = plan.original
+                    size += sum(map(len, plan.sent.values()))
+                    break
             candidates = (
                 ids
                 if key == "title"
@@ -345,7 +388,12 @@ def run_batch():
             added = 0
             for i in candidates:
                 row = rows.get(i)
-                if row is None or key in targets.get(i, {}):
+                if (
+                    row is None
+                    or i not in ordinary_ids
+                    or (key == "body" and i in resume)
+                    or key in targets.get(i, {})
+                ):
                     continue
                 if key == "title":
                     raw = row.title if not row.title_zh else None
@@ -383,14 +431,19 @@ def run_batch():
         metadata = {
             key[0] + str(i): ((rows[i].language or "und").lower().split("-")[0], rows[i].importance)
             for i, fields in targets.items()
+            if not plan or i != plan.row_id
             for key in fields
         }
+        inputs = material
+        if plan:
+            metadata[plan.key] = (plan.lang, None)
+            inputs = {k: v for k, v in material.items() if k != plan.key} | plan.sent
         db.rollback()
         if not material:
             return {"fetched": 0, "written": 0}
         # A changed source or regrouped request can proceed after row backoff.
         # Never keep rejected text in Redis or infer which field caused a 422.
-        digest = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         signature = PREFIX + "batch:" + digest
         deferred = state.get(signature)
         if deferred in ("batch_422", "invalid_batch"):
@@ -399,10 +452,10 @@ def run_batch():
         provider = MiniMaxProvider(translation_language="ko" if lane else "und")
         if not provider.is_available or trial.preflight_blocked():
             return {"skipped": True, "skip_reason": "subscription_cooldown", "written": 0}
-        protected = _protect(material)
-        wire, plans = retry.prepare(material, protected, state, admission)
+        protected = _protect(inputs)
+        wire, plans = retry.prepare(inputs, protected, state, admission)
         instruction = SYSTEM
-        if plans:
+        if plans or plan:
             instruction += "同一正文拆出的各段也要分别按键完整翻译，不能合并、漏段或互换数字。"
         if protected:
             instruction += "原文中⟦⟧框内是受保护的数字。请在对应位置逐个原样保留整个框和内容，勿舍入、转写或合并。"
@@ -443,6 +496,11 @@ def run_batch():
             split_conflicts = retry.assemble(
                 decoded, plans, material, metadata, protected, _unprotect, _rejection, admission
             )
+        if plan and not invalid_response:
+            plan.collect(decoded, protected, _unprotect, _rejection, admission)
+            if plan.failure:
+                # Count one rejected logical body, regardless of segment count.
+                decoded[plan.key] = None
         checks = {}
         causes = Counter()
         failures = []
@@ -456,13 +514,17 @@ def run_batch():
                 causes["calendar_conflicts"] += 1
             if text is None and isinstance(value, str):
                 reason = "numbers"
+            numeric_source = material[field]
+            if plan and field == plan.key and plan.failure:
+                reason = plan.failure
+                numeric_source, text = plan.rejected_part
             checks[field] = (text, reason)
             if reason == "numbers":
                 failures.append(field)
                 if text is None:
                     causes["numeric_malformed"] += 1
                 else:
-                    left, right = _numbers(material[field]), _numbers(text)
+                    left, right = _numbers(numeric_source), _numbers(text)
                     if len(right) != len(left):
                         causes[
                             "numeric_added" if len(right) > len(left) else "numeric_missing"
@@ -471,11 +533,14 @@ def run_batch():
                         causes["numeric_literal" if left == right else "numeric_changed"] += 1
         recovered, approved, metrics = {}, set(), Counter()
         multi_keys = set()
-        if failures and recovery.active():
+        # A partial long body is never a repair prompt. It resumes only in
+        # another normal scheduling window after the ordinary backoff.
+        repairable = [k for k in failures if not plan or k != plan.key]
+        if repairable and recovery.active():
             recovered, approved, metrics = recovery.recover(
                 material,
                 decoded,
-                failures,
+                repairable,
                 metadata,
                 state,
                 "ko" if lane else "und",
@@ -485,22 +550,46 @@ def run_batch():
                 protected=protected,
                 multi_keys=multi_keys,
             )
+        if plan and plan.complete and plan.calendar_allowed and plan.key in failures:
+            merged = decoded[plan.key]
+            if not calendar_conflict(plan.original, merged, plan.lang) and (
+                proof := calendar_proof(plan.original, merged, plan.lang, _rejection)
+            ):
+                recovered[plan.key] = proof
+                metrics["calendar_candidates"] += 1
         metrics.update(admission)
         metrics.update(causes)
         split_later = []
         metrics["first_numeric_rejected"] = len(failures)
+        metrics["long_assembled"] = int(bool(plan and plan.complete))
+        protected_count = len(protected)
+        if plan:
+            parts_protected = len(protected.keys() & plan.sent.keys())
+            protected_count -= max(0, parts_protected - 1)
         saved = titles = bodies = padded_writes = partial_wrapper_writes = 0
         origins = Counter()
         title_ids, body_ids = [], []
         rejections = Counter()
         number_errors = Counter()
+        long_progress = False
         for row in db.scalars(
             select(N)
             .where(N.id.in_(targets), N.duplicate_of.is_(None))
             .with_for_update()
             .execution_options(populate_existing=True)
         ):
-            if translation_restriction(row):
+            if plan and row.id == plan.row_id:
+                if not plan.current(row):
+                    metrics["long_changed"] += 1
+                    plan.forget(state)
+                    continue
+                if not invalid_response and not plan.complete and plan.good:
+                    plan.save(state, now)
+                    metrics["long_checkpoint"] += 1
+                    if not plan.failure and not plan.missing:
+                        long_progress = True
+                        continue
+            elif translation_restriction(row):
                 continue
             changed = False
             for key, raw in targets[row.id].items():
@@ -523,7 +612,7 @@ def run_batch():
                     if reason == "numbers":
                         if key == "body" and raw == source(row):
                             metrics[tiers[row.id] + "_number_errors"] += 1
-                            if "\n" in material[field]:
+                            if (not plan or field != plan.key) and "\n" in material[field]:
                                 split_later.append(retry.fingerprint(field, material[field]))
                         number_errors[key] += 1
                         number_errors["wrapper" if text is None else "tokens"] += 1
@@ -587,6 +676,10 @@ def run_batch():
                 # A valid sibling field must not immediately requeue a failed one.
                 state.set(PREFIX + str(row.id), "partial", ex=900, nx=True)
         db.commit()
+        if plan and plan.complete:
+            metrics["long_saved"] = int(plan.row_id in body_ids)
+            with suppress(RedisError):
+                plan.forget(state)
         if split_later:
             # The normal row backoff still applies. Store only a field fingerprint.
             with suppress(RedisError):
@@ -614,7 +707,7 @@ def run_batch():
             "excerpt_written": origins["excerpt"],
             "stale_refreshed": origins["stale"],
             "titles_requested": requested,
-            "protected_fields": len(protected),
+            "protected_fields": protected_count,
             "bodies_requested": len(material) - requested,
             "body_first": int(next(iter(material)).startswith("b")),
             "title_number_errors": number_errors["title"],
@@ -624,7 +717,7 @@ def run_batch():
             "padded_number_writes": padded_writes,
             "partial_wrapper_writes": partial_wrapper_writes,
             "invalid_response": invalid_response,
-            "fields_missing": len(material) - len(decoded),
+            "fields_missing": len(material) - len(decoded) - int(long_progress),
             "fields_rejected": rejections.total(),
             "fields_unapplied": len(decoded) - rejections.total() - titles - bodies,
             "duplicate_keys": duplicate_keys,

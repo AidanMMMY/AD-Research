@@ -30,7 +30,7 @@ const DIFFICULTY_OPTIONS: { key: '' | LearningDifficulty; label: string }[] = [
  *
  * Topic chip strip (中文标签 + 文章计数) + article list reusing the
  * shared ``NewsCard`` / ``NewsPreview`` from the /news page.
- * Ordering is server-side (importance first) — we render as-is.
+ * Ordering is server-side (verified articles first within time groups) — we render as-is.
  *
  */
 export default function KnowledgeFeed() {
@@ -201,7 +201,7 @@ export default function KnowledgeFeed() {
       ) : (
         <>
           <div className="ad-text-small ad-text-tertiary ad-mb-3">
-            共 {total} 篇 · 按重要性优先排序
+            共 {total} 条 · 从新到旧每 400 条一组，组内优先显示已验收正文，按有效评级排序。其余线索按时间排列。
           </div>
           <div className="ad-news-feed">
             {articles.map((a) => (

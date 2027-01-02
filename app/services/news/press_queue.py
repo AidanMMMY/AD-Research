@@ -59,6 +59,10 @@ def receipts(db, now):
     return latest
 
 
+def _parser(host):
+    return 3 if host in {"www.spb.gov.cn", "www.tj.gov.cn"} else 2
+
+
 def pending(latest, now, limit=BATCH):
     queue = []
     for name in targets():
@@ -67,10 +71,11 @@ def pending(latest, now, limit=BATCH):
             queue.append((0, name))
             continue
         state = receipt["state"]
+        host = urlsplit(targets()[name][0]).hostname
         if (
-            receipt.get("parser", 1) < 2
+            receipt.get("parser", 1) < _parser(host)
             and state in REVIEWABLE
-            and urlsplit(targets()[name][0]).hostname in press_text.LAYOUTS
+            and host in press_text.LAYOUTS
         ):
             queue.append((-1, name))
             continue
@@ -139,6 +144,35 @@ class DirectoryReader(PublicReader):
         return response
 
 
+def _postal_entry(anchor, path):
+    # Postal bureau filenames are opaque, including those starting with two digits.
+    # Require the dated list row and the complete title attribute on truncated links.
+    match = press_text.POSTAL_PATH.fullmatch(path)
+    row = anchor.parent
+    if not match or row.name != "li" or len(row.select("a")) != 1:
+        return None
+    try:
+        press_text.visible_label(row)
+    except Hold:
+        return None
+    label = compact(anchor.text)
+    title = compact(anchor.get("title", ""))
+    if (
+        not label
+        or not title
+        or title.endswith(("...", "…"))
+        or not (
+            label == title
+            or (label.endswith("...") and len(label) >= 13 and title.startswith(label[:-3]))
+        )
+    ):
+        return None
+    stamp = compact(row.text).removeprefix(label)
+    if not re.fullmatch(match[2] + r"-\d{2}", stamp):
+        return None
+    return (match[1], match[2], stamp[-2:]), title
+
+
 def _links(doc, front, today):
     choices = {}
     for a in doc.select("a[href]"):
@@ -157,12 +191,20 @@ def _links(doc, front, today):
             continue
         if not re.search(r"\.(?:s?html?|jhtml)$", u.path, re.I):
             continue
-        dates = sorted(set(DATE.findall(u.path)))
-        heading = compact(a.get_text())
-        if len(dates) != 1 or not 6 <= len(heading) <= 140:
+        if u.netloc == "www.spb.gov.cn":
+            entry = _postal_entry(a, u.path)
+            if entry is None:
+                continue
+            parts, heading = entry
+        else:
+            dates = sorted(set(DATE.findall(u.path)))
+            if len(dates) != 1:
+                continue
+            parts, heading = dates[0], compact(a.get_text())
+        if not 6 <= len(heading) <= 140:
             continue
         try:
-            issued = date(*map(int, dates[0]))
+            issued = date(*map(int, parts))
         except ValueError:
             continue
         if today - timedelta(days=6) <= issued <= today:
@@ -217,7 +259,11 @@ def _sample(choices, first, read, result, today):
 
 def check(name, today, read):
     front = targets()[name][0]
-    result = {"issue": today.isoformat(), "front": front, "parser": 2}
+    result = {
+        "issue": today.isoformat(),
+        "front": front,
+        "parser": _parser(urlsplit(front).hostname),
+    }
     started = time.monotonic()
     try:
         doc = document(read(front))

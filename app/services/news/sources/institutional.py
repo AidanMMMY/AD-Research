@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -19,6 +20,12 @@ SITES = {
         "中国科学院",
         re.compile(r"https://www\.cas\.cn/(?:yw|sygz)/(20\d{4})/t(20\d{6})_(\d+)\.shtml"),
     ),
+    "cn_tj_gov": (
+        "天津政务网",
+        re.compile(
+            r"https://www\.tj\.gov\.cn/sy/zwdt/(bmdt|gqdt)/(20\d{4})/t(20\d{6})_(\d+)\.html"
+        ),
+    ),
     "cn_zyshgzb": (
         "中央社会工作部",
         re.compile(
@@ -26,6 +33,67 @@ SITES = {
         ),
     ),
 }
+
+# Only offices observed signing their own releases in the corresponding column.
+TIANJIN_COLUMNS = {
+    "bmdt": ("47688", "部门动态", {"市应急管理局", "市农业农村委"}),
+    "gqdt": ("47687", "各区动态", {"宁河区政府", "静海区政府", "东丽区政府"}),
+}
+
+
+def _tianjin(doc, match, day, title, now):
+    column_id, column, offices = TIANJIN_COLUMNS[match[1]]
+    require(
+        match[2] == day.strftime("%Y%m")
+        and match[3] == day.strftime("%Y%m%d")
+        and press_text.meta(doc, "SiteName") == "天津政务网"
+        and press_text.meta(doc, "SiteDomain") == "https://www.tj.gov.cn"
+        and press_text.meta(doc, "SiteIDCode") == "1200000052"
+        and press_text.meta(doc, "ColumnId") == column_id
+        and press_text.meta(doc, "ColumnName") == column
+        and press_text.meta(doc, "ArticleId") == match[4]
+        and press_text.meta(doc, "ArticleIsFile") == "0"
+        and not press_text.meta(doc, "ArticleFileTime"),
+        "identity",
+    )
+    heading = press_text.one(doc, "div.qt-title_block > div.qt-title")
+    press_text.visible_label(heading)
+    require(
+        compact(doc.title.text) == compact(title) + "_" + column + "_天津政务网"
+        and compact(press_text.meta(doc, "ArticleTitle").replace("<br>", "")) == compact(title),
+        "title",
+    )
+    source = press_text.meta(doc, "ContentSource")
+    labels = doc.select("div.xw-xtitle > span.p-title")
+    require(len(labels) == 2, "template")
+    for label in labels:
+        press_text.visible_label(label)
+    require(source in offices and compact(labels[0].text) == "来源：" + source, "origin")
+    stamp = press_text.meta(doc, "PubDate")
+    # PubTime is a different CMS field. Do not substitute it for the visible release time.
+    cms_stamp = press_text.meta(doc, "PubTime")
+    try:
+        cms_time = datetime.strptime(cms_stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=SH)
+    except ValueError as exc:
+        raise Hold("date_conflict") from exc
+    require(
+        cms_time.date() == day
+        and cms_time <= now
+        and compact(labels[1].text) == "发布时间：" + compact(stamp[:16]),
+        "date_conflict",
+    )
+    require(
+        not re.search("未经授权|谢绝转载|禁止复制|不得转发|严禁转发", compact(doc.text)),
+        "restriction",
+    )
+    zoom = press_text.one(doc, "div#zoom.xw-txt")
+    editor = press_text.one(zoom, ":scope > div.TRS_UEDITOR")
+    require(
+        len(zoom.find_all(recursive=False)) == 1
+        and not editor.find_all(lambda tag: tag.name not in {"p", "span", "strong", "b", "em"}),
+        "mixed",
+    )
+    return source, stamp, {"column": column, "pub_date": stamp, "pub_time": cms_stamp}
 
 
 class Release(RawArticle):
@@ -67,7 +135,11 @@ def parse(source, url, day, titles, raw, now):
         and not re.search("附件|附表|附图|下载全文|详见链接|请点击|下转|上接", body),
         "annex",
     )
-    if source in {"cn_cas_yx", "cn_cas_office"}:
+    attributes = {}
+    if source == "cn_tj_gov":
+        author, stamp, attributes = _tianjin(doc, match, day, title, now)
+        fmt = "%Y-%m-%d %H:%M:%S"
+    elif source in {"cn_cas_yx", "cn_cas_office"}:
         require(match[1] == day.strftime("%Y%m") and match[2] == day.strftime("%Y%m%d"), "identity")
         origin = press_text.meta(doc, "ContentSource")
         author = origin.removesuffix(",中国科学院")
@@ -130,6 +202,8 @@ def parse(source, url, day, titles, raw, now):
     second = {"url": url}
     title2, body2 = press_text.extract(other, day, titles, second)
     require(title == title2 and body == body2, "unmatched_text")
+    if source == "cn_tj_gov":
+        require(_tianjin(other, match, day, title2, now) == (author, stamp, attributes), "identity")
     published = issued.astimezone(UTC)
     return Release(
         source=source,
@@ -151,6 +225,7 @@ def parse(source, url, day, titles, raw, now):
             "path_date": day.isoformat(),
             "paragraphs": receipt["paragraphs"],
             "parser": "institutional_v1",
+            **attributes,
         },
     )
 
@@ -167,10 +242,16 @@ def collect(source, read, known, now, deferred):
         items = {k: m.groups()[-1] for k in links if (m := pattern.fullmatch(k[1]))}
         stats["candidates"] = len(items)
         require(items, "no_stories")
+        # A single numeric ID may only resolve to one of the permitted paths.
+        # An ambiguous index must not make the sort order choose a publisher.
+        repeated = {key for key, count in Counter(items.values()).items() if count > 1}
         old = known(list(items.values()))
         for day, url in sorted(items, reverse=True):
             key = items[day, url]
             if key in old or key in deferred:
+                continue
+            if source == "cn_tj_gov" and (key in repeated or len(links[day, url]) != 1):
+                stats["held"][key] = "identity"
                 continue
             if stats["checked"] >= 4:
                 break

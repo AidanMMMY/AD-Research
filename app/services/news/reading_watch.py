@@ -15,12 +15,13 @@ from app.core.redis_client import redis_lock
 from app.models.agent_forum import ForumTopic as AgentForumTopic
 from app.models.etl import ETLLog
 from app.services.llm import trial
-from app.services.news import acceptance, source_backlog
+from app.services.news import acceptance, reading_evidence, source_backlog
 from app.services.news._model_loader import NewsArticle as A
 
 JOB = "news_reading_review"
-LIMIT = 5000
-BATCH = 200
+RECENT = 200
+BATCH = 400
+WRITE_LIMIT = 12
 REASONS = {"empty_extraction", "thin_or_junk"}
 HINTS = {
     "render": "检查动态渲染",
@@ -40,6 +41,78 @@ def last(db):
     return (row or {}).get("per_source") or {}
 
 
+def _metrics(rows, previous, at):
+    """Compare recent intake samples only. Archive/old forum references never enter the trend."""
+    from app.services.news.translation_service import cached_translation, is_chinese_language
+
+    def blank():
+        return {"seen": 0, "articles": 0, "briefs": 0, "leads": 0, "foreign": 0, "translated": 0}
+
+    groups = defaultdict(blank)
+    reasons = defaultdict(Counter)
+    for row in rows:
+        if row.duplicate_of is not None:
+            continue
+        stats = groups[row.source]
+        stats["seen"] += 1
+        why = reading_evidence.reason(row)
+        if why in ("wire_line", "publisher_flash") or (
+            not why and acceptance.classify(row) == "flash"
+        ):
+            stats["briefs"] += 1
+        elif why:
+            stats["leads"] += 1
+            reasons[row.source][why] += 1
+        else:
+            stats["articles"] += 1
+            if row.language and not is_chinese_language(row.language):
+                stats["foreign"] += 1
+                if cached_translation(row, "zh"):
+                    stats["translated"] += 1
+    totals = blank()
+    for group in groups.values():
+        for key in totals:
+            totals[key] += group[key]
+    prior = previous.get("quality") or {}
+    old = {item["source"]: item for item in prior.get("sources", [])}
+    sources = []
+    for name, values in sorted(groups.items(), key=lambda pair: (-pair[1]["seen"], pair[0])):
+        reason = reasons[name].most_common(1)
+        sources.append(
+            {
+                "source": name,
+                **values,
+                "reason": reason[0][0] if reason else None,
+                "reason_count": reason[0][1] if reason else 0,
+                "prior": {k: old[name][k] for k in totals} if name in old else None,
+            }
+        )
+    return {"sources": sources, "trend": [{"at": at, **totals}, *prior.get("trend", [])[:5]]}
+
+
+def _archive(db, stmt, latest, previous):
+    # Continue the original descending cursor, including runs stopped by the old 5k cap.
+    high = previous.get("high") or latest[-1]
+    floor = previous.get("floor")
+    before = previous.get("before") or high
+    if previous.get("exhausted"):
+        floor, high = high, max(high, latest[-1])
+        before = high
+    query = stmt.where(A.id < before)
+    if floor is not None:
+        query = query.where(A.id >= floor)
+    paused = len(previous.get("retry_holds", [])) >= WRITE_LIMIT
+    archive = [] if paused else list(db.scalars(query.limit(BATCH)))
+    return archive, {
+        "high": high,
+        "floor": floor,
+        "before": archive[-1] if archive else before,
+        "exhausted": not paused and len(archive) < BATCH,
+        "batch": len(archive),
+        "scanned": previous.get("scanned", 0) + len(archive),
+    }
+
+
 def inspect_rows(db, previous):
     """Single writer. Skip locked articles, never copy raw input to task history."""
     public = db.scalars(
@@ -49,22 +122,16 @@ def inspect_rows(db, previous):
         .limit(24)
     ).all()
     refs = {r["id"] for src in public for r in src.get("refs", []) if type(r.get("id")) is int}
-    before = previous.get("before")
-    scanned = previous.get("scanned", 0)
     stmt = select(A.id).order_by(A.id.desc())
-    latest = list(db.scalars(stmt.limit(200)))
+    latest = list(db.scalars(stmt.limit(RECENT)))
     if not latest:
-        return {"scanned": scanned, "before": before, "sample": 0, "held": []}
-    archive = []
-    if scanned < LIMIT:
-        archive = list(
-            db.scalars(
-                stmt.where(A.id < (before if before is not None else latest[-1])).limit(
-                    min(BATCH, LIMIT - scanned)
-                )
-            )
-        )
-    ids = set(latest) | refs | set(archive)
+        return {**previous, "sample": 0, "held": [], "at": None}
+    archive, cursor = _archive(db, stmt, latest, previous)
+    retries = previous.get("retry_holds", [])
+    ids = set(latest) | refs | set(archive) | set(retries)
+    recent_ids = set(latest)
+    archive_ids = set(archive)
+    historical = Counter()
     records = db.scalars(
         select(A)
         .options(
@@ -82,6 +149,8 @@ def inspect_rows(db, previous):
                 A.full_content_fetched_at,
                 A.ai_cleanup_status,
                 A.importance,
+                A.language,
+                A.translation_generated_at,
                 A.summary_zh,
                 A.translated_zh,
                 A.duplicate_of,
@@ -105,6 +174,8 @@ def inspect_rows(db, previous):
             code = receipt["last_failure"]
         if row.duplicate_of is not None:
             code = "duplicate"
+        if row.id in archive_ids:
+            historical[reading_evidence.reason(row) or code] += 1
         counts[code] += 1
         totals[row.source] += 1
         if code in {"page", "source_text", "flash", "wire_line", "duplicate", "link_only"}:
@@ -121,9 +192,9 @@ def inspect_rows(db, previous):
                         "translation": bool(row.translated_zh),
                     }
                 )
-            if not meta.get("reading_hold") and len(held) < 12:
+            if not meta.get("reading_hold"):
                 held.append((row.id, code))
-        elif code in REASONS:
+        elif code in REASONS and row.id in recent_ids:
             info = receipt.get("signals") or {}
             if (
                 info.get("origin") == "origin_html"
@@ -134,6 +205,11 @@ def inspect_rows(db, previous):
                     [int(info.get(k, 0)) for k in ("scripts", "visible_chars", "paragraphs")]
                 )
     changed = []
+    # Carry over deferred archive negatives and rotate locked rows to the back.
+    candidates = dict(held)
+    queue = list(dict.fromkeys([k for k in retries if k in candidates] + list(candidates)))
+    held = [(k, candidates[k]) for k in queue[:WRITE_LIMIT]]
+    deferred = queue[WRITE_LIMIT:]
     if held:
         # Re-read only high-confidence negatives under row locks. No network calls in transaction.
         locked = db.scalars(
@@ -145,20 +221,24 @@ def inspect_rows(db, previous):
         )
         pending = dict(held)
         for row in locked:
+            expected = pending.pop(row.id)
             meta = row.engagement or {}
             if not isinstance(meta, dict) or meta.get("reading_hold"):
                 continue
             code = acceptance.classify(row)
-            if code != pending[row.id] or code not in acceptance.HELD:
+            if code != expected or code not in acceptance.HELD:
                 continue
             row.engagement = {**meta, "reading_hold": code, "reading_review": acceptance.VERSION}
             changed.append(row.id)
+        deferred.extend(pending)
     checked_at = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
     return {
         **source_backlog.snapshot(records, previous, checked_at),
         "version": acceptance.VERSION,
-        "scanned": scanned + len(archive),
-        "before": archive[-1] if archive else before,
+        **cursor,
+        "retry_holds": [k for k in deferred if k in archive_ids or k in retries],
+        "archive_counts": dict(historical),
+        "quality": _metrics((r for r in records if r.id in recent_ids), previous, checked_at),
         "sample": len(records),
         "counts": dict(counts),
         "sources": dict(failures),

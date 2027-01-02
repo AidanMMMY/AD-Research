@@ -497,3 +497,25 @@ class TestWechatCategoryPersisted:
             extra={"category": "macro"},
         )
         assert _derive_category(raw) == "macro"
+
+
+def test_readable_first_across_groups_and_pages(api_client, learning_db, monkeypatch):
+    from app.api.v1 import learning
+
+    monkeypatch.setattr(learning, "_READING_GROUP", 4)
+    _add_meta(learning_db, source="study")
+    now = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+    for i in range(8):
+        row = _add_article(learning_db, source="study", source_id=str(i),
+                           published_at=now - timedelta(minutes=i), importance=5 if i % 2 == 0 else 2)
+        if i % 4 == 0:
+            row.full_content += "changed"
+        if i % 4 == 2:
+            row.engagement = {**row.engagement, "rating_input_sha256": "stale"}
+    learning_db.commit()
+    pages = [api_client.get("/api/v1/learning/feed", params={"page": p, "page_size": 3}).json()
+             for p in (1, 2, 3)]
+    items = [item for page in pages for item in page["items"]]
+    assert [int(x["source_id"]) for x in items] == [1, 3, 2, 0, 5, 7, 6, 4]
+    assert items[3]["evidence_status"] == "lead_only"
+    assert items[2]["importance"] is None

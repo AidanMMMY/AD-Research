@@ -1,3 +1,4 @@
+import ReadingQuality from './ReadingQuality';
 import PressRegister from './PressRegister';
 import { Link } from 'react-router-dom';
 import { evidenceReason } from '@/utils/newsEvidence';
@@ -502,9 +503,12 @@ export default function NewsHealth() {
       </details>
 
       {isAdmin && <PressRegister />}
-      {review && <Panel title="正文验收与历史复核" padding="md" className="ad-mb-4">
-        <p>最近抽查 {review.sample} 条 · 北京时间 {review.at?.slice(0,19).replace('T',' ')} · 历史首批进度 {review.scanned} / 5,000</p>
-        <p>网页正文 {review.counts.page ?? 0} · 来源长文 {review.counts.source_text ?? 0} · 短文本 {review.counts.flash ?? 0} · 单句快讯 {review.counts.wire_line ?? 0} ·
+      {isAdmin && review && <Panel title="正文验收与历史复核" padding="md" className="ad-mb-4">
+        <p>最近抽查 {review.sample} 条 · 北京时间 {review.at?.slice(0,19).replace('T',' ')} · 历史累计扫描 {review.scanned} 条</p>
+        <ReadingQuality review={review}/>
+        {review.batch != null && <p>历史本轮扫描 {review.batch} 条 · 缺少有效验收凭据 {review.archive_counts?.unverified ?? 0} 条
+          {review.exhausted && ' · 已到本段末尾，后续检查新增记录'}</p>}
+        <p>混合样本按内容形态统计（含待核） · 网页正文 {review.counts.page ?? 0} · 来源长文 {review.counts.source_text ?? 0} · 短文本 {review.counts.flash ?? 0} · 单句快讯 {review.counts.wire_line ?? 0} ·
           付费或会员预告 {(review.counts.paid_wall ?? 0)+(review.counts.vip_preview ?? 0)} ·
           声明或访问提示 {(review.counts.notice_only ?? 0)+(review.counts.access_notice ?? 0)}</p>
         <p>本轮新增隔离 {review.held} 条，涉及既有加工或论坛引用的待复核记录 {review.affected} 条。样本含近期、历史及公开讨论引用，各轮可能重叠。</p>

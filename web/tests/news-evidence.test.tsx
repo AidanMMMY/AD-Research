@@ -100,15 +100,27 @@ it.each(['admin','user'] as const)('limits the sampled backlog to administrators
   useAuthStore.setState({ user: {id:12,username:'fixture',role} });
   const backlog = [1,2,3,4].map(i => ({source:'source_' + i,reason:'origin_denied',count:i,sample_id:i,
     action:'等待冷却', first_seen:'2026-12-31T20:05:00Z',last_seen:'2027-01-01T06:00:00+08:00'}));
+  const row = {seen:10,articles:4,briefs:2,leads:4,translated:2,foreign:3};
   vi.mocked(newsApi.health).mockResolvedValue({data:{sources:[],reading_review:{
+    quality:{trend:[{...row,at:'2027-01-02T10:08:00+08:00'}],sources:[
+      {...row,source:'station',reason:'origin_denied',reason_count:3,prior:null}
+    ]},
     sample:10,scanned:1,counts:{},held:2,affected:1,backlog,
   }}} as never);
   visit('/news/health');
   await screen.findByText('数据源健康度');
   if (role === 'user') {
+    expect(screen.queryByRole('region', {name:'近期入库质量'})).toBeNull();
     expect(screen.queryByText(/正文待办|source_1|等待冷却/)).toBeNull();
     return;
   }
+  const report = within(await screen.findByRole('region', {name:'近期入库质量'}));
+  expect(report.getByText('4/8（50%）')).toBeVisible();
+  expect(report.getByText('2/3')).toBeVisible();
+  fireEvent.click(report.getByText(/最近 1 次抽查/));
+  expect(report.getByRole('link',{name:'station'})).toHaveAttribute('href','/news?source=station');
+  fireEvent.change(report.getByRole('searchbox'),{target:{value:'other'}});
+  expect(report.getByText('本次没有匹配的来源样本。')).toBeVisible();
   const panel = within(screen.getByRole('region', {name:'正文待办'}));
   expect(panel.getByText(/抽样发现，非全量/)).toBeVisible();
   expect(panel.getAllByText(/01-01 04:05.*01-01 06:00/)).toHaveLength(3);

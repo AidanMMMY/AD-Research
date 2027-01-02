@@ -62,6 +62,9 @@ _ZERO_STATS = {
     "origin_empty": 0,
     "origin_html": 0,
     "origin_html_unstored": 0,
+    "access_uncertain": 0,
+    "publisher_flash_stored": 0,
+    "publisher_prose_stored": 0,
     "local_empty": 0,
     "local_short_or_junk": 0,
     "local_candidate": 0,
@@ -79,6 +82,7 @@ _ZERO_STATS = {
     "selected_beyond_first": 0,
     "stored_beyond_first": 0,
     "deferred_retry": 0,
+    "deferred_access_retry": 0,
     "deferred_host": 0,
     "deferred_pause": 0,
 }
@@ -133,10 +137,15 @@ def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None,
             local = getattr(fetcher, "local_result", None)
             if local in ("local_empty", "local_short_or_junk", "local_candidate"):
                 count(local)
+            if getattr(fetcher, "access_uncertain", False) is True:
+                count("access_uncertain")
             probe = getattr(fetcher, "body_probe", None)
             if isinstance(probe, str) and probe.startswith("body_probe_") and probe in stats:
                 count(probe)
             if result.success and getattr(result, "persisted", False) is True:
+                section = getattr(fetcher, "publisher_section", None)
+                if section in ("publisher_flash", "publisher_prose"):
+                    count(f"{section}_stored")
                 if local == "local_candidate":
                     count("local_stored")
                     if getattr(fetcher, "kept_lead", False) is True:
@@ -259,14 +268,21 @@ def run_scheduled_fetch():
 def _paced_ids(rows, now, stats=None, *, counts=None, limit=None):
     """Prefer untried URLs. Space failures even after the daily counter reset."""
     fresh, retries = [], []
-    for key, url, attempts, last in rows:
+    for key, url, attempts, last, *receipt in rows:
         if last is not None:
             if last.tzinfo is None:
                 last = last.replace(tzinfo=UTC)
             delay = (30, 60, 120, 240)[min(3, max(0, attempts - 1))]
+            uncertain = bool(receipt and receipt[0] == "access_uncertain")
+            if uncertain:
+                # A publisher restriction may concern a related article.
+                # Allow one later recheck, never an immediate retry storm.
+                delay = 360 if attempts <= 1 else 1440
             if last + timedelta(minutes=delay) > now:
                 if stats is not None:
                     stats["deferred_retry"] += 1
+                    if uncertain:
+                        stats["deferred_access_retry"] += 1
                 continue
         (retries if attempts or last else fresh).append((key, _host(url)))
     selected = []
@@ -343,7 +359,8 @@ def run_fetch_full_content():
             # Bound both the publication window and the number of rows examined.
             # Do not load hundreds of bodies or drain the historical backlog.
             candidates = stmt.with_only_columns(
-                n.id, n.url, n.fulltext_attempts, n.ai_cleaned_at
+                n.id, n.url, n.fulltext_attempts, n.ai_cleaned_at,
+                n.engagement["reading_check"]["result"].as_string(),
             ).where(n.published_at.between(
                 (now - timedelta(days=1)).replace(tzinfo=None), now.replace(tzinfo=None)
             )).where(n.duplicate_of.is_(None)).order_by(None).order_by(

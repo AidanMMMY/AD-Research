@@ -15,8 +15,7 @@
 ``news_article`` 结构、不回填历史数据。列表项序列化复用
 ``app.api.v1.news._article_to_dict``（与 /news 列表项结构一致），
 另附 ``content_type`` / ``topic`` / ``importance`` / ``difficulty_default``
-四个学习维度字段。排序为 importance DESC NULLS LAST +
-published_at DESC（知识内容半衰期长，重要性优先于纯时间倒序）。
+四个学习维度字段。按发布时间每 400 条一组，组内优先通过验收的正文及其有效评级。
 
 收藏/已读状态存 ``user_article_state``（(user_id, article_id) 复合
 PK，见 ``app.models.user_article_state``）：feed 用 LEFT JOIN 把
@@ -33,7 +32,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -47,7 +46,7 @@ from app.models.news_source_meta import (
 from app.models.user_article_state import UserArticleState
 from app.schemas.auth import UserResponse
 from app.services.news._model_loader import NewsArticle
-from app.services.news.reading_evidence import rated
+from app.services.news.reading_evidence import ARTICLES, BINDINGS, reason, receipt
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +80,38 @@ def _learning_item(
     return item
 
 
+_READING_GROUP = 400
+
+
+def _reading_ids(db, names, start, end, offset, size):
+    """Verify only touched chronological groups, with stable ID ties across page boundaries."""
+    a = NewsArticle
+    base = (a.source.in_(names), a.published_at.between(start, end))
+    total = db.scalar(select(func.count()).select_from(a).where(*base)) or 0
+    first = offset // _READING_GROUP * _READING_GROUP
+    ids = []
+    for pos in range(first, min(total, offset + size), _READING_GROUP):
+        # Keep original texts out of the sort and all personal state out of ranking.
+        window = list(db.scalars(
+            select(a.id).where(*base).order_by(a.published_at.desc(), a.id.desc())
+            .offset(pos).limit(_READING_GROUP)
+        ))
+        ranked = {}
+        for row in db.execute(
+            select(a.id, a.source, a.source_id, a.url, a.title, a.published_at, a.body,
+                   a.summary, a.full_content, a.full_content_fetched_at, a.ai_cleanup_status,
+                   a.engagement, a.duplicate_of, a.importance)
+            .where(a.id.in_(window), a.full_content.is_not(None))
+        ):
+            check = receipt(row)
+            if check.get("result") in ARTICLES and reason(row) is None:
+                score = row.importance if row.engagement.get(BINDINGS[0]) == check["sha256"] else None
+                ranked[row.id] = score or 0
+        window.sort(key=lambda key: ranked.get(key, -1), reverse=True)
+        ids.extend(window[max(0, offset - pos):offset + size - pos])
+    return ids, total
+
+
 @router.get("/feed")
 def learning_feed(
     topic: str | None = Query(
@@ -110,7 +141,7 @@ def learning_feed(
 ) -> dict:
     """知识文章流：只含已打标源、近 ``days`` 天的文章。
 
-    排序 importance DESC NULLS LAST, published_at DESC；响应结构与
+    按发布时间分组，组内优先已验收正文并按有效重要性排序；响应结构与
     ``GET /news`` 一致（items/page/page_size/total/total_pages）。
     P1 起每项附当前用户的 ``bookmarked`` / ``read`` 布尔（LEFT JOIN
     ``user_article_state``，无状态行时为 false）。
@@ -131,52 +162,28 @@ def learning_feed(
             detail=f"difficulty must be one of {', '.join(DIFFICULTIES)}",
         )
 
-    cutoff = datetime.now(tz=UTC) - timedelta(days=days)
-    # published_at 是 naive UTC（crawler 入库前统一转 UTC 后去时区），
-    # 比较时同样用 naive 值。
-    cutoff_naive = cutoff.replace(tzinfo=None)
-
-    join_cond = NewsArticle.source == NewsSourceMeta.source
-    # P1：LEFT JOIN 当前用户的状态行（收藏/已读布尔）。复合主键前导列
-    # 是 user_id，故 (article_id, user_id) 等值 join 走
-    # ix_user_article_state_article_id + 主键，不会全表扫。
-    state_join = and_(
-        UserArticleState.article_id == NewsArticle.id,
-        UserArticleState.user_id == user.id,
-    )
-    stmt = (
-        select(NewsArticle, NewsSourceMeta, UserArticleState)
-        .join(NewsSourceMeta, join_cond)
-        .outerjoin(UserArticleState, state_join)
-        .where(NewsArticle.published_at >= cutoff_naive)
-    )
-    count_stmt = (
-        select(func.count(NewsArticle.id))
-        .join(NewsSourceMeta, join_cond)
-        .where(NewsArticle.published_at >= cutoff_naive)
-    )
+    end = datetime.now(UTC).replace(tzinfo=None)
+    sources = select(NewsSourceMeta.source)
     if topic is not None:
-        stmt = stmt.where(NewsSourceMeta.topic == topic)
-        count_stmt = count_stmt.where(NewsSourceMeta.topic == topic)
+        sources = sources.where(NewsSourceMeta.topic == topic)
     if content_type is not None:
-        stmt = stmt.where(NewsSourceMeta.content_type == content_type)
-        count_stmt = count_stmt.where(NewsSourceMeta.content_type == content_type)
+        sources = sources.where(NewsSourceMeta.content_type == content_type)
     if difficulty is not None:
-        stmt = stmt.where(NewsSourceMeta.difficulty_default == difficulty)
-        count_stmt = count_stmt.where(
-            NewsSourceMeta.difficulty_default == difficulty
-        )
-
-    total = db.execute(count_stmt).scalar() or 0
+        sources = sources.where(NewsSourceMeta.difficulty_default == difficulty)
+    ids, total = _reading_ids(
+        db, list(db.scalars(sources)), end - timedelta(days=days), end, (page - 1) * page_size, page_size
+    )
     rows = db.execute(
-        stmt.order_by(
-            case((rated(NewsArticle), NewsArticle.importance)).desc().nulls_last(),
-            NewsArticle.published_at.desc(),
-        )
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
-
+        select(NewsArticle, NewsSourceMeta, UserArticleState)
+        .join(NewsSourceMeta, NewsArticle.source == NewsSourceMeta.source)
+        .outerjoin(UserArticleState, and_(
+            UserArticleState.article_id == NewsArticle.id,
+            UserArticleState.user_id == user.id,
+        ))
+        .where(NewsArticle.id.in_(ids))
+    ).all() if ids else []
+    order = {key: i for i, key in enumerate(ids)}
+    rows.sort(key=lambda row: order[row[0].id])
     items = [
         _learning_item(article, meta, state) for article, meta, state in rows
     ]
@@ -202,16 +209,22 @@ def learning_topics(
     返回全部 7 个主题（含 research 兜底类），无文章的主题计数为 0，
     保证前端 Tab 列表稳定。
     """
-    cutoff_naive = (datetime.now(tz=UTC) - timedelta(days=days)).replace(
-        tzinfo=None
+    end = datetime.now(UTC).replace(tzinfo=None)
+    by_source = dict(db.execute(select(NewsSourceMeta.source, NewsSourceMeta.topic)).all())
+    counts = dict.fromkeys(TOPICS, 0)
+    # Read only the source/date index, not the body or engagement JSON.
+    stmt = (
+        select(NewsArticle.source, func.count())
+        .where(
+            NewsArticle.source.in_(list(by_source)),
+            NewsArticle.published_at.between(end - timedelta(days=days), end),
+        )
+        .group_by(NewsArticle.source)
     )
-    rows = db.execute(
-        select(NewsSourceMeta.topic, func.count(NewsArticle.id))
-        .join(NewsSourceMeta, NewsArticle.source == NewsSourceMeta.source)
-        .where(NewsArticle.published_at >= cutoff_naive)
-        .group_by(NewsSourceMeta.topic)
-    ).all()
-    counts = {topic: int(n) for topic, n in rows if topic is not None}
+    for name, count in db.execute(stmt):
+        topic = by_source[name]
+        if topic in counts:
+            counts[topic] += count
     return {
         "days": days,
         "topics": [

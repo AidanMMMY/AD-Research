@@ -48,7 +48,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.services.news import origin_pause
+from app.services.news import origin_pause, publisher_sections
 from app.services.news._model_loader import NewsArticle
 from app.services.news.acceptance import invalid_text, page_signals, preview, ranking_start, stamp
 from app.services.news.public_paragraphs import explicit_access_limit, visible_paragraphs
@@ -1108,6 +1108,9 @@ class ContentFetcher:
         self.local_result = None
         self.kept_lead = False
         self.body_probe = None
+        self.access_uncertain = False
+        self.publisher_section = None
+        self._section_eligible = False
         self._probe_eligible = False
         self._response_signals = {}
         article = self.db.get(NewsArticle, article_id)
@@ -1156,6 +1159,12 @@ class ContentFetcher:
         method: str | None = None
         last_error = "all extraction tiers failed"
 
+        self._check_section = (
+            article.source in publisher_sections.SUPPORTED
+            and not article.full_content
+            and os.getenv("NEWS_VISIBLE_PARAGRAPHS", "1") == "1"
+            and os.getenv("NEWS_PUBLISHER_SECTIONS", "1") == "1"
+        )
         html = self._fetch_html(article.url)
         try:
             signals = page_signals(html,self.origin_outcome,self.origin_http)
@@ -1166,6 +1175,12 @@ class ContentFetcher:
         if html and not signals.get("marker") and explicit_access_limit(html):
             # A restriction can belong to a related story. Stop all tiers for
             # this attempt without permanently blacklisting the article.
+            self.access_uncertain = True
+            if not article.full_content:
+                # Without this clock, the scheduled drain consumes every
+                # remaining attempt at ten-minute intervals.
+                article.ai_cleaned_at = datetime.now(tz=UTC)
+                article.ai_cleanup_status = "failed"
             self._record_attempt_outcome(article, succeeded=False)
             stamp(article, "fetch", "access_uncertain", "")
             self.db.commit()
@@ -1185,6 +1200,7 @@ class ContentFetcher:
             html = None
         tier1_md: str | None = None
         if html:
+            candidate = ""
             tier1_md = _extract_with_trafilatura(html, article.url, signals=signals)
             self.local_result = "local_empty"
             signals.setdefault("local", "no_output")
@@ -1243,6 +1259,25 @@ class ContentFetcher:
                     signals["paragraphs_check"] = state
                     if text:
                         md, method = text, "visible_paragraphs"
+
+            if not md and self._section_eligible:
+                # Public templates are checked on the exact same direct 200
+                # response. Never use a copy, redirect, script or partial page.
+                try:
+                    text = publisher_sections.public_section(
+                        html, article, candidate, MAX_CONTENT_CHARS
+                    )
+                    if text and _clean_jina_body(text, article.title) == text and (
+                        article.source == "jiemian" or not _extraction_is_junk(text)
+                    ):
+                        md = text
+                        method = (
+                            "publisher_flash" if article.source == "jiemian" else "publisher_prose"
+                        )
+                        self.publisher_section = method
+                    signals["section_check"] = "matched" if md else "unconfirmed"
+                except (TypeError, ValueError, OverflowError, RecursionError, SyntaxError):
+                    signals["section_check"] = "parse_error"
 
         if not md and not denied:
             try:
@@ -1366,7 +1401,10 @@ class ContentFetcher:
         # failing — the red "extraction failed" alert on flash items was
         # a false positive (e.g. jiemian / cls one-liners).
         ref_body = article.body or article.summary
-        if len(cleaned) < MIN_BODY_LENGTH and _is_confirmed_flash(cleaned, ref_body):
+        if len(cleaned) < MIN_BODY_LENGTH and (
+            _is_confirmed_flash(cleaned, ref_body)
+            or (method == "publisher_flash" and cleaned == md)
+        ):
             article.full_content = cleaned
             article.full_content_fetched_at = datetime.now(tz=UTC)
             article.ai_cleaned_at = datetime.now(tz=UTC)
@@ -1592,11 +1630,14 @@ class ContentFetcher:
             origin_pause.record(url, response, challenge=True)
             self.origin_outcome = "origin_challenge"
             return None
-        if getattr(self, "observe_body_markers", False) and response.status_code == 200:
+        probe = getattr(self, "observe_body_markers", False)
+        section = getattr(self, "_check_section", False)
+        if (probe or section) and response.status_code == 200:
             try:
                 media = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 direct = str(response.url) == url and not getattr(response, "history", ())
-                self._probe_eligible = direct and media == "text/html"
+                self._probe_eligible = probe and direct and media == "text/html"
+                self._section_eligible = section and direct and media == "text/html"
                 # Store only a fixed category, no redirect URLs or raw headers.
                 self._response_signals = {
                     "media": {

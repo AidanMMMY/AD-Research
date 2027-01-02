@@ -221,3 +221,46 @@
 .press-register a { margin-inline-end: 8px; }
 .press-register li a { display: inline-block; }
 .press-register button { cursor: pointer; }
+
+.health-reading {
+  margin-block: 18px;
+  container: quality / inline-size;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-reading-summary,
+.health-reading li {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: baseline;
+  gap: 6px 16px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border-default);
+}
+
+.health-reading strong { display: block; font-size: 18px; }
+.health-reading :is(p, small) { display: block; color: var(--text-secondary); }
+.health-reading summary { width: fit-content; padding-block: 6px; cursor: pointer; }
+.health-reading :is(ol, ul) { padding: 0; list-style: none; }
+.health-reading ul { max-height: 32rem; overflow-y: auto; }
+.health-reading input {
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+@container quality (width < 840px) {
+  .health-reading-summary,
+  .health-reading li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container quality (width < 430px) {
+  .health-reading li { grid-template-columns: minmax(0, 1fr); }
+  .health-reading strong { font-size: 15px; }
+}

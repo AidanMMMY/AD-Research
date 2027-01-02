@@ -238,3 +238,109 @@ def test_diagnosis_no_raw_content(monkeypatch):
     assert watch.suggest(payload)["state"] == "already_attempted"
     assert "not_sent" not in str(provider.complete.call_args)
     provider.complete.assert_called_once()
+
+
+def test_forum_late_headlines_and_conflict_beyond_lookup_cap(db_session, monkeypatch):
+    monkeypatch.setenv("FORUM_REQUIRE_BODY", "1")
+    row = fixture_row("global_tmtpost", 501, TEXT, "https://www.tmtpost.com/501.html")
+    acceptance.stamp(row, "ingest")
+    db_session.add(row)
+    db_session.commit()
+    ref = {"id": 501, "source": row.source, "date": STAMP.isoformat(), "title": TITLE}
+    old = [
+        {"category": "专题", "refs": [{"id": j + i} for j in range(5)]} for i in range(1, 401, 5)
+    ]
+    headline = {"category": "要闻", "refs": [ref]}
+    opts = {str(i): src for i, src in enumerate(old)}
+    opts["new"] = headline
+    refs = material._fair_refs(opts.values())
+    assert len(refs) == 256 and list(refs)[:3] == [1, 501, 6]
+    assert material.screened(db_session, opts) == {"new": headline}
+    opts["tail"] = {"category": "专题", "refs": [dict(ref, title="冲突")]}
+    assert not material.screened(db_session, opts)
+
+
+def test_watch_continues_at_cap_and_rechecks_deferred_without_promoting(db_session, monkeypatch):
+    from app.services.news import reading_watch as watch
+
+    watch.AgentForumTopic.__table__.create(db_session.get_bind(), checkfirst=True)
+    monkeypatch.setattr(watch, "RECENT", 1)
+    monkeypatch.setattr(watch, "BATCH", 4)
+    monkeypatch.setattr(watch, "WRITE_LIMIT", 1)
+    for i in range(1, 8):
+        row = fixture_row(
+            "cls", i, SHELL if i in (3, 4) else TEXT, f"https://www.cls.cn/detail/{i}"
+        )
+        db_session.add(row)
+    db_session.commit()
+    first = watch.inspect_rows(db_session, {"scanned": 5000, "before": 6})
+    db_session.commit()
+    assert first["scanned"] == 5004 and first["before"] == 2
+    assert first["archive_counts"]["unverified"] == 2
+    assert first["held"] == [3] and first["retry_holds"] == [4]
+    second = watch.inspect_rows(db_session, first)
+    db_session.commit()
+    assert second["held"] == [4] and second["batch"] == 0 and not second["exhausted"]
+    third = watch.inspect_rows(db_session, second)
+    assert third["exhausted"] and third["scanned"] == 5005
+    assert watch.inspect_rows(db_session, third)["batch"] == 0
+    assert "reading_check" not in (db_session.get(NewsArticle, 5).engagement or {})
+    assert len(third["quality"]["trend"]) == 3
+    assert third["quality"]["trend"][0]["seen"] == 1
+
+
+def test_source_quality_counts_current_cache_and_native_dispatch_separately():
+    from app.services.news import reading_watch as watch
+
+    rows = [
+        fixture_row("global_tmtpost", i, TEXT, f"https://www.tmtpost.com/{i}.html")
+        for i in range(1, 5)
+    ]
+    for row in rows:
+        row.language = "en"
+        row.translated_zh = "译文"
+        row.translation_generated_at = STAMP
+        acceptance.stamp(row, "ingest")
+    rows[1].full_content_fetched_at = datetime(2027, 1, 1, tzinfo=UTC)
+    rows[2].full_content += "changed"
+    rows[3].duplicate_of = 1
+    wire = fixture_row("cls", 7, None, "https://www.cls.cn/detail/7")
+    wire.title = "财联社12月24日电，今日第一艘船舶下水。"
+    wire.engagement = {"extra": {"cls_type": -1, "cls_payload": "title"}}
+    acceptance.stamp(wire, "ingest")
+    quality = watch._metrics([*rows, wire], {}, "now")
+    assert quality["trend"][0] == {
+        "at": "now",
+        "seen": 4,
+        "articles": 2,
+        "leads": 1,
+        "briefs": 1,
+        "foreign": 2,
+        "translated": 1,
+    }
+    assert not watch.source_backlog.snapshot([wire], {}, "now")["backlog"]
+    for _ in range(10):
+        quality = watch._metrics([wire], {"quality": quality}, "after")
+    assert len(quality["trend"]) == 6
+    assert quality["sources"][0]["prior"]["briefs"] == 1
+    assert "prior" not in quality["sources"][0]["prior"]
+
+
+def test_verified_publisher_flash_is_readable_without_research_admission(db_session):
+    from sqlalchemy import select
+
+    from app.api.v1.news import _page_items
+    from app.services.news import reading_evidence, source_backlog
+    from app.tests.news.test_publisher_sections import FLASH, JIEMIAN, article, fetch
+
+    row = article("jiemian")
+    fetch(db_session, row, JIEMIAN, FLASH)
+    assert reading_evidence.reason(row) == "publisher_flash"
+    assert _article_to_dict(row)["evidence_status"] == "flash"
+    assert _page_items(db_session, [row], True)[0]["evidence_status"] == "flash"
+    assert not source_backlog.snapshot([row], {}, "now")["backlog"]
+    assert not db_session.scalar(
+        select(NewsArticle.id).where(reading_evidence.eligible(NewsArticle))
+    )
+    row.full_content += "改动"
+    assert _article_to_dict(row)["evidence_status"] == "lead_only"

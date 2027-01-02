@@ -308,9 +308,27 @@ export interface NewsWorkerStatus {
   articles_24h: number;
 }
 
+export interface ReadingCounts {
+  seen: number;
+  articles: number;
+  briefs: number;
+  leads: number;
+  foreign: number;
+  translated: number;
+}
+
 /** Full response shape of /news/health. */
 export interface NewsHealthResponse {
   reading_review?: {
+    archive_counts?: Record<string, number>;
+    batch?: number;
+    exhausted?: boolean;
+    quality?: {
+      trend: Array<ReadingCounts & { at: string }>;
+      sources: Array<ReadingCounts & {
+        source: string; prior: ReadingCounts | null; reason: string | null; reason_count: number;
+      }>;
+    };
     backlog?: Array<{source:string; reason:string; count:number; sample_id:number | null; action:string;
       first_seen:string; last_seen:string}>;
     at:string; scanned:number; sample:number; counts:Record<string,number>;

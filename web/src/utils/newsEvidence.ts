@@ -17,6 +17,7 @@ const reasons = new Map(Object.entries({
   storage_clipped: '收录文本可能被截断',
   duplicate: '近似转载，不能重复计证',
   shorter_teaser: '仅取得部分内容',
+  access_uncertain: '原站访问范围待核',
   origin_denied: '原站限制访问',
   origin_empty: '原站返回空内容',
   origin_http_error: '原站响应异常',

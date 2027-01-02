@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -54,17 +55,37 @@ def _matches(row, ref):
     )
 
 
+def _fair_refs(sources, limit=256):
+    """Check conflicts globally, then rotate across categories and topics at each depth."""
+    refs = {}
+    groups = defaultdict(deque)
+    for src in sources:
+        group = groups[src.get("category")]
+        for ref in src["refs"]:
+            if refs.setdefault(ref["id"], ref) != ref:
+                refs[ref["id"]] = None
+        if src["refs"]:
+            group.append(deque(src["refs"]))
+    queue = deque(group for group in groups.values() if group)
+    selected = {}
+    while queue and len(selected) < limit:
+        group = queue.popleft()
+        topic = group.popleft()
+        key = topic.popleft()["id"]
+        if refs[key] is not None:
+            selected[key] = refs[key]
+        if topic:
+            group.append(topic)
+        if group:
+            queue.append(group)
+    return selected
+
+
 def documents(db, sources, *, reasons=None):
     """One bounded lookup, no downloads, translations, summaries or raw HTML."""
     if os.getenv("FORUM_STORED_TEXT", "1") != "1":
         return {}
-    refs = {}
-    for src in sources:
-        for ref in src["refs"]:
-            # Never join two versions of an article across candidate threads.
-            if refs.setdefault(ref["id"], ref) != ref:
-                refs[ref["id"]] = None
-    refs = {k: v for k, v in refs.items() if v is not None}
+    refs = _fair_refs(sources)
     if not refs:
         return {}
     a = NewsArticle
@@ -82,7 +103,7 @@ def documents(db, sources, *, reasons=None):
             a.duplicate_of,
             func.substr(a.body, 1, MAX_ARTICLE + 1).label("body"),
         ).where(
-            a.id.in_(list(refs)[:100]),
+            a.id.in_(list(refs)),
             func.length(a.full_content).between(1, MAX_ARTICLE),
         )
     )

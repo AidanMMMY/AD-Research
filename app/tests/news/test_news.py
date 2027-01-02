@@ -645,6 +645,7 @@ class TestNewsApi:
             "cn_nea",
             "cn_cas_yx",
             "cn_cas_office",
+            "cn_tj_gov",
             "cn_zyshgzb",
             "cninfo",
             "sina_finance",

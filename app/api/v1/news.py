@@ -207,7 +207,7 @@ def _iso_utc(value: datetime | None) -> str | None:
 def _article_to_dict(
     article: NewsArticle,
     symbols: list[str] | list[dict[str, Any]] | None = None,
-    *, compact: bool = False, checked: bool | None = None, wire_line: bool = False,
+    *, compact: bool = False, checked: bool | None = None, wire_line: bool = False, publisher_flash: bool = False,
 ) -> dict:
     """Render a :class:`NewsArticle` row as a JSON-safe dict.
 
@@ -250,6 +250,9 @@ def _article_to_dict(
     wire_line = wire_line if compact else quality == "wire_line" and article.duplicate_of is None
     if wire_line:
         quality = "wire_line"
+    publisher_flash = publisher_flash if compact else why == "publisher_flash"
+    if publisher_flash:
+        quality = "flash"
     invalid = quality in HELD or quality in ("title_echo", "truncated", "ranking_tail")
     engagement = {k: v for k, v in meta.items() if k not in BINDINGS}
     if isinstance(engagement,dict) and "reading_check" in engagement:
@@ -305,8 +308,8 @@ def _article_to_dict(
         "duplicate_of":article.duplicate_of,
         "engagement": engagement,
         "content_quality": quality,
-        "evidence_status": "flash" if wire_line else "lead_only" if not valid else ("flash" if check["result"] == "flash" else "article"),
-        "evidence_reason": None if wire_line else why,
+        "evidence_status": "flash" if wire_line or publisher_flash else "lead_only" if not valid else ("flash" if check["result"] == "flash" else "article"),
+        "evidence_reason": None if wire_line or publisher_flash else why,
         "sentiment_score": article.sentiment_score if has_rating else None,
         "sentiment_label": article.sentiment_label if has_rating else None,
         "symbols": normalized_symbols,
@@ -388,7 +391,13 @@ def _page_items(db, rows, compact):
 
     wires = [r.id for r in rows if r.source == "cls"] if compact else []
     singles = matching_ids(db, NewsArticle, NewsArticle.id.in_(wires)) if wires else set()
+    candidates = [r.id for r in rows if r.source == "jiemian" and receipt(r).get("result") == "flash"] if compact else []
+    flashes = {
+        r.id for r in db.scalars(select(NewsArticle).where(NewsArticle.id.in_(candidates)))
+        if reason(r) == "publisher_flash"
+    } if candidates else set()
     return [_article_to_dict(r, links.get(r.id, []), compact=compact, wire_line=r.id in singles,
+                             publisher_flash=r.id in flashes,
                              checked=r.id in good if compact else None) for r in rows]
 
 
@@ -1242,6 +1251,7 @@ _NEWS_SOURCES: list[str] = [
     "cn_nea",
     "cn_cas_yx",
     "cn_cas_office",
+    "cn_tj_gov",
     "cn_zyshgzb",
     "cninfo",
     "sina_finance",
@@ -1370,7 +1380,7 @@ def news_health(
         from app.services.news.reading_watch import last
 
         if recent := last(db):
-            reading_review = {k:recent.get(k) for k in ("at","scanned","sample","counts","last_suggestion")}
+            reading_review = {k:recent.get(k) for k in ("at","scanned","sample","counts","last_suggestion","quality","archive_counts","batch","exhausted")}
             reading_review["backlog"] = recent.get("backlog", []) + recent.get("feed_backlog", [])
             reading_review["held"] = len(recent.get("held",[]))
             reading_review["affected"] = len(recent.get("affected",[]))
