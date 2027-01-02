@@ -132,7 +132,12 @@ def split(text):
             line = line[end:].strip()
             sep = " "
         parts.append((sep, line))
-    if len(parts) > _MAX_PARTS or any(v and not re.search(r"[^\W\d_]", v) for _, v in parts):
+    # Empty lines are separators, not model inputs. Retain their original
+    # indices for checkpoint compatibility and exact paragraph reconstruction.
+    segments = [value for _, value in parts if value]
+    if not 1 <= len(segments) <= _MAX_PARTS or any(
+        not re.search(r"[^\W\d_]", value) for value in segments
+    ):
         return []
     return parts
 

@@ -221,3 +221,37 @@ def test_unusable_envelope_or_many_rejections_do_not_shorten_hold(db_session, en
     assert sum(v for k, v in result.items() if k.startswith("long_veto_")) == 3
     assert not result["long_quick_hold"]
     assert cache.ttl(bt.PREFIX + "1") > 21590
+
+
+def test_blank_lines_are_layout_not_translation_keys(db_session, env):
+    _, dispatch = env
+    row = long_story(1)
+    row.full_content = row.full_content.replace("\n", "\n" * 5)
+    stamp(row, "fetch")
+    db_session.add(row)
+    db_session.commit()
+    seen = []
+
+    def translate(prompt, **kw):
+        seen.extend(json.loads(prompt))
+        return reply(prompt, **kw)
+
+    first = dispatch(NOW, translate)
+    assert first["long_checkpoint"] == 1
+    assert db_session.get(bt.N, 1).translated_zh is None
+    final = dispatch(OFFSET, translate)
+    assert final["long_resumed"] == final["long_saved"] == 1
+    db_session.expire_all()
+    result = db_session.get(bt.N, 1).translated_zh
+    assert len(result.split("\n" * 5)) == result.count("产出") == 15
+    assert result.count("\n") == 70
+    assert seen == [f"b1p{i * 5}" for i in range(15)]
+
+
+def test_split_limits_still_apply_to_real_content():
+    raw = "\n\n".join(["Copper rose +3%."] * 64)
+    parts = lf.split(raw)
+    assert "".join(sep + value for sep, value in parts) == raw
+    assert not lf.split(raw + "\n\nGold fell.")
+    assert not lf.split(raw.replace("Copper rose +3%.", "3.2", 1))
+    assert not lf.split("\n" * 70)

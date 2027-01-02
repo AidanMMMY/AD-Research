@@ -71,14 +71,35 @@ _CN_PERIOD = re.compile(
 )
 
 
+# A month with no day/year needs its own evidence. Restrict the first
+# supported forms to temporal prepositions and an explicit phrase boundary.
+_FR_WINDOW = re.compile(
+    _PATTERNS["fr"].pattern
+    + rf"|\b(?P<timing>en|fin) (?P<month_only>{'|'.join(_FR)})(?=[,;:!?]|\.(?!\d)|$)",
+    re.I,
+)
+_CN_NAMES = {m: i for i, m in enumerate("一 二 三 四 五 六 七 八 九 十 十一 十二".split(), 1)}
+_CN_WINDOW = re.compile(
+    _CN.pattern
+    + r"|(?<![\d零〇一二三四五六七八九十百千万亿第每上次去今明年.,+−$€£¥/–—-])"
+    + rf"(?P<month_only>0?[1-9]|1[0-2]|{'|'.join(_CN_NAMES)})月(?P<timing>底|末)?"
+    + r"(?!\s*[\d零〇一二三四五六七八九十日号初中上下底末至到—–/.-])"
+)
+
+
 def _patterns(lang, periods):
     if lang == "en" and periods:
         return _EN_PERIOD, _CN_PERIOD
+    if lang == "fr" and periods:
+        return _FR_WINDOW, _CN_WINDOW
     return _PATTERNS.get(lang), _CN
 
 
 def _rendered(match):
     fields = match.groupdict()
+    if month := fields.get("month_only"):
+        number = _CN_NAMES[month] if month in _CN_NAMES else int(month)
+        return None, number, "end" if fields["timing"] else None
     if fields.get("period_year"):
         return int(fields["period_year"]), int(fields["period_month"]), None
     return tuple(int(fields[k]) if fields[k] else None for k in ("y", "m", "d"))
@@ -91,6 +112,8 @@ _UNCERTAIN = re.compile(r"去年|本年|今年|明年|次年|上年|翌年|前�
 
 def _named(match, lang):
     g = match.groupdict()
+    if month := g.get("month_only"):
+        return None, _FR[month.lower()], "end" if g["timing"].lower() == "fin" else None
     if g.get("period_year"):
         return int(g["period_year"]), _EN[g["period_month"].lower()], None
     month = (g.get("m") or g["m2"]).lower().rstrip(".")
@@ -117,8 +140,11 @@ def calendar_conflict(src, candidate, lang, *, periods=False):
             return original != [_named(m, lang) for m in source_pattern.finditer(candidate)]
         except ValueError:
             return True
-    if periods and len(_NUMBER.findall(candidate)) != len(_NUMBER.findall(src)) + len(original):
-        # Each rendered named month adds one number. A matching bag can
+    extra = len(original)
+    if chinese is _CN_WINDOW:
+        extra -= sum(m["month_only"] in _CN_NAMES for m in chinese.finditer(candidate))
+    if periods and len(_NUMBER.findall(candidate)) != len(_NUMBER.findall(src)) + extra:
+        # Each numerically rendered month adds one number. A matching bag can
         # otherwise conceal a missing amount consumed as a month number.
         return True
     return original != rendered
