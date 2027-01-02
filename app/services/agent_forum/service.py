@@ -205,7 +205,7 @@ def board(db, user, page=1, focus=None):
                     len(topic["posts"]),
                     topic["id"],
                     topic["version"] + 1,
-                    dual=dual_panel(groups[topic["id"]]),
+                    panel=panel_for(groups[topic["id"]]),
                 )
         day, count, started = totals(db)
         options = candidates_for(user, db)
@@ -268,6 +268,10 @@ def glm_pressure(db):
 
 
 def scheduled_panel(db, started):
+    # GLM is restricted to headlines. Commit the existing pair of body-capable
+    # workflows at admission, never switch providers after an attempted seat.
+    if material.required():
+        return "verified_body"
     if scheduled_dual(started):
         return "rotation"
     if glm_pressure(db) and protocol.public_tools.glm_gate().get("state") in (None, "cooldown"):
@@ -275,27 +279,34 @@ def scheduled_panel(db, started):
     return None
 
 
-def dual_panel(entries):
-    return bool(entries and entries[0].kind == "opened" and entries[0].data.get("panel") == "dual")
+def panel_for(entries):
+    if not entries or entries[0].kind != "opened":
+        return "standard"
+    opening = entries[0].data
+    if opening.get("panel") != "dual":
+        return "standard"
+    return "verified_body" if opening.get("panel_reason") == "verified_body" else "dual"
 
 
-def needs_glm(index, key, seq, *, dual=False):
+def needs_glm(index, key, seq, *, panel="standard"):
+    if panel == "verified_body":
+        return False
     # The first two seats are inseparable at admission: don't spend the
     # opener if its blind second voice is known to be blocked.
     if index <= 1:
-        return not dual
+        return panel == "standard"
     return protocol.speaker(index, [key, seq])[0] == "跨界观察员"
 
 
-def _gate(index, key, seq, *, dual=False):
+def _gate(index, key, seq, *, panel="standard"):
     gate = trial.state()
-    if not gate and needs_glm(index, key, seq, dual=dual):
+    if not gate and needs_glm(index, key, seq, panel=panel):
         return "GLM", protocol.public_tools.glm_gate()
     return "MiniMax", gate
 
 
-def check_gate(index, key, seq, *, dual=False):
-    name, gate = _gate(index, key, seq, dual=dual)
+def check_gate(index, key, seq, *, panel="standard"):
+    name, gate = _gate(index, key, seq, panel=panel)
     if not gate:
         return
     wait = gate.get("retry_after")
@@ -339,7 +350,8 @@ def command(db, user, key, action, version, via="web"):
             raise HTTPException(409, "选题已更新，请重新选择")
         reason = scheduled_panel(db, started) if via == "scheduler" else None
         dual = reason is not None
-        check_gate(0, key, 1, dual=dual)
+        panel = "dual" if dual else "standard"
+        check_gate(0, key, 1, panel=panel)
         docs = material.documents(db, [source])
         reading = material.pin(source, docs)
         if material.required() and not material.current(source,reading,docs):
@@ -355,7 +367,7 @@ def command(db, user, key, action, version, via="web"):
                 "source_hash": protocol.fingerprint(source),
                 "reading": reading,
                 "protocol": protocol.VERSION,
-                "panel": "dual" if dual else "standard",
+                "panel": panel,
                 "panel_reason": reason or "standard",
             },
             day,
@@ -363,7 +375,7 @@ def command(db, user, key, action, version, via="web"):
     else:
         entries = ledger(db, t)
         index = len(posts(entries))
-        if material.required() and not material.current(
+        if (material.required() or panel_for(entries) == "verified_body") and not material.current(
             t.source, entries[0].data.get("reading"), material.documents(db,[t.source])
         ):
             raise HTTPException(409,"原始材料未通过当前正文核验，已暂停续帖")
@@ -372,7 +384,7 @@ def command(db, user, key, action, version, via="web"):
                 raise HTTPException(409, "当前讨论无法追加回复")
         elif t.shared or index >= len(protocol.ROLES):
             raise HTTPException(409, "本轮已结束")
-        check_gate(index, key, t.version + 1, dual=dual_panel(entries))
+        check_gate(index, key, t.version + 1, panel=panel_for(entries))
         append(db, t, "reply" if action == "reply" else "resumed", {"via": via})
     t.active = 1
     seq = t.version
@@ -403,21 +415,26 @@ def _turn(key, seq):
         source = t.source
         seat = protocol.speaker(len(previous), [key, seq])
         role, kind, _ = seat
+        panel = panel_for(entries)
+        strict = material.required() or panel == "verified_body"
+        free = protocol.public_tools.glm_enabled() and len(previous) > 0 and needs_glm(
+            len(previous), key, seq, panel=panel
+        )
         choices = []
         snapshots = []
         if automatic and len(previous) >= len(protocol.ROLES):
             from app.services.agent_forum.automation import eligible
 
-            for candidate, history in eligible(db, owner):
+            for candidate, history, target_panel in eligible(db, owner, with_panel=True):
+                # A legacy headlines-only guest cannot be redirected into a
+                # discussion advertised as requiring primary text.
+                if target_panel == "verified_body" and (free or not strict):
+                    continue
                 if candidate.id != key:
                     snapshots.append((candidate.id, candidate.version))
                     choices.append((candidate.source, history))
                 if len(choices) >= 2:
                     break
-        dual = dual_panel(entries)
-        free = protocol.public_tools.glm_enabled() and (
-            (len(previous) == 1 and not dual) or role == "跨界观察员"
-        )
         identity, seat = assign(source, previous, seat, choices)
         role = seat[0] if identity else previous[0].get("role", role)
         meta = {
@@ -448,7 +465,7 @@ def _turn(key, seq):
             return None
         # Recheck on every seat after the preceding HTTP request. A local
         # pause does not consume an attempt or expose the unfinished round.
-        gate_name, gate = _gate(len(previous), key, seq, dual=dual)
+        gate_name, gate = _gate(len(previous), key, seq, panel=panel)
         if gate:
             t.active = None
             append(
@@ -465,7 +482,7 @@ def _turn(key, seq):
             )
             commit(db)
             return None
-        if material.required():
+        if strict:
             frozen = entries[0].data.get("reading")
             approved = material.documents(db,[source,*(s for s,_ in choices)])
             if not material.current(source,frozen,approved):
@@ -486,14 +503,19 @@ def _turn(key, seq):
                     )
                 }
             if pin or any(other_pins.values()):
-                docs = approved if material.required() else material.documents(db, [source, *(s for s, _ in choices)])
+                docs = approved if strict else material.documents(db, [source, *(s for s, _ in choices)])
                 source, remaining = material.packet(source, pin, docs, material.MAX_CHARS)
+                if strict and not all(ref.get("_text") for ref in source["refs"]):
+                    t.active = None
+                    append(db, t, "material_invalid", {"turn": len(previous) + 1})
+                    commit(db)
+                    return None
                 for i, (other, history) in enumerate(choices):
                     other, remaining = material.packet(
                         other, other_pins.get(snapshots[i][0]), docs, remaining
                     )
                     choices[i] = (other, history)
-                if material.required():
+                if strict:
                     keep = [i for i,(other,_) in enumerate(choices)
                             if all(r.get("_text") for r in other["refs"])]
                     choices = [choices[i] for i in keep]

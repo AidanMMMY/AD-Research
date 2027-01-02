@@ -2977,6 +2977,7 @@ def init_scheduler():
             ("cn_cas_yx", 17, "中国科学院院所动态"),
             ("cn_cas_office", 27, "中国科学院办公厅原文"),
             ("cn_tj_gov", 37, "天津政务网部门与各区动态"),
+            ("uk_gov_news", 47, "英国政府新闻稿原文核对"),
             ("cn_zyshgzb", 41, "中央社会工作部原文"),
         ):
             scheduler.add_job(

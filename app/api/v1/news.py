@@ -1252,6 +1252,7 @@ _NEWS_SOURCES: list[str] = [
     "cn_cas_yx",
     "cn_cas_office",
     "cn_tj_gov",
+    "uk_gov_news",
     "cn_zyshgzb",
     "cninfo",
     "sina_finance",

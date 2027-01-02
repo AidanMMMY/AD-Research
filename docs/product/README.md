@@ -1,5 +1,7 @@
 # AlloyResearch 产品建设知识库
 
+[1 月 2 日 · 全文快讯、长文续译与圆桌正文核验](20270102-news-continuation.md) · [英国政府新闻稿](20270102-govuk-press.md)
+
 [1 月 2 日 · 正文、圆桌、长文翻译与治理验收](20270102-news-governance.md) · [天津、邮政局及三站核查](20270102-press-regional.md)
 
 [1 月 2 日 · 炎黄春秋原刊、篇目与页码核验](20270102-yanhuang.md) · [全国稿源解析回放与正文验收](20270102-press-fulltext.md) · [重点稿源扩容与第二批验收](20270102-press-next.md)

@@ -301,6 +301,7 @@ export const SOURCE_LABELS: Record<string, { emoji: string; label: string }> = {
   wallstreetcn: { emoji: '📈', label: '华尔街见闻' },
   chinanews_finance: { emoji: '📰', label: '中新网财经' },
   cn_cas_yx: { emoji: '📰', label: '中国科学院 · 院所动态' },
+  uk_gov_news: { emoji: '📰', label: '英国政府 · GOV.UK 新闻稿' },
   cn_tj_gov: { emoji: '📰', label: '天津政务网 · 部门与各区动态' },
   cn_cas_office: { emoji: '📰', label: '中国科学院 · 办公厅' },
   cn_zyshgzb: { emoji: '📰', label: '中央社会工作部' },

@@ -100,7 +100,7 @@ class DirectoryReader(PublicReader):
         require(
             u.scheme == "https"
             and u.netloc == self.host
-            and HOST.fullmatch(u.netloc)
+            and (HOST.fullmatch(u.netloc) or u.netloc == "www.gov.uk")
             and PATH.fullmatch(u.path)
             and not u.query
             and not u.fragment,

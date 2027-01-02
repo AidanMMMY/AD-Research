@@ -3,7 +3,7 @@
 import re
 from datetime import date
 
-from app.services.news.translation_numbers import _BRACKET, literal_conflict, strict_match
+from app.services.news.translation_numbers import _BRACKET, _NUMBER, literal_conflict, strict_match
 
 _MONTHS = (
     "january february march april may june july august september october november december".split()
@@ -38,6 +38,52 @@ _PATTERNS = {
 _CN = re.compile(
     rf"(?<![0-9.,+−$€£¥/–—-])(?:(?P<y>{_YEAR})年)?(?P<m>0?[1-9]|1[0-2])月(?P<d>{_DAY})[日号]"
 )
+# Only explicit month/year expressions with temporal context. "May"
+# alone may be a name or a verb and cannot license a numeric month.
+_EN_PERIOD = re.compile(
+    _PATTERNS["en"].pattern
+    + r"|(?:"
+    + "|".join(
+        rf"(?<=\b{p} )"
+        for p in (
+            "since",
+            "by",
+            "from",
+            "in",
+            "during",
+            "until",
+            "through",
+            "after",
+            "before",
+            "of",
+        )
+    )
+    + r")(?P<period_month>(?-i:"
+    + "|".join(m.capitalize() for m in _MONTHS)
+    + rf")) +(?P<period_year>{_YEAR})"
+    + _END,
+    re.I,
+)
+_CN_PERIOD = re.compile(
+    _CN.pattern
+    + rf"|(?<![0-9.,+−$€£¥/–—-])(?P<period_year>{_YEAR})年(?P<period_month>0?[1-9]|1[0-2])月"
+    + r"(?![0-9零〇一二三四五六七八九十日号]|[ \t]+[0-9])"
+)
+
+
+def _patterns(lang, periods):
+    if lang == "en" and periods:
+        return _EN_PERIOD, _CN_PERIOD
+    return _PATTERNS.get(lang), _CN
+
+
+def _rendered(match):
+    fields = match.groupdict()
+    if fields.get("period_year"):
+        return int(fields["period_year"]), int(fields["period_month"]), None
+    return tuple(int(fields[k]) if fields[k] else None for k in ("y", "m", "d"))
+
+
 _BRACKETS = re.compile("[⟦⟧]")
 # A year omitted on either side remains unknown. Do not silently borrow the current year.
 _UNCERTAIN = re.compile(r"去年|本年|今年|明年|次年|上年|翌年|前年|后年|去年同期")
@@ -45,6 +91,8 @@ _UNCERTAIN = re.compile(r"去年|本年|今年|明年|次年|上年|翌年|前�
 
 def _named(match, lang):
     g = match.groupdict()
+    if g.get("period_year"):
+        return int(g["period_year"]), _EN[g["period_month"].lower()], None
     month = (g.get("m") or g["m2"]).lower().rstrip(".")
     day = int((g.get("d") or g["d2"]).removesuffix("er"))
     year = int(g["y"]) if g["y"] else None
@@ -53,29 +101,35 @@ def _named(match, lang):
     return year, month, day
 
 
-def calendar_conflict(src, candidate, lang):
+def calendar_conflict(src, candidate, lang, *, periods=False):
     """Equal digit bags can hide two dates collapsed into one, or a swapped month."""
-    if lang not in _PATTERNS or not _PATTERNS[lang].search(src):
+    source_pattern, chinese = _patterns(lang, periods)
+    if source_pattern is None or not source_pattern.search(src):
         return False
     try:
-        original = [_named(m, lang) for m in _PATTERNS[lang].finditer(src)]
+        original = [_named(m, lang) for m in source_pattern.finditer(src)]
     except ValueError:
         return True
-    rendered = [tuple(int(v) if v else None for v in m.groups()) for m in _CN.finditer(candidate)]
+    rendered = [_rendered(m) for m in chinese.finditer(candidate)]
     if not rendered:
         # Preserve a verbatim source date, but never count a bare day as a month.
         try:
-            return original != [_named(m, lang) for m in _PATTERNS[lang].finditer(candidate)]
+            return original != [_named(m, lang) for m in source_pattern.finditer(candidate)]
         except ValueError:
             return True
+    if periods and len(_NUMBER.findall(candidate)) != len(_NUMBER.findall(src)) + len(original):
+        # Each rendered named month adds one number. A matching bag can
+        # otherwise conceal a missing amount consumed as a month number.
+        return True
     return original != rendered
 
 
-def calendar_proof(src, answer, lang, reject):
+def calendar_proof(src, answer, lang, reject, *, periods=False):
     """Require one-to-one dates and unchanged intervening quantities within each paragraph."""
-    if lang not in _PATTERNS or not isinstance(answer, str) or _BRACKETS.search(src):
+    source_pattern, chinese = _patterns(lang, periods)
+    if source_pattern is None or not isinstance(answer, str) or _BRACKETS.search(src):
         return None
-    if len(answer) > max(200, 4 * len(src)) or not _PATTERNS[lang].search(src):
+    if len(answer) > max(200, 4 * len(src)) or not source_pattern.search(src):
         return None
     clean = _BRACKET.sub(r"\1", answer).strip()
     if _BRACKETS.search(clean) or _UNCERTAIN.search(clean):
@@ -88,11 +142,11 @@ def calendar_proof(src, answer, lang, reject):
         return None
     canonical = []
     for a, b in zip(lines, translations, strict=True):
-        left, right = list(_PATTERNS[lang].finditer(a)), list(_CN.finditer(b))
+        left, right = list(source_pattern.finditer(a)), list(chinese.finditer(b))
         if len(left) != len(right):
             return None
-        if re.search(r"[a-zA-ZÀ-ÿ]{2}", _PATTERNS[lang].sub("", a)) and not re.search(
-            r"[\u3400-\u9fff]", _CN.sub("", b)
+        if re.search(r"[a-zA-ZÀ-ÿ]{2}", source_pattern.sub("", a)) and not re.search(
+            r"[\u3400-\u9fff]", chinese.sub("", b)
         ):
             return None
         # Compare the surrounding numbers separately so a date cannot absorb a second value.
@@ -103,7 +157,7 @@ def calendar_proof(src, answer, lang, reject):
                 stamp = _named(x, lang)
             except ValueError:
                 return None
-            if stamp != tuple(int(v) if v else None for v in y.groups()):
+            if stamp != _rendered(y):
                 return None
             gap, translated = a[i : x.start()], b[j : y.start()]
             if not strict_match(gap, translated, lang) or literal_conflict(gap, translated):

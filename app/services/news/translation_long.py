@@ -33,10 +33,20 @@ def enabled():
     return os.getenv("NEWS_TRANSLATION_LONG", "1") == "1"
 
 
+def _tick(now):
+    return now.toordinal() * 1440 + now.hour * 60 + now.minute
+
+
 def slot(now):
     # ~6 slots/hour, rotating through the language lanes. Do not take a
     # body-first minute. Titles keep their usual key count and go first.
-    return now.minute % 3 != 0 and (now.toordinal() * 1440 + now.hour * 60 + now.minute) % 7 == 0
+    return now.minute % 3 != 0 and _tick(now) % 7 == 0
+
+
+def continuation(now):
+    # An offset minute can take an existing checkpoint, never start a new
+    # article. Preserve the every-third-minute priority body and all titles.
+    return now.minute % 3 != 0 and _tick(now) % 7 == 3
 
 
 def _epoch(now):
@@ -44,7 +54,7 @@ def _epoch(now):
 
 
 def active(state, now):
-    ids = state.zrangebyscore(_INDEX, _epoch(now) + 1, "+inf", start=0, num=80)
+    ids = state.zrangebyscore(_INDEX, _epoch(now) + 1, "+inf", start=0, num=160)
     if not isinstance(ids, (tuple, list)):
         return []
     return [int(i) for i in ids if isinstance(i, str) and re.fullmatch(r"[0-9]{1,18}", i)]
@@ -68,14 +78,25 @@ def candidates(db, now, resume):
     if resume:
         rows = {r.id: r for r in db.execute(query.where(N.id.in_(resume)))}
         pending = {i: rows[i] for i in resume if i in rows}
+    if not slot(now):
+        return pending
     # Leave time to finish a new article within the 24h window.
     fresh = query.where(N.published_at >= now - timedelta(hours=22))
+    if resume:
+        fresh = fresh.where(N.id.notin_(resume))
     if (now.hour * 60 + now.minute) % 2:
         fresh = fresh.order_by(N.published_at, N.id)
     else:
         fresh = fresh.order_by(N.published_at.desc(), N.id.desc())
-    pending.update((r.id, r) for r in db.execute(fresh.limit(24)))
-    return pending
+    # Keep a moving slice so a run of restricted or unsplittable articles
+    # at either edge cannot block the entire day's middle.
+    upper = now - timedelta(hours=(_tick(now) // 7) % 22)
+    rotating = fresh.where(N.published_at.between(upper - timedelta(hours=1), upper))
+    new_rows = [*db.execute(rotating.limit(12)), *db.execute(fresh.limit(12))]
+    fresh = {r.id: r for r in new_rows}
+    # Half of base slots prefer untouched articles even with many resumes.
+    # The others and all offset slots prefer the least recently advanced.
+    return fresh | pending if (_tick(now) // 7) % 3 == 2 else pending | fresh
 
 
 def _fingerprint(row):
@@ -131,6 +152,7 @@ class Plan:
     rejected_part: tuple | None = None
     missing: bool = False
     complete: bool = False
+    issues: list = field(default_factory=list)
 
     @property
     def key(self):
@@ -144,7 +166,7 @@ class Plan:
         if reason and not (
             reason == "numbers"
             and self.calendar_allowed
-            and calendar_proof(original, value, self.lang, reject)
+            and calendar_proof(original, value, self.lang, reject, periods=True)
         ):
             return reason
         if len(value.splitlines()) != 1 or (
@@ -153,7 +175,7 @@ class Plan:
             return "length"
         if re.search(r"[⟦⟧\x00\ud800-\udfff]", value):
             return "markup"
-        if calendar_conflict(original, value, self.lang):
+        if calendar_conflict(original, value, self.lang, periods=True):
             return "numbers"
         return None
 
@@ -184,10 +206,11 @@ class Plan:
             capacity -= cost
         return bool(self.sent)
 
-    def collect(self, decoded, protected, unprotect, reject, stats):
+    def collect(self, decoded, protected, unprotect, reject, stats, numbers):
         for key, raw in self.sent.items():
             if key not in decoded:
                 stats["long_parts_missing"] += 1
+                self.issues.append("missing")
                 self.missing = True
                 continue
             value = decoded.pop(key)
@@ -201,6 +224,22 @@ class Plan:
             )
             if reason:
                 stats["long_parts_rejected"] += 1
+                # Existing first-error counters count a logical body only once.
+                # Separate fragment counters retain every veto, never the text.
+                if reason != "numbers":
+                    cause = "other"
+                elif clean is None:
+                    cause = "wrapper"
+                elif calendar_conflict(raw, clean, self.lang, periods=True):
+                    cause = "calendar"
+                else:
+                    left, right = numbers(raw), numbers(clean)
+                    if len(left) != len(right):
+                        cause = "added" if len(left) < len(right) else "missing"
+                    else:
+                        cause = "literal" if left == right else "changed"
+                stats["long_veto_" + cause] += 1
+                self.issues.append(reason)
                 if not self.failure or reason == "numbers":
                     self.failure = reason
                     self.rejected_part = (raw, clean)
@@ -219,6 +258,16 @@ class Plan:
             merged.append(value)
         self.complete = True
         decoded[self.key] = "".join(merged)
+
+    def allow_quick_resume(self, state):
+        # One short local hold per article version, never clear any existing
+        # row/provider pause. An invalid envelope is not a partial translation.
+        return (
+            len(self.good) >= 4
+            and 1 <= len(self.issues) <= 2
+            and set(self.issues) <= {"numbers", "missing"}
+            and state.set(_PREFIX + f"retried:{self.row_id}:{self.version}", "1", nx=True, ex=86400)
+        )
 
     def save(self, state, now):
         # Only per-segment passes. Never cache the original, failed responses,
@@ -241,7 +290,20 @@ class Plan:
             pipe.execute()
 
 
-def pick(db, state, ids, locks, redis_lock, decode, reject, used, keys, recovery_enabled):
+def pick(
+    db,
+    state,
+    ids,
+    locks,
+    redis_lock,
+    decode,
+    reject,
+    used,
+    keys,
+    recovery_enabled,
+    *,
+    resume_only=False,
+):
     if used >= 3600 or not ids:
         return None
     rows = {
@@ -273,8 +335,11 @@ def pick(db, state, ids, locks, redis_lock, decode, reject, used, keys, recovery
         plan = Plan(
             i, _fingerprint(row), lang, row.full_content.strip(), original, parts, calendar_allowed
         )
-        if plan.prepare(
-            state, reject, min(2800, 3600 - used), min(keys, 12)
-        ) and locks.enter_context(redis_lock(f"news_translate:{i}", expire_seconds=150)):
+        if not plan.prepare(state, reject, min(2800, 3600 - used), min(keys, 12)):
+            continue
+        if resume_only and not plan.good:
+            # A changed version or expired payload must await normal admission.
+            continue
+        if locks.enter_context(redis_lock(f"news_translate:{i}", expire_seconds=150)):
             return plan
     return None

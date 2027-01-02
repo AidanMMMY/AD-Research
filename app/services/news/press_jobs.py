@@ -202,7 +202,7 @@ def poll_intake():
 
 def poll_institution(source):
     """Only explicitly reviewed institutional channels, outside directory sampling."""
-    from app.services.news.sources import institutional
+    from app.services.news.sources import institutional, uk_gov
 
     name, _ = institutional.SITES[source]
     channels = [key for key, (site, _) in institutional.SITES.items() if site == name]
@@ -234,10 +234,13 @@ def poll_institution(source):
                     )
                 )
 
-        front = press_queue.targets()[name][0]
+        front = uk_gov.FEED if source == uk_gov.SOURCE else press_queue.targets()[name][0]
         rows, stats = institutional.collect(
             source, press_queue.DirectoryReader(front, get_redis_client()), known, now, deferred
         )
+        if rows and source == uk_gov.SOURCE:
+            with SessionLocal() as db:
+                rows = uk_gov.without_repeats(db, rows, stats)
         outcomes = {}
         written = _write_to_db(rows, outcomes=outcomes)
         stats["outcomes"] = outcomes.get(source, {})

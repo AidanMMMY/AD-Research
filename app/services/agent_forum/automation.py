@@ -84,7 +84,7 @@ def _ready_for_new_reply(items):
     return False
 
 
-def eligible(db, user):
+def eligible(db, user, *, with_panel=False):
     """Only the owner's published public-reference threads can enter the shortlist."""
     rows = db.scalars(
         select(service.Topic)
@@ -104,7 +104,8 @@ def eligible(db, user):
             continue
         if not _ready_for_new_reply(items):
             continue
-        yield topic, service.posts(items)
+        candidate = (topic, service.posts(items))
+        yield (*candidate, service.panel_for(items)) if with_panel else candidate
 
 
 def _correctable(entries, turn):
@@ -158,7 +159,7 @@ def _deferred_round(db, rows, calls):
             continue
         if (
             remaining >= 3
-            and not service.dual_panel(entries)
+            and service.panel_for(entries) == "standard"
             and (discussion.public_tools.glm_gate() or service.glm_pressure(db))
         ):
             continue
@@ -245,9 +246,9 @@ def choose(db, user, when, calls, started, launch=False):
             return choices[0][0], "open", 0
     if launch or service.MAX_CALLS - calls <= _reserve_for_later(when, started):
         return None
-    for topic, history in eligible(db, user):
+    for topic, history, panel in eligible(db, user, with_panel=True):
         if (
-            service.needs_glm(len(history), topic.id, topic.version + 1)
+            service.needs_glm(len(history), topic.id, topic.version + 1, panel=panel)
             and (discussion.public_tools.glm_gate() or service.glm_pressure(db))
         ):
             continue

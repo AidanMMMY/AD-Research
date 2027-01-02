@@ -1403,3 +1403,44 @@ def test_explicit_citation_codes_resolve_only_inside_frozen_article():
         protocol.checked(json.dumps(without_excerpt), src, [])
     # Raw excerpt fallback remains available when a chosen passage has no selector.
     assert protocol.checked(json.dumps(dict(without_excerpt, body_quote=excerpt)), src, []) == result
+
+
+def test_scheduled_body_panel_blind_reader_and_followups(throttled_glm, monkeypatch):
+    db, calls, sent = throttled_glm
+    clock = datetime(2025, 1, 6, 0, 43, tzinfo=UTC)
+    monkeypatch.setattr(forum, "now", lambda: clock)
+    monkeypatch.setenv("FORUM_REQUIRE_BODY", "1")
+    monkeypatch.setattr(protocol.public_tools, "glm_gate", lambda: {"state": "cooldown"})
+    span = "现场有部分客人出示了演出入场券"
+    docs = {5: (span + "。主办方没有公布消费调查。") * 10}
+    monkeypatch.setattr(forum.material, "documents", lambda *_: docs)
+    fixture = protocol.MiniMaxProvider.complete
+
+    def respond(self, prompt, **kwargs):
+        assert span in prompt
+        result = json.loads(fixture(self, prompt, **kwargs))
+        if len(calls) == 2:
+            assert not calls[-1][1]["已有观点"] and WORDS[0] not in prompt
+        result.update(body_quote=span)
+        if len(calls) > 4:
+            result["body"] = "出示票根与餐厅的实际销售额之间，还差一项到店记录。"
+        return json.dumps(result)
+
+    monkeypatch.setattr(protocol.MiniMaxProvider, "complete", respond)
+    automation.configure(db, OWNER, True)
+    automation.tick()
+    t = view(db)["topics"][0]
+    assert t["history"][0]["panel_reason"] == "verified_body"
+    assert [m for m, _ in calls][:2] == ["MiniMax-M3.1-Flash", "DeepSeek-Flash"]
+    assert len(calls) == 4 and not sent and t["shared"]
+    assert all(post["body_quote"] == span for post in t["posts"])
+    assert not t["next_needs_glm"] and len(view(db, OTHER)["topics"]) == 1
+    assert not forum.needs_glm(5, t["id"], 1, panel="verified_body")
+    assert forum.needs_glm(5, t["id"], 1, panel="dual")
+    assert view(db)["calls_left"] == forum.MAX_CALLS - 4
+    # A config rollback cannot turn a pinned discussion into a titles-only reply.
+    monkeypatch.delenv("FORUM_REQUIRE_BODY")
+    docs[5] += "原文已更正。"
+    with pytest.raises(HTTPException) as error:
+        forum.command(db, OWNER, t["id"], "reply", t["version"])
+    assert error.value.status_code == 409 and len(calls) == 4 and not sent

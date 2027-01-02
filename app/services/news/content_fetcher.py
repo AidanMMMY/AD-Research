@@ -1260,7 +1260,15 @@ class ContentFetcher:
                     if text:
                         md, method = text, "visible_paragraphs"
 
-            if not md and self._section_eligible:
+            # A normal local extraction can still be a complete publisher
+            # dispatch. Validate its identity against the same HTML, retaining
+            # the ordinary extraction as unverified if the template disagrees.
+            verify_flash = (
+                article.source == "jiemian"
+                and method == "trafilatura"
+                and MIN_BODY_LENGTH <= len(candidate) < 240
+            )
+            if self._section_eligible and (not md or verify_flash):
                 # Public templates are checked on the exact same direct 200
                 # response. Never use a copy, redirect, script or partial page.
                 try:
@@ -1275,7 +1283,7 @@ class ContentFetcher:
                             "publisher_flash" if article.source == "jiemian" else "publisher_prose"
                         )
                         self.publisher_section = method
-                    signals["section_check"] = "matched" if md else "unconfirmed"
+                    signals["section_check"] = "matched" if self.publisher_section else "unconfirmed"
                 except (TypeError, ValueError, OverflowError, RecursionError, SyntaxError):
                     signals["section_check"] = "parse_error"
 

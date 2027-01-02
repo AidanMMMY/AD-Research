@@ -263,7 +263,8 @@ def run_batch():
         resume = long_form.active(state, now) if long_form.enabled() else []
         long_ids = (
             long_form.candidates(db, now, resume)
-            if long_form.enabled() and long_form.slot(now)
+            if long_form.enabled()
+            and (long_form.slot(now) or (resume and long_form.continuation(now)))
             else {}
         )
         ordinary_ids = set(items)
@@ -367,6 +368,7 @@ def run_batch():
                     size,
                     24 - len(material),
                     recovery.active(),
+                    resume_only=long_form.continuation(now),
                 )
                 if plan:
                     targets[plan.row_id] = {"body": plan.raw}
@@ -375,6 +377,7 @@ def run_batch():
                     admission["long_requested"] += 1
                     admission["long_parts_requested"] = len(plan.sent)
                     admission["long_resumed"] = int(bool(plan.good))
+                    admission["long_resume_only"] = int(long_form.continuation(now))
                     material[plan.key] = plan.original
                     size += sum(map(len, plan.sent.values()))
                     break
@@ -457,6 +460,12 @@ def run_batch():
         instruction = SYSTEM
         if plans or plan:
             instruction += "同一正文拆出的各段也要分别按键完整翻译，不能合并、漏段或互换数字。"
+        if plan:
+            instruction += (
+                "长文中英文单独月份和文字序数用中文汉字（如八月、第三季度），不改成数字。"
+                "明确年月或月日才写数字月份，不添日、年份或推断日期。"
+                "保留金额原有货币符号及 million、billion 等量级原词，不增补数字。"
+            )
         if protected:
             instruction += "原文中⟦⟧框内是受保护的数字。请在对应位置逐个原样保留整个框和内容，勿舍入、转写或合并。"
         invalid_response = duplicate_keys = 0
@@ -497,7 +506,7 @@ def run_batch():
                 decoded, plans, material, metadata, protected, _unprotect, _rejection, admission
             )
         if plan and not invalid_response:
-            plan.collect(decoded, protected, _unprotect, _rejection, admission)
+            plan.collect(decoded, protected, _unprotect, _rejection, admission, _numbers)
             if plan.failure:
                 # Count one rejected logical body, regardless of segment count.
                 decoded[plan.key] = None
@@ -509,7 +518,9 @@ def run_batch():
             reason = _rejection(material[field], text)
             if not reason and field in split_conflicts:
                 reason = "numbers"
-            if not reason and calendar_conflict(material[field], text, metadata[field][0]):
+            if not reason and calendar_conflict(
+                material[field], text, metadata[field][0], periods=bool(plan and field == plan.key)
+            ):
                 reason = "numbers"
                 causes["calendar_conflicts"] += 1
             if text is None and isinstance(value, str):
@@ -552,8 +563,8 @@ def run_batch():
             )
         if plan and plan.complete and plan.calendar_allowed and plan.key in failures:
             merged = decoded[plan.key]
-            if not calendar_conflict(plan.original, merged, plan.lang) and (
-                proof := calendar_proof(plan.original, merged, plan.lang, _rejection)
+            if not calendar_conflict(plan.original, merged, plan.lang, periods=True) and (
+                proof := calendar_proof(plan.original, merged, plan.lang, _rejection, periods=True)
             ):
                 recovered[plan.key] = proof
                 metrics["calendar_candidates"] += 1
@@ -667,7 +678,12 @@ def run_batch():
                 changed = True
             saved += int(changed)
             if not changed and not invalid_response:
-                state.set(PREFIX + str(row.id), "recheck", ex=6 * 3600)
+                if plan and row.id == plan.row_id and plan.allow_quick_resume(state):
+                    metrics["long_quick_hold"] = int(
+                        bool(state.set(PREFIX + str(row.id), "long_partial", ex=180, nx=True))
+                    )
+                else:
+                    state.set(PREFIX + str(row.id), "recheck", ex=6 * 3600)
             elif (
                 changed
                 and len(targets[row.id]) == 2

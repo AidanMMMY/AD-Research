@@ -1,17 +1,18 @@
-"""Narrow recovery of two public, directly returned news templates.
+"""Narrow recovery of public, directly returned news templates.
 
 Use the visible page only. Metadata verifies identity; it never supplies prose.
 """
 
 import re
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 from app.services.news.acceptance import CONTINUATION, notice_quote
 from app.services.news.public_paragraphs import explicit_access_limit
 
-SUPPORTED = {"jiemian", "global_donga"}
+SUPPORTED = {"jiemian", "global_donga", "global_leiphone"}
 _DENY = re.compile(
     r"paywall|premium|members?[- ]only|subscribe to|sign in to|access denied|captcha|preview"
     r"|付费|解锁|登录后|阅读全文|点击展开|继续阅读|未完待续|有料|로그인 후|유료|회원 전용|더보기|계속 읽기"
@@ -43,8 +44,12 @@ def _one(root: Tag, selector: str) -> Tag | None:
 
 def _flash(doc: Tag, row, published: datetime, candidate: str) -> str | None:
     match = re.fullmatch(r"https://www\.jiemian\.com/article/(\d+)\.html", row.url)
+    # The generic extractor sometimes appends the adjacent fixed source
+    # credit. Never remove arbitrary trailing paragraphs. The complete text
+    # must still match the publisher's sole visible paragraph below.
+    candidate = candidate.removesuffix("\n\n原创新闻来源：界面新闻")
     view = _one(doc, "div.article-view")
-    if not match or view is None or not 20 <= len(candidate) < 80:
+    if not match or view is None or not 20 <= len(candidate) < 240:
         return None
     # RSS carries only a headline. Require an explicit newsflash page, the original
     # publication second, both action IDs, and exact agreement with the entire text.
@@ -140,9 +145,9 @@ def _donga(doc: Tag, row, published: datetime) -> str | None:
             and not parts
             and not subtitle
             and _visible(node)
-            and not node.find(True)
+            and all(tag.name == "br" and not tag.attrs for tag in node.find_all(True))
         ):
-            subtitle = node.get_text(strip=True)
+            subtitle = " ".join(node.stripped_strings)
         elif (
             node.name == "figure"
             and "img_cont" in classes
@@ -176,6 +181,79 @@ def _donga(doc: Tag, row, published: datetime) -> str | None:
     return f"{subtitle}\n\n{text}" if subtitle else text
 
 
+def _leiphone(doc: Tag, row, published: datetime) -> str | None:
+    """The comment count '0' is mistaken for the start of a quote table.
+
+    Don't change the global quote-table rule. Recover only a complete article
+    that independently matches the original feed text and publication minute.
+    """
+    if not re.fullmatch(r"https://www\.leiphone\.com/category/[a-z]+/\w+\.html", row.url):
+        return None
+    # The site currently spells the link relation "cannoical".
+    canonical = _one(doc, 'link[rel="cannoical"], link[rel="canonical"]')
+    when = _one(doc, ".article-title td.time")
+    comments = _one(doc, "a.cmtNums p")
+    block = _one(doc, ".article-template .article-left > .lph-article-comView")
+    if (
+        not canonical
+        or canonical.get("href") != row.url
+        or not when
+        or when.get_text(strip=True)
+        != published.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+        or not comments
+        or not comments.get_text(strip=True).isdigit()
+        or not block
+        or any(not _visible(node) for node in (*block.parents, block))
+        or _DENY.search(str(block))
+        or "禁止转载" in doc.get_text(strip=True)
+    ):
+        return None
+    paragraphs = block.find_all("p", recursive=False)
+    if (
+        not 4 <= len(paragraphs) <= 160
+        or any(node.name != "p" for node in block.find_all(True, recursive=False))
+        or any(
+            isinstance(node, NavigableString) and not isinstance(node, Comment) and node.strip()
+            for node in block.children
+        )
+    ):
+        return None
+    # Discard only the publisher's known, non-prose watermark. Never use
+    # hidden material as evidence or discard other text to force a match.
+    last = paragraphs[-1]
+    if (
+        last.get("style") == "display:none"
+        and last.get_text(strip=True) == "雷峰网 雷峰网(公众号：雷峰网)"
+    ):
+        paragraphs.pop()
+    parts = []
+    for p in paragraphs:
+        if not _visible(p):
+            return None
+        for node in p.find_all(True):
+            if node.name == "img" and not p.get_text(strip=True) and node.get("alt") == row.title:
+                continue
+            if node.name not in {"span", "strong"}:
+                return None
+            if node.name == "span" and re.fullmatch(
+                r"color:#[a-fA-F0-9]{6};?", node.get("style", "")
+            ):
+                del node["style"]
+            if not _visible(node):
+                return None
+        if part := p.get_text().strip():
+            parts.append(part)
+    body = "\n\n".join(parts)
+    if (
+        len(parts) < 3
+        or len(body) < 240
+        or not re.search(r"[。！？][”’）]?$", body)
+        or "".join(body.split()) != "".join((row.body or "").split())
+    ):
+        return None
+    return body
+
+
 def public_section(html: str, row, candidate: str, limit: int) -> str | None:
     if (
         row.source not in SUPPORTED
@@ -202,6 +280,8 @@ def public_section(html: str, row, candidate: str, limit: int) -> str | None:
         published = published.replace(tzinfo=UTC)
     if row.source == "jiemian":
         text = _flash(doc, row, published, candidate)
+    elif row.source == "global_leiphone":
+        text = _leiphone(doc, row, published)
     else:
         text = _donga(doc, row, published)
     if not text or len(text) > limit or notice_quote(text):

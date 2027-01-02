@@ -243,3 +243,21 @@ def test_publisher_recovery_counts_only_after_commit(db_session):
     assert not row.full_content
     assert stats["stored"] == stats["publisher_flash_stored"] == 0
     assert counters["jiemian"]["publisher_flash_stored"] == 0
+
+
+@pytest.mark.parametrize("tail", ["", "\n\n原创新闻来源：界面新闻", "\n\n下转第二版。"])
+def test_medium_dispatch_is_readable_only_on_exact_template_match(db_session, tail):
+    from app.services.news.reading_evidence import reason
+
+    row = article("jiemian")
+    body = FLASH * 4
+    html = JIEMIAN.replace(FLASH, body)
+    stats, _, calls = fetch(db_session, row, html, body + tail)
+    assert calls == (1, 0, 0) and stats["stored"] == 1
+    if "下转" in tail:
+        assert row.full_content == body + tail and reason(row) == "truncated"
+        assert stats["publisher_flash_stored"] == 0
+    else:
+        assert row.full_content == body and reason(row) == "publisher_flash"
+        assert stats["publisher_flash_stored"] == 1
+        assert stats["local_stored"] == 0

@@ -9,9 +9,11 @@ from zoneinfo import ZoneInfo
 from app.services.news import press_queue, press_text
 from app.services.news.crawler.types import RawArticle
 from app.services.news.press_sampling import Hold, compact, document, require
+from app.services.news.sources import uk_gov
 
 SH = ZoneInfo("Asia/Shanghai")
 SITES = {
+    uk_gov.SOURCE: ("英国政府", uk_gov.PATH),
     "cn_cas_yx": (
         "中国科学院",
         re.compile(r"https://www\.cas\.cn/yx/(20\d{4})/t(20\d{6})_(\d+)\.shtml"),
@@ -104,6 +106,13 @@ def verified(raw):
     if not isinstance(raw, Release) or raw.source not in SITES or not raw.body:
         return False
     match = SITES[raw.source][1].fullmatch(raw.url)
+    if raw.source == uk_gov.SOURCE and (
+        raw.extra.get("parser") != "govuk_press_v1"
+        or raw.extra.get("licence") != uk_gov.OGL
+        or raw.language != "en"
+        or raw.market != "macro"
+    ):
+        return False
     return bool(
         match
         and raw.source_id == match.groups()[-1]
@@ -116,6 +125,7 @@ def verified(raw):
 
 
 def parse(source, url, day, titles, raw, now):
+    require(source != uk_gov.SOURCE, "identity")
     name, pattern = SITES[source]
     match = pattern.fullmatch(url)
     require(match, "identity")
@@ -231,6 +241,8 @@ def parse(source, url, day, titles, raw, now):
 
 
 def collect(source, read, known, now, deferred):
+    if source == uk_gov.SOURCE:
+        return uk_gov.collect(read, known, now, deferred)
     name, pattern = SITES[source]
     front = press_queue.targets()[name][0]
     stats = {"checked": 0, "held": {}}

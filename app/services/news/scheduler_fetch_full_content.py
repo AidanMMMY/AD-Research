@@ -146,7 +146,7 @@ def _fetch_batch(db, articles, *, deadline=None, pace=False, source_counts=None,
                 section = getattr(fetcher, "publisher_section", None)
                 if section in ("publisher_flash", "publisher_prose"):
                     count(f"{section}_stored")
-                if local == "local_candidate":
+                elif local == "local_candidate":
                     count("local_stored")
                     if getattr(fetcher, "kept_lead", False) is True:
                         count("local_stored_with_dateline")
