@@ -109,6 +109,20 @@ def test_offset_never_takes_body_first_or_starts_new_work():
     assert {t.minute % 4 for t in slots} == {0, 1, 2, 3}
 
 
+def test_continuation_follows_completed_hold_even_across_midnight():
+    week = [t + timedelta(days=d) for d in range(7) for t in TIMES]
+    base = [t for t in week if lf.slot(t)]
+    after = [t + timedelta(minutes=6) for t in base]
+    assert all(lf.continuation(t) for t in after)
+    assert all(not lf.continuation(t + timedelta(minutes=3)) for t in base)
+    assert any(a.date() < b.date() for a, b in zip(base, after, strict=True))
+    for minute, elapsed in [(31, 8), (38, 5)]:
+        start = NOW.replace(hour=11, minute=minute)
+        assert lf.slot(start)
+        due = next(t for t in TIMES if t > start and lf.continuation(t))
+        assert due > start + timedelta(seconds=elapsed + 180)
+
+
 # De-identified numeric shapes from three January 2 source paragraphs.
 # Candidate translations below are simulated. Failed model output was not retained.
 @pytest.mark.parametrize(

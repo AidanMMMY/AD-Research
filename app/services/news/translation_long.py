@@ -44,9 +44,10 @@ def slot(now):
 
 
 def continuation(now):
-    # An offset minute can take an existing checkpoint, never start a new
-    # article. Preserve the every-third-minute priority body and all titles.
-    return now.minute % 3 != 0 and _tick(now) % 7 == 3
+    # The 180s hold starts after inference. A +3 minute slot would always
+    # race that hold. +6 leaves another 180s, keeps the same body priority
+    # minute class, and admits only existing checkpoints.
+    return now.minute % 3 != 0 and _tick(now) % 7 == 6
 
 
 def _epoch(now):
